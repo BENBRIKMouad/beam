@@ -1,0 +1,33 @@
+[package]
+name = "beam"
+version = "0.1.0"
+edition = "2024"
+description = "croc, but for screen sharing"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+ffmpeg-sys-next = { version = "=9.1.1", default-features = false, features = ["avcodec"] }
+
+[dependencies.windows]
+version = "0.101"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Performance",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[profile.release]
+debug = "line-tables-only"

@@ -1,0 +1,84 @@
+// Every pass draws one full-screen triangle.
+struct Vertex { float4 pos : SV_Position; float2 uv : TEXCOORD; };
+
+Vertex vs_full(uint id : SV_VertexID) {
+    Vertex v;
+    v.uv = float2((id << 1) & 2, id & 2);
+    v.pos = float4(v.uv * float2(2, -2) + float2(-1, 1), 0, 1);
+    return v;
+}
+
+SamplerState linear_clamp : register(s0);
+
+// ---- Synthetic source ------------------------------------------------------
+
+cbuffer Synth : register(b0) { uint2 synth_size; uint number; uint synth_pad; };
+
+uint hash(uint3 v) {
+    uint h = v.x * 0x8da6b343 ^ v.y * 0xd8163841 ^ v.z * 0xcb1ab31f;
+    h ^= h >> 15; h *= 0x2c1b3c6d; h ^= h >> 12; h *= 0x297a2d39; h ^= h >> 15;
+    return h;
+}
+
+float4 ps_synth(Vertex v) : SV_Target {
+    uint2 p = uint2(v.pos.xy);
+    // Frame number, then its complement, as 64 cells of 16x16 on the top and bottom rows.
+    // Both rows, because split encoding hands each half of the picture to a different encoder.
+    if ((p.y < 16 || p.y >= synth_size.y - 16) && p.x < 1024) {
+        uint cell = p.x / 16;
+        uint bits = cell < 32 ? number : ~number;
+        return ((bits >> (cell % 32)) & 1) ? 1 : 0;
+    }
+    // A block of fresh noise every frame: no encoder can predict it.
+    uint2 centre = synth_size / 2;
+    if (all(abs(int2(p) - int2(centre)) < int2(synth_size / 10)))
+        return float4((hash(uint3(p / 2, number)) >> uint3(0, 8, 16) & 255) / 255.0, 1);
+    // Bands of text-like detail scrolling at different speeds.
+    uint band = p.y / 180;
+    int speed = int(band % 5) * 7 + 6;
+    int x = int(p.x) + ((band & 1) ? speed : -speed) * int(number) + 0x1000000;
+    uint2 cell = uint2(uint(x) / 24, p.y / 36);
+    uint2 dot = uint2((uint(x) % 24) / 3, (p.y % 36) / 4);
+    float ink = (hash(uint3(cell, dot.x + dot.y * 8)) & 3) == 0;
+    float3 colour = 0.25 + 0.75 * ((hash(uint3(cell, 99)) >> uint3(0, 8, 16) & 255) / 255.0);
+    float3 back = 0.12 + 0.1 * sin(float3(0, 2, 4) + v.uv.x * 6 + number * 0.02);
+    return float4(lerp(back, colour, ink), 1);
+}
+
+// ---- RGB to NV12, BT.709 limited range -------------------------------------
+
+Texture2D<float4> rgb : register(t0);
+cbuffer Convert : register(b0) { float2 out_pixel; float2 convert_pad; };
+
+float luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+
+float ps_y(Vertex v) : SV_Target {
+    return (16 + 219 * luma(rgb.Sample(linear_clamp, v.uv).rgb)) / 255;
+}
+
+float2 ps_uv(Vertex v) : SV_Target {
+    // Chroma sits on the left luma column of each 2x2 block: a 1-2-1 filter from two bilinear taps.
+    float3 c = 0.5 * (rgb.Sample(linear_clamp, v.uv - float2(out_pixel.x, 0)).rgb
+                    + rgb.Sample(linear_clamp, v.uv).rgb);
+    float y = luma(c);
+    return (128 + 224 * float2((c.b - y) / 1.8556, (c.r - y) / 1.5748)) / 255;
+}
+
+// ---- NV12 to the window ----------------------------------------------------
+
+Texture2DArray<float> plane_y : register(t0);
+Texture2DArray<float2> plane_uv : register(t1);
+// Decoder textures are padded, so only `visible` of each axis holds picture.
+cbuffer Show : register(b0) { float2 visible; float2 tex_pixel; };
+
+float4 ps_show(Vertex v) : SV_Target {
+    float2 p = v.uv * visible;
+    float y = plane_y.Sample(linear_clamp, float3(min(p, visible - 0.5 * tex_pixel), 0));
+    float2 q = min(p + float2(0.5 * tex_pixel.x, 0), visible - tex_pixel);
+    float2 c = plane_uv.Sample(linear_clamp, float3(q, 0));
+    y = (y * 255 - 16) / 219;
+    c = (c * 255 - 128) / 224;
+    float r = y + 1.5748 * c.y;
+    float b = y + 1.8556 * c.x;
+    return float4(r, (y - 0.2126 * r - 0.0722 * b) / 0.7152, b, 1);
+}
