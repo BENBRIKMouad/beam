@@ -37,7 +37,7 @@ impl Rig {
     fn encode(&mut self, picture: &Picture, number: u32, key: bool) -> Packet {
         let frame = self.encoder.frame().unwrap();
         self.convert.run(&self.gpu, picture, &frame.texture(), (self.format.width, self.format.height)).unwrap();
-        self.encoder.encode(frame, number, key).unwrap()
+        self.encoder.encode(frame, number, key, 0).unwrap()
     }
 
     fn encode_synthetic(&mut self, number: u32, key: bool) -> Packet {

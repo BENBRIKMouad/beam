@@ -1,8 +1,9 @@
 //! The sharing side: a steady clock pulls pictures from the source and encodes them.
 use crate::codec::{Encoder, Format, Packet};
 use crate::gpu::{Gpu, Pass, ToNv12, go_first, texture_desc};
-use crate::telemetry::{Stage, Telemetry, now};
+use crate::telemetry::{Stage, micros, now};
 use anyhow::Result;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Graphics::Direct3D11::*;
@@ -59,40 +60,82 @@ impl Source for Synthetic {
     }
 }
 
-/// Encodes `source` at a steady rate for `frames` ticks. `send` returns false to stop early.
+/// What the viewers need from the encoder.
+pub struct Orders {
+    pub bitrate: AtomicU64,
+    /// Someone is watching. Nothing is encoded otherwise.
+    pub watched: AtomicBool,
+    /// Someone cannot continue without a keyframe.
+    pub key: AtomicBool,
+}
+
+impl Orders {
+    pub fn new(bitrate: u64, watched: bool) -> Self {
+        Self { bitrate: bitrate.into(), watched: watched.into(), key: false.into() }
+    }
+}
+
+/// Encodes `source` at a steady rate for `frames` ticks. `mark` is told when each frame reaches a
+/// stage. `send` returns false to stop early.
 pub fn run(
     gpu: &Gpu,
     source: &mut impl Source,
     format: Format,
     frames: u32,
-    telemetry: Option<&Telemetry>,
+    orders: &Orders,
+    mark: impl Fn(u32, Stage, i64),
     mut send: impl FnMut(Packet) -> bool,
 ) -> Result<()> {
+    /// Viewers often ask together, and each keyframe costs quality.
+    const KEY_SPACING: Duration = Duration::from_millis(250);
     unsafe { _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
     go_first();
-    let mut encoder = Encoder::new(gpu, format)?;
+    let mut encoder = Encoder::new(gpu, Format { bitrate: orders.bitrate.load(Relaxed), ..format })?;
     let convert = ToNv12::new(gpu)?;
     let clock = Clock::new()?;
     let start = Instant::now();
-    let (mut number, mut first) = (0, true);
+    let (mut number, mut last_key) = (0, None::<Instant>);
+    // Bytes encoded beyond what the bitrate allows, with a quarter to spare, up to when.
+    let (mut excess, mut counted) = (0.0f64, Instant::now());
     while number < frames {
+        if !orders.watched.load(Relaxed) {
+            // Still look now and then, to notice if the source is gone.
+            source.next(gpu, number)?;
+            std::thread::sleep(Duration::from_millis(50));
+            number = (start.elapsed().as_secs_f64() * format.fps as f64) as u32;
+            continue;
+        }
         let due = Duration::from_secs(1) * number / format.fps;
         clock.sleep(due.saturating_sub(start.elapsed()));
 
-        if let Some(picture) = source.next(gpu, number)? {
-            if let (Some(t), true) = (telemetry, picture.fresh) {
-                t.mark(number, Stage::Made, picture.at);
+        // On a hard picture the encoder can miss a low bitrate. Then send fewer pictures.
+        let bitrate = orders.bitrate.load(Relaxed);
+        excess = (excess - (bitrate * 5 / 4) as f64 / 8.0 * counted.elapsed().as_secs_f64()).max(0.0);
+        counted = Instant::now();
+        let over = excess > 3.0 * bitrate as f64 / 8.0 / format.fps as f64;
+
+        if let (false, Some(picture)) = (over, source.next(gpu, number)?) {
+            if picture.fresh {
+                mark(number, Stage::Made, picture.at);
             }
-            if let Some(t) = telemetry {
-                t.mark(number, Stage::Taken, now());
-            }
+            let taken = now();
+            mark(number, Stage::Taken, taken);
             let frame = encoder.frame()?;
             convert.run(gpu, &picture, &frame.texture(), (format.width, format.height))?;
-            let packet = encoder.encode(frame, number, first)?;
-            first = false;
-            if let Some(t) = telemetry {
-                t.mark(number, Stage::Encoded, now());
+            if bitrate != encoder.bitrate() {
+                encoder.set_bitrate(bitrate);
             }
+            let key = last_key.is_none_or(|t| t.elapsed() > KEY_SPACING && orders.key.load(Relaxed));
+            if key {
+                // Cleared before encoding, so a request made meanwhile gets the next one.
+                orders.key.store(false, Relaxed);
+            }
+            let packet = encoder.encode(frame, number, key, micros(taken))?;
+            excess += packet.data.len() as f64;
+            if packet.key {
+                last_key = Some(Instant::now());
+            }
+            mark(number, Stage::Encoded, now());
             if !send(packet) {
                 break;
             }
@@ -105,18 +148,23 @@ pub fn run(
 }
 
 /// Sleeps to well under a millisecond, which `thread::sleep` does not promise.
-struct Clock(HANDLE);
+pub struct Clock(HANDLE);
 
 impl Clock {
-    fn new() -> Result<Self> {
+    pub fn new() -> Result<Self> {
         Ok(Self(unsafe { CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0)? }))
     }
 
-    fn sleep(&self, time: Duration) {
+    pub fn sleep(&self, time: Duration) {
+        self.sleep_until(time, &[]);
+    }
+
+    /// Wakes early when any of `events` is set.
+    pub fn sleep_until(&self, time: Duration, events: &[HANDLE]) {
         let due = -((time.as_nanos() / 100) as i64);
         unsafe {
             if due < 0 && SetWaitableTimer(self.0, &due, 0, None, None, false).is_ok() {
-                WaitForSingleObject(self.0, INFINITE);
+                WaitForMultipleObjects(&[&[self.0], events].concat(), false, INFINITE);
             }
         }
     }

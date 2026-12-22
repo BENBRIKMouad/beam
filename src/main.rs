@@ -1,28 +1,46 @@
 mod bench;
 mod capture;
+mod code;
 mod codec;
+mod draw;
 mod gpu;
 mod host;
+mod link;
 mod moving;
+mod net;
+mod pace;
+mod share;
 mod telemetry;
 #[cfg(test)]
 mod tests;
 mod usage;
 mod viewer;
+mod watch;
 
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, ensure};
 use capture::{Capture, Target};
 use clap::{Args, Parser, Subcommand};
+use code::Secrets;
 use codec::Format;
 use gpu::Gpu;
+use iroh::{EndpointAddr, RelayUrl, SecretKey};
+use net::Net;
+use share::Room;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::runtime::Runtime;
+use watch::{Playout, Shared};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 
-/// croc, but for screen sharing.
+/// croc, but for screen sharing. Without a code it shares, with one it watches.
 #[derive(Parser)]
 #[command(version, args_conflicts_with_subcommands = true)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
+    /// Code of the share to watch, like maple-orbit-tundra-fig
+    #[arg(num_args = 1.., conflicts_with_all = ["monitor", "window", "list", "size", "fps", "bitrate", "max_viewers"])]
+    code: Vec<String>,
     /// Monitor to share, as numbered by --list
     #[arg(long, value_name = "N", default_value_t = 1)]
     monitor: usize,
@@ -37,6 +55,12 @@ struct Cli {
     size: Option<(u32, u32)>,
     #[command(flatten)]
     video: Video,
+    /// How many can watch at once
+    #[arg(long, value_name = "N", default_value_t = 4)]
+    max_viewers: usize,
+    /// Your own iroh relay, for when no direct connection is possible. Give it on both sides
+    #[arg(long, value_name = "URL")]
+    relay: Option<RelayUrl>,
 }
 
 #[derive(Args)]
@@ -64,7 +88,19 @@ enum Command {
         /// With --capture, GPU milliseconds the picture burns per frame, like a heavy game
         #[arg(long, value_name = "MS", default_value_t = 0.0, requires = "capture")]
         load: f32,
+        /// Send it from a separate process over this kind of network
+        #[arg(long, value_enum, conflicts_with = "capture")]
+        link: Option<bench::LinkKind>,
         #[arg(long, default_value_t = 60, hide = true)]
+        seconds: u32,
+    },
+    #[command(hide = true)]
+    BenchHost {
+        code: String,
+        #[arg(value_parser = parse_size)]
+        size: (u32, u32),
+        fps: u32,
+        bitrate: u64,
         seconds: u32,
     },
     #[command(hide = true)]
@@ -76,14 +112,29 @@ fn parse_size(text: &str) -> Result<(u32, u32)> {
     Ok((w.parse()?, h.parse()?))
 }
 
-fn main() -> Result<()> {
+fn main() -> std::process::ExitCode {
     codec::quiet();
     unsafe { _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let cli = Cli::parse();
+    match run(Cli::parse()) {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e:#}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Some(Command::MovingPicture { work_ms }) => moving::run(work_ms),
+        Some(Command::BenchHost { code, size: (width, height), fps, bitrate, seconds }) => {
+            bench::host_process(&code, Format { width, height, fps, bitrate }, seconds)
+        }
         Some(Command::Bench { video, capture: true, load, seconds, .. }) => {
             bench::captured(video.fps, video.bitrate.map(|m| m * 1_000_000), seconds, load)
+        }
+        Some(Command::Bench { video, size, seconds, link: Some(kind), .. }) => {
+            bench::networked(format(size, &video), seconds, kind)
         }
         Some(Command::Bench { video, size, seconds, .. }) => bench::synthetic(format(size, &video), seconds),
         None if cli.list => {
@@ -95,6 +146,7 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        None if !cli.code.is_empty() => watch(&code::parse(&cli.code.join(" "))?, cli.relay),
         None => {
             let target = match &cli.window {
                 Some(title) => capture::find_window(title)?,
@@ -106,7 +158,7 @@ fn main() -> Result<()> {
             };
             let (w, h) = cli.size.map_or_else(|| target.size(), Ok)?;
             ensure!(w >= 160 && h >= 90, "{w}x{h} is too small to share");
-            preview(&target, format((w & !1, h & !1), &cli.video))
+            share(&target, format((w & !1, h & !1), &cli.video), cli.max_viewers, cli.relay)
         }
     }
 }
@@ -116,17 +168,94 @@ fn format((width, height): (u32, u32), video: &Video) -> Format {
     Format { width, height, fps: video.fps, bitrate }
 }
 
-/// Shows what viewers would see, until there is a network to send it over.
-fn preview(target: &Target, format: Format) -> Result<()> {
-    println!("Sharing over the network comes in phase 3. This is a local preview of {}.", target.name);
-    let (host_gpu, viewer_gpu) = (Gpu::new()?, Gpu::new()?);
-    let (tx, rx) = std::sync::mpsc::sync_channel(8);
-    std::thread::scope(|scope| {
-        let hosting = scope.spawn(move || {
-            let mut source = Capture::new(&host_gpu, target, format.fps)?;
-            host::run(&host_gpu, &mut source, format, u32::MAX, None, |packet| tx.send(packet).is_ok())
-        });
-        viewer::run(&viewer_gpu, rx, (format.width, format.height), true, None)?;
-        hosting.join().map_err(|_| anyhow!("encoder crashed"))?
-    })
+fn share(target: &Target, format: Format, max_viewers: usize, relay: Option<RelayUrl>) -> Result<()> {
+    // First whatever can fail on this PC, then the network.
+    let gpu = Gpu::new()?;
+    let mut source = Capture::new(&gpu, target, format.fps)?;
+    codec::Encoder::new(&gpu, format)?;
+
+    let runtime = Runtime::new()?;
+    let code = code::generate();
+    let room = Room::new(Secrets::derive(&code), format, max_viewers, relay.is_some());
+    let endpoint = runtime.block_on(share::open(&Net::Internet { relay }, &room))?;
+    let online = runtime.block_on(async { tokio::time::timeout(Duration::from_secs(10), endpoint.online()).await.is_ok() });
+    let copied = if copy(&code).is_ok() { "  (copied to clipboard)" } else { "" };
+    println!("Sharing {}. Ctrl+C stops.", target.name);
+    println!("  Code: {code}{copied}");
+    if !online {
+        println!("  No relay answered, so only viewers who can reach this PC directly will get in.");
+    }
+    runtime.spawn({
+        let (room, endpoint) = (room.clone(), endpoint.clone());
+        async move {
+            if tokio::signal::ctrl_c().await.is_ok() {
+                room.close();
+                endpoint.close().await;
+                std::process::exit(0);
+            }
+        }
+    });
+    let ended = host::run(
+        &gpu,
+        &mut source,
+        format,
+        u32::MAX,
+        &room.orders,
+        |_, _, _| (),
+        |packet| {
+            room.send(&packet);
+            true
+        },
+    );
+    room.close();
+    runtime.block_on(endpoint.close());
+    ended
+}
+
+fn watch(code: &str, relay: Option<RelayUrl>) -> Result<()> {
+    let gpu = Gpu::new()?;
+    codec::Decoder::new(&gpu)?;
+    let runtime = Runtime::new()?;
+    println!("Connecting. This can take a few seconds.");
+    let secrets = Secrets::derive(code);
+    let host = EndpointAddr::new(secrets.host.public());
+    let endpoint = runtime.block_on(net::endpoint(&Net::Internet { relay }, SecretKey::generate()))?;
+    let session = runtime.block_on(watch::persist(&endpoint, &host, &secrets, Duration::from_secs(20)))?;
+    let size = (session.welcome.width, session.welcome.height);
+    println!("Watching {}x{}@{}. F11 fullscreen, S stats, Esc quit.", size.0, size.1, session.welcome.fps);
+
+    let shared =
+        Shared { board: Default::default(), playout: Arc::new(Mutex::new(Playout::new())), want_key: Default::default() };
+    let (frames, packets) = std::sync::mpsc::channel();
+    let receiving = runtime.spawn({
+        let (endpoint, shared) = (endpoint.clone(), shared.clone());
+        async move { watch::stay(&endpoint, &host, &secrets, session, frames, &shared).await }
+    });
+    let watched = viewer::run(&gpu, viewer::Feed { packets, shared: Some(shared) }, size, None);
+    if receiving.is_finished()
+        && let Ok(Some(reason)) = runtime.block_on(receiving)
+    {
+        println!("{reason}");
+    }
+    runtime.block_on(endpoint.close());
+    watched
+}
+
+fn copy(text: &str) -> Result<()> {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::DataExchange::*;
+    use windows::Win32::System::Memory::*;
+    const CF_UNICODETEXT: u32 = 13;
+    let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    unsafe {
+        let memory = GlobalAlloc(GMEM_MOVEABLE, text.len() * 2)?;
+        std::ptr::copy_nonoverlapping(text.as_ptr(), GlobalLock(memory) as *mut u16, text.len());
+        _ = GlobalUnlock(memory);
+        OpenClipboard(None)?;
+        // Windows owns the memory from here on.
+        let done = EmptyClipboard().and_then(|_| SetClipboardData(CF_UNICODETEXT, Some(HANDLE(memory.0))));
+        CloseClipboard()?;
+        done?;
+    }
+    Ok(())
 }

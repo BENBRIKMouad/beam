@@ -41,6 +41,11 @@ pub fn ticks_per_ms() -> f64 {
     f as f64 / 1000.0
 }
 
+/// The same clock in microseconds. It counts from when the PC started.
+pub fn micros(ticks: i64) -> i64 {
+    (ticks as f64 * 1000.0 / ticks_per_ms()) as i64
+}
+
 /// Side and count of the frame-number cells drawn by `ps_synth`.
 const CELL: usize = 16;
 const CELLS: usize = 64;

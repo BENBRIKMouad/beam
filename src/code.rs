@@ -1,0 +1,101 @@
+//! The share code, and the two secrets both sides derive from it.
+use anyhow::{Result, ensure};
+use argon2::{Algorithm, Argon2, Params, Version};
+use hkdf::Hkdf;
+use hmac::{Hmac, KeyInit, Mac};
+use iroh::SecretKey;
+use iroh::endpoint::Connection;
+use sha2::Sha256;
+
+/// The EFF large word list, without its four hyphenated words. 7772^4 is about 52 bits.
+const WORDS: &str = include_str!("words.txt");
+const LENGTH: usize = 4;
+
+pub struct Secrets {
+    /// The host's network identity. Whoever has the code can work out its public half and dial it.
+    pub host: SecretKey,
+    /// Proves knowledge of the code. The host's public identity is visible to lookup and relay
+    /// servers, so reaching the host proves nothing.
+    join: [u8; 32],
+}
+
+pub fn generate() -> String {
+    let words: Vec<&str> = WORDS.lines().collect();
+    // `rand`'s default generator is cryptographically secure.
+    (0..LENGTH).map(|_| words[rand::random_range(0..words.len())]).collect::<Vec<_>>().join("-")
+}
+
+/// Accepts a code as people type it: any case, with spaces or hyphens.
+pub fn parse(text: &str) -> Result<String> {
+    let words: Vec<String> = text.split([' ', '-']).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+    ensure!(words.len() == LENGTH, "a code is {LENGTH} words, like maple-orbit-tundra-fig");
+    for word in &words {
+        ensure!(WORDS.lines().any(|w| w == word), "\"{word}\" is not a word that codes use; check the spelling");
+    }
+    Ok(words.join("-"))
+}
+
+impl Secrets {
+    /// Slow on purpose: each guess at a code costs 64 MiB and a noticeable fraction of a second.
+    pub fn derive(code: &str) -> Self {
+        let mut stretched = [0; 32];
+        let params = Params::new(64 * 1024, 3, 1, Some(32)).expect("valid parameters");
+        Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+            .hash_password_into(code.as_bytes(), b"beam/1 share code", &mut stretched)
+            .expect("valid lengths");
+        let keys = Hkdf::<Sha256>::new(None, &stretched);
+        let expand = |label: &[u8]| {
+            let mut key = [0; 32];
+            keys.expand(label, &mut key).expect("valid length");
+            key
+        };
+        Self { host: SecretKey::from_bytes(&expand(b"beam/1 host identity")), join: expand(b"beam/1 join proof") }
+    }
+
+    /// Bound to this one connection, so a proof seen elsewhere is useless here.
+    fn mac(&self, connection: &Connection) -> Result<Hmac<Sha256>> {
+        let mut binding = [0; 32];
+        connection
+            .export_keying_material(&mut binding, b"beam/1 join", b"")
+            .map_err(|_| anyhow::anyhow!("no keying material"))?;
+        let mut mac = Hmac::<Sha256>::new_from_slice(&self.join).expect("any length works");
+        mac.update(&binding);
+        Ok(mac)
+    }
+
+    pub fn proof(&self, connection: &Connection) -> Result<[u8; 32]> {
+        Ok(self.mac(connection)?.finalize().into_bytes().into())
+    }
+
+    /// Compares in constant time.
+    pub fn accepts(&self, connection: &Connection, proof: &[u8]) -> bool {
+        self.mac(connection).is_ok_and(|mac| mac.verify_slice(proof).is_ok())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codes_survive_sloppy_typing() {
+        let code = generate();
+        assert_eq!(code.split('-').count(), LENGTH);
+        assert_eq!(parse(&format!(" {} ", code.to_uppercase().replace('-', "  "))).unwrap(), code);
+        assert!(parse("abacus-abdomen-zoom").is_err());
+        assert!(parse("abacus-abdomen-zoom-notaword").is_err());
+    }
+
+    #[test]
+    fn each_code_gives_its_own_unrelated_secrets() {
+        let (a, again, b) = (
+            Secrets::derive("abacus-abdomen-zoom-yam"),
+            Secrets::derive("abacus-abdomen-zoom-yam"),
+            Secrets::derive("abacus-abdomen-zoom-zen"),
+        );
+        assert_eq!((a.host.to_bytes(), a.join), (again.host.to_bytes(), again.join));
+        assert_ne!(a.host.to_bytes(), b.host.to_bytes());
+        assert_ne!(a.join, b.join);
+        assert_ne!(a.host.to_bytes(), a.join);
+    }
+}

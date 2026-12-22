@@ -1,13 +1,17 @@
 //! The watching side: decode packets and show the newest picture in a window.
 use crate::codec::{Decoder, Frame, Packet};
+use crate::draw::Text;
 use crate::gpu::{Gpu, Pass, fit};
-use crate::telemetry::{Stage, Telemetry, now};
-use anyhow::{Context, Result, anyhow};
+use crate::host::Clock;
+use crate::telemetry::{Stage, Telemetry, micros, now};
+use crate::watch::Shared;
+use anyhow::{Context, Result, anyhow, bail};
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -15,7 +19,8 @@ use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::*;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F11};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F11, VK_S};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Interface, s, w};
 
@@ -37,19 +42,25 @@ impl Drop for Mailbox {
     }
 }
 
-/// Shows the stream until it ends or the user closes the window. `private` keeps the window itself
-/// out of screen captures, so that a preview does not show itself.
-pub fn run(
-    gpu: &Gpu,
-    packets: Receiver<Packet>,
-    size: (u32, u32),
-    private: bool,
-    telemetry: Option<Arc<Telemetry>>,
-) -> Result<()> {
+/// Words shown over the picture.
+#[derive(Default)]
+pub struct Board {
+    /// Shown whenever there is something to say.
+    pub notice: Mutex<String>,
+    /// Shown after pressing S.
+    pub stats: Mutex<String>,
+}
+
+/// Where packets come from. Without `shared` it is this same process, and nothing can be late.
+pub struct Feed {
+    pub packets: Receiver<Packet>,
+    pub shared: Option<Shared>,
+}
+
+/// Shows the stream until it ends or the user closes the window.
+pub fn run(gpu: &Gpu, feed: Feed, size: (u32, u32), telemetry: Option<Arc<Telemetry>>) -> Result<()> {
     let mut window = Window::open(gpu, size)?;
-    if private {
-        unsafe { SetWindowDisplayAffinity(window.hwnd, WDA_EXCLUDEFROMCAPTURE)? };
-    }
+    let board = feed.shared.as_ref().map(|s| s.board.clone()).unwrap_or_default();
     let mailbox = Arc::new(Mailbox {
         newest: Mutex::new(None),
         closed: AtomicBool::new(false),
@@ -60,7 +71,7 @@ pub fn run(
     let decoding = std::thread::spawn({
         let (gpu, mailbox, telemetry) = (gpu.clone(), mailbox.clone(), telemetry.clone());
         move || {
-            let result = decode_all(&gpu, packets, telemetry.as_deref(), |frame| {
+            let result = decode_all(&gpu, feed, telemetry.as_deref(), |frame| {
                 *mailbox.newest.lock().unwrap() = Some(frame);
                 unsafe { _ = SetEvent(mailbox.changed) };
                 !mailbox.unwanted.load(SeqCst)
@@ -71,12 +82,28 @@ pub fn run(
         }
     });
 
+    let mut words = String::new();
+    let (mut shown, mut since, mut fps) = (0, Instant::now(), 0.0);
     while window.pump() {
+        if since.elapsed() > Duration::from_secs(1) {
+            fps = shown as f64 / since.elapsed().as_secs_f64();
+            (shown, since) = (0, Instant::now());
+        }
+        let mut wanted = board.notice.lock().unwrap().clone();
+        if STATS.get() {
+            wanted = format!("{wanted}\n{fps:.0} fps, {}", board.stats.lock().unwrap()).trim().into();
+        }
         // A closed mailbox still holds the last picture, so read the flag first.
         let closed = mailbox.closed.load(SeqCst);
         if mailbox.newest.lock().unwrap().is_none() {
             if closed {
                 break;
+            }
+            // The words and the window size can change while the picture does not. Each "ready"
+            // allows one drawing, so do not use one up without a picture to draw.
+            if window.showing.is_some() && (wanted != words || RESIZED.get()) && window.ready() {
+                window.again(gpu, &wanted)?;
+                words = wanted;
             }
             unsafe { MsgWaitForMultipleObjectsEx(Some(&[mailbox.changed]), 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
             continue;
@@ -87,7 +114,9 @@ pub fn run(
         }
         let frame = mailbox.newest.lock().unwrap().take();
         if let Some(frame) = frame {
-            window.show(gpu, frame, telemetry.as_deref())?;
+            window.show(gpu, frame, &wanted, telemetry.as_deref())?;
+            words = wanted;
+            shown += 1;
         }
     }
     drop(window);
@@ -99,20 +128,44 @@ pub fn run(
 }
 
 /// Decodes until the packets end or `show` returns false.
-pub fn decode_all(
-    gpu: &Gpu,
-    packets: Receiver<Packet>,
-    telemetry: Option<&Telemetry>,
-    mut show: impl FnMut(Frame) -> bool,
-) -> Result<()> {
+pub fn decode_all(gpu: &Gpu, feed: Feed, telemetry: Option<&Telemetry>, mut show: impl FnMut(Frame) -> bool) -> Result<()> {
+    unsafe { _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
     let mut decoder = Decoder::new(gpu)?;
-    for packet in packets {
+    let clock = Clock::new()?;
+    let (mut lost, mut failures) = (false, 0);
+    for packet in feed.packets {
         if let Some(t) = telemetry {
             t.mark(packet.number, Stage::Received, now());
         }
-        let Some(frame) = decoder.decode(&packet)? else {
-            continue;
+        if let Some(shared) = &feed.shared {
+            if lost && !packet.key {
+                continue;
+            }
+            let time = micros(now());
+            let playout = shared.playout.lock().unwrap();
+            let (due, delay) = (playout.due(packet.made), playout.delay());
+            drop(playout);
+            if !packet.key && time - packet.arrived > delay + 500_000 {
+                // This PC cannot keep up. Start over from a new picture rather than fall behind.
+                lost = true;
+                shared.want_key.notify_one();
+                continue;
+            }
+            clock.sleep(Duration::from_micros((due - time).clamp(0, 500_000) as u64));
+        }
+        let frame = match (decoder.decode(&packet), &feed.shared) {
+            (Ok(frame), _) => frame,
+            (Err(e), Some(shared)) if failures < 5 => {
+                eprintln!("  {e}");
+                (lost, failures) = (true, failures + 1);
+                shared.want_key.notify_one();
+                continue;
+            }
+            (Err(e), _) => bail!(e),
         };
+        lost = false;
+        let Some(frame) = frame else { continue };
+        failures = 0;
         if let Some(t) = telemetry {
             t.mark_when_done(gpu, frame.number(), Stage::Decoded, Some((&frame.texture(), frame.slice(), frame.size().1)));
         }
@@ -130,6 +183,7 @@ thread_local! {
     // Set by the window procedure, read by `pump`.
     static OPEN: Cell<bool> = const { Cell::new(false) };
     static RESIZED: Cell<bool> = const { Cell::new(false) };
+    static STATS: Cell<bool> = const { Cell::new(false) };
 }
 
 struct Window {
@@ -139,6 +193,7 @@ struct Window {
     target: Option<ID3D11RenderTargetView>,
     size: (u32, u32),
     pass: Pass,
+    text: Text,
     views: HashMap<(usize, u32), [Option<ID3D11ShaderResourceView>; 2]>,
     /// On screen or queued for it, so the decoder must not reuse it yet.
     showing: Option<Frame>,
@@ -208,6 +263,7 @@ impl Window {
                 target: None,
                 size: (0, 0),
                 pass: Pass::new(gpu, s!("ps_show"))?,
+                text: Text::new(gpu)?,
                 views: HashMap::new(),
                 showing: None,
                 presented: VecDeque::new(),
@@ -232,12 +288,33 @@ impl Window {
         unsafe { WaitForSingleObject(self.ready, 50) == WAIT_OBJECT_0 }
     }
 
-    fn show(&mut self, gpu: &Gpu, frame: Frame, telemetry: Option<&Telemetry>) -> Result<()> {
-        if RESIZED.take() {
-            self.resize(gpu)?;
-        }
+    fn show(&mut self, gpu: &Gpu, frame: Frame, words: &str, telemetry: Option<&Telemetry>) -> Result<()> {
         if let Some(t) = telemetry {
             self.note_shown(t);
+        }
+        self.draw(gpu, &frame, words)?;
+        if let Some(t) = telemetry {
+            t.mark_when_done(gpu, frame.number(), Stage::Drawn, None);
+            if let Ok(count) = unsafe { self.swap.GetLastPresentCount() } {
+                self.presented.push_back((count, frame.number()));
+            }
+        }
+        self.showing = Some(frame);
+        Ok(())
+    }
+
+    /// Redraws the current picture.
+    fn again(&mut self, gpu: &Gpu, words: &str) -> Result<()> {
+        if let Some(frame) = self.showing.take() {
+            self.draw(gpu, &frame, words)?;
+            self.showing = Some(frame);
+        }
+        Ok(())
+    }
+
+    fn draw(&mut self, gpu: &Gpu, frame: &Frame, words: &str) -> Result<()> {
+        if RESIZED.take() {
+            self.resize(gpu)?;
         }
         let texture = frame.texture();
         let views = match self.views.entry((texture.as_raw() as usize, frame.slice())) {
@@ -255,16 +332,8 @@ impl Window {
         let target = self.target.as_ref().context("window has no surface")?;
         unsafe { gpu.ctx.ClearRenderTargetView(target, &[0.0, 0.0, 0.0, 1.0]) };
         self.pass.draw(gpu, views, constants, target, fit((w, h), self.size));
-        unsafe {
-            self.swap.Present(1, DXGI_PRESENT(0)).ok()?;
-            if let Some(t) = telemetry {
-                t.mark_when_done(gpu, frame.number(), Stage::Drawn, None);
-                if let Ok(count) = self.swap.GetLastPresentCount() {
-                    self.presented.push_back((count, frame.number()));
-                }
-            }
-        }
-        self.showing = Some(frame);
+        self.text.draw(words)?;
+        unsafe { self.swap.Present(1, DXGI_PRESENT(0)).ok()? };
         Ok(())
     }
 
@@ -290,9 +359,11 @@ impl Window {
         unsafe {
             GetClientRect(self.hwnd, &mut rect)?;
             self.target = None;
+            self.text.release();
             self.size = (rect.right.max(8) as u32, rect.bottom.max(8) as u32);
             self.swap.ResizeBuffers(BUFFERS, self.size.0, self.size.1, DXGI_FORMAT_B8G8R8A8_UNORM, SWAP_FLAGS)?;
             self.target = Some(gpu.target(&self.swap.GetBuffer(0)?, DXGI_FORMAT_B8G8R8A8_UNORM)?);
+            self.text.on(&self.swap, GetDpiForWindow(self.hwnd) as f32)?;
         }
         Ok(())
     }
@@ -312,6 +383,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         WM_DESTROY => OPEN.set(false),
         WM_SIZE => RESIZED.set(true),
         WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => OPEN.set(false),
+        WM_KEYDOWN if wparam.0 == VK_S.0 as usize => STATS.set(!STATS.get()),
         WM_KEYDOWN if wparam.0 == VK_F11.0 as usize => toggle_fullscreen(hwnd),
         _ => return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }

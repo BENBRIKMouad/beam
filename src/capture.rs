@@ -1,10 +1,9 @@
 //! Real pictures, from a monitor or a window, through Windows.Graphics.Capture.
 use crate::gpu::Gpu;
-use crate::host::{Picture, Source};
+use crate::host::{Clock, Picture, Source};
 use crate::telemetry::ticks_per_ms;
 use anyhow::{Context, Result, bail};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Once};
 use std::time::{Duration, Instant};
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::*;
@@ -16,10 +15,10 @@ use windows::Win32::Graphics::Direct3D11::{ID3D11ShaderResourceView, ID3D11Textu
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
+use windows::Win32::System::Com::CoIncrementMTAUsage;
+use windows::Win32::System::Threading::{CreateEventW, SetEvent};
 use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
-use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Interface, factory};
 
@@ -80,10 +79,17 @@ pub fn find_window(text: &str) -> Result<Target> {
         .with_context(|| format!("no open window has \"{text}\" in its title; try `beam --list`"))
 }
 
+/// Starts COM for every thread and never stops it. If it stopped with the thread that captures,
+/// Windows would unload the capture library while still running code from it.
+pub fn com() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| _ = unsafe { CoIncrementMTAUsage() });
+}
+
 impl Target {
     fn item(&self) -> Result<GraphicsCaptureItem> {
+        com();
         unsafe {
-            _ = RoInitialize(RO_INIT_MULTITHREADED);
             let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
             if self.is_window {
                 interop.CreateForWindow(HWND(self.handle as _)).context("this window cannot be captured")
@@ -97,6 +103,16 @@ impl Target {
         let size = self.item()?.Size()?;
         Ok((size.Width as u32, size.Height as u32))
     }
+
+    fn exists(&self) -> bool {
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        unsafe {
+            match self.is_window {
+                true => IsWindow(Some(HWND(self.handle as _))).as_bool(),
+                false => GetMonitorInfoW(HMONITOR(self.handle as _), &mut info).as_bool(),
+            }
+        }
+    }
 }
 
 /// Enough that Windows always has a free one while we hold the newest and look for the next.
@@ -104,13 +120,12 @@ const BUFFERS: i32 = 4;
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 
 pub struct Capture {
-    /// Reports closing only while it is alive.
-    _item: GraphicsCaptureItem,
+    target: Target,
     device: IDirect3DDevice,
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
-    closed: Arc<AtomicBool>,
     arrived: Arc<Event>,
+    clock: Clock,
     /// How long to wait for a new picture before repeating the last one.
     patience: Duration,
     pool_size: SizeInt32,
@@ -130,19 +145,14 @@ impl Capture {
         // Both are missing on older Windows, which then shows a border or picks its own rate.
         _ = session.SetIsBorderRequired(false);
         _ = session.SetMinUpdateInterval(Duration::from_millis(1).try_into()?);
-        let closed = Arc::new(AtomicBool::new(false));
-        let flag = closed.clone();
-        item.Closed(&TypedEventHandler::new(move |_, _| {
-            flag.store(true, Relaxed);
-            Ok(())
-        }))?;
         let arrived = Arc::new(Event(unsafe { CreateEventW(None, false, false, None)? }));
         let event = arrived.clone();
         pool.FrameArrived(&TypedEventHandler::new(move |_, _| unsafe { SetEvent(event.0) }))?;
         session.StartCapture()?;
-        // Half a frame: longer would leave too little time to encode.
-        let patience = Duration::from_secs(1) / fps / 2;
-        Ok(Self { _item: item, device, pool, session, closed, arrived, patience, pool_size, held: None })
+        // Nearly a whole frame. With the GPU full, half of one gave 116 new pictures per second
+        // instead of 119.
+        let patience = Duration::from_secs(1) * 9 / fps / 10;
+        Ok(Self { target: target.clone(), device, pool, session, clock: Clock::new()?, arrived, patience, pool_size, held: None })
     }
 
     /// The newest picture since last time, waiting briefly if there is none. A game that runs near
@@ -155,11 +165,10 @@ impl Capture {
                 newest = Some(frame);
             }
             let left = deadline.saturating_duration_since(Instant::now());
-            // Whole milliseconds only, so the last one may be cut short.
-            if newest.is_some() || left.as_millis() == 0 {
+            if newest.is_some() || left.is_zero() {
                 return newest;
             }
-            unsafe { WaitForSingleObject(self.arrived.0, left.as_millis() as u32) };
+            self.clock.sleep_until(left, &[self.arrived.0]);
         }
     }
 }
@@ -177,7 +186,7 @@ impl Drop for Event {
 
 impl Source for Capture {
     fn next(&mut self, gpu: &Gpu, _: u32) -> Result<Option<Picture>> {
-        if self.closed.load(Relaxed) {
+        if !self.target.exists() {
             bail!("the shared window or monitor is gone");
         }
         if let Some(frame) = self.newest() {

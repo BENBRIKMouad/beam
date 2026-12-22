@@ -61,12 +61,45 @@ What fixed the full-GPU case:
 - **Waiting up to half a frame** for a new picture before repeating the old one. A game drawing at 127 fps often
   misses our 120 fps tick by a moment.
 
+Rechecked after phase 3 changed how the wait works: 120.0 different pictures per second at `--load 8` over 60 s, waiting
+up to 90% of a frame. Half a frame, timed precisely, gave only 116.
+
 ### Limits
 
 - The picture is a stand-in. No real game was tested.
 - 120 fps from a 144 Hz monitor shows every picture for one refresh, except that one in six is skipped. Motion is
   slightly uneven. Setting the monitor to 120 Hz avoids it.
 - HDR, a second monitor and a window resized while shared were not tested.
+
+## Phase 3: over the network, two processes (2026-12-22)
+
+A separate host process sends generated 5120×2160@120 video to a viewer with a window. `beam bench --link clean|lossy|squeeze`.
+The bad links are simulated by a small UDP relay inside the bench. The viewer only has an IPv6 address and the host only
+an IPv4 one, so iroh cannot find a way around it.
+
+| | Gate | Result |
+|---|---|---|
+| **Loopback**, 60 s: frames shown | ≥ 99% | **99.50%** (7164 of 7200) |
+| frames wrong | 0 | **0** of 7177 |
+| made to on screen, p50 / p95 / p99 | p95 ≤ 40 ms | 11.8 / **17.9** / 21.8 ms |
+| CPU, both processes | < 1 core | **0.18 cores** |
+| **30 ms round trip, 1% loss each way**, 60 s: longest freeze | ≤ 250 ms | **61 ms** |
+| bitrate | ≥ 30 Mbps | **75.2 Mbps** |
+| frames that arrived / were shown | | 100% / 98.1% |
+| made to on screen, p50 / p95 | | 68.5 / 84.2 ms |
+| **Capacity cut to a third**, 24 s: back in time after | ≤ 2 s | **0.49 s** |
+| longest freeze while it adapts | | 176 ms (220–300 ms at 3440×1440) |
+| made to window, 1 s after the cut | no build-up | 40 ms (31 ms before) |
+
+- "Back in time" is the moment after which no frame is more than 50 ms later than usual and no gap exceeds 100 ms.
+- The first second loses about 40 frames: the stream starts at half speed because the link is unknown, and every rate
+  change makes NVENC produce a keyframe.
+- With loss, frames are held about 50 ms so that resent packets still arrive in time. That is the cost of resending
+  instead of sending spare data. The gate passes, so there is no error correction.
+- A wrong code, a missing proof, a short one and one replayed from another connection are all refused, and get no video.
+  See the tests in `src/share.rs`.
+- Over the real iroh network, between two processes on this PC: the code appears after 3.7 s and the viewer's window
+  1.3 s after typing it. Not yet tested between two homes, or through a relay.
 
 ## Encoder settings
 

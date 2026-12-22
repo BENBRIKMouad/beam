@@ -1,17 +1,25 @@
 //! HEVC encode and decode through FFmpeg, on D3D11 textures. All FFmpeg calls live here.
 use crate::gpu::Gpu;
 use anyhow::{Result, anyhow, bail, ensure};
+use bytes::Bytes;
 use ffmpeg_sys_next::*;
 use std::ffi::{CStr, CString, c_int};
 use std::ptr::null_mut;
 use windows::Win32::Graphics::Direct3D11::{D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, ID3D11Texture2D};
 use windows::core::Interface;
 
-/// One encoded frame. Each depends on the one before it, unless `key`.
+/// One encoded frame.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Packet {
     pub number: u32,
+    /// The frame this one builds on, which must be decoded first unless this is a `key` frame.
+    pub after: u32,
     pub key: bool,
-    pub data: Vec<u8>,
+    /// When the picture was picked up for encoding, by the host's clock in microseconds.
+    pub made: i64,
+    /// When all of it had arrived, by the viewer's clock in microseconds.
+    pub arrived: i64,
+    pub data: Bytes,
 }
 
 #[derive(Clone, Copy)]
@@ -23,9 +31,10 @@ pub struct Format {
 }
 
 impl Format {
-    /// About 0.06 bits per pixel, which suits fast HEVC presets on screen content.
+    /// About 0.06 bits per pixel, which suits fast HEVC presets on screen content. Small windows
+    /// need more, because theirs is mostly text.
     pub fn default_bitrate(width: u32, height: u32, fps: u32) -> u64 {
-        width as u64 * height as u64 * fps as u64 * 6 / 100
+        (width as u64 * height as u64 * fps as u64 * 6 / 100).max(8_000_000)
     }
 }
 
@@ -109,6 +118,9 @@ fn hw_device(gpu: &Gpu) -> Result<*mut AVBufferRef> {
 
 pub struct Encoder {
     codec: Codec,
+    fps: u64,
+    /// The frame before, which the next one builds on.
+    last: u32,
 }
 
 impl Encoder {
@@ -135,9 +147,7 @@ impl Encoder {
             c.color_trc = AVColorTransferCharacteristic::AVCOL_TRC_BT709;
             c.gop_size = -1; // infinite: a keyframe only when asked for
             c.max_b_frames = 0;
-            c.bit_rate = format.bitrate as i64;
-            c.rc_max_rate = format.bitrate as i64;
-            c.rc_buffer_size = (format.bitrate * 3 / 2 / format.fps as u64) as c_int;
+            set_rate(c, format.bitrate, format.fps as u64);
             c.hw_frames_ctx = frame_pool(gpu, format)?;
             for (key, value) in [
                 ("preset", preset),
@@ -152,8 +162,17 @@ impl Encoder {
                 check(av_opt_set(c.priv_data, k.as_ptr(), v.as_ptr(), 0), key)?;
             }
             check(avcodec_open2(codec.ctx, found, null_mut()), "this GPU could not start HEVC encoding")?;
-            Ok(Self { codec })
+            Ok(Self { codec, fps: format.fps as u64, last: 0 })
         }
+    }
+
+    /// Takes effect with the next frame, which NVENC then always makes a keyframe.
+    pub fn set_bitrate(&mut self, bitrate: u64) {
+        set_rate(unsafe { &mut *self.codec.ctx }, bitrate, self.fps);
+    }
+
+    pub fn bitrate(&self) -> u64 {
+        unsafe { (*self.codec.ctx).bit_rate as u64 }
     }
 
     /// An empty NV12 texture to draw the next picture into.
@@ -164,7 +183,7 @@ impl Encoder {
     }
 
     /// Encodes and waits for the result.
-    pub fn encode(&mut self, frame: Frame, number: u32, key: bool) -> Result<Packet> {
+    pub fn encode(&mut self, frame: Frame, number: u32, key: bool, made: i64) -> Result<Packet> {
         let (ctx, packet) = (self.codec.ctx, self.codec.packet);
         unsafe {
             (*frame.0).pts = number as i64;
@@ -174,14 +193,25 @@ impl Encoder {
             let p = &*packet;
             let out = Packet {
                 number: p.pts as u32,
+                after: self.last,
                 key: p.flags & AV_PKT_FLAG_KEY as c_int != 0,
-                data: std::slice::from_raw_parts(p.data, p.size as usize).to_vec(),
+                made,
+                arrived: 0,
+                data: Bytes::copy_from_slice(std::slice::from_raw_parts(p.data, p.size as usize)),
             };
             av_packet_unref(packet);
             ensure!(out.number == number, "the encoder is holding frames back");
+            self.last = number;
             Ok(out)
         }
     }
+}
+
+/// Constant bitrate with room for a frame and a half, so a keyframe does not flood the link.
+fn set_rate(ctx: &mut AVCodecContext, bitrate: u64, fps: u64) {
+    ctx.bit_rate = bitrate as i64;
+    ctx.rc_max_rate = bitrate as i64;
+    ctx.rc_buffer_size = (bitrate * 3 / 2 / fps) as c_int;
 }
 
 fn frame_pool(gpu: &Gpu, format: Format) -> Result<*mut AVBufferRef> {
