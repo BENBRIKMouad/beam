@@ -4,9 +4,7 @@ use anyhow::{Result, anyhow, bail, ensure};
 use ffmpeg_sys_next::*;
 use std::ffi::{CStr, CString, c_int};
 use std::ptr::null_mut;
-use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, ID3D11Texture2D,
-};
+use windows::Win32::Graphics::Direct3D11::{D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, ID3D11Texture2D};
 use windows::core::Interface;
 
 /// One encoded frame. Each depends on the one before it, unless `key`.
@@ -37,10 +35,7 @@ fn check(code: c_int, what: &str) -> Result<c_int> {
     }
     let mut text = [0i8; 128];
     unsafe { av_strerror(code, text.as_mut_ptr(), text.len()) };
-    Err(anyhow!(
-        "{what}: {}",
-        unsafe { CStr::from_ptr(text.as_ptr()) }.to_string_lossy()
-    ))
+    Err(anyhow!("{what}: {}", unsafe { CStr::from_ptr(text.as_ptr()) }.to_string_lossy()))
 }
 
 /// An FFmpeg frame holding a D3D11 texture that returns to its pool on drop.
@@ -54,11 +49,7 @@ impl Frame {
         Ok(Self(frame))
     }
     pub fn texture(&self) -> ID3D11Texture2D {
-        unsafe {
-            ID3D11Texture2D::from_raw_borrowed(&((*self.0).data[0] as *mut _))
-                .unwrap()
-                .clone()
-        }
+        unsafe { ID3D11Texture2D::from_raw_borrowed(&((*self.0).data[0] as *mut _)).unwrap().clone() }
     }
     pub fn slice(&self) -> u32 {
         unsafe { (*self.0).data[1] as usize as u32 }
@@ -86,16 +77,8 @@ unsafe impl Send for Codec {}
 
 impl Codec {
     fn new(codec: *const AVCodec) -> Result<Self> {
-        let made = unsafe {
-            Self {
-                ctx: avcodec_alloc_context3(codec),
-                packet: av_packet_alloc(),
-            }
-        };
-        ensure!(
-            !made.ctx.is_null() && !made.packet.is_null(),
-            "out of memory"
-        );
+        let made = unsafe { Self { ctx: avcodec_alloc_context3(codec), packet: av_packet_alloc() } };
+        ensure!(!made.ctx.is_null() && !made.packet.is_null(), "out of memory");
         Ok(made)
     }
 }
@@ -135,10 +118,7 @@ impl Encoder {
     }
 
     pub fn with_preset(gpu: &Gpu, format: Format, preset: &str, split: bool) -> Result<Self> {
-        ensure!(
-            format.width.is_multiple_of(2) && format.height.is_multiple_of(2),
-            "video size must be even"
-        );
+        ensure!(format.width.is_multiple_of(2) && format.height.is_multiple_of(2), "video size must be even");
         unsafe {
             let found = avcodec_find_encoder_by_name(c"hevc_nvenc".as_ptr());
             ensure!(!found.is_null(), "this FFmpeg build has no hevc_nvenc");
@@ -146,14 +126,8 @@ impl Encoder {
             let c = &mut *codec.ctx;
             c.width = format.width as c_int;
             c.height = format.height as c_int;
-            c.time_base = AVRational {
-                num: 1,
-                den: format.fps as c_int,
-            };
-            c.framerate = AVRational {
-                num: format.fps as c_int,
-                den: 1,
-            };
+            c.time_base = AVRational { num: 1, den: format.fps as c_int };
+            c.framerate = AVRational { num: format.fps as c_int, den: 1 };
             c.pix_fmt = AVPixelFormat::AV_PIX_FMT_D3D11;
             c.color_range = AVColorRange::AVCOL_RANGE_MPEG;
             c.colorspace = AVColorSpace::AVCOL_SPC_BT709;
@@ -177,10 +151,7 @@ impl Encoder {
                 let (k, v) = (CString::new(key)?, CString::new(value)?);
                 check(av_opt_set(c.priv_data, k.as_ptr(), v.as_ptr(), 0), key)?;
             }
-            check(
-                avcodec_open2(codec.ctx, found, null_mut()),
-                "this GPU could not start HEVC encoding",
-            )?;
+            check(avcodec_open2(codec.ctx, found, null_mut()), "this GPU could not start HEVC encoding")?;
             Ok(Self { codec })
         }
     }
@@ -188,10 +159,7 @@ impl Encoder {
     /// An empty NV12 texture to draw the next picture into.
     pub fn frame(&mut self) -> Result<Frame> {
         let frame = Frame::empty()?;
-        check(
-            unsafe { av_hwframe_get_buffer((*self.codec.ctx).hw_frames_ctx, frame.0, 0) },
-            "encoder texture",
-        )?;
+        check(unsafe { av_hwframe_get_buffer((*self.codec.ctx).hw_frames_ctx, frame.0, 0) }, "encoder texture")?;
         Ok(frame)
     }
 
@@ -200,11 +168,7 @@ impl Encoder {
         let (ctx, packet) = (self.codec.ctx, self.codec.packet);
         unsafe {
             (*frame.0).pts = number as i64;
-            (*frame.0).pict_type = if key {
-                AVPictureType::AV_PICTURE_TYPE_I
-            } else {
-                AVPictureType::AV_PICTURE_TYPE_NONE
-            };
+            (*frame.0).pict_type = if key { AVPictureType::AV_PICTURE_TYPE_I } else { AVPictureType::AV_PICTURE_TYPE_NONE };
             check(avcodec_send_frame(ctx, frame.0), "encode")?;
             check(avcodec_receive_packet(ctx, packet), "encode")?;
             let p = &*packet;
@@ -232,8 +196,7 @@ fn frame_pool(gpu: &Gpu, format: Format) -> Result<*mut AVBufferRef> {
         frames.width = format.width as c_int;
         frames.height = format.height as c_int;
         // Render-target pools are separate textures rather than one array.
-        (*(frames.hwctx as *mut AVD3D11VAFramesContext)).BindFlags =
-            D3D11_BIND_RENDER_TARGET.0 as u32;
+        (*(frames.hwctx as *mut AVD3D11VAFramesContext)).BindFlags = D3D11_BIND_RENDER_TARGET.0 as u32;
         if let Err(e) = check(av_hwframe_ctx_init(pool), "encoder textures") {
             av_buffer_unref(&mut pool);
             return Err(e);
@@ -289,31 +252,20 @@ impl Decoder {
 }
 
 /// Chooses GPU decoding, into textures that shaders can also read.
-unsafe extern "C" fn pick_d3d11(
-    ctx: *mut AVCodecContext,
-    mut offered: *const AVPixelFormat,
-) -> AVPixelFormat {
+unsafe extern "C" fn pick_d3d11(ctx: *mut AVCodecContext, mut offered: *const AVPixelFormat) -> AVPixelFormat {
     unsafe {
-        while *offered != AVPixelFormat::AV_PIX_FMT_NONE
-            && *offered != AVPixelFormat::AV_PIX_FMT_D3D11
-        {
+        while *offered != AVPixelFormat::AV_PIX_FMT_NONE && *offered != AVPixelFormat::AV_PIX_FMT_D3D11 {
             offered = offered.add(1);
         }
         let mut pool = null_mut();
         if *offered != AVPixelFormat::AV_PIX_FMT_D3D11
-            || avcodec_get_hw_frames_parameters(
-                ctx,
-                (*ctx).hw_device_ctx,
-                AVPixelFormat::AV_PIX_FMT_D3D11,
-                &mut pool,
-            ) < 0
+            || avcodec_get_hw_frames_parameters(ctx, (*ctx).hw_device_ctx, AVPixelFormat::AV_PIX_FMT_D3D11, &mut pool) < 0
         {
             return AVPixelFormat::AV_PIX_FMT_NONE;
         }
         let frames = &mut *((*pool).data as *mut AVHWFramesContext);
         frames.initial_pool_size += 4; // frames waiting for or on the screen
-        (*(frames.hwctx as *mut AVD3D11VAFramesContext)).BindFlags |=
-            D3D11_BIND_SHADER_RESOURCE.0 as u32;
+        (*(frames.hwctx as *mut AVD3D11VAFramesContext)).BindFlags |= D3D11_BIND_SHADER_RESOURCE.0 as u32;
         if av_hwframe_ctx_init(pool) < 0 {
             av_buffer_unref(&mut pool);
             return AVPixelFormat::AV_PIX_FMT_NONE;

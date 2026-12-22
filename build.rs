@@ -8,19 +8,11 @@ fn main() {
     let out = env::var("OUT_DIR").unwrap();
     let out = Path::new(&out);
     // target/<profile>/, for running beam.exe directly.
-    let profile = out
-        .ancestors()
-        .find(|p| p.file_name().is_some_and(|n| n == "build"))
-        .unwrap()
-        .parent()
-        .unwrap();
+    let profile = out.ancestors().find(|p| p.file_name().is_some_and(|n| n == "build")).unwrap().parent().unwrap();
     for entry in fs::read_dir(&bin).expect("FFmpeg bin folder") {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        if ["avcodec-", "avutil-", "swresample-"]
-            .iter()
-            .any(|p| name.starts_with(p))
-        {
+        if ["avcodec-", "avutil-", "swresample-"].iter().any(|p| name.starts_with(p)) {
             for dir in [out, profile] {
                 fs::copy(&path, dir.join(&name)).expect("copy FFmpeg DLL");
             }

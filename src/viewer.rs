@@ -1,6 +1,6 @@
 //! The watching side: decode packets and show the newest picture in a window.
 use crate::codec::{Decoder, Frame, Packet};
-use crate::gpu::{Gpu, Pass};
+use crate::gpu::{Gpu, Pass, fit};
 use crate::telemetry::{Stage, Telemetry, now};
 use anyhow::{Context, Result, anyhow};
 use std::cell::Cell;
@@ -15,7 +15,6 @@ use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::*;
-use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F11};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Interface, s, w};
@@ -23,7 +22,10 @@ use windows::core::{Interface, s, w};
 /// Holds the newest decoded picture; the window takes it when the monitor is ready for one.
 struct Mailbox {
     newest: Mutex<Option<Frame>>,
+    /// No more pictures will come.
     closed: AtomicBool,
+    /// The window is gone.
+    unwanted: AtomicBool,
     changed: HANDLE,
 }
 unsafe impl Send for Mailbox {}
@@ -35,24 +37,34 @@ impl Drop for Mailbox {
     }
 }
 
-/// Shows the stream until it ends or the user closes the window.
+/// Shows the stream until it ends or the user closes the window. `private` keeps the window itself
+/// out of screen captures, so that a preview does not show itself.
 pub fn run(
     gpu: &Gpu,
     packets: Receiver<Packet>,
     size: (u32, u32),
+    private: bool,
     telemetry: Option<Arc<Telemetry>>,
 ) -> Result<()> {
     let mut window = Window::open(gpu, size)?;
+    if private {
+        unsafe { SetWindowDisplayAffinity(window.hwnd, WDA_EXCLUDEFROMCAPTURE)? };
+    }
     let mailbox = Arc::new(Mailbox {
         newest: Mutex::new(None),
         closed: AtomicBool::new(false),
+        unwanted: AtomicBool::new(false),
         changed: unsafe { CreateEventW(None, false, false, None)? },
     });
 
     let decoding = std::thread::spawn({
         let (gpu, mailbox, telemetry) = (gpu.clone(), mailbox.clone(), telemetry.clone());
         move || {
-            let result = decode_all(&gpu, packets, &mailbox, telemetry.as_deref());
+            let result = decode_all(&gpu, packets, telemetry.as_deref(), |frame| {
+                *mailbox.newest.lock().unwrap() = Some(frame);
+                unsafe { _ = SetEvent(mailbox.changed) };
+                !mailbox.unwanted.load(SeqCst)
+            });
             mailbox.closed.store(true, SeqCst);
             unsafe { _ = SetEvent(mailbox.changed) };
             result
@@ -66,14 +78,7 @@ pub fn run(
             if closed {
                 break;
             }
-            unsafe {
-                MsgWaitForMultipleObjectsEx(
-                    Some(&[mailbox.changed]),
-                    100,
-                    QS_ALLINPUT,
-                    MWMO_INPUTAVAILABLE,
-                )
-            };
+            unsafe { MsgWaitForMultipleObjectsEx(Some(&[mailbox.changed]), 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
             continue;
         }
         // Wait for the monitor first, then take the picture, so it is the newest one possible.
@@ -86,17 +91,19 @@ pub fn run(
         }
     }
     drop(window);
+    mailbox.unwanted.store(true, SeqCst);
     if mailbox.closed.load(SeqCst) {
         decoding.join().map_err(|_| anyhow!("decoder crashed"))??;
     }
     Ok(())
 }
 
-fn decode_all(
+/// Decodes until the packets end or `show` returns false.
+pub fn decode_all(
     gpu: &Gpu,
     packets: Receiver<Packet>,
-    mailbox: &Mailbox,
     telemetry: Option<&Telemetry>,
+    mut show: impl FnMut(Frame) -> bool,
 ) -> Result<()> {
     let mut decoder = Decoder::new(gpu)?;
     for packet in packets {
@@ -107,15 +114,11 @@ fn decode_all(
             continue;
         };
         if let Some(t) = telemetry {
-            t.mark_when_done(
-                gpu,
-                frame.number(),
-                Stage::Decoded,
-                Some((&frame.texture(), frame.slice(), frame.size().1)),
-            );
+            t.mark_when_done(gpu, frame.number(), Stage::Decoded, Some((&frame.texture(), frame.slice(), frame.size().1)));
         }
-        *mailbox.newest.lock().unwrap() = Some(frame);
-        unsafe { SetEvent(mailbox.changed)? };
+        if !show(frame) {
+            break;
+        }
     }
     Ok(())
 }
@@ -146,7 +149,6 @@ struct Window {
 impl Window {
     fn open(gpu: &Gpu, (video_w, video_h): (u32, u32)) -> Result<Self> {
         unsafe {
-            _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let instance: HINSTANCE = GetModuleHandleW(None)?.into();
             let class = WNDCLASSW {
                 lpfnWndProc: Some(window_proc),
@@ -159,27 +161,11 @@ impl Window {
 
             // Three quarters of the usable desktop, in the video's shape.
             let mut desk = RECT::default();
-            SystemParametersInfoW(
-                SPI_GETWORKAREA,
-                0,
-                Some(&mut desk as *mut _ as *mut _),
-                Default::default(),
-            )?;
-            let (desk_w, desk_h) = (
-                (desk.right - desk.left) as f64,
-                (desk.bottom - desk.top) as f64,
-            );
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut desk as *mut _ as *mut _), Default::default())?;
+            let (desk_w, desk_h) = ((desk.right - desk.left) as f64, (desk.bottom - desk.top) as f64);
             let scale = (desk_w * 0.75 / video_w as f64).min(desk_h * 0.75 / video_h as f64);
-            let (w, h) = (
-                (video_w as f64 * scale) as i32,
-                (video_h as f64 * scale) as i32,
-            );
-            let mut rect = RECT {
-                left: 0,
-                top: 0,
-                right: w,
-                bottom: h,
-            };
+            let (w, h) = ((video_w as f64 * scale) as i32, (video_h as f64 * scale) as i32);
+            let mut rect = RECT { left: 0, top: 0, right: w, bottom: h };
             AdjustWindowRect(&mut rect, WS_OVERLAPPEDWINDOW, false)?;
             let (w, h) = (rect.right - rect.left, rect.bottom - rect.top);
             let hwnd = CreateWindowExW(
@@ -199,10 +185,7 @@ impl Window {
 
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                SampleDesc: DXGI_SAMPLE_DESC {
-                    Count: 1,
-                    Quality: 0,
-                },
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
                 BufferCount: BUFFERS,
                 Scaling: DXGI_SCALING_NONE,
@@ -210,14 +193,8 @@ impl Window {
                 Flags: SWAP_FLAGS.0 as u32,
                 ..Default::default()
             };
-            let factory: IDXGIFactory2 = gpu
-                .device
-                .cast::<IDXGIDevice>()?
-                .GetAdapter()?
-                .GetParent()?;
-            let swap: IDXGISwapChain3 = factory
-                .CreateSwapChainForHwnd(&gpu.device, hwnd, &desc, None, None)?
-                .cast()?;
+            let factory: IDXGIFactory2 = gpu.device.cast::<IDXGIDevice>()?.GetAdapter()?.GetParent()?;
+            let swap: IDXGISwapChain3 = factory.CreateSwapChainForHwnd(&gpu.device, hwnd, &desc, None, None)?.cast()?;
             factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)?;
             swap.SetMaximumFrameLatency(1)?;
             let ready = swap.GetFrameLatencyWaitableObject();
@@ -274,12 +251,10 @@ impl Window {
         unsafe { texture.GetDesc(&mut desc) };
         let (w, h) = frame.size();
         let (tex_w, tex_h) = (desc.Width as f32, desc.Height as f32);
-        let constants =
-            [w as f32 / tex_w, h as f32 / tex_h, 1.0 / tex_w, 1.0 / tex_h].map(f32::to_bits);
+        let constants = [w as f32 / tex_w, h as f32 / tex_h, 1.0 / tex_w, 1.0 / tex_h].map(f32::to_bits);
         let target = self.target.as_ref().context("window has no surface")?;
         unsafe { gpu.ctx.ClearRenderTargetView(target, &[0.0, 0.0, 0.0, 1.0]) };
-        self.pass
-            .draw(gpu, views, constants, target, fit((w, h), self.size));
+        self.pass.draw(gpu, views, constants, target, fit((w, h), self.size));
         unsafe {
             self.swap.Present(1, DXGI_PRESENT(0)).ok()?;
             if let Some(t) = telemetry {
@@ -316,13 +291,7 @@ impl Window {
             GetClientRect(self.hwnd, &mut rect)?;
             self.target = None;
             self.size = (rect.right.max(8) as u32, rect.bottom.max(8) as u32);
-            self.swap.ResizeBuffers(
-                BUFFERS,
-                self.size.0,
-                self.size.1,
-                DXGI_FORMAT_B8G8R8A8_UNORM,
-                SWAP_FLAGS,
-            )?;
+            self.swap.ResizeBuffers(BUFFERS, self.size.0, self.size.1, DXGI_FORMAT_B8G8R8A8_UNORM, SWAP_FLAGS)?;
             self.target = Some(gpu.target(&self.swap.GetBuffer(0)?, DXGI_FORMAT_B8G8R8A8_UNORM)?);
         }
         Ok(())
@@ -338,28 +307,7 @@ impl Drop for Window {
     }
 }
 
-/// The largest centred area of `outer` with the shape of `inner`, as x, y, width, height.
-fn fit(inner: (u32, u32), outer: (u32, u32)) -> [f32; 4] {
-    let scale = (outer.0 as f32 / inner.0 as f32).min(outer.1 as f32 / inner.1 as f32);
-    // Rounding hides a stray black line when the window is within a pixel of the video's shape.
-    let (w, h) = (
-        (inner.0 as f32 * scale).round(),
-        (inner.1 as f32 * scale).round(),
-    );
-    [
-        ((outer.0 as f32 - w) / 2.0).floor(),
-        ((outer.1 as f32 - h) / 2.0).floor(),
-        w,
-        h,
-    ]
-}
-
-unsafe extern "system" fn window_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
+unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_DESTROY => OPEN.set(false),
         WM_SIZE => RESIZED.set(true),
@@ -374,52 +322,19 @@ fn toggle_fullscreen(hwnd: HWND) {
     thread_local!(static BEFORE: Cell<Option<WINDOWPLACEMENT>> = const { Cell::new(None) });
     unsafe {
         if let Some(before) = BEFORE.take() {
-            SetWindowLongPtrW(
-                hwnd,
-                GWL_STYLE,
-                (WS_OVERLAPPEDWINDOW | WS_VISIBLE).0 as isize,
-            );
+            SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_OVERLAPPEDWINDOW | WS_VISIBLE).0 as isize);
             _ = SetWindowPlacement(hwnd, &before);
             return;
         }
-        let mut before = WINDOWPLACEMENT {
-            length: size_of::<WINDOWPLACEMENT>() as u32,
-            ..Default::default()
-        };
-        let mut monitor = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
+        let mut before = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         if GetWindowPlacement(hwnd, &mut before).is_ok()
-            && GetMonitorInfoW(
-                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
-                &mut monitor,
-            )
-            .as_bool()
+            && GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut monitor).as_bool()
         {
             BEFORE.set(Some(before));
             let r = monitor.rcMonitor;
             SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_POPUP | WS_VISIBLE).0 as isize);
-            _ = SetWindowPos(
-                hwnd,
-                None,
-                r.left,
-                r.top,
-                r.right - r.left,
-                r.bottom - r.top,
-                SWP_NOZORDER | SWP_FRAMECHANGED,
-            );
+            _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_FRAMECHANGED);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::fit;
-
-    #[test]
-    fn picture_keeps_its_shape() {
-        assert_eq!(fit((5120, 2160), (3440, 1440)), [13.0, 0.0, 3413.0, 1440.0]);
-        assert_eq!(fit((1920, 1080), (1920, 1200)), [0.0, 60.0, 1920.0, 1080.0]);
     }
 }

@@ -4,9 +4,19 @@
 
 Created in [T3 Code](https://t3.codes).
 
-`beam` is croc, but for screen sharing. It is being built in phases, described in [PROMPT.md](PROMPT.md). So far only
-`beam bench` works: it runs generated video through the whole pipeline and measures it. Results are in
-[BENCHMARKS.md](BENCHMARKS.md).
+`beam` is croc, but for screen sharing. It is being built in phases, described in [PROMPT.md](PROMPT.md). Capture,
+encoding, decoding and display work. Sending over the network is next, so for now it shows a local preview of what
+viewers would see:
+
+```
+beam                      preview the primary monitor (F11 fullscreen, Esc quit)
+beam --window "title"     preview one window
+beam --list               list monitors and windows
+beam bench                measure the pipeline with generated 5120x2160 video at 120 fps
+beam bench --capture      measure real capture; fills the screen with fast, busy motion for a minute
+```
+
+Results are in [BENCHMARKS.md](BENCHMARKS.md).
 
 ## Building
 

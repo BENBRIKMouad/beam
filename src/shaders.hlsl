@@ -45,21 +45,30 @@ float4 ps_synth(Vertex v) : SV_Target {
     return float4(lerp(back, colour, ink), 1);
 }
 
+// Pure arithmetic, to keep the GPU busy. One draw is a small slice of a frame, as in a game.
+float4 ps_work(Vertex v) : SV_Target {
+    float3 z = float3(v.uv, synth_size.x * 0.01);
+    [loop] for (int i = 0; i < 64; i++)
+        z = frac(sin(z.yzx * 12.9898 + z) * 43.5453 + 0.1);
+    return float4(z, 1);
+}
+
 // ---- RGB to NV12, BT.709 limited range -------------------------------------
 
 Texture2D<float4> rgb : register(t0);
-cbuffer Convert : register(b0) { float2 out_pixel; float2 convert_pad; };
+// Captured textures can be larger than the picture in them: `used` is the part that counts.
+cbuffer Convert : register(b0) { float2 used; float half_step; float convert_pad; };
 
 float luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
 float ps_y(Vertex v) : SV_Target {
-    return (16 + 219 * luma(rgb.Sample(linear_clamp, v.uv).rgb)) / 255;
+    return (16 + 219 * luma(rgb.Sample(linear_clamp, v.uv * used).rgb)) / 255;
 }
 
 float2 ps_uv(Vertex v) : SV_Target {
     // Chroma sits on the left luma column of each 2x2 block: a 1-2-1 filter from two bilinear taps.
-    float3 c = 0.5 * (rgb.Sample(linear_clamp, v.uv - float2(out_pixel.x, 0)).rgb
-                    + rgb.Sample(linear_clamp, v.uv).rgb);
+    float3 c = 0.5 * (rgb.Sample(linear_clamp, v.uv * used - float2(half_step, 0)).rgb
+                    + rgb.Sample(linear_clamp, v.uv * used).rgb);
     float y = luma(c);
     return (128 + 224 * float2((c.b - y) / 1.8556, (c.r - y) / 1.5748)) / 255;
 }
