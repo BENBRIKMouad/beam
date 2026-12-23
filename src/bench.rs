@@ -2,7 +2,7 @@
 use crate::audio::{Heard, RATE, Speaker, Tap};
 use crate::capture::{self, Capture};
 use crate::code::{self, Secrets};
-use crate::codec::{Format, Packet};
+use crate::codec::{Coding, Format, Packet, can_decode};
 use crate::gpu::Gpu;
 use crate::host::{self, Orders, Source, Synthetic};
 use crate::link::{self, Conditions};
@@ -13,7 +13,7 @@ use crate::sound::{self, Audience};
 use crate::telemetry::{STAGES, Stage, Telemetry, micros, now, ticks_per_ms};
 use crate::usage::{self, Usage};
 use crate::viewer::{self, Feed};
-use crate::watch::{self, Shared};
+use crate::watch::{Door, Shared};
 use anyhow::{Context, Result, anyhow, ensure};
 use iroh::{EndpointAddr, SecretKey};
 use std::io::{BufRead, BufReader, Write};
@@ -122,7 +122,7 @@ fn pipeline<S: Source>(
     let (host_gpu, viewer_gpu) = (Gpu::new()?, Gpu::new()?);
     let telemetry = Telemetry::new(&viewer_gpu, frames as usize)?;
     let sent = Mutex::new(Sent::default());
-    let orders = Orders::new(format.bitrate, true);
+    let orders = Orders::new(format, true);
     let (tx, rx) = sync_channel::<Packet>(format.fps as usize);
 
     let usage = Usage::start()?;
@@ -132,10 +132,18 @@ fn pipeline<S: Source>(
             move || {
                 let mut source = source(host_gpu)?;
                 let mark = |number, stage, time| telemetry.mark(number, stage, time);
-                host::run(host_gpu, &mut source, format, frames, orders, mark, |packet| {
-                    sent.lock().unwrap().count(packet.data.len(), packet.key);
-                    tx.send(packet).is_ok()
-                })
+                host::run(
+                    host_gpu,
+                    &mut source,
+                    |_| format,
+                    frames,
+                    orders,
+                    mark,
+                    |packet| {
+                        sent.lock().unwrap().count(packet.data.len(), packet.key);
+                        tx.send(packet).is_ok()
+                    },
+                )
             }
         });
         let watched = watch(&viewer_gpu, rx, &telemetry);
@@ -163,10 +171,12 @@ pub enum LinkKind {
     Lossy,
     /// 30 ms round trip, and a third of the capacity for a while
     Squeeze,
+    /// 30 ms round trip, and nothing gets through for 2 seconds, and later for 8
+    Outage,
 }
 
 /// Generated pictures, sent to a viewer by a separate host process.
-pub fn networked(format: Format, seconds: u32, kind: LinkKind) -> Result<()> {
+pub fn networked(format: Format, seconds: u32, kind: LinkKind, hevc: bool) -> Result<()> {
     describe(format, seconds);
     let code = code::generate();
     let size = format!("{}x{}", format.width, format.height);
@@ -210,7 +220,10 @@ pub fn networked(format: Format, seconds: u32, kind: LinkKind) -> Result<()> {
     let frames = format.fps * seconds;
     let telemetry = Telemetry::new(&gpu, frames as usize)?;
     let endpoint = runtime.block_on(net::endpoint(&Net::Loopback(ours), SecretKey::generate()))?;
-    let mut session = runtime.block_on(watch::join(&endpoint, to, &secrets))?;
+    let av1 = !hevc && can_decode(&gpu, Coding::Av1, (format.width, format.height));
+    println!("{} video", if av1 { Coding::Av1 } else { Coding::Hevc });
+    let door = Door { endpoint: endpoint.clone(), host: to, secrets, av1 };
+    let session = runtime.block_on(door.join())?;
     let shared = Shared::new();
 
     let listening = Arc::new(AtomicBool::new(true));
@@ -219,11 +232,12 @@ pub fn networked(format: Format, seconds: u32, kind: LinkKind) -> Result<()> {
     let (tx, packets) = channel();
     runtime.spawn({
         let shared = shared.clone();
-        async move { watch::receive(&mut session, &tx, &shared).await }
+        async move { door.stay(session, tx, &shared).await }
     });
     // A third of the time as it was, a third squeezed, a third as it was.
     let squeezed = Arc::new(Mutex::new([0; 2]));
     if kind == LinkKind::Squeeze {
+        let conditions = conditions.clone();
         let (squeezed, third) = (squeezed.clone(), Duration::from_secs(seconds as u64) / 3);
         std::thread::spawn(move || {
             let full = conditions.rate.load(Relaxed);
@@ -231,6 +245,19 @@ pub fn networked(format: Format, seconds: u32, kind: LinkKind) -> Result<()> {
                 std::thread::sleep(third);
                 conditions.rate.store(rate, Relaxed);
                 squeezed.lock().unwrap()[n] = now();
+            }
+        });
+    }
+    let outages = Arc::new(Mutex::new(Vec::new()));
+    if kind == LinkKind::Outage {
+        let (outages, quarter) = (outages.clone(), Duration::from_secs(seconds as u64) / 4);
+        std::thread::spawn(move || {
+            for length in [2, 8].map(Duration::from_secs) {
+                std::thread::sleep(quarter);
+                conditions.cut.store(true, Relaxed);
+                std::thread::sleep(length);
+                conditions.cut.store(false, Relaxed);
+                outages.lock().unwrap().push((length, now()));
             }
         });
     }
@@ -265,6 +292,17 @@ pub fn networked(format: Format, seconds: u32, kind: LinkKind) -> Result<()> {
     let squeezed = *squeezed.lock().unwrap();
     compare_sound(&telemetry, &made, &heard);
     timeline(&telemetry, format.fps, (squeezed[0] != 0).then_some(squeezed));
+    let rows = telemetry.frames.lock().unwrap();
+    for (length, over) in outages.lock().unwrap().iter() {
+        let next = rows.iter().map(|r| r[Stage::Drawn as usize]).filter(|t| t > over).min();
+        match next {
+            Some(t) => println!(
+                "outage   of {length:?}: picture back {:.1} s after the link",
+                (t - over) as f64 / ticks_per_ms() / 1000.0
+            ),
+            None => println!("outage   of {length:?}: the picture never came back"),
+        }
+    }
     Ok(())
 }
 
@@ -289,7 +327,7 @@ pub fn host_process(code: &str, format: Format, seconds: u32, clicker: u32) -> R
     host::run(
         &gpu,
         &mut source,
-        format,
+        |_| format,
         format.fps * seconds,
         &room.orders,
         |number, stage, time| marks.lock().unwrap().push((number, stage as usize, time)),

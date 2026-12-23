@@ -1,2 +1,6 @@
 [env]
 FFMPEG_DIR = { value = "third_party/ffmpeg", relative = true }
+
+[target.x86_64-pc-windows-msvc]
+# So that beam.exe runs on PCs without the Visual C++ runtime.
+rustflags = ["-C", "target-feature=+crt-static"]

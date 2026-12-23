@@ -1,8 +1,8 @@
 //! Tests that need a real GPU: pictures go through the same passes and codec as the live stream.
 use crate::capture::{self, Capture};
-use crate::codec::{Decoder, Encoder, Format, Frame, Packet};
+use crate::codec::{Coding, Decoder, Encoder, Format, Frame, Packet, can_decode};
 use crate::gpu::{Gpu, Pass, ToNv12, texture_desc};
-use crate::host::{Picture, Source, Synthetic};
+use crate::host::{self, Orders, Picture, Source, Synthetic};
 use crate::telemetry::{Stage, Telemetry};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
@@ -23,12 +23,12 @@ struct Rig {
 }
 
 impl Rig {
-    fn new(format: Format, preset: &str, split: bool) -> Self {
+    fn new(format: Format, coding: Coding, changes: &[(&str, &str)]) -> Self {
         let gpu = Gpu::new().unwrap();
         Self {
             source: Synthetic::new(&gpu, format.width, format.height).unwrap(),
             convert: ToNv12::new(&gpu).unwrap(),
-            encoder: Encoder::with_preset(&gpu, format, preset, split).unwrap(),
+            encoder: Encoder::with(&gpu, format, coding, changes).unwrap(),
             gpu,
             format,
         }
@@ -49,20 +49,26 @@ impl Rig {
     fn round_trip(&mut self, picture: &Picture) -> Vec<[u8; 4]> {
         let packet = self.encode(picture, 0, true);
         let gpu = Gpu::new().unwrap();
-        let frame = Decoder::new(&gpu).unwrap().decode(&packet).unwrap().unwrap();
+        let frame = Decoder::new(&gpu).decode(&packet).unwrap().unwrap();
         show(&gpu, &frame)
     }
 }
 
-fn picture_of(gpu: &Gpu, pixels: &[[u8; 4]], (w, h): (u32, u32)) -> Picture {
-    let desc = texture_desc(w, h, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE);
-    let data = D3D11_SUBRESOURCE_DATA { pSysMem: pixels.as_ptr() as _, SysMemPitch: w * 4, SysMemSlicePitch: 0 };
+fn picture_of(gpu: &Gpu, pixels: &[[u8; 4]], size: (u32, u32)) -> Picture {
+    picture_with(gpu, pixels, size, DXGI_FORMAT_B8G8R8A8_UNORM, 0.0)
+}
+
+fn picture_with<T>(gpu: &Gpu, pixels: &[T], (w, h): (u32, u32), format: DXGI_FORMAT, white: f32) -> Picture {
+    assert_eq!(pixels.len(), (w * h) as usize);
+    let desc = texture_desc(w, h, format, D3D11_BIND_SHADER_RESOURCE);
+    let pitch = w * size_of::<T>() as u32;
+    let data = D3D11_SUBRESOURCE_DATA { pSysMem: pixels.as_ptr() as _, SysMemPitch: pitch, SysMemSlicePitch: 0 };
     let (mut texture, mut view) = (None, None);
     unsafe {
         gpu.device.CreateTexture2D(&desc, Some(&data), Some(&mut texture)).unwrap();
         gpu.device.CreateShaderResourceView(texture.as_ref().unwrap(), None, Some(&mut view)).unwrap();
     }
-    Picture { view: view.unwrap(), size: (w, h), used: [1.0; 2], at: 0, fresh: true }
+    Picture { view: view.unwrap(), size: (w, h), used: [1.0; 2], at: 0, fresh: true, white }
 }
 
 fn texture_of(picture: &Picture) -> ID3D11Texture2D {
@@ -116,36 +122,148 @@ fn read_back(gpu: &Gpu, texture: &ID3D11Texture2D, w: u32, h: u32) -> Vec<[u8; 4
     }
 }
 
-#[test]
-fn colours_survive_the_trip() {
-    let patches: [[u8; 4]; 8] = [
-        [0, 0, 0, 255],
-        [255, 255, 255, 255],
-        [0, 0, 255, 255],
-        [0, 255, 0, 255],
-        [255, 0, 0, 255],
-        [128, 128, 128, 255],
-        [40, 120, 200, 255],
-        [200, 60, 90, 255],
-    ];
+const PATCHES: [[u8; 4]; 8] = [
+    [0, 0, 0, 255],
+    [255, 255, 255, 255],
+    [0, 0, 255, 255],
+    [0, 255, 0, 255],
+    [255, 0, 0, 255],
+    [128, 128, 128, 255],
+    [40, 120, 200, 255],
+    [200, 60, 90, 255],
+];
+
+#[track_caller]
+fn assert_patches(out: &[[u8; 4]]) {
     let (w, h) = (SMALL.width as usize, SMALL.height as usize);
-    let mut rig = Rig::new(SMALL, "p1", true);
-    // At its own size, and scaled up from half.
-    for shrink in [1, 2] {
-        let (sw, sh) = (w / shrink, h / shrink);
-        let pixels: Vec<[u8; 4]> = (0..sw * sh).map(|i| patches[(i % sw) * 8 / sw]).collect();
-        let out = rig.round_trip(&picture_of(&rig.gpu, &pixels, (sw as u32, sh as u32)));
-        for (i, want) in patches.iter().enumerate() {
-            for y in [8, h / 2, h - 8] {
-                assert_close(out[y * w + w * (2 * i + 1) / 16], *want);
-            }
+    for (i, want) in PATCHES.iter().enumerate() {
+        for y in [8, h / 2, h - 8] {
+            assert_close(out[y * w + w * (2 * i + 1) / 16], *want);
         }
     }
 }
 
 #[test]
+fn colours_survive_the_trip() {
+    let (w, h) = (SMALL.width as usize, SMALL.height as usize);
+    // At its own size, and scaled up from half.
+    for (coding, shrink) in [(Coding::Hevc, 1), (Coding::Hevc, 2), (Coding::Av1, 1)] {
+        let mut rig = Rig::new(SMALL, coding, &[]);
+        let (sw, sh) = (w / shrink, h / shrink);
+        let pixels: Vec<[u8; 4]> = (0..sw * sh).map(|i| PATCHES[(i % sw) * 8 / sw]).collect();
+        let out = rig.round_trip(&picture_of(&rig.gpu, &pixels, (sw as u32, sh as u32)));
+        assert_patches(&out);
+    }
+}
+
+#[test]
+fn hdr_desktops_look_the_way_they_do_without_hdr() {
+    // Plain white at 240 nits, in units of 80.
+    const WHITE: f32 = 3.0;
+    let half = |v: f32| -> u16 {
+        // Enough of a conversion for values from 2^-14 to 2^15.
+        if v < 6.2e-5 { 0 } else { ((v.to_bits() >> 13) - (112 << 10)) as u16 }
+    };
+    let light = |v: u8| {
+        let v = v as f32 / 255.0;
+        half(WHITE * if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) })
+    };
+    let (w, h) = (SMALL.width as usize, SMALL.height as usize);
+    let mut rig = Rig::new(SMALL, Coding::Hevc, &[]);
+    let linear: Vec<[u16; 4]> =
+        (0..w * h).map(|i| PATCHES[(i % w) * 8 / w]).map(|[b, g, r, _]| [light(r), light(g), light(b), half(1.0)]).collect();
+    let size = (SMALL.width, SMALL.height);
+    let desktop = picture_with(&rig.gpu, &linear, size, DXGI_FORMAT_R16G16B16A16_FLOAT, WHITE);
+    assert_patches(&rig.round_trip(&desktop));
+
+    // Four times as bright as plain white: grey stays white, and red stays red but paler.
+    for (bright, want) in [([12.0, 12.0, 12.0], [255, 255, 255, 255]), ([12.0, 0.0, 0.0], [225, 225, 255, 255])] {
+        let [r, g, b] = bright.map(half);
+        let pixels = vec![[r, g, b, half(1.0)]; w * h];
+        let picture = picture_with(&rig.gpu, &pixels, size, DXGI_FORMAT_R16G16B16A16_FLOAT, WHITE);
+        assert_close(rig.round_trip(&picture)[h / 2 * w + w / 2], want);
+    }
+}
+
+/// A source whose size changes, first often, then once and much later once more.
+struct Resizing([Synthetic; 3], Instant);
+
+impl Source for Resizing {
+    fn next(&mut self, gpu: &Gpu, number: u32) -> anyhow::Result<Option<Picture>> {
+        let dragging = self.1.elapsed() < Duration::from_millis(400);
+        let which = if number > 180 { 2 } else { !(dragging && (number / 4).is_multiple_of(2)) as usize };
+        self.0[which].next(gpu, number)
+    }
+}
+
+#[test]
+fn a_viewer_follows_a_new_size_and_a_new_codec() {
+    let gpu = Gpu::new().unwrap();
+    let sources = [(1280, 720), (1600, 902), (1920, 1080)].map(|(w, h)| Synthetic::new(&gpu, w, h).unwrap());
+    let orders = Orders::new(SMALL, true);
+    let mut packets = Vec::new();
+    let suit = |(width, height)| Format { width, height, ..SMALL };
+    host::run(
+        &gpu,
+        &mut Resizing(sources, Instant::now()),
+        suit,
+        270,
+        &orders,
+        |_, _, _| (),
+        |packet| {
+            // From here on, everyone watching can decode AV1.
+            orders.av1.store(packet.number >= 130, std::sync::atomic::Ordering::Relaxed);
+            packets.push(packet);
+            true
+        },
+    )
+    .unwrap();
+
+    let gpu = Gpu::new().unwrap();
+    let telemetry = Telemetry::new(&gpu, 270).unwrap();
+    let mut decoder = Decoder::new(&gpu);
+    let mut seen = Vec::new();
+    for packet in &packets {
+        let frame = decoder.decode(packet).unwrap().expect("no added delay");
+        if seen.last() != Some(&(frame.size(), packet.coding)) {
+            assert!(packet.key);
+            seen.push((frame.size(), packet.coding));
+        }
+        // Scaled pictures cannot be read back.
+        let (size, number) = (frame.size(), packet.number);
+        if (size == (1600, 902) && number < 180) || size == (1920, 1080) {
+            telemetry.mark_when_done(&gpu, number, Stage::Decoded, Some((&frame.texture(), frame.slice(), size.1)));
+        }
+        // Checking takes a moment, and only so many can wait for it.
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    telemetry.finish();
+    let sizes =
+        [((1280, 720), Coding::Hevc), ((1600, 902), Coding::Hevc), ((1600, 902), Coding::Av1), ((1920, 1080), Coding::Av1)];
+    assert_eq!(seen, sizes, "one change each, and none while dragging");
+    let (checked, wrong) = tally(&telemetry);
+    assert!(checked > 60 && wrong == 0, "{wrong} wrong of {checked}");
+}
+
+#[test]
+fn a_gpu_without_video_gets_a_plain_answer() {
+    // Windows' software GPU has no video hardware at all.
+    let gpu = Gpu::of(windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP).unwrap();
+    assert!(!can_decode(&gpu, Coding::Hevc, (1920, 1080)));
+    let error = format!("{:#}", Encoder::new(&gpu, SMALL, Coding::Hevc).err().unwrap());
+    assert_eq!(error, "Microsoft Basic Render Driver cannot encode video, so this PC cannot share. It can still watch.");
+    // And a real one, asked for more than it can do.
+    let gpu = Gpu::new().unwrap();
+    assert!(can_decode(&gpu, Coding::Hevc, (1920, 1080)) && !can_decode(&gpu, Coding::Hevc, (16384, 16384)));
+    let huge = Format { width: 16384, height: 16384, ..SMALL };
+    let error = format!("{:#}", Encoder::new(&gpu, huge, Coding::Hevc).err().unwrap());
+    println!("{error}");
+    assert!(error.contains("cannot encode HEVC video at 16384x16384") && !error.contains('\n'));
+}
+
+#[test]
 fn a_different_shape_gets_black_bars() {
-    let mut rig = Rig::new(SMALL, "p1", true);
+    let mut rig = Rig::new(SMALL, Coding::Hevc, &[]);
     let red = [0, 0, 255, 255];
     let out = rig.round_trip(&picture_of(&rig.gpu, &[red; 400 * 400], (400, 400)));
     let (w, h) = (SMALL.width as usize, SMALL.height as usize);
@@ -251,9 +369,9 @@ fn a_window_is_captured_with_the_cursor_until_it_closes() {
 
 #[test]
 fn frame_check_accepts_right_and_rejects_wrong_numbers() {
-    let mut rig = Rig::new(SMALL, "p1", true);
+    let mut rig = Rig::new(SMALL, Coding::Hevc, &[]);
     let gpu = Gpu::new().unwrap();
-    let mut decoder = Decoder::new(&gpu).unwrap();
+    let mut decoder = Decoder::new(&gpu);
     for (claimed, wrong) in [(7, 0), (8, 1)] {
         let telemetry = Telemetry::new(&gpu, 10).unwrap();
         let packet = rig.encode_synthetic(7, true);
@@ -264,16 +382,15 @@ fn frame_check_accepts_right_and_rejects_wrong_numbers() {
     }
 }
 
-#[test]
-fn a_late_viewer_can_start_at_a_forced_keyframe() {
-    let mut rig = Rig::new(SMALL, "p1", true);
+fn late_start(coding: Coding) {
+    let mut rig = Rig::new(SMALL, coding, &[]);
     let packets: Vec<_> = (0..8).map(|n| rig.encode_synthetic(n, n == 0 || n == 5)).collect();
     let keys: Vec<_> = packets.iter().filter(|p| p.key).map(|p| p.number).collect();
     assert_eq!(keys, [0, 5]);
 
     let gpu = Gpu::new().unwrap();
     let telemetry = Telemetry::new(&gpu, 8).unwrap();
-    let mut decoder = Decoder::new(&gpu).unwrap();
+    let mut decoder = Decoder::new(&gpu);
     for packet in &packets[5..] {
         let frame = decoder.decode(packet).unwrap().expect("no added delay");
         telemetry.mark_when_done(&gpu, packet.number, Stage::Decoded, Some((&frame.texture(), frame.slice(), frame.size().1)));
@@ -282,16 +399,34 @@ fn a_late_viewer_can_start_at_a_forced_keyframe() {
     assert_eq!(tally(&telemetry), (3, 0));
 }
 
+#[test]
+fn a_late_viewer_can_start_at_a_forced_keyframe() {
+    late_start(Coding::Hevc);
+    late_start(Coding::Av1);
+}
+
 /// Speed and quality of encoder settings. Run with `cargo test --release presets -- --ignored --nocapture`.
 #[test]
 #[ignore = "a measurement, not a check"]
 fn presets() {
     for (width, height) in [(5120, 2160), (3440, 1440)] {
         let format = Format { width, height, fps: 120, bitrate: Format::default_bitrate(width, height, 120) };
-        for (preset, split) in [("p1", false), ("p1", true), ("p2", true), ("p3", true), ("p4", true)] {
-            let mut rig = Rig::new(format, preset, split);
+        use Coding::{Av1, Hevc};
+        let cases = [
+            (Hevc, "p1", "disabled"),
+            (Hevc, "p1", "2"),
+            (Hevc, "p2", "2"),
+            (Hevc, "p3", "2"),
+            (Hevc, "p4", "2"),
+            (Av1, "p1", "disabled"),
+            (Av1, "p1", "2"),
+            (Av1, "p2", "2"),
+            (Av1, "p3", "2"),
+        ];
+        for (coding, preset, split) in cases {
+            let mut rig = Rig::new(format, coding, &[("preset", preset), ("split_encode_mode", split)]);
             let gpu = Gpu::new().unwrap();
-            let mut decoder = Decoder::new(&gpu).unwrap();
+            let mut decoder = Decoder::new(&gpu);
             let (mut times, mut last) = (Vec::new(), None);
             for n in 0..90 {
                 let began = Instant::now();
@@ -307,7 +442,7 @@ fn presets() {
                 want.iter().zip(&got).map(|(a, b)| (0..3).map(|c| (a[c] as f64 - b[c] as f64).powi(2)).sum::<f64>()).sum();
             let psnr = 10.0 * (255.0f64.powi(2) / (error / (want.len() * 3) as f64)).log10();
             println!(
-                "{width}x{height} {preset} split={split:<5}  p50 {:5.2} ms  p95 {:5.2} ms  PSNR {psnr:.2} dB",
+                "{width}x{height} {coding:?} {preset} split={split:<8}  p50 {:5.2} ms  p95 {:5.2} ms  PSNR {psnr:.2} dB",
                 times[45], times[85]
             );
         }

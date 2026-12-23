@@ -7,6 +7,7 @@ use windows::Win32::Graphics::Direct3D::Fxc::*;
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::core::{Interface, PCSTR, s};
 
@@ -20,13 +21,18 @@ pub struct Gpu {
 
 impl Gpu {
     pub fn new() -> Result<Self> {
+        Self::of(D3D_DRIVER_TYPE_HARDWARE)
+    }
+
+    pub fn of(kind: D3D_DRIVER_TYPE) -> Result<Self> {
         let (mut device, mut ctx) = (None, None);
+        let flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
         unsafe {
             D3D11CreateDevice(
                 None,
-                D3D_DRIVER_TYPE_HARDWARE,
+                kind,
                 HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                if kind == D3D_DRIVER_TYPE_HARDWARE { flags | D3D11_CREATE_DEVICE_VIDEO_SUPPORT } else { flags },
                 Some(&[D3D_FEATURE_LEVEL_11_1]),
                 D3D11_SDK_VERSION,
                 Some(&mut device),
@@ -39,6 +45,13 @@ impl Gpu {
             let _ = ctx.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
             Ok(Self { device, ctx: ctx.cast()? })
         }
+    }
+
+    /// Its maker's PCI number, and its name.
+    pub fn maker(&self) -> Result<(u32, String)> {
+        let desc = unsafe { self.device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()? };
+        let name = String::from_utf16_lossy(&desc.Description);
+        Ok((desc.VendorId, name.trim_end_matches('\0').into()))
     }
 
     pub fn texture(&self, desc: &D3D11_TEXTURE2D_DESC) -> Result<ID3D11Texture2D> {
@@ -206,7 +219,7 @@ impl ToNv12 {
     pub fn run(&self, gpu: &Gpu, picture: &Picture, nv12: &ID3D11Texture2D, size: (u32, u32)) -> Result<()> {
         let area = fit(picture.size, size);
         let half_step = picture.used[0] / area[2];
-        let constants = [picture.used[0], picture.used[1], half_step, 0.0].map(f32::to_bits);
+        let constants = [picture.used[0], picture.used[1], half_step, picture.white].map(f32::to_bits);
         let input = [Some(picture.view.clone())];
         let y = gpu.target(nv12, DXGI_FORMAT_R8_UNORM)?;
         let uv = gpu.target(nv12, DXGI_FORMAT_R8G8_UNORM)?;

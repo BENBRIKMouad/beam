@@ -137,7 +137,7 @@ pub fn run(gpu: &Gpu, feed: Feed, size: (u32, u32), telemetry: Option<Arc<Teleme
 /// Decodes until the packets end or `show` returns false.
 pub fn decode_all(gpu: &Gpu, feed: Feed, telemetry: Option<&Telemetry>, mut show: impl FnMut(Frame) -> bool) -> Result<()> {
     unsafe { _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
-    let mut decoder = Decoder::new(gpu)?;
+    let mut decoder = Decoder::new(gpu);
     let clock = Clock::new()?;
     let (mut lost, mut failures) = (false, 0);
     for packet in feed.packets {
@@ -160,11 +160,13 @@ pub fn decode_all(gpu: &Gpu, feed: Feed, telemetry: Option<&Telemetry>, mut show
             }
             clock.sleep(Duration::from_micros((due - time).clamp(0, 500_000) as u64));
         }
+
         let frame = match (decoder.decode(&packet), &feed.shared) {
             (Ok(frame), _) => frame,
             (Err(e), Some(shared)) if failures < 5 => {
                 eprintln!("  {e}");
                 (lost, failures) = (true, failures + 1);
+                decoder = Decoder::new(gpu);
                 shared.want_key.notify_one();
                 continue;
             }

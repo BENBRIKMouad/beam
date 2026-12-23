@@ -138,6 +138,12 @@ pub struct Adapt {
 }
 
 impl Adapt {
+    /// The best and the lowest useful rate can change with the size of the picture.
+    pub fn limit(&mut self, max: u64, floor: u64) {
+        (self.max, self.floor) = (max, floor.min(max));
+        self.want = self.want.clamp(self.floor, self.max);
+    }
+
     /// `floor` is the lowest rate worth sending.
     pub fn new(max: u64, start: u64, floor: u64) -> Self {
         Self {

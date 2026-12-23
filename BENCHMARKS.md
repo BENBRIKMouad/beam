@@ -129,6 +129,45 @@ it was heard. "Behind" is how much longer the sound took than the picture made a
   can still keep others out until they time out, 5 s later. Only someone who knows the code's public half can do that.
 - "Bitrate" above is what the encoder produced. "Longest freeze" counts from the first frame to the last.
 
+## Phase 5: everyday use (2026-12-23)
+
+The network gates again, now that two PCs with a GPU that can do AV1 use it. 5120×2160@120.
+
+| `beam bench --link` | clean, 60 s | lossy, 60 s | squeeze, 24 s |
+|---|---|---|---|
+| Frames shown | **99.83%** | 98.14% | 97.88% |
+| Frames wrong | **0** of 7191 | 0 of 7189 | 0 of 2824 |
+| Made to on screen, p50 / p95 | 17.0 / **20.5 ms** | 65.3 / 83.6 ms | 43.4 / 54.1 ms |
+| Longest freeze | 22 ms | **44 ms** | 290 ms, while adapting |
+| Bitrate | 79.1 Mbps | **79.1 Mbps** | 43.4 Mbps |
+| Back in time after the capacity drops | | | **0.50 s** |
+| CPU, both processes | **0.19 cores** | 0.27 cores | 0.30 cores |
+
+AV1 takes about 6 ms longer to decode than HEVC at this size. Capture under full GPU load, 20 s at `--load 8`:
+119.7 different pictures per second.
+
+| Item | How it was exercised | Result |
+|---|---|---|
+| Reconnecting | `--link outage`, 3440×1440 | after 2 s without network: picture back in 0.2 s; after 8 s: in 1.2 s |
+| | real program, host frozen for 10 s | "Connection lost. Reconnecting...", then watching again by itself |
+| Window resized | real program, 801×601 to 1500×900 | sharp at the new size |
+| Monitor mode changed | real program, 3440×1440 to 1920×1080 and back | followed both times |
+| HDR desktop | real program, HDR switched on and off, plain white at 480 nits | six test colours identical in the viewer, before, during and after |
+| Sound in the real program | a humming window shared by title | as loud for the viewer as at the source, silent after M |
+| GPU without HEVC | Windows' software GPU, and a size beyond the real one | one plain line each, see `a_gpu_without_video_gets_a_plain_answer` |
+| AV1 | tests, and all of the above | used only while everyone watching can decode it |
+
+### Not tested
+
+- **AMD and Intel encoders.** The code is written from FFmpeg's documentation and has never run, for want of the hardware.
+  Watching uses the same Direct3D decoder on every GPU, but has only been tried on NVIDIA.
+- **Two PCs, two homes.** Everything ran on one PC. That includes relayed connections, `--relay`, and sound on two
+  clocks. Real connections did start on a public relay for a moment before they became direct.
+- **Several viewers with different links** over a real network. Tests cover two viewers and who sets the rate.
+- **A real old GPU** without HEVC, a second monitor, unplugging a monitor, HDR content brighter than plain white in a
+  real game, and laptops with two GPUs.
+- **Discord itself** with someone talking. The exclusion was tested with a stand-in program.
+
 ## Encoder settings
 
 Time for one frame to be drawn, converted and encoded, p50. Run with
@@ -143,4 +182,15 @@ Time for one frame to be drawn, converted and encoded, p50. Run with
 | P4 | 2 | 6.52 ms | 3.25 ms |
 
 All five scored within 0.3 dB of each other, so the slower presets bought nothing here. The test pattern is much harder
-than a real desktop or game, so this needs repeating on real content.
+than a real desktop or game. AV1 at P1 takes as long as HEVC (2.59 and 1.53 ms), and scores 1 dB lower on that pattern.
+
+Ordinary content says otherwise. PSNR of a page of code and of a photo, scrolling at 840 pixels per second,
+3440×1440@120, with the bitrate actually used:
+
+| Limit | HEVC, code | AV1, code | HEVC, photo | AV1, photo |
+|---|---|---|---|---|
+| 35 Mbps | 29.4 dB (28) | 29.5 dB (34) | 38.9 dB (33) | 39.7 dB (44) |
+| 12 Mbps | 28.4 dB (12) | 28.9 dB (15) | 36.4 dB (13) | 37.6 dB (15) |
+| 6 Mbps | 26.6 dB (6) | **27.1 dB** (6) | 32.7 dB (6) | **34.0 dB** (6) |
+
+So AV1 helps most when the link is slow. This comparison was a one-off and is not in the repository.

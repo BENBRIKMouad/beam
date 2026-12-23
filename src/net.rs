@@ -1,5 +1,5 @@
 //! What the two sides agree on: how to connect, and how things look on the wire.
-use crate::codec::Packet;
+use crate::codec::{Coding, Packet};
 use crate::pace::Flow;
 use crate::telemetry::{micros, now};
 use anyhow::{Context, Result, ensure};
@@ -90,8 +90,8 @@ pub async fn endpoint(net: &Net, identity: SecretKey) -> Result<Endpoint> {
     builder.bind().await.context("could not open a network socket")
 }
 
-/// What the viewer opens with: proof that it knows the code.
-pub const HELLO: usize = 32;
+/// What the viewer opens with: proof that it knows the code, and whether it can decode AV1.
+pub const HELLO: usize = 33;
 /// What the viewer may ask for afterwards.
 pub const WANT_KEY: u8 = b'K';
 
@@ -123,15 +123,17 @@ impl Welcome {
     }
 }
 
-/// Number, the number it builds on, when it was made, and whether it is a keyframe.
-const HEADER: usize = 17;
+/// Number, the number it builds on, when it was made, its size, and whether it is a keyframe and AV1.
+const HEADER: usize = 21;
 
 pub fn frame_header(packet: &Packet) -> Bytes {
     let mut out = Vec::with_capacity(HEADER);
     out.extend(packet.number.to_be_bytes());
     out.extend(packet.after.to_be_bytes());
     out.extend(packet.made.to_be_bytes());
-    out.push(packet.key as u8);
+    out.extend((packet.size.0 as u16).to_be_bytes());
+    out.extend((packet.size.1 as u16).to_be_bytes());
+    out.push(packet.key as u8 | ((packet.coding == Coding::Av1) as u8) << 1);
     out.into()
 }
 
@@ -139,11 +141,14 @@ pub async fn read_frame(mut stream: RecvStream) -> Result<Packet> {
     let mut header = [0; HEADER];
     stream.read_exact(&mut header).await?;
     let data = stream.read_to_end(MAX_FRAME as usize).await?;
+    let length = |at: usize| u16::from_be_bytes([header[at], header[at + 1]]) as u32;
     Ok(Packet {
         number: u32::from_be_bytes(header[..4].try_into().unwrap()),
         after: u32::from_be_bytes(header[4..8].try_into().unwrap()),
         made: i64::from_be_bytes(header[8..16].try_into().unwrap()),
-        key: header[16] & 1 != 0,
+        size: (length(16), length(18)),
+        key: header[20] & 1 != 0,
+        coding: if header[20] & 2 != 0 { Coding::Av1 } else { Coding::Hevc },
         arrived: micros(now()),
         data: data.into(),
     })

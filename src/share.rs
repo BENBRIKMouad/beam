@@ -26,7 +26,6 @@ const STRANGERS: usize = 16;
 pub struct Room {
     pub orders: Orders,
     secrets: Secrets,
-    format: Format,
     max_viewers: usize,
     /// The user runs their own relay, so it may carry the full rate.
     own_relay: bool,
@@ -39,6 +38,8 @@ struct Member {
     packets: mpsc::Sender<Packet>,
     connection: Connection,
     flow: Arc<Flow>,
+    /// Can decode AV1.
+    av1: bool,
     /// The rate for this link. Nothing while its route is not settled yet.
     want: Option<u64>,
     /// When this link last filled up.
@@ -48,14 +49,17 @@ struct Member {
 impl Room {
     pub fn new(secrets: Secrets, format: Format, max_viewers: usize, own_relay: bool) -> Arc<Self> {
         Arc::new(Self {
-            orders: Orders::new(format.bitrate, false),
+            orders: Orders::new(format, false),
             secrets,
-            format,
             max_viewers,
             own_relay,
             members: Mutex::new(Vec::new()),
             count: AtomicU64::new(0),
         })
+    }
+
+    fn format(&self) -> Format {
+        *self.orders.format.lock().unwrap()
     }
 
     /// Hands a frame to every viewer. One that has fallen behind misses it, and notices.
@@ -80,15 +84,16 @@ impl Room {
         self.orders.watched.store(false, Relaxed);
     }
 
-    fn join(&self, connection: &Connection, flow: &Arc<Flow>) -> Option<(Seat<'_>, mpsc::Receiver<Packet>)> {
+    fn join(&self, connection: &Connection, flow: &Arc<Flow>, av1: bool) -> Option<(Seat<'_>, mpsc::Receiver<Packet>)> {
         let mut members = self.members.lock().unwrap();
         if members.len() >= self.max_viewers {
             return None;
         }
 
-        let (packets, receiver) = mpsc::channel(self.format.fps as usize);
+        let (packets, receiver) = mpsc::channel(self.format().fps as usize);
         let id = self.count.fetch_add(1, Relaxed) + 1;
-        members.push(Member { id, packets, connection: connection.clone(), flow: flow.clone(), want: None, full: None });
+        let (connection, flow) = (connection.clone(), flow.clone());
+        members.push(Member { id, packets, connection, flow, av1, want: None, full: None });
         Some((Seat { room: self, id }, receiver))
     }
 
@@ -101,6 +106,7 @@ impl Room {
             member.flow.set(target, member.full.is_some_and(|t| t.elapsed() < Duration::from_secs(1)));
         }
         self.orders.bitrate.store(target, Relaxed);
+        self.orders.av1.store(members.iter().filter(|m| m.want.is_some()).all(|m| m.av1), Relaxed);
     }
 
     /// Lets viewers in until the endpoint closes.
@@ -118,35 +124,37 @@ impl Room {
             let config = Arc::new(config.set_transport_config(net::transport(flow.clone(), true)).build());
             tokio::spawn(async move {
                 let Ok(accepting) = incoming.accept_with(config) else { return };
-                let Ok(Ok((connection, talk))) = timeout(PATIENCE, room.check(accepting)).await else { return };
+                let Ok(Ok((connection, talk, av1))) = timeout(PATIENCE, room.check(accepting)).await else { return };
                 drop(permit);
-                room.attend(connection, flow, talk).await;
+                room.attend(connection, flow, talk, av1).await;
             });
         }
     }
 
     /// Nothing is sent to someone who has not proven they know the code.
-    async fn check(&self, accepting: Accepting) -> Result<(Connection, (SendStream, RecvStream))> {
+    async fn check(&self, accepting: Accepting) -> Result<(Connection, (SendStream, RecvStream), bool)> {
         let connection = accepting.await?;
         let close = Close(&connection);
         let (send, mut receive) = connection.accept_bi().await?;
-        let mut proof = [0; net::HELLO];
-        let read = receive.read_exact(&mut proof).await;
-        if read.is_err() || !self.secrets.accepts(&connection, &proof) {
+        let mut hello = [0; net::HELLO];
+        let read = receive.read_exact(&mut hello).await;
+        let [proof @ .., av1] = &hello;
+        if read.is_err() || !self.secrets.accepts(&connection, proof) {
             Bye::WrongCode.say(&connection);
             read?;
             anyhow::bail!("wrong code");
         }
         std::mem::forget(close);
-        Ok((connection, (send, receive)))
+        Ok((connection, (send, receive), *av1 != 0))
     }
 
-    async fn attend(&self, connection: Connection, flow: Arc<Flow>, (mut say, mut hear): (SendStream, RecvStream)) {
-        let Some((seat, packets)) = self.join(&connection, &flow) else {
+    async fn attend(&self, connection: Connection, flow: Arc<Flow>, talk: (SendStream, RecvStream), av1: bool) {
+        let (mut say, mut hear) = talk;
+        let Some((seat, packets)) = self.join(&connection, &flow, av1) else {
             Bye::Full.say(&connection);
             return;
         };
-        let Format { width, height, fps, .. } = self.format;
+        let Format { width, height, fps, .. } = self.format();
         if say.write_all(&Welcome { width, height, fps }.to_bytes()).await.is_ok() {
             // Held open: it ends when the connection does.
             let result = self.stream(&connection, &flow, &seat, packets, &mut hear).await;
@@ -214,6 +222,7 @@ impl Room {
                     }
                     route = now;
                     let before = adapt.want;
+                    adapt.limit(self.most(&route), self.least());
                     let oldest = line.overdue(adapt.want);
                     let Route { rtt, sent, lost, .. } = route;
                     let sample = Sample { at: Instant::now(), rtt, oldest, sent, lost, arrived: flow.delivered.load(Relaxed) };
@@ -256,7 +265,7 @@ impl Room {
                 return Err(reason.into());
             }
             match Route::of(connection) {
-                Some(route) if self.most(&route) == self.format.bitrate || joined.elapsed() > Duration::from_secs(3) => {
+                Some(route) if self.most(&route) == self.format().bitrate || joined.elapsed() > Duration::from_secs(3) => {
                     return Ok(route);
                 }
                 _ => tokio::time::sleep(Duration::from_millis(20)).await,
@@ -265,22 +274,26 @@ impl Room {
     }
 
     fn adapt(&self, route: &Route, start: u64) -> Adapt {
-        // Below about a twelfth of the full rate there is no picture worth watching.
-        Adapt::new(self.most(route), start, (self.format.bitrate / 12).max(1_000_000))
+        Adapt::new(self.most(route), start, self.least())
+    }
+
+    /// Below about a twelfth of the full rate there is no picture worth watching.
+    fn least(&self) -> u64 {
+        (self.format().bitrate / 12).max(1_000_000)
     }
 
     /// The highest rate for this route.
     fn most(&self, route: &Route) -> u64 {
         let cap = if route.relayed && !self.own_relay { PUBLIC_RELAY_RATE } else { u64::MAX };
-        self.format.bitrate.min(cap)
+        self.format().bitrate.min(cap)
     }
 
     fn announce(&self, id: u64, route: &Route, new: bool) {
-        let Format { width, height, fps, .. } = self.format;
+        let Format { width, height, fps, bitrate } = self.format();
         let max = self.most(route);
         let what = if new { format!("+ viewer {id} joined") } else { format!("~ viewer {id} is now") };
         println!("  {what}, {}, {width}x{height}@{fps}, up to {} Mbps", route.describe(), max / 1_000_000);
-        if max < self.format.bitrate {
+        if max < bitrate {
             println!("    No direct connection was possible, so a shared relay limits the quality. --relay uses your own.");
         }
     }
@@ -393,8 +406,9 @@ pub async fn open(net: &net::Net, room: &Arc<Room>) -> Result<Endpoint> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::codec::Coding;
     use crate::net::Net;
-    use crate::watch::{self, End, Shared, join};
+    use crate::watch::{self, Door, End, Shared};
     use iroh::{EndpointAddr, SecretKey};
     use std::net::Ipv4Addr;
 
@@ -421,6 +435,18 @@ mod tests {
             EndpointAddr::new(self.host.id()).with_ip_addr(self.host.bound_sockets()[0])
         }
 
+        fn door(&self, code: &str) -> Door {
+            Door { endpoint: self.viewer.clone(), host: self.address(), secrets: Secrets::derive(code), av1: false }
+        }
+
+        /// Frames are for viewers whose route has settled.
+        async fn settled(&self) {
+            while self.room.members.lock().unwrap().iter().any(|m| m.want.is_none()) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+
         /// Dials the real host without going through `join`.
         async fn stranger(&self) -> Connection {
             self.viewer.connect(self.address(), net::ALPN).await.unwrap()
@@ -429,7 +455,16 @@ mod tests {
 
     fn packet(number: u32, key: bool) -> Packet {
         let data = vec![number as u8; 5_000].into();
-        Packet { number, after: number.saturating_sub(1), key, made: 0, arrived: 0, data }
+        Packet {
+            number,
+            after: number.saturating_sub(1),
+            key,
+            coding: Coding::Hevc,
+            size: (1280, 720),
+            made: 0,
+            arrived: 0,
+            data,
+        }
     }
 
     fn shared() -> Shared {
@@ -449,18 +484,15 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn viewers_get_every_frame_in_order() {
         let rig = Rig::new(2).await;
+        let door = rig.door(CODE);
         let mut sessions = Vec::new();
         for _ in 0..2 {
-            sessions.push(join(&rig.viewer, rig.address(), &rig.secrets).await.unwrap());
+            sessions.push(door.join().await.unwrap());
         }
-        let extra = join(&rig.viewer, rig.address(), &rig.secrets).await.map(|_| ()).unwrap_err();
+        let extra = door.join().await.map(|_| ()).unwrap_err();
         assert_eq!(extra.downcast_ref(), Some(&Bye::Full));
 
-        // Frames are for viewers whose route has settled.
-        while rig.room.members.lock().unwrap().iter().any(|m| m.want.is_none()) {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        rig.settled().await;
         rig.room.send_sound(Bytes::from_static(b"sound"));
         for session in &sessions {
             assert_eq!(session.connection.read_datagram().await.unwrap(), &b"sound"[..]);
@@ -485,16 +517,31 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn av1_only_while_everyone_can_decode_it() {
+        let rig = Rig::new(4).await;
+        let (can, cannot) = (Door { av1: true, ..rig.door(CODE) }, rig.door(CODE));
+        let _first = can.join().await.unwrap();
+        rig.settled().await;
+        assert!(rig.room.orders.av1.load(Relaxed));
+        let second = cannot.join().await.unwrap();
+        rig.settled().await;
+        assert!(!rig.room.orders.av1.load(Relaxed));
+        second.connection.close(VarInt::from_u32(0), b"");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(rig.room.orders.av1.load(Relaxed));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_wrong_code_is_turned_away() {
         let rig = Rig::new(4).await;
-        let wrong = Secrets::derive("abacus-abdomen-zoom-zen");
+        let mut wrong = rig.door("abacus-abdomen-zoom-zen");
         // Someone who learned the host's public identity, but not the code.
-        let error = join(&rig.viewer, rig.address(), &wrong).await.map(|_| ()).unwrap_err();
+        let error = wrong.join().await.map(|_| ()).unwrap_err();
         assert_eq!(error.downcast_ref(), Some(&Bye::WrongCode));
         assert!(rig.room.members.lock().unwrap().is_empty());
         // With only the wrong code, there is not even anyone to talk to.
-        let nobody = EndpointAddr::new(wrong.host.public()).with_ip_addr(rig.host.bound_sockets()[0]);
-        assert!(join(&rig.viewer, nobody, &wrong).await.is_err());
+        wrong.host = EndpointAddr::new(wrong.secrets.host.public()).with_ip_addr(rig.host.bound_sockets()[0]);
+        assert!(wrong.join().await.is_err());
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -512,6 +559,7 @@ mod tests {
         let (mut say, _hear) = replay.open_bi().await.unwrap();
         // Right key, but made for another connection.
         say.write_all(&rig.secrets.proof(&silent).unwrap()).await.unwrap();
+        say.write_all(&[1]).await.unwrap();
 
         rig.room.orders.watched.store(true, Relaxed);
         rig.room.send(&packet(0, true));

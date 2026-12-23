@@ -3,6 +3,7 @@ use crate::codec::{Encoder, Format, Packet};
 use crate::gpu::{Gpu, Pass, ToNv12, go_first, texture_desc};
 use crate::telemetry::{Stage, micros, now};
 use anyhow::Result;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -22,6 +23,8 @@ pub struct Picture {
     pub at: i64,
     /// False when it is the same picture as last time.
     pub fresh: bool,
+    /// With HDR on, how bright plain white is. Zero without.
+    pub white: f32,
 }
 
 pub trait Source {
@@ -56,7 +59,7 @@ impl Source for Synthetic {
     fn next(&mut self, gpu: &Gpu, number: u32) -> Result<Option<Picture>> {
         let (at, (w, h)) = (now(), self.size);
         self.pass.draw(gpu, &[None], [w, h, number, 0], &self.target, [0.0, 0.0, w as f32, h as f32]);
-        Ok(Some(Picture { view: self.view.clone(), size: (w, h), used: [1.0; 2], at, fresh: true }))
+        Ok(Some(Picture { view: self.view.clone(), size: (w, h), used: [1.0; 2], at, fresh: true, white: 0.0 }))
     }
 }
 
@@ -67,20 +70,30 @@ pub struct Orders {
     pub watched: AtomicBool,
     /// Someone cannot continue without a keyframe.
     pub key: AtomicBool,
+    /// Everyone watching can decode AV1.
+    pub av1: AtomicBool,
+    /// What the stream looks like now. The bitrate in it is the highest one worth sending.
+    pub format: Mutex<Format>,
 }
 
 impl Orders {
-    pub fn new(bitrate: u64, watched: bool) -> Self {
-        Self { bitrate: bitrate.into(), watched: watched.into(), key: false.into() }
+    pub fn new(format: Format, watched: bool) -> Self {
+        Self {
+            bitrate: format.bitrate.into(),
+            watched: watched.into(),
+            key: false.into(),
+            av1: false.into(),
+            format: format.into(),
+        }
     }
 }
 
 /// Encodes `source` at a steady rate for `frames` ticks. `mark` is told when each frame reaches a
-/// stage. `send` returns false to stop early.
+/// stage. `send` returns false to stop early. `suit` gives the format for pictures of some size.
 pub fn run(
     gpu: &Gpu,
     source: &mut impl Source,
-    format: Format,
+    suit: impl Fn((u32, u32)) -> Format,
     frames: u32,
     orders: &Orders,
     mark: impl Fn(u32, Stage, i64),
@@ -90,7 +103,13 @@ pub fn run(
     const KEY_SPACING: Duration = Duration::from_millis(250);
     unsafe { _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
     go_first();
-    let mut encoder = Encoder::new(gpu, Format { bitrate: orders.bitrate.load(Relaxed), ..format })?;
+    /// A window being dragged changes size all the time. Wait until it is done.
+    const SETTLE: Duration = Duration::from_millis(300);
+    let mut format = *orders.format.lock().unwrap();
+    let mut av1 = orders.av1.load(Relaxed);
+    let open = |format, av1| Encoder::best(gpu, Format { bitrate: orders.bitrate.load(Relaxed), ..format }, av1);
+    let mut encoder = open(format, av1)?;
+    let mut size = ((format.width, format.height), Instant::now());
     let convert = ToNv12::new(gpu)?;
     let clock = Clock::new()?;
     let start = Instant::now();
@@ -120,11 +139,23 @@ pub fn run(
             }
             let taken = now();
             mark(number, Stage::Taken, taken);
+            if picture.size != size.0 {
+                size = (picture.size, Instant::now());
+            }
+            let new = suit(picture.size);
+            let resized = (new.width, new.height) != (format.width, format.height) && size.1.elapsed() > SETTLE;
+            if resized {
+                format = new;
+                *orders.format.lock().unwrap() = format;
+            }
+            let wanted = orders.av1.load(Relaxed);
+            if resized || wanted != av1 || (bitrate != encoder.bitrate() && !encoder.set_bitrate(bitrate)) {
+                av1 = wanted;
+                encoder = open(format, av1)?;
+                last_key = None;
+            }
             let frame = encoder.frame()?;
             convert.run(gpu, &picture, &frame.texture(), (format.width, format.height))?;
-            if bitrate != encoder.bitrate() {
-                encoder.set_bitrate(bitrate);
-            }
             let key = last_key.is_none_or(|t| t.elapsed() > KEY_SPACING && orders.key.load(Relaxed));
             if key {
                 // Cleared before encoding, so a request made meanwhile gets the next one.

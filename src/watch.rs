@@ -25,18 +25,63 @@ pub struct Session {
     _hear: RecvStream,
 }
 
-/// Connects and proves knowledge of the code.
-pub async fn join(endpoint: &Endpoint, host: EndpointAddr, secrets: &Secrets) -> Result<Session> {
-    let connection = endpoint.connect(host, net::ALPN).await?;
-    let talk = async {
-        let (mut say, mut hear) = connection.open_bi().await?;
-        say.write_all(&secrets.proof(&connection)?).await?;
-        let mut welcome = [0; Welcome::SIZE];
-        hear.read_exact(&mut welcome).await?;
-        Ok(Session { connection: connection.clone(), welcome: Welcome::from_bytes(welcome)?, say, _hear: hear })
-    };
-    let result: Result<Session> = timeout(Duration::from_secs(10), talk).await.context("the host did not answer")?;
-    result.map_err(|e| Bye::from(&connection).map_or(e, Into::into))
+/// The way to a host.
+pub struct Door {
+    pub endpoint: Endpoint,
+    pub host: EndpointAddr,
+    pub secrets: Secrets,
+    /// This GPU can decode AV1.
+    pub av1: bool,
+}
+
+impl Door {
+    /// Connects and proves knowledge of the code.
+    pub async fn join(&self) -> Result<Session> {
+        let connection = self.endpoint.connect(self.host.clone(), net::ALPN).await?;
+        let talk = async {
+            let (mut say, mut hear) = connection.open_bi().await?;
+            say.write_all(&self.secrets.proof(&connection)?).await?;
+            say.write_all(&[self.av1 as u8]).await?;
+            let mut welcome = [0; Welcome::SIZE];
+            hear.read_exact(&mut welcome).await?;
+            Ok(Session { connection: connection.clone(), welcome: Welcome::from_bytes(welcome)?, say, _hear: hear })
+        };
+        let result: Result<Session> = timeout(Duration::from_secs(10), talk).await.context("the host did not answer")?;
+        result.map_err(|e| Bye::from(&connection).map_or(e, Into::into))
+    }
+
+    /// Keeps trying to join for a while. The host may still be appearing on the network, or coming back.
+    pub async fn persist(&self, patience: Duration) -> Result<Session> {
+        let begun = Instant::now();
+        loop {
+            match self.join().await {
+                Ok(session) => return Ok(session),
+                Err(e) if e.is::<Bye>() && e.downcast_ref() != Some(&Bye::Full) => return Err(e),
+                Err(e) if begun.elapsed() > patience => {
+                    let lost = "Could not reach the host. Check the code, and that they are still sharing.";
+                    return Err(if e.is::<Bye>() { e } else { anyhow!(lost) });
+                }
+                Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
+            }
+        }
+    }
+
+    /// Watches, and comes back after a dropped connection. Returns why it ended, if not by our choice.
+    pub async fn stay(&self, mut session: Session, frames: Sender<Packet>, shared: &Shared) -> Option<String> {
+        loop {
+            match receive(&mut session, &frames, shared).await {
+                End::Told(bye) => return Some(bye.to_string()),
+                End::Closed => return None,
+                End::Lost => {}
+            }
+            *shared.board.notice.lock().unwrap() = "Connection lost. Reconnecting...".into();
+            match self.persist(Duration::from_secs(60)).await {
+                Ok(again) => session = again,
+                Err(e) => return Some(format!("The connection was lost. {e}")),
+            }
+            shared.board.notice.lock().unwrap().clear();
+        }
+    }
 }
 
 /// How the window and the network talk while watching.
@@ -49,46 +94,6 @@ pub struct Shared {
     pub muted: Arc<AtomicBool>,
     /// The decoder cannot continue without a keyframe.
     pub want_key: Arc<Notify>,
-}
-
-/// Keeps trying to join for a while. The host may still be appearing on the network, or coming back.
-pub async fn persist(endpoint: &Endpoint, host: &EndpointAddr, secrets: &Secrets, patience: Duration) -> Result<Session> {
-    let begun = Instant::now();
-    loop {
-        match join(endpoint, host.clone(), secrets).await {
-            Ok(session) => return Ok(session),
-            Err(e) if e.is::<Bye>() && e.downcast_ref() != Some(&Bye::Full) => return Err(e),
-            Err(e) if begun.elapsed() > patience => {
-                let lost = "Could not reach the host. Check the code, and that they are still sharing.";
-                return Err(if e.is::<Bye>() { e } else { anyhow!(lost) });
-            }
-            Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
-        }
-    }
-}
-
-/// Watches, and comes back after a dropped connection. Returns why it ended, if not by our choice.
-pub async fn stay(
-    endpoint: &Endpoint,
-    host: &EndpointAddr,
-    secrets: &Secrets,
-    mut session: Session,
-    frames: Sender<Packet>,
-    shared: &Shared,
-) -> Option<String> {
-    loop {
-        match receive(&mut session, &frames, shared).await {
-            End::Told(bye) => return Some(bye.to_string()),
-            End::Closed => return None,
-            End::Lost => {}
-        }
-        *shared.board.notice.lock().unwrap() = "Connection lost. Reconnecting...".into();
-        match persist(endpoint, host, secrets, Duration::from_secs(60)).await {
-            Ok(again) => session = again,
-            Err(e) => return Some(format!("The connection was lost. {e}")),
-        }
-        shared.board.notice.lock().unwrap().clear();
-    }
 }
 
 /// Why receiving stopped.
@@ -288,9 +293,10 @@ impl Playout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::codec::Coding;
 
     fn packet(number: u32, after: u32, key: bool) -> Packet {
-        Packet { number, after, key, made: 0, arrived: 0, data: Default::default() }
+        Packet { number, after, key, coding: Coding::Hevc, size: (1280, 720), made: 0, arrived: 0, data: Default::default() }
     }
 
     fn numbers((packets, jumped): (Vec<Packet>, bool)) -> (Vec<u32>, bool) {

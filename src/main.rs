@@ -5,6 +5,7 @@ mod code;
 mod codec;
 mod draw;
 mod gpu;
+mod hdr;
 mod host;
 mod link;
 mod moving;
@@ -23,7 +24,7 @@ use anyhow::{Context, Result, ensure};
 use capture::{Capture, Target};
 use clap::{Args, Parser, Subcommand};
 use code::Secrets;
-use codec::Format;
+use codec::{Coding, Encoder, Format, can_decode};
 use gpu::Gpu;
 use iroh::{EndpointAddr, RelayUrl, SecretKey};
 use net::Net;
@@ -31,7 +32,7 @@ use share::Room;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use tokio::runtime::Runtime;
-use watch::Shared;
+use watch::{Door, Shared};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 
 /// croc, but for screen sharing. Without a code it shares, with one it watches.
@@ -96,6 +97,9 @@ enum Command {
         /// Send it from a separate process over this kind of network
         #[arg(long, value_enum, conflicts_with = "capture")]
         link: Option<bench::LinkKind>,
+        /// With --link, as if the viewer could not decode AV1
+        #[arg(long, requires = "link", hide = true)]
+        hevc: bool,
         #[arg(long, default_value_t = 60, hide = true)]
         seconds: u32,
     },
@@ -146,8 +150,8 @@ fn run(cli: Cli) -> Result<()> {
         Some(Command::Bench { video, capture: true, load, seconds, .. }) => {
             bench::captured(video.fps, video.bitrate.map(|m| m * 1_000_000), seconds, load)
         }
-        Some(Command::Bench { video, size, seconds, link: Some(kind), .. }) => {
-            bench::networked(format(size, &video), seconds, kind)
+        Some(Command::Bench { video, size, seconds, link: Some(kind), hevc, .. }) => {
+            bench::networked(format(size, &video), seconds, kind, hevc)
         }
         Some(Command::Bench { video, size, seconds, .. }) => bench::synthetic(format(size, &video), seconds),
         None if cli.list => {
@@ -169,11 +173,17 @@ fn run(cli: Cli) -> Result<()> {
                     .and_then(|n| capture::monitors().into_iter().nth(n))
                     .with_context(|| format!("there is no monitor {}", cli.monitor))?,
             };
-            let (w, h) = cli.size.map_or_else(|| target.size(), Ok)?;
-            ensure!(w >= 160 && h >= 90, "{w}x{h} is too small to share");
-            share(&target, format((w & !1, h & !1), &cli.video), !cli.no_audio, cli.max_viewers, cli.relay)
+            let suit = |size| format(suitable(cli.size.unwrap_or(size)), &cli.video);
+            share(&target, suit, !cli.no_audio, cli.max_viewers, cli.relay)
         }
     }
+}
+
+/// The nearest size that every encoder takes.
+fn suitable((width, height): (u32, u32)) -> (u32, u32) {
+    let shrink = (8192.0 / width.max(height).max(1) as f64).min(1.0);
+    let side = |length: u32, least| ((length as f64 * shrink) as u32).max(least) & !1;
+    (side(width, 256), side(height, 144))
 }
 
 fn format((width, height): (u32, u32), video: &Video) -> Format {
@@ -181,11 +191,18 @@ fn format((width, height): (u32, u32), video: &Video) -> Format {
     Format { width, height, fps: video.fps, bitrate }
 }
 
-fn share(target: &Target, format: Format, sound: bool, max_viewers: usize, relay: Option<RelayUrl>) -> Result<()> {
+fn share(
+    target: &Target,
+    suit: impl Fn((u32, u32)) -> Format,
+    sound: bool,
+    max_viewers: usize,
+    relay: Option<RelayUrl>,
+) -> Result<()> {
+    let format = suit(target.size()?);
     // First whatever can fail on this PC, then the network.
     let gpu = Gpu::new()?;
     let mut source = Capture::new(&gpu, target, format.fps)?;
-    codec::Encoder::new(&gpu, format)?;
+    Encoder::new(&gpu, format, Coding::Hevc)?;
 
     let runtime = Runtime::new()?;
     let code = code::generate();
@@ -216,7 +233,7 @@ fn share(target: &Target, format: Format, sound: bool, max_viewers: usize, relay
     let ended = host::run(
         &gpu,
         &mut source,
-        format,
+        suit,
         u32::MAX,
         &room.orders,
         |_, _, _| (),
@@ -232,14 +249,21 @@ fn share(target: &Target, format: Format, sound: bool, max_viewers: usize, relay
 
 fn watch(code: &str, relay: Option<RelayUrl>) -> Result<()> {
     let gpu = Gpu::new()?;
-    codec::Decoder::new(&gpu)?;
+    // Everyone needs this, whatever the host will send.
+    ensure!(
+        can_decode(&gpu, Coding::Hevc, (1920, 1080)),
+        "{} cannot decode HEVC video, so this PC cannot watch.",
+        gpu.maker()?.1
+    );
     let runtime = Runtime::new()?;
     println!("Connecting. This can take a few seconds.");
     let secrets = Secrets::derive(code);
     let host = EndpointAddr::new(secrets.host.public());
     let endpoint = runtime.block_on(net::endpoint(&Net::Internet { relay }, SecretKey::generate()))?;
-    let session = runtime.block_on(watch::persist(&endpoint, &host, &secrets, Duration::from_secs(20)))?;
+    let door = Door { endpoint: endpoint.clone(), host, secrets, av1: can_decode(&gpu, Coding::Av1, (8192, 4320)) };
+    let session = runtime.block_on(door.persist(Duration::from_secs(20)))?;
     let size = (session.welcome.width, session.welcome.height);
+    ensure!(can_decode(&gpu, Coding::Hevc, size), "{} cannot decode video of {}x{}.", gpu.maker()?.1, size.0, size.1);
     println!("Watching {}x{}@{}. F11 fullscreen, M mute, S stats, Esc quit.", size.0, size.1, session.welcome.fps);
 
     let shared = Shared::new();
@@ -254,8 +278,8 @@ fn watch(code: &str, relay: Option<RelayUrl>) -> Result<()> {
     });
     let (frames, packets) = std::sync::mpsc::channel();
     let receiving = runtime.spawn({
-        let (endpoint, shared) = (endpoint.clone(), shared.clone());
-        async move { watch::stay(&endpoint, &host, &secrets, session, frames, &shared).await }
+        let shared = shared.clone();
+        async move { door.stay(session, frames, &shared).await }
     });
     let watched = viewer::run(&gpu, viewer::Feed { packets, shared: Some(shared) }, size, None);
     if receiving.is_finished()

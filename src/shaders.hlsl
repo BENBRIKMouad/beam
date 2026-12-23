@@ -57,18 +57,29 @@ float4 ps_work(Vertex v) : SV_Target {
 
 Texture2D<float4> rgb : register(t0);
 // Captured textures can be larger than the picture in them: `used` is the part that counts.
-cbuffer Convert : register(b0) { float2 used; float half_step; float convert_pad; };
+cbuffer Convert : register(b0) { float2 used; float half_step; float white; };
+
+// With HDR on, Windows hands over linear light, in which plain white is `white`. Without, it is 0.
+float3 colour(float2 uv) {
+    float3 c = rgb.Sample(linear_clamp, uv).rgb;
+    if (white == 0) return c;
+    // Up to plain white, everything looks the way it does without HDR. What is brighter keeps its
+    // hue and fades to white.
+    c = max(c / white, 0);
+    float top = max(c.r, max(c.g, c.b));
+    if (top > 1) c = lerp(1, c / top, 1 / top);
+    return c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1 / 2.4) - 0.055;
+}
 
 float luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
 float ps_y(Vertex v) : SV_Target {
-    return (16 + 219 * luma(rgb.Sample(linear_clamp, v.uv * used).rgb)) / 255;
+    return (16 + 219 * luma(colour(v.uv * used))) / 255;
 }
 
 float2 ps_uv(Vertex v) : SV_Target {
     // Chroma sits on the left luma column of each 2x2 block: a 1-2-1 filter from two bilinear taps.
-    float3 c = 0.5 * (rgb.Sample(linear_clamp, v.uv * used - float2(half_step, 0)).rgb
-                    + rgb.Sample(linear_clamp, v.uv * used).rgb);
+    float3 c = 0.5 * (colour(v.uv * used - float2(half_step, 0)) + colour(v.uv * used));
     float y = luma(c);
     return (128 + 224 * float2((c.b - y) / 1.8556, (c.r - y) / 1.5748)) / 255;
 }

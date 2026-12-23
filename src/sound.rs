@@ -274,7 +274,9 @@ impl Mixer {
     pub fn fill(&mut self, out: &mut [Sample], heard: i64, base: Option<i64>, delay: i64) {
         self.base = base.unwrap_or(self.base);
         // Holding pictures longer gives sound more time as well, so it needs less extra.
-        self.extra = (self.extra + self.delay - delay).clamp(0, 300_000);
+        if self.playing {
+            self.extra = (self.extra + self.delay - delay).clamp(0, 300_000);
+        }
         self.delay = delay;
         self.due = self.base + delay + Self::PICTURE + self.extra;
         let mut speed = self.steer(heard as f64);
@@ -439,6 +441,22 @@ mod tests {
             }
         }
         worst
+    }
+
+    #[test]
+    fn the_picture_waits_for_sound_only_if_there_is_any() {
+        for sound in [false, true] {
+            let mut mixer = Mixer::default();
+            for step in 0..500i64 {
+                if sound {
+                    mixer.add(step * 10_000, vec![[0.1; 2]; PIECE]);
+                }
+                // Pictures were held for long at first, and then no longer.
+                let delay = if step < 200 { 100_000 } else { 0 };
+                mixer.fill(&mut [[0.0; 2]; PIECE], step * 10_000 + 50_000, Some(0), delay);
+            }
+            assert_eq!(mixer.hold() > 0, sound);
+        }
     }
 
     #[test]
