@@ -5,6 +5,7 @@ use crate::host::Orders;
 use crate::net::{self, Bye, Route, WANT_KEY, Welcome, frame_header};
 use crate::pace::{Adapt, Flow, Sample, Verdict};
 use anyhow::{Context, Result, ensure};
+use bytes::Bytes;
 use iroh::Endpoint;
 use iroh::endpoint::{Accepting, Connection, RecvStream, SendStream, VarInt};
 use std::collections::VecDeque;
@@ -38,7 +39,8 @@ struct Member {
     packets: mpsc::Sender<Packet>,
     connection: Connection,
     flow: Arc<Flow>,
-    want: u64,
+    /// The rate for this link. Nothing while its route is not settled yet.
+    want: Option<u64>,
     /// When this link last filled up.
     full: Option<Instant>,
 }
@@ -58,8 +60,15 @@ impl Room {
 
     /// Hands a frame to every viewer. One that has fallen behind misses it, and notices.
     pub fn send(&self, packet: &Packet) {
-        for member in self.members.lock().unwrap().iter() {
+        for member in self.members.lock().unwrap().iter().filter(|m| m.want.is_some()) {
             _ = member.packets.try_send(packet.clone());
+        }
+    }
+
+    /// Sends a piece of sound to every viewer. If it gets lost, it is not missed.
+    pub fn send_sound(&self, piece: Bytes) {
+        for member in self.members.lock().unwrap().iter() {
+            _ = member.connection.send_datagram(piece.clone());
         }
     }
 
@@ -71,29 +80,23 @@ impl Room {
         self.orders.watched.store(false, Relaxed);
     }
 
-    fn join(&self, connection: &Connection, flow: &Arc<Flow>) -> Option<(Seat<'_>, mpsc::Receiver<Packet>, Adapt)> {
+    fn join(&self, connection: &Connection, flow: &Arc<Flow>) -> Option<(Seat<'_>, mpsc::Receiver<Packet>)> {
         let mut members = self.members.lock().unwrap();
         if members.len() >= self.max_viewers {
             return None;
         }
-        // Half speed at first, because the link is unknown. Unless others already watch.
-        let max = self.format.bitrate;
-        let start = if members.is_empty() { max / 2 } else { self.orders.bitrate.load(Relaxed) };
-        let adapt = Adapt::new(max, start);
+
         let (packets, receiver) = mpsc::channel(self.format.fps as usize);
         let id = self.count.fetch_add(1, Relaxed) + 1;
-        members.push(Member { id, packets, connection: connection.clone(), flow: flow.clone(), want: adapt.want, full: None });
-        drop(members);
-        self.orders.watched.store(true, Relaxed);
-        self.orders.key.store(true, Relaxed);
-        self.settle();
-        Some((Seat { room: self, id }, receiver, adapt))
+        members.push(Member { id, packets, connection: connection.clone(), flow: flow.clone(), want: None, full: None });
+        Some((Seat { room: self, id }, receiver))
     }
 
     /// Everyone gets the same stream, so the slowest link sets its rate.
     fn settle(&self) {
         let members = self.members.lock().unwrap();
-        let Some(target) = members.iter().map(|m| m.want).min() else { return };
+        let Some(target) = members.iter().filter_map(|m| m.want).min() else { return };
+        self.orders.watched.store(true, Relaxed);
         for member in members.iter() {
             member.flow.set(target, member.full.is_some_and(|t| t.elapsed() < Duration::from_secs(1)));
         }
@@ -112,7 +115,7 @@ impl Room {
             // Each viewer has a link of their own, so a speed of their own.
             let flow = Flow::new(self.orders.bitrate.load(Relaxed));
             let config = endpoint.create_server_config_builder(vec![net::ALPN.to_vec()]);
-            let config = Arc::new(config.set_transport_config(net::transport(flow.clone())).build());
+            let config = Arc::new(config.set_transport_config(net::transport(flow.clone(), true)).build());
             tokio::spawn(async move {
                 let Ok(accepting) = incoming.accept_with(config) else { return };
                 let Ok(Ok((connection, talk))) = timeout(PATIENCE, room.check(accepting)).await else { return };
@@ -139,14 +142,14 @@ impl Room {
     }
 
     async fn attend(&self, connection: Connection, flow: Arc<Flow>, (mut say, mut hear): (SendStream, RecvStream)) {
-        let Some((seat, packets, adapt)) = self.join(&connection, &flow) else {
+        let Some((seat, packets)) = self.join(&connection, &flow) else {
             Bye::Full.say(&connection);
             return;
         };
         let Format { width, height, fps, .. } = self.format;
         if say.write_all(&Welcome { width, height, fps }.to_bytes()).await.is_ok() {
             // Held open: it ends when the connection does.
-            let result = self.stream(&connection, &flow, &seat, packets, adapt, &mut hear).await;
+            let result = self.stream(&connection, &flow, &seat, packets, &mut hear).await;
             let why = match (result, Bye::from(&connection)) {
                 (Ok(Verdict::TooSlow), _) => {
                     Bye::TooSlow.say(&connection);
@@ -164,18 +167,19 @@ impl Room {
         flow: &Flow,
         seat: &Seat<'_>,
         mut packets: mpsc::Receiver<Packet>,
-        mut adapt: Adapt,
         hear: &mut RecvStream,
     ) -> Result<Verdict> {
-        let joined = Instant::now();
+        let mut route = self.settled(connection).await?;
+        self.announce(seat.id, &route, true);
+        // Half speed at first, because the link is unknown. Unless others already watch.
+        let start = if self.orders.watched.load(Relaxed) { self.orders.bitrate.load(Relaxed) } else { self.most(&route) / 2 };
+        let mut adapt = self.adapt(&route, start);
         let mut tick = tokio::time::interval(Duration::from_millis(50));
         let mut line = Line::default();
-        let mut announced = None::<bool>;
-        let mut path = String::new();
         let mut asked = [0; 16];
         // Until when to send nothing, and whether a new rate, lower or not, has yet to take effect.
-        let mut hold = None::<Instant>;
-        let mut news = None::<bool>;
+        let mut hold = Some(Instant::now());
+        let mut news = Some(false);
         loop {
             tokio::select! {
                 packet = packets.recv() => {
@@ -199,18 +203,16 @@ impl Room {
                     }
                 }
                 _ = tick.tick() => {
-                    let Some(route) = Route::of(connection) else { continue };
-                    if announced != Some(route.relayed) && (!route.relayed || joined.elapsed() > Duration::from_secs(3)) {
-                        self.announce(seat.id, &route, announced.is_none());
-                        announced = Some(route.relayed);
-                    }
-                    if path != route.id {
-                        let max = self.most(&route);
-                        // The first path starts as decided on joining.
-                        adapt = Adapt::new(max, if path.is_empty() { adapt.want } else { max / 2 });
-                        path = route.id;
+                    let Some(now) = Route::of(connection) else { continue };
+                    if now.id != route.id {
+                        let other = now.relayed != route.relayed;
+                        adapt = self.adapt(&now, if other { self.most(&now) / 2 } else { adapt.want });
+                        if other {
+                            self.announce(seat.id, &now, false);
+                        }
                         news = Some(false);
                     }
+                    route = now;
                     let before = adapt.want;
                     let oldest = line.overdue(adapt.want);
                     let Route { rtt, sent, lost, .. } = route;
@@ -220,6 +222,10 @@ impl Room {
                         Verdict::Late(wait) => {
                             line.clear();
                             hold = Some(Instant::now() + wait);
+                        }
+                        Verdict::Silent => {
+                            line.clear();
+                            hold = Some(Instant::now() + Duration::from_millis(60));
                         }
                         Verdict::Fine => {}
                     }
@@ -241,6 +247,28 @@ impl Room {
         }
     }
 
+    /// Waits a moment for a direct connection. It often takes over from a relay right after joining,
+    /// and until then the relay's limit would slow everyone down.
+    async fn settled(&self, connection: &Connection) -> Result<Route> {
+        let joined = Instant::now();
+        loop {
+            if let Some(reason) = connection.close_reason() {
+                return Err(reason.into());
+            }
+            match Route::of(connection) {
+                Some(route) if self.most(&route) == self.format.bitrate || joined.elapsed() > Duration::from_secs(3) => {
+                    return Ok(route);
+                }
+                _ => tokio::time::sleep(Duration::from_millis(20)).await,
+            }
+        }
+    }
+
+    fn adapt(&self, route: &Route, start: u64) -> Adapt {
+        // Below about a twelfth of the full rate there is no picture worth watching.
+        Adapt::new(self.most(route), start, (self.format.bitrate / 12).max(1_000_000))
+    }
+
     /// The highest rate for this route.
     fn most(&self, route: &Route) -> u64 {
         let cap = if route.relayed && !self.own_relay { PUBLIC_RELAY_RATE } else { u64::MAX };
@@ -258,12 +286,13 @@ impl Room {
     }
 }
 
-/// Closes a stranger's connection if checking them is cut short.
+/// Closes a stranger's connection if checking them is cut short. It gives no reason, because a slow
+/// friend should try again.
 struct Close<'a>(&'a Connection);
 
 impl Drop for Close<'_> {
     fn drop(&mut self) {
-        Bye::WrongCode.say(self.0);
+        self.0.close(VarInt::from_u32(0), b"");
     }
 }
 
@@ -276,7 +305,7 @@ struct Seat<'a> {
 impl Seat<'_> {
     fn want(&self, rate: u64, full: bool) {
         if let Some(member) = self.room.members.lock().unwrap().iter_mut().find(|m| m.id == self.id) {
-            member.want = rate;
+            member.want = Some(rate);
             if full {
                 member.full = Some(Instant::now());
             }
@@ -289,7 +318,7 @@ impl Drop for Seat<'_> {
     fn drop(&mut self) {
         let mut members = self.room.members.lock().unwrap();
         members.retain(|m| m.id != self.id);
-        self.room.orders.watched.store(!members.is_empty(), Relaxed);
+        self.room.orders.watched.store(members.iter().any(|m| m.want.is_some()), Relaxed);
         drop(members);
         self.room.settle();
     }
@@ -365,7 +394,7 @@ pub async fn open(net: &net::Net, room: &Arc<Room>) -> Result<Endpoint> {
 mod tests {
     use super::*;
     use crate::net::Net;
-    use crate::watch::{self, End, Playout, Shared, join};
+    use crate::watch::{self, End, Shared, join};
     use iroh::{EndpointAddr, SecretKey};
     use std::net::Ipv4Addr;
 
@@ -404,7 +433,7 @@ mod tests {
     }
 
     fn shared() -> Shared {
-        Shared { board: Default::default(), playout: Arc::new(Mutex::new(Playout::new())), want_key: Default::default() }
+        Shared::new()
     }
 
     /// Fails if the host sent a single stream or datagram before hanging up.
@@ -414,7 +443,7 @@ mod tests {
             r = connection.accept_bi() => assert!(r.is_err(), "the host opened a stream"),
             r = connection.read_datagram() => assert!(r.is_err(), "the host sent a datagram"),
         }
-        assert_eq!(Bye::from(connection), Some(Bye::WrongCode));
+        assert!(connection.close_reason().is_some());
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -427,6 +456,15 @@ mod tests {
         let extra = join(&rig.viewer, rig.address(), &rig.secrets).await.map(|_| ()).unwrap_err();
         assert_eq!(extra.downcast_ref(), Some(&Bye::Full));
 
+        // Frames are for viewers whose route has settled.
+        while rig.room.members.lock().unwrap().iter().any(|m| m.want.is_none()) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        rig.room.send_sound(Bytes::from_static(b"sound"));
+        for session in &sessions {
+            assert_eq!(session.connection.read_datagram().await.unwrap(), &b"sound"[..]);
+        }
         let mut watching = Vec::new();
         for mut session in sessions {
             let (frames, received) = std::sync::mpsc::channel();

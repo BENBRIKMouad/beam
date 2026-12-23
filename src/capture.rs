@@ -104,6 +104,13 @@ impl Target {
         Ok((size.Width as u32, size.Height as u32))
     }
 
+    /// The program that a window belongs to.
+    pub fn program(&self) -> Option<u32> {
+        let mut pid = 0;
+        self.is_window.then(|| unsafe { GetWindowThreadProcessId(HWND(self.handle as _), Some(&mut pid)) });
+        (pid != 0).then_some(pid)
+    }
+
     fn exists(&self) -> bool {
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         unsafe {

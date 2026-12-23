@@ -101,6 +101,34 @@ an IPv4 one, so iroh cannot find a way around it.
 - Over the real iroh network, between two processes on this PC: the code appears after 3.7 s and the viewer's window
   1.3 s after typing it. Not yet tested between two homes, or through a relay.
 
+## Phase 4: sound (2026-12-23)
+
+A separate program plays a very quiet click every second, and Windows' own recording of what each side plays tells when
+it was heard. "Behind" is how much longer the sound took than the picture made at that moment. 3440×1440@120.
+
+| `beam bench --link` | Gate | clean, 10 minutes | lossy, 24 s | squeeze, 24 s |
+|---|---|---|---|---|
+| Sound behind the picture, median | ≤ 50 ms | **40.5 ms** | 26.3 ms | 44.2 ms |
+| range | ≤ 50 ms | 32.6 to 50.0 ms | 15.5 to 49.1 ms | 39.0 to 149.4 ms |
+| first tenth / last tenth of the run | no drift | 41.5 / 35.7 ms | | |
+
+- Of the 600 clicks in ten minutes, one was over the limit, by less than 0.1 ms, 1.4 s after the start.
+- When the capacity suddenly drops to a third, sound trails by up to 150 ms for about two seconds.
+- Sound takes about 58 ms from host to viewer, and nearly all of that is Windows, which records and plays in blocks of
+  10 ms. The picture is much quicker, so it waits up to 20 ms when sound would otherwise be more than 40 ms behind.
+  That costs about 5 ms on a clean link, and nothing when muted or with `--no-audio`.
+- Both sides ran on one PC, so they shared a clock. Clocks that disagree are covered by a simulation in
+  `src/sound.rs`: ten minutes at ±200 ppm, never more than 6 ms from the intended moment.
+- The test `an_excluded_program_stays_out_of_the_stream` plays two real tones and records like a share does: the
+  excluded one is 100,000 times weaker, the other comes through. It uses a stand-in, not Discord itself.
+
+### Fixed after a review of phase 3
+
+- A route that becomes longer, a hiccup of 0.3 s or a viewer who vanishes no longer lowers the quality for everyone.
+- Someone without the code can no longer make the host set aside much memory. Sixteen silent connections at a time
+  can still keep others out until they time out, 5 s later. Only someone who knows the code's public half can do that.
+- "Bitrate" above is what the encoder produced. "Longest freeze" counts from the first frame to the last.
+
 ## Encoder settings
 
 Time for one frame to be drawn, converted and encoded, p50. Run with

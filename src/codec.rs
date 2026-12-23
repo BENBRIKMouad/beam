@@ -1,5 +1,7 @@
 //! HEVC encode and decode through FFmpeg, on D3D11 textures. All FFmpeg calls live here.
+use crate::audio::{RATE, Sample};
 use crate::gpu::Gpu;
+use crate::sound::PIECE;
 use anyhow::{Result, anyhow, bail, ensure};
 use bytes::Bytes;
 use ffmpeg_sys_next::*;
@@ -260,8 +262,7 @@ impl Decoder {
         let ctx = self.codec.ctx;
         unsafe {
             let p = self.codec.packet;
-            check(av_new_packet(p, packet.data.len() as c_int), "decode")?;
-            std::ptr::copy_nonoverlapping(packet.data.as_ptr(), (*p).data, packet.data.len());
+            fill(p, &packet.data)?;
             (*p).pts = packet.number as i64;
             let sent = avcodec_send_packet(ctx, p);
             av_packet_unref(p);
@@ -304,6 +305,95 @@ unsafe extern "C" fn pick_d3d11(ctx: *mut AVCodecContext, mut offered: *const AV
         (*ctx).hw_frames_ctx = pool;
         AVPixelFormat::AV_PIX_FMT_D3D11
     }
+}
+
+/// Opus, in pieces of 10 ms.
+pub struct SoundEncoder {
+    codec: Codec,
+}
+
+impl SoundEncoder {
+    pub fn new() -> Result<Self> {
+        unsafe {
+            let found = avcodec_find_encoder_by_name(c"libopus".as_ptr());
+            ensure!(!found.is_null(), "this FFmpeg build has no Opus encoder");
+            let codec = Codec::new(found)?;
+            let c = &mut *codec.ctx;
+            c.sample_rate = RATE as c_int;
+            c.sample_fmt = AVSampleFormat::AV_SAMPLE_FMT_FLT;
+            c.bit_rate = 128_000;
+            av_channel_layout_default(&mut c.ch_layout, 2);
+            check(av_opt_set(c.priv_data, c"frame_duration".as_ptr(), c"10".as_ptr(), 0), "Opus")?;
+            check(av_opt_set(c.priv_data, c"application".as_ptr(), c"lowdelay".as_ptr(), 0), "Opus")?;
+            check(avcodec_open2(codec.ctx, found, null_mut()), "Opus encoder")?;
+            ensure!(c.frame_size as usize == PIECE, "Opus wants another piece size");
+            Ok(Self { codec })
+        }
+    }
+
+    pub fn encode(&mut self, samples: &[Sample]) -> Result<Bytes> {
+        ensure!(samples.len() == PIECE, "a piece of sound has the wrong length");
+        let frame = Frame::empty()?;
+        let (ctx, packet) = (self.codec.ctx, self.codec.packet);
+        unsafe {
+            let f = &mut *frame.0;
+            f.format = AVSampleFormat::AV_SAMPLE_FMT_FLT as c_int;
+            f.sample_rate = RATE as c_int;
+            f.nb_samples = PIECE as c_int;
+            av_channel_layout_default(&mut f.ch_layout, 2);
+            check(av_frame_get_buffer(frame.0, 0), "sound")?;
+            std::ptr::copy_nonoverlapping(samples.as_ptr(), f.data[0] as *mut Sample, PIECE);
+            check(avcodec_send_frame(ctx, frame.0), "encode sound")?;
+            check(avcodec_receive_packet(ctx, packet), "encode sound")?;
+            let out = Bytes::copy_from_slice(std::slice::from_raw_parts((*packet).data, (*packet).size as usize));
+            av_packet_unref(packet);
+            Ok(out)
+        }
+    }
+}
+
+pub struct SoundDecoder {
+    codec: Codec,
+}
+
+impl SoundDecoder {
+    pub fn new() -> Result<Self> {
+        unsafe {
+            let found = avcodec_find_decoder_by_name(c"libopus".as_ptr());
+            ensure!(!found.is_null(), "this FFmpeg build has no Opus decoder");
+            let codec = Codec::new(found)?;
+            let c = &mut *codec.ctx;
+            c.sample_rate = RATE as c_int;
+            c.request_sample_fmt = AVSampleFormat::AV_SAMPLE_FMT_FLT;
+            av_channel_layout_default(&mut c.ch_layout, 2);
+            check(avcodec_open2(codec.ctx, found, null_mut()), "Opus decoder")?;
+            Ok(Self { codec })
+        }
+    }
+
+    pub fn decode(&mut self, data: &[u8]) -> Result<Vec<Sample>> {
+        let frame = Frame::empty()?;
+        unsafe {
+            fill(self.codec.packet, data)?;
+            let sent = avcodec_send_packet(self.codec.ctx, self.codec.packet);
+            av_packet_unref(self.codec.packet);
+            check(sent, "decode sound")?;
+            check(avcodec_receive_frame(self.codec.ctx, frame.0), "decode sound")?;
+            let f = &*frame.0;
+            let expected = f.format == AVSampleFormat::AV_SAMPLE_FMT_FLT as c_int && f.ch_layout.nb_channels == 2;
+            ensure!(expected && f.nb_samples as usize == PIECE, "unexpected sound format");
+            Ok(std::slice::from_raw_parts(f.data[0] as *const Sample, PIECE).to_vec())
+        }
+    }
+}
+
+/// Copies `data` into a packet, with the padding that decoders read beyond the end.
+unsafe fn fill(packet: *mut AVPacket, data: &[u8]) -> Result<()> {
+    unsafe {
+        check(av_new_packet(packet, data.len() as c_int), "decode")?;
+        std::ptr::copy_nonoverlapping(data.as_ptr(), (*packet).data, data.len());
+    }
+    Ok(())
 }
 
 /// Leaves only errors on the terminal.

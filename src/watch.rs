@@ -2,12 +2,16 @@
 use crate::code::Secrets;
 use crate::codec::Packet;
 use crate::net::{self, Bye, Route, WANT_KEY, Welcome, read_frame};
+use crate::sound;
+use crate::telemetry::{micros, now};
 use crate::viewer::Board;
 use anyhow::{Context, Result, anyhow};
+use bytes::Bytes;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr};
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::mpsc::Sender;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
@@ -40,6 +44,9 @@ pub async fn join(endpoint: &Endpoint, host: EndpointAddr, secrets: &Secrets) ->
 pub struct Shared {
     pub board: Arc<Board>,
     pub playout: Arc<Mutex<Playout>>,
+    /// Sound as it arrives.
+    pub sound: Sender<Bytes>,
+    pub muted: Arc<AtomicBool>,
     /// The decoder cannot continue without a keyframe.
     pub want_key: Arc<Notify>,
 }
@@ -95,6 +102,19 @@ pub enum End {
     Closed,
 }
 
+impl Shared {
+    /// Starts playing sound as well.
+    pub fn new() -> Self {
+        let (sound, pieces) = channel();
+        let (playout, muted) = (Arc::new(Mutex::new(Playout::new())), Arc::new(AtomicBool::new(false)));
+        std::thread::spawn({
+            let (playout, muted) = (playout.clone(), muted.clone());
+            move || sound::play(pieces, playout, muted)
+        });
+        Self { board: Default::default(), playout, sound, muted, want_key: Default::default() }
+    }
+}
+
 /// Receives until the connection ends.
 pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Shared) -> End {
     let connection = session.connection.clone();
@@ -114,23 +134,29 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
                 let Ok(Ok(packet)) = read else { continue };
                 bytes += packet.data.len();
                 let (ready, jumped) = order.add(packet);
+                if order.overflowing() {
+                    return End::Closed;
+                }
                 let mut playout = shared.playout.lock().unwrap();
                 if jumped {
                     playout.restart();
                 }
                 for packet in ready {
-                    playout.ready(packet.made, crate::telemetry::micros(crate::telemetry::now()));
+                    playout.ready(packet.made, micros(now()));
                     if frames.send(packet).is_err() {
                         return End::Closed;
                     }
                 }
             }
+            Ok(piece) = connection.read_datagram() => { _ = shared.sound.send(piece); }
             _ = shared.want_key.notified() => { _ = session.say.write_all(&[WANT_KEY]).await; }
             _ = tick.tick() => {
                 let mbps = bytes as f64 * 8.0 / since.elapsed().as_secs_f64() / 1e6;
                 (bytes, since) = (0, Instant::now());
                 let route = Route::of(&connection).map_or("no route".into(), |r| r.describe());
-                let delay = shared.playout.lock().unwrap().delay() / 1000;
+                let playout = shared.playout.lock().unwrap();
+                let delay = (playout.delay() + playout.hold) / 1000;
+                drop(playout);
                 *shared.board.stats.lock().unwrap() = format!("{mbps:.1} Mbps, {route}, {delay} ms buffer");
             }
         }
@@ -145,6 +171,11 @@ struct Order {
 }
 
 impl Order {
+    /// Far more than a bad link ever leaves waiting. Only a hostile host gets here.
+    fn overflowing(&self) -> bool {
+        self.waiting.len() > 600 || self.waiting.values().map(|p| p.data.len()).sum::<usize>() > 64 << 20
+    }
+
     /// Returns what can be decoded now, and whether frames were skipped to get there.
     fn add(&mut self, packet: Packet) -> (Vec<Packet>, bool) {
         let (mut ready, mut jumped) = (Vec::new(), false);
@@ -179,6 +210,8 @@ pub struct Playout {
     /// Smallest of those over a longer time: the trip without any waiting.
     base: VecDeque<(i64, i64)>,
     delay: i64,
+    /// Longer still, because sound takes longer than the picture.
+    pub hold: i64,
     counted: u32,
     began: i64,
 }
@@ -191,7 +224,7 @@ impl Playout {
     const MOST: i64 = 250_000;
 
     pub fn new() -> Self {
-        Self { history: VecDeque::new(), base: VecDeque::new(), delay: 0, counted: 0, began: 0 }
+        Self { history: VecDeque::new(), base: VecDeque::new(), delay: 0, hold: 0, counted: 0, began: 0 }
     }
 
     /// Forgets old trouble, after a jump or a new connection.
@@ -241,9 +274,14 @@ impl Playout {
         self.delay
     }
 
+    /// The quickest trip lately, if known.
+    pub fn base(&self) -> Option<i64> {
+        self.base.front().map(|(_, trip)| *trip)
+    }
+
     /// When something made at `made` by the host's clock should be shown, by ours.
     pub fn due(&self, made: i64) -> i64 {
-        self.base.front().map_or(0, |(_, base)| made + base + self.delay)
+        self.base.front().map_or(0, |(_, base)| made + base + self.delay + self.hold)
     }
 }
 

@@ -58,12 +58,17 @@ impl std::fmt::Display for Bye {
     }
 }
 
-pub fn transport(flow: Arc<Flow>) -> QuicTransportConfig {
+/// What a host accepts from others is tiny, so that strangers cannot fill its memory.
+pub fn transport(flow: Arc<Flow>, host: bool) -> QuicTransportConfig {
+    let (streams, stream, all) = if host { (0, 1 << 10, 4 << 10) } else { (512, MAX_FRAME, 4 * MAX_FRAME) };
     QuicTransportConfig::builder()
         // Each frame has its own stream, and a slow link can have many under way.
-        .max_concurrent_uni_streams(VarInt::from_u32(4096))
-        .stream_receive_window(VarInt::from_u32(MAX_FRAME))
-        .receive_window(VarInt::from_u32(4 * MAX_FRAME))
+        .max_concurrent_uni_streams(VarInt::from_u32(streams))
+        .max_concurrent_bidi_streams(VarInt::from_u32(host as u32))
+        // Without any at all, sending them would be refused too.
+        .datagram_receive_buffer_size(Some(if host { 1 << 10 } else { 1 << 20 }))
+        .stream_receive_window(VarInt::from_u32(stream))
+        .receive_window(VarInt::from_u32(all))
         .send_window(4 * MAX_FRAME as u64)
         .max_idle_timeout(Some(SILENCE.try_into().expect("short enough")))
         .keep_alive_interval(Duration::from_secs(1))
@@ -80,7 +85,8 @@ pub async fn endpoint(net: &Net, identity: SecretKey) -> Result<Endpoint> {
             Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled).clear_ip_transports().bind_addr(*address)?
         }
     };
-    let builder = builder.secret_key(identity).alpns(vec![ALPN.to_vec()]).transport_config(transport(Flow::new(1_000_000)));
+    let builder =
+        builder.secret_key(identity).alpns(vec![ALPN.to_vec()]).transport_config(transport(Flow::new(1_000_000), false));
     builder.bind().await.context("could not open a network socket")
 }
 

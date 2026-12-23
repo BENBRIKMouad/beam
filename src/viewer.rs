@@ -20,7 +20,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F11, VK_S};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F11, VK_M, VK_S};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Interface, s, w};
 
@@ -61,6 +61,7 @@ pub struct Feed {
 pub fn run(gpu: &Gpu, feed: Feed, size: (u32, u32), telemetry: Option<Arc<Telemetry>>) -> Result<()> {
     let mut window = Window::open(gpu, size)?;
     let board = feed.shared.as_ref().map(|s| s.board.clone()).unwrap_or_default();
+    let muted = feed.shared.as_ref().map(|s| s.muted.clone());
     let mailbox = Arc::new(Mailbox {
         newest: Mutex::new(None),
         closed: AtomicBool::new(false),
@@ -90,6 +91,12 @@ pub fn run(gpu: &Gpu, feed: Feed, size: (u32, u32), telemetry: Option<Arc<Teleme
             (shown, since) = (0, Instant::now());
         }
         let mut wanted = board.notice.lock().unwrap().clone();
+        if let Some(muted) = &muted {
+            muted.store(MUTE.get(), SeqCst);
+        }
+        if MUTE.get() {
+            wanted = format!("{wanted}\nMuted").trim().into();
+        }
         if STATS.get() {
             wanted = format!("{wanted}\n{fps:.0} fps, {}", board.stats.lock().unwrap()).trim().into();
         }
@@ -143,9 +150,9 @@ pub fn decode_all(gpu: &Gpu, feed: Feed, telemetry: Option<&Telemetry>, mut show
             }
             let time = micros(now());
             let playout = shared.playout.lock().unwrap();
-            let (due, delay) = (playout.due(packet.made), playout.delay());
+            let (due, delay) = (playout.due(packet.made), playout.delay() + playout.hold);
             drop(playout);
-            if !packet.key && time - packet.arrived > delay + 500_000 {
+            if time - packet.arrived > delay + if packet.key { 2_000_000 } else { 500_000 } {
                 // This PC cannot keep up. Start over from a new picture rather than fall behind.
                 lost = true;
                 shared.want_key.notify_one();
@@ -183,6 +190,7 @@ thread_local! {
     // Set by the window procedure, read by `pump`.
     static OPEN: Cell<bool> = const { Cell::new(false) };
     static RESIZED: Cell<bool> = const { Cell::new(false) };
+    static MUTE: Cell<bool> = const { Cell::new(false) };
     static STATS: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -317,6 +325,10 @@ impl Window {
             self.resize(gpu)?;
         }
         let texture = frame.texture();
+        // Views keep their texture alive, so let go of those from an earlier decoder.
+        if self.views.keys().next().is_some_and(|(old, _)| *old != texture.as_raw() as usize) {
+            self.views.clear();
+        }
         let views = match self.views.entry((texture.as_raw() as usize, frame.slice())) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => e.insert([
@@ -383,6 +395,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         WM_DESTROY => OPEN.set(false),
         WM_SIZE => RESIZED.set(true),
         WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => OPEN.set(false),
+        WM_KEYDOWN if wparam.0 == VK_M.0 as usize => MUTE.set(!MUTE.get()),
         WM_KEYDOWN if wparam.0 == VK_S.0 as usize => STATS.set(!STATS.get()),
         WM_KEYDOWN if wparam.0 == VK_F11.0 as usize => toggle_fullscreen(hwnd),
         _ => return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },

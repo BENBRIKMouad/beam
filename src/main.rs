@@ -1,3 +1,4 @@
+mod audio;
 mod bench;
 mod capture;
 mod code;
@@ -10,6 +11,7 @@ mod moving;
 mod net;
 mod pace;
 mod share;
+mod sound;
 mod telemetry;
 #[cfg(test)]
 mod tests;
@@ -26,10 +28,10 @@ use gpu::Gpu;
 use iroh::{EndpointAddr, RelayUrl, SecretKey};
 use net::Net;
 use share::Room;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use tokio::runtime::Runtime;
-use watch::{Playout, Shared};
+use watch::Shared;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 
 /// croc, but for screen sharing. Without a code it shares, with one it watches.
@@ -39,7 +41,7 @@ struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
     /// Code of the share to watch, like maple-orbit-tundra-fig
-    #[arg(num_args = 1.., conflicts_with_all = ["monitor", "window", "list", "size", "fps", "bitrate", "max_viewers"])]
+    #[arg(num_args = 1.., conflicts_with_all = ["monitor", "window", "list", "size", "fps", "bitrate", "no_audio", "max_viewers"])]
     code: Vec<String>,
     /// Monitor to share, as numbered by --list
     #[arg(long, value_name = "N", default_value_t = 1)]
@@ -55,6 +57,9 @@ struct Cli {
     size: Option<(u32, u32)>,
     #[command(flatten)]
     video: Video,
+    /// Share the picture only
+    #[arg(long)]
+    no_audio: bool,
     /// How many can watch at once
     #[arg(long, value_name = "N", default_value_t = 4)]
     max_viewers: usize,
@@ -102,6 +107,13 @@ enum Command {
         fps: u32,
         bitrate: u64,
         seconds: u32,
+        clicker: u32,
+    },
+    #[command(hide = true)]
+    Clicks {
+        seconds: u32,
+        #[arg(long)]
+        detach: bool,
     },
     #[command(hide = true)]
     MovingPicture { work_ms: f32 },
@@ -127,8 +139,9 @@ fn main() -> std::process::ExitCode {
 fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Some(Command::MovingPicture { work_ms }) => moving::run(work_ms),
-        Some(Command::BenchHost { code, size: (width, height), fps, bitrate, seconds }) => {
-            bench::host_process(&code, Format { width, height, fps, bitrate }, seconds)
+        Some(Command::Clicks { seconds, detach }) => bench::click(seconds, detach),
+        Some(Command::BenchHost { code, size: (width, height), fps, bitrate, seconds, clicker }) => {
+            bench::host_process(&code, Format { width, height, fps, bitrate }, seconds, clicker)
         }
         Some(Command::Bench { video, capture: true, load, seconds, .. }) => {
             bench::captured(video.fps, video.bitrate.map(|m| m * 1_000_000), seconds, load)
@@ -158,7 +171,7 @@ fn run(cli: Cli) -> Result<()> {
             };
             let (w, h) = cli.size.map_or_else(|| target.size(), Ok)?;
             ensure!(w >= 160 && h >= 90, "{w}x{h} is too small to share");
-            share(&target, format((w & !1, h & !1), &cli.video), cli.max_viewers, cli.relay)
+            share(&target, format((w & !1, h & !1), &cli.video), !cli.no_audio, cli.max_viewers, cli.relay)
         }
     }
 }
@@ -168,7 +181,7 @@ fn format((width, height): (u32, u32), video: &Video) -> Format {
     Format { width, height, fps: video.fps, bitrate }
 }
 
-fn share(target: &Target, format: Format, max_viewers: usize, relay: Option<RelayUrl>) -> Result<()> {
+fn share(target: &Target, format: Format, sound: bool, max_viewers: usize, relay: Option<RelayUrl>) -> Result<()> {
     // First whatever can fail on this PC, then the network.
     let gpu = Gpu::new()?;
     let mut source = Capture::new(&gpu, target, format.fps)?;
@@ -195,6 +208,11 @@ fn share(target: &Target, format: Format, max_viewers: usize, relay: Option<Rela
             }
         }
     });
+    if sound {
+        let room = room.clone();
+        let what = target.program().map_or(sound::Audience::Monitor, sound::Audience::Program);
+        std::thread::spawn(move || sound::share(what, || room.orders.watched.load(Relaxed), |piece| room.send_sound(piece)));
+    }
     let ended = host::run(
         &gpu,
         &mut source,
@@ -222,10 +240,18 @@ fn watch(code: &str, relay: Option<RelayUrl>) -> Result<()> {
     let endpoint = runtime.block_on(net::endpoint(&Net::Internet { relay }, SecretKey::generate()))?;
     let session = runtime.block_on(watch::persist(&endpoint, &host, &secrets, Duration::from_secs(20)))?;
     let size = (session.welcome.width, session.welcome.height);
-    println!("Watching {}x{}@{}. F11 fullscreen, S stats, Esc quit.", size.0, size.1, session.welcome.fps);
+    println!("Watching {}x{}@{}. F11 fullscreen, M mute, S stats, Esc quit.", size.0, size.1, session.welcome.fps);
 
-    let shared =
-        Shared { board: Default::default(), playout: Arc::new(Mutex::new(Playout::new())), want_key: Default::default() };
+    let shared = Shared::new();
+    runtime.spawn({
+        let endpoint = endpoint.clone();
+        async move {
+            if tokio::signal::ctrl_c().await.is_ok() {
+                endpoint.close().await;
+                std::process::exit(0);
+            }
+        }
+    });
     let (frames, packets) = std::sync::mpsc::channel();
     let receiving = runtime.spawn({
         let (endpoint, shared) = (endpoint.clone(), shared.clone());

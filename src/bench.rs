@@ -1,4 +1,5 @@
 //! `beam bench`: the whole pipeline on this machine, with every frame timed and checked.
+use crate::audio::{Heard, RATE, Speaker, Tap};
 use crate::capture::{self, Capture};
 use crate::code::{self, Secrets};
 use crate::codec::{Format, Packet};
@@ -8,10 +9,11 @@ use crate::link::{self, Conditions};
 use crate::moving::Moving;
 use crate::net::{self, Net};
 use crate::share::{self, Room};
-use crate::telemetry::{STAGES, Stage, Telemetry, now, ticks_per_ms};
+use crate::sound::{self, Audience};
+use crate::telemetry::{STAGES, Stage, Telemetry, micros, now, ticks_per_ms};
 use crate::usage::{self, Usage};
 use crate::viewer::{self, Feed};
-use crate::watch::{self, Playout, Shared};
+use crate::watch::{self, Shared};
 use anyhow::{Context, Result, anyhow, ensure};
 use iroh::{EndpointAddr, SecretKey};
 use std::io::{BufRead, BufReader, Write};
@@ -20,6 +22,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, channel, sync_channel};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::Duration;
 use tokio::runtime::Runtime;
 
@@ -167,8 +170,19 @@ pub fn networked(format: Format, seconds: u32, kind: LinkKind) -> Result<()> {
     describe(format, seconds);
     let code = code::generate();
     let size = format!("{}x{}", format.width, format.height);
+    // Started by a process that is gone, or its sound would count as this viewer's own.
+    let mut starting = Command::new(std::env::current_exe()?)
+        .args(["clicks", &(seconds + 5).to_string(), "--detach"])
+        .stdout(Stdio::piped())
+        .spawn()?;
+    // Only one line: the player keeps the pipe open.
+    let clicker = BufReader::new(starting.stdout.take().unwrap()).lines().next().context("no clicks")??;
+    let clicker: u32 = clicker.parse()?;
+    starting.wait()?;
+    let numbers = [format.fps as u64, format.bitrate, seconds as u64, clicker as u64].map(|n| n.to_string());
     let mut child = Command::new(std::env::current_exe()?)
-        .args(["bench-host", &code, &size, &format.fps.to_string(), &format.bitrate.to_string(), &seconds.to_string()])
+        .args(["bench-host", &code, &size])
+        .args(numbers)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -197,9 +211,10 @@ pub fn networked(format: Format, seconds: u32, kind: LinkKind) -> Result<()> {
     let telemetry = Telemetry::new(&gpu, frames as usize)?;
     let endpoint = runtime.block_on(net::endpoint(&Net::Loopback(ours), SecretKey::generate()))?;
     let mut session = runtime.block_on(watch::join(&endpoint, to, &secrets))?;
-    let shared =
-        Shared { board: Default::default(), playout: Arc::new(Mutex::new(Playout::new())), want_key: Default::default() };
+    let shared = Shared::new();
 
+    let listening = Arc::new(AtomicBool::new(true));
+    let sounds = [clicker, std::process::id()].map(|pid| clicks_from(pid, listening.clone()));
     let usage = Usage::start()?;
     let (tx, packets) = channel();
     runtime.spawn({
@@ -225,6 +240,8 @@ pub fn networked(format: Format, seconds: u32, kind: LinkKind) -> Result<()> {
     runtime.block_on(endpoint.close());
     telemetry.finish();
     watched?;
+    listening.store(false, Relaxed);
+    let [made, heard] = sounds.map(|s| s.join().unwrap_or_default());
 
     let mut sent = Sent::default();
     let (mut cores, mut engines) = (usage.cpu_cores, usage.gpu);
@@ -246,18 +263,24 @@ pub fn networked(format: Format, seconds: u32, kind: LinkKind) -> Result<()> {
     sent.report(seconds, cores, &engines);
     check(&telemetry);
     let squeezed = *squeezed.lock().unwrap();
+    compare_sound(&telemetry, &made, &heard);
     timeline(&telemetry, format.fps, (squeezed[0] != 0).then_some(squeezed));
     Ok(())
 }
 
 /// The other process: hosts generated pictures for one viewer, then prints what it measured.
-pub fn host_process(code: &str, format: Format, seconds: u32) -> Result<()> {
+pub fn host_process(code: &str, format: Format, seconds: u32, clicker: u32) -> Result<()> {
     let runtime = Runtime::new()?;
     let room = Room::new(Secrets::derive(code), format, 1, false);
     let endpoint = runtime.block_on(share::open(&Net::Loopback((Ipv4Addr::LOCALHOST, 0).into()), &room))?;
     println!("{}", endpoint.bound_sockets()[0]);
     let gpu = Gpu::new()?;
     let mut source = Synthetic::new(&gpu, format.width, format.height)?;
+    let sounding = room.clone();
+    std::thread::spawn(move || {
+        let watched = || sounding.orders.watched.load(Relaxed);
+        sound::share(Audience::Program(clicker), watched, |piece| sounding.send_sound(piece));
+    });
     while !room.orders.watched.load(Relaxed) {
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -293,6 +316,102 @@ pub fn host_process(code: &str, format: Format, seconds: u32) -> Result<()> {
         writeln!(out, "engine {percent} {engine}")?;
     }
     Ok(())
+}
+
+/// A very quiet click every second, for the bench to compare with the picture.
+pub fn click(seconds: u32, detach: bool) -> Result<()> {
+    if detach {
+        let mut player = Command::new(std::env::current_exe()?);
+        player.args(["clicks", &seconds.to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        println!("{}", player.spawn()?.id());
+        return Ok(());
+    }
+    let (mut speaker, mut n) = (Speaker::open()?, 0);
+    while n < (seconds * RATE) as usize {
+        speaker.wait();
+        speaker.play(
+            || 0,
+            |_, out| {
+                for sample in out {
+                    let on = n % (RATE as usize) < 240;
+                    *sample = [if on { (n as f32 * 0.13).sin() * 0.01 } else { 0.0 }; 2];
+                    n += 1;
+                }
+            },
+        )?;
+    }
+    Ok(())
+}
+
+/// When a program's clicks came out of it, in microseconds.
+fn clicks_from(pid: u32, listening: Arc<AtomicBool>) -> JoinHandle<Vec<i64>> {
+    std::thread::spawn(move || {
+        let mut clicks = Vec::<i64>::new();
+        let Ok(tap) = Tap::open(Heard::Only(pid)) else { return clicks };
+        while listening.load(Relaxed) {
+            let heard = tap.read(|time, samples| {
+                if let Some(n) = samples.iter().position(|s| s[0].abs() > 0.003) {
+                    let time = time + n as i64 * 1_000_000 / RATE as i64;
+                    if clicks.last().is_none_or(|last| time - last > 500_000) {
+                        clicks.push(time);
+                    }
+                }
+            });
+            if heard.is_err() {
+                break;
+            }
+        }
+        clicks
+    })
+}
+
+/// Compares how long sound and picture took. Zero means exactly as far apart as they started.
+fn compare_sound(telemetry: &Telemetry, made: &[i64], heard: &[i64]) {
+    let rows = telemetry.frames.lock().unwrap();
+    let pictures: Vec<(i64, i64)> = rows
+        .iter()
+        .filter(|r| r[Stage::Made as usize] != 0 && r[Stage::Shown as usize] != 0)
+        .map(|r| (micros(r[Stage::Made as usize]), micros(r[Stage::Shown as usize])))
+        .collect();
+    let mut late = Vec::new();
+    let start = pictures.first().map_or(0, |p| p.0);
+    let mut far = String::new();
+    for &click in made {
+        let Some(out) = heard.iter().find(|h| (0..500_000).contains(&(*h - click))) else { continue };
+        let mut near: Vec<i64> =
+            pictures.iter().filter(|(at, _)| (at - click).abs() < 100_000).map(|(at, shown)| shown - at).collect();
+        if near.is_empty() {
+            continue;
+        }
+        near.sort();
+        let off = (out - click - near[near.len() / 2]) as f64 / 1000.0;
+        if off.abs() > 50.0 {
+            far += &format!(" {off:.0} ms at {:.1} s,", (click - start) as f64 / 1e6);
+        }
+        late.push(off);
+    }
+    if late.is_empty() {
+        println!("sound    none came through");
+        return;
+    }
+    let middle = |part: &[f64]| {
+        let mut part = part.to_vec();
+        part.sort_by(f64::total_cmp);
+        part[part.len() / 2]
+    };
+    let (least, most) = late.iter().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+    let tenth = (late.len() / 10).max(1);
+    let close = late.iter().filter(|v| v.abs() <= 50.0).count() * 100 / late.len();
+    println!(
+        "sound    {:.1} ms after the picture ({least:.1} to {most:.1}) over {} clicks, {close}% within 50 ms; first tenth {:.1}, last tenth {:.1}",
+        middle(&late),
+        late.len(),
+        middle(&late[..tenth]),
+        middle(&late[late.len() - tenth..])
+    );
+    if !far.is_empty() {
+        println!("         beyond 50 ms:{}", far.trim_end_matches(','));
+    }
 }
 
 /// How it looked to the viewer over time. `squeezed` is when the link got slower and faster again.
