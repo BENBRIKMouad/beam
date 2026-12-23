@@ -40,6 +40,54 @@ export component Ring inherits Rectangle {
     }
 }
 
+// Lets what is below it appear, on a plain ground. It looks like fading that in, but does not need a layer of its own
+// for each picture, which takes several milliseconds.
+export component Cover inherits Rectangle {
+    in property <float> there;
+    in property <color> ground: Theme.ground;
+    visible: there < 1;
+    background: ground.with-alpha(1 - there);
+}
+
+// Comes in from a little way off. Whatever is inside can be used at once.
+export component Arrive inherits Rectangle {
+    in property <length> from-x;
+    in property <length> from-y;
+    in property <color> ground: Theme.ground;
+    property <float> there: 0;
+    init => { there = 1; }
+    animate there { duration: Theme.travel; easing: ease-out; }
+    Rectangle {
+        x: root.from-x * (1 - root.there);
+        y: root.from-y * (1 - root.there);
+        width: 100%;
+        height: 100%;
+        @children
+    }
+    Cover { there: root.there; ground: root.ground; }
+}
+
+// A text that changes while one looks at it. The new one slides into place.
+export component Changing inherits Rectangle {
+    in property <string> text;
+    in property <color> ink: Theme.text;
+    in property <length> size: Theme.body;
+    property <int> to;
+    property <float> now: to;
+    animate now { duration: Theme.travel; easing: ease-out; }
+    changed text => { to += 1; }
+    preferred-width: said.preferred-width;
+    preferred-height: said.preferred-height;
+    said := Words {
+        x: 0;
+        y: (parent.height - self.height) / 2 + min(1, root.to - root.now) * 8px;
+        opacity: 1 - min(1, root.to - root.now) * 0.8;
+        text: root.text;
+        color: root.ink;
+        font-size: root.size;
+    }
+}
+
 // Anything that can be clicked: with the mouse, with Enter or Space, and by a screen reader.
 export component Press {
     in property <string> name;
@@ -53,6 +101,9 @@ export component Press {
     out property <bool> hover: touch.has-hover && root.enabled;
     out property <bool> down: touch.pressed;
     out property <bool> focused: scope.has-focus;
+    // What can be seen of it gives way a little while it is pressed.
+    out property <float> give: down ? 0.97 : 1;
+    animate give { duration: Theme.quick; easing: ease-out; }
     callback clicked;
     callback double-clicked;
     callback reached;
@@ -102,6 +153,8 @@ export component Button inherits Press {
     horizontal-stretch: 0;
 
     Rectangle {
+        transform-scale-x: root.give * 100%;
+        transform-scale-y: root.give * 100%;
         border-radius: Theme.round;
         background: !root.enabled ? Theme.high
             : root.kind == Kind.main ? (root.hover ? Theme.rose-deep : Theme.rose)
@@ -138,6 +191,8 @@ export component IconButton inherits Press {
     width: 40px;
     height: 40px;
     Rectangle {
+        transform-scale-x: root.give * 100%;
+        transform-scale-y: root.give * 100%;
         border-radius: Theme.round;
         background: root.hover || root.on ? root.under : transparent;
         animate background { duration: Theme.quick; }
@@ -150,6 +205,10 @@ export component IconButton inherits Press {
         y: root.tip == Tip.left ? (root.height - self.height) / 2 : -self.height - 16px;
         border-radius: 8px;
         background: #f4f4f5;
+        property <float> there: 0;
+        init => { there = 1; }
+        animate there { duration: Theme.quick; }
+        opacity: there;
         said := Silent { font-size: Theme.small; text: root.name; color: #17171a; accessible-role: none; }
     }
 }
@@ -169,6 +228,7 @@ export component Switch inherits Press {
         height: 24px;
         border-radius: 12px;
         background: root.on ? Theme.text : Theme.high;
+        animate background { duration: Theme.quick; }
         border-width: root.on ? 0px : 1px;
         border-color: Theme.quiet;
         Rectangle {
@@ -177,7 +237,7 @@ export component Switch inherits Press {
             height: 16px;
             border-radius: 8px;
             background: root.on ? Theme.ground : Theme.quiet;
-            animate x { duration: Theme.quick; easing: ease-out; }
+            animate x, background { duration: Theme.quick; easing: ease-out; }
         }
     }
 }
@@ -202,6 +262,7 @@ export component Choice inherits Press {
                 border-radius: 8px;
                 border-width: root.on ? 5px : 1.5px;
                 border-color: root.on || root.hover ? Theme.text : Theme.quiet;
+                animate border-width, border-color { duration: Theme.quick; easing: ease-out; }
             }
         }
         VerticalLayout {
@@ -230,6 +291,7 @@ export component Field inherits Rectangle {
     background: Theme.ground;
     border-width: input.has-focus ? 2px : 1px;
     border-color: wrong ? Theme.wrong : input.has-focus ? Theme.text : Theme.line;
+    animate border-color { duration: Theme.quick; }
     clip: true;
     HorizontalLayout {
         padding-left: 12px;

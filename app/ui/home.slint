@@ -1,23 +1,15 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { Words, Silent, Small, Title, Button, Kind, Field, Press } from "widgets.slint";
+import { Cover, Words, Silent, Small, Title, Button, Kind, Field, Press } from "widgets.slint";
 
 export struct Friend { name: string, letter: string, sharing: bool }
 
-// The letter b, whose bowl is a play sign.
-export component Mark inherits Rectangle {
-    width: 32px;
-    height: 32px;
-    border-radius: self.width * 0.22;
-    background: Theme.rose;
-    Path {
-        width: 100%;
-        height: 100%;
-        viewbox-width: 28;
-        viewbox-height: 28;
-        commands: "M7.5 5 H11.5 V11 L21.5 16.5 L11.5 22.5 H7.5 Z";
-        fill: Theme.on-rose;
-    }
+// The mark, at a size where all of it can be seen.
+export component Mark inherits Image {
+    source: @image-url("night.png");
+    width: 40px;
+    height: 40px;
+    accessible-role: none;
 }
 
 // One screen thrown onto a larger one, which goes on past the edge.
@@ -40,6 +32,10 @@ component Throw inherits Rectangle {
 
 component FriendCard inherits Rectangle {
     in property <Friend> friend;
+    in property <duration> after;
+    property <float> there: 0;
+    init => { there = 1; }
+    animate there { duration: Theme.travel; delay: root.after; easing: ease-out; }
     callback watch;
     callback reached;
     height: 72px;
@@ -75,6 +71,7 @@ component FriendCard inherits Rectangle {
             Button { text: @tr("Watch"); said: @tr("Watch {}", root.friend.name); reached => { root.reached(); } clicked => { root.watch(); } }
         }
     }
+    Cover { there: root.there; }
 }
 
 export component Home inherits Rectangle {
@@ -115,11 +112,13 @@ export component Home inherits Rectangle {
                 name: @tr("Share my screen");
                 clicked => { root.share(); }
                 Rectangle {
+                    transform-scale-x: 50% + main.give * 50%;
+                    transform-scale-y: self.transform-scale-x;
                     border-radius: Theme.round;
                     background: main.hover ? Theme.rose-deep : Theme.rose;
                     clip: true;
                     animate background { duration: Theme.quick; }
-                    Throw { x: parent.width - 190px; y: 20px; }
+                    Throw { x: parent.width - 190px - (main.hover ? 8px : 0px); y: 20px; animate x { duration: Theme.travel; easing: ease-out; } }
                     VerticalLayout {
                         padding: 24px;
                         spacing: 4px;
@@ -215,6 +214,7 @@ export component Home inherits Rectangle {
                     y: floor(i / 2) * 84px;
                     width: (parent.width - 16px) / 2;
                     friend: friend;
+                    after: min(i, 8) * Theme.step;
                     watch => { root.watch(friend.name); }
                     reached => { list.content-y = Theme.seen(list.content-y, list.height, self.y, self.height); }
                 }

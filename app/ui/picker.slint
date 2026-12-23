@@ -1,12 +1,16 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { Words, Silent, Small, Title, Button, IconButton, Kind, Field, Press, Choice, Switch } from "widgets.slint";
+import { Cover, Words, Silent, Small, Title, Button, IconButton, Kind, Field, Press, Choice, Switch } from "widgets.slint";
 
 export struct Source { name: string, program: string, size: string, picture: image, monitor: bool }
 
 component Card inherits Press {
     in property <Source> source;
     in property <bool> chosen;
+    in property <duration> after;
+    property <float> there: 0;
+    init => { there = 1; }
+    animate there { duration: Theme.travel; delay: root.after; easing: ease-out; }
     name: source.name;
     about: source.monitor ? @tr("Monitor, {}", source.size) : source.program;
     accessible-role: radio-button;
@@ -19,11 +23,25 @@ component Card inherits Press {
             border-radius: Theme.round;
             background: Theme.raised;
             clip: true;
-            Image { source: root.source.picture; width: 100%; height: 100%; image-fit: cover; accessible-role: none; }
+            // Only the picture. Text that changes its size is drawn anew each time, which takes too long.
+            transform-scale-x: root.give * (94 + 6 * root.there) * 1%;
+            transform-scale-y: self.transform-scale-x;
+            Image {
+                source: root.source.picture;
+                width: 100%;
+                height: 100%;
+                image-fit: cover;
+                accessible-role: none;
+                property <float> near: root.hover ? 1.04 : 1;
+                animate near { duration: Theme.travel; easing: ease-out; }
+                transform-scale-x: near * 100%;
+                transform-scale-y: near * 100%;
+            }
             Rectangle {
                 border-radius: Theme.round;
                 border-width: root.chosen ? 3px : root.hover ? 1px : 0px;
                 border-color: Theme.text;
+                animate border-width { duration: Theme.quick; easing: ease-out; }
             }
             if root.chosen: Rectangle {
                 x: parent.width - 34px;
@@ -32,6 +50,11 @@ component Card inherits Press {
                 height: 24px;
                 border-radius: 12px;
                 background: Theme.text;
+                property <float> size: 0;
+                init => { size = 1; }
+                animate size { duration: Theme.quick; easing: ease-out; }
+                transform-scale-x: size * 100%;
+                transform-scale-y: self.transform-scale-x;
                 Icon { shape: Icons.check; ink: Theme.ground; size: 16px; }
             }
         }
@@ -41,6 +64,7 @@ component Card inherits Press {
             Silent { font-size: Theme.small; color: Theme.quiet; text: root.source.monitor ? root.source.size : root.source.program; overflow: elide; accessible-role: none; }
         }
     }
+    Cover { there: root.there; }
 }
 
 component Section inherits VerticalLayout {
@@ -100,6 +124,7 @@ export component Picker inherits Rectangle {
                             width: root.card;
                             height: root.step - 16px;
                             source: source;
+                            after: min(i, 8) * Theme.step;
                             chosen: root.chosen == i;
                             clicked => { root.chosen = i; }
                             reached => { list.content-y = Theme.seen(list.content-y, list.height, self.absolute-position.y - body.absolute-position.y, self.height); }
@@ -119,6 +144,7 @@ export component Picker inherits Rectangle {
                             width: root.card;
                             height: root.step - 16px;
                             source: source;
+                            after: min(root.windows.length + i, 8) * Theme.step;
                             chosen: root.chosen == root.windows.length + i;
                             clicked => { root.chosen = root.windows.length + i; }
                             reached => { list.content-y = Theme.seen(list.content-y, list.height, self.absolute-position.y - body.absolute-position.y, self.height); }
@@ -152,7 +178,11 @@ export component Picker inherits Rectangle {
                         }
                         if !root.friends-only: HorizontalLayout {
                             padding-left: 26px;
-                            height: 44px;
+                            property <float> there: 0;
+                            init => { there = 1; }
+                            animate there { duration: Theme.quick; easing: ease-out; }
+                            opacity: there;
+                            height: 44px * there;
                             Small { text: @tr("People you expect"); horizontal-stretch: 1; }
                             VerticalLayout {
                                 alignment: center;

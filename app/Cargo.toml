@@ -12,7 +12,11 @@ description = "beam, with a window"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 png = "0.18"
-slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "accessibility", "unstable-winit-030"] }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "accessibility", "unstable-winit-030"] }
+# The inside of Slint, in it anyway. Only its core can be told to move when Windows is set not to.
+i-slint-core = { version = "=1.19.1", default-features = false }
+# Slint brings it along anyway. Here only to ask Windows whether things should move.
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 # Presses keys and reads names in the tests, without a window.

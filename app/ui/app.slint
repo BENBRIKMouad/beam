@@ -1,10 +1,10 @@
-import { Theme } from "theme.slint";
+import { Theme, Turn } from "theme.slint";
 import { Home, Friend } from "home.slint";
 import { Picker, Source } from "picker.slint";
 import { Sharing, SmallBar, Viewer } from "sharing.slint";
 import { Question, Waiting } from "question.slint";
 import { Watching } from "watching.slint";
-import { Words, Small, Title } from "widgets.slint";
+import { Words, Small, Title, Arrive } from "widgets.slint";
 
 export { Theme }
 
@@ -20,6 +20,9 @@ export component MainWindow inherits Window {
     min-width: 760px;
     min-height: 560px;
     in-out property <Page> page: Page.home;
+    // Nothing has been left yet, so there is no direction to come from.
+    property <bool> first: true;
+    changed page => { root.first = false; }
 
     in property <[Friend]> friends;
     in-out property <string> code;
@@ -37,6 +40,7 @@ export component MainWindow inherits Window {
     in-out property <bool> code-hidden;
     in property <int> expected: 4;
     in property <[Viewer]> viewers;
+    in property <int> watching;
     in property <image> preview;
     in property <string> number;
     in-out property <bool> copied;
@@ -47,48 +51,64 @@ export component MainWindow inherits Window {
     callback pause;
     callback stop;
     callback shrink;
+    callback remove(int);
     callback code-edited(string);
 
-    if page == Page.home: Home {
-        friends: root.friends;
-        code <=> root.code;
-        code-note: root.code-note;
-        code-wrong: root.code-wrong;
-        code-ready: root.code-ready;
-        share => { root.page = Page.picker; }
-        join => { root.join(); }
-        watch(name) => { root.watch(name); }
-        code-edited(text) => { root.code-edited(text); }
+    Turn { }
+    if page == Page.home: Arrive {
+        from-x: root.first ? 0px : -24px;
+        Home {
+            friends: root.friends;
+            code <=> root.code;
+            code-note: root.code-note;
+            code-wrong: root.code-wrong;
+            code-ready: root.code-ready;
+            share => { root.page = Page.picker; }
+            join => { root.join(); }
+            watch(name) => { root.watch(name); }
+            code-edited(text) => { root.code-edited(text); }
+        }
     }
-    if page == Page.picker: Picker {
-        windows: root.windows;
-        monitors: root.monitors;
-        chosen <=> root.chosen;
-        friends-only <=> root.friends-only;
-        sound <=> root.sound;
-        friend-count: root.friends.length;
-        back => { root.page = Page.home; }
-        go => { root.go(); }
+    if page == Page.picker: Arrive {
+        from-x: 24px;
+        Picker {
+            windows: root.windows;
+            monitors: root.monitors;
+            chosen <=> root.chosen;
+            friends-only <=> root.friends-only;
+            sound <=> root.sound;
+            friend-count: root.friends.length;
+            back => { root.page = Page.home; }
+            go => { root.go(); }
+        }
     }
-    if page == Page.sharing: Sharing {
-        what: root.what;
-        since: root.since;
-        code-lines: root.code-lines;
-        with-code: !root.friends-only;
-        code-hidden <=> root.code-hidden;
-        expected: root.expected;
-        viewers: root.viewers;
-        preview: root.preview;
-        copied: root.copied;
-        copy => { root.copied = true; }
-        pause => { root.pause(); }
-        change => { root.page = Page.picker; }
-        stop => { root.stop(); }
-        shrink => { root.shrink(); }
+    if page == Page.sharing: Arrive {
+        from-y: 16px;
+        Sharing {
+            what: root.what;
+            since: root.since;
+            code-lines: root.code-lines;
+            with-code: !root.friends-only;
+            code-hidden <=> root.code-hidden;
+            expected: root.expected;
+            viewers: root.viewers;
+            watching: root.watching;
+            remove(i) => { root.remove(i); }
+            preview: root.preview;
+            copied: root.copied;
+            copy => { root.copied = true; }
+            pause => { root.pause(); }
+            change => { root.page = Page.picker; }
+            stop => { root.stop(); }
+            shrink => { root.shrink(); }
+        }
     }
-    if page == Page.waiting: Waiting {
-        number: root.number;
-        cancel => { root.page = Page.home; }
+    if page == Page.waiting: Arrive {
+        from-x: 24px;
+        Waiting {
+            number: root.number;
+            cancel => { root.page = Page.home; }
+        }
     }
 }
 
@@ -104,7 +124,12 @@ export component BarWindow inherits Window {
     callback pause <=> bar.pause;
     callback stop <=> bar.stop;
     callback expand <=> bar.expand;
-    bar := SmallBar { viewers: root.viewers; }
+    Turn { }
+    Arrive {
+        from-y: 8px;
+        ground: Theme.paused ? Theme.amber : Theme.raised;
+        bar := SmallBar { viewers: root.viewers; }
+    }
 }
 
 export component QuestionWindow inherits Window {
@@ -120,7 +145,11 @@ export component QuestionWindow inherits Window {
     in property <int> left <=> question.left;
     in property <bool> ready <=> question.ready;
     callback answer <=> question.answer;
-    question := Question { }
+    Arrive {
+        from-y: 16px;
+        ground: Theme.raised;
+        question := Question { }
+    }
 }
 
 export component WatchWindow inherits Window {
@@ -135,6 +164,7 @@ export component WatchWindow inherits Window {
     in property <string> figures <=> watching.figures;
     in property <bool> paused <=> watching.paused;
     in-out property <bool> controls <=> watching.controls;
+    in property <bool> hides <=> watching.hides;
     in-out property <bool> show-figures <=> watching.show-figures;
     in-out property <bool> muted <=> watching.muted;
     callback leave <=> watching.leave;
@@ -156,54 +186,11 @@ export component WatchWindow inherits Window {
                 watching.fullscreen();
                 return accept;
             }
+            // Tab, for one, wants to get somewhere.
+            watching.by-keyboard = true;
+            watching.wake();
             reject
         }
         watching := Watching { }
-    }
-}
-
-// Three marks to choose from, large and at the sizes where they have to work.
-component MarkA inherits Rectangle {
-    // Two beams of light.
-    background: Theme.rose; border-radius: self.width * 0.22;
-    Path { viewbox-width: 28; viewbox-height: 28; width: 100%; height: 100%; commands: "M4.5 22 L12 6 H18 L10.5 22 Z"; fill: #ffffff; }
-    Path { viewbox-width: 28; viewbox-height: 28; width: 100%; height: 100%; commands: "M13.5 22 L18.2 12 H24.2 L19.5 22 Z"; fill: #ffffff; }
-}
-component MarkB inherits Rectangle {
-    // The letter b, whose bowl is a play sign.
-    background: Theme.rose; border-radius: self.width * 0.22;
-    Path { viewbox-width: 28; viewbox-height: 28; width: 100%; height: 100%; commands: "M7.5 5 H11.5 V11 L21.5 16.5 L11.5 22.5 H7.5 Z"; fill: #ffffff; }
-}
-component MarkC inherits Rectangle {
-    // One screen passed on to another.
-    background: Theme.rose; border-radius: self.width * 0.22;
-    Path { viewbox-width: 28; viewbox-height: 28; width: 100%; height: 100%; commands: "M5 6 H18 V9 H8 V16 H5 Z"; fill: #ffffff; }
-    Path { viewbox-width: 28; viewbox-height: 28; width: 100%; height: 100%; commands: "M10.5 11.5 H23 V22 H10.5 Z"; fill: #ffffff; }
-}
-export component MarksWindow inherits Window {
-    title: "beam";
-    background: Theme.ground;
-    default-font-family: Theme.face;
-    preferred-width: 920px;
-    preferred-height: 320px;
-    HorizontalLayout {
-        padding: 48px;
-        spacing: 48px;
-        for name[i] in ["1  Two beams of light", "2  The letter b, as a play sign", "3  One screen passed on"]: VerticalLayout {
-            alignment: center;
-            spacing: 24px;
-            horizontal-stretch: 1;
-            HorizontalLayout {
-                alignment: start;
-                spacing: 20px;
-                for size in [96px, 48px, 32px, 16px]: VerticalLayout {
-                    alignment: end;
-                    if i == 0: MarkA { width: size; height: size; }
-                    if i == 1: MarkB { width: size; height: size; }
-                    if i == 2: MarkC { width: size; height: size; }
-                }
-            }
-            Words { text: name; }
-        }
     }
 }

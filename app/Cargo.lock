@@ -493,9 +493,11 @@ dependencies = [
  "anyhow",
  "clap",
  "i-slint-backend-testing",
+ "i-slint-core",
  "png",
  "slint",
  "slint-build",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

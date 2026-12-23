@@ -21,8 +21,11 @@ component Answer inherits Press {
     preferred-width: 0px;
     height: 72px;
     Rectangle {
+        transform-scale-x: root.give * 100%;
+        transform-scale-y: root.give * 100%;
         border-radius: Theme.round;
         background: root.hover ? Theme.line : Theme.high;
+        animate background { duration: Theme.quick; }
         VerticalLayout {
             alignment: center;
             spacing: 4px;

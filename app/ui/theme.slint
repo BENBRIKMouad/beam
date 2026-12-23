@@ -3,17 +3,19 @@ export global Theme {
     in-out property <bool> dark: true;
     // The whole window turns when a share is paused.
     in-out property <bool> paused: false;
-    // Windows can ask programs not to move things.
-    in property <bool> still: false;
+    // How far that has got, from 0 to 1.
+    in-out property <float> turned: 0;
+    // Nothing moves: Windows is set that way, or somebody shares and uses another window.
+    in property <bool> still: true;
 
     // Three steps of surface.
-    out property <color> ground: paused ? (dark ? #1c1404 : #fff3d6) : (dark ? #0d0d0f : #f4f4f6);
-    out property <color> raised: paused ? (dark ? #2a1f09 : #fffbf0) : (dark ? #18181b : #ffffff);
-    out property <color> high: paused ? (dark ? #3a2c10 : #fbe3ad) : (dark ? #26262b : #e6e6ea);
-    out property <color> line: paused ? (dark ? #54411b : #e5c67c) : (dark ? #34343b : #d3d3da);
+    out property <color> ground: (dark ? #0d0d0f : #f4f4f6).mix(dark ? #1c1404 : #fff3d6, 1 - turned);
+    out property <color> raised: (dark ? #18181b : #ffffff).mix(dark ? #2a1f09 : #fffbf0, 1 - turned);
+    out property <color> high: (dark ? #26262b : #e6e6ea).mix(dark ? #3a2c10 : #fbe3ad, 1 - turned);
+    out property <color> line: (dark ? #34343b : #d3d3da).mix(dark ? #54411b : #e5c67c, 1 - turned);
 
     out property <color> text: dark ? #f4f4f5 : #17171a;
-    out property <color> quiet: paused ? (dark ? #d8c49a : #6b5417) : (dark ? #a9a9b2 : #56565f);
+    out property <color> quiet: (dark ? #a9a9b2 : #56565f).mix(dark ? #d8c49a : #6b5417, 1 - turned);
 
     // Only for "you are live" and the main action.
     out property <color> rose: #e11d48;
@@ -36,11 +38,25 @@ export global Theme {
     out property <length> huge: 44px;
 
     out property <length> round: 10px;
-    out property <duration> quick: still ? 0ms : 140ms;
+    // For what answers a click or the mouse, and for what comes from somewhere.
+    out property <duration> quick: still ? 0ms : 120ms;
+    out property <duration> travel: still ? 0ms : 200ms;
+    // Between one card and the next.
+    out property <duration> step: still ? 0ms : 20ms;
+
 
     // Where a list has to be scrolled to, so that all of a row can be seen that the keyboard has reached.
     public pure function seen(now: length, height: length, row: length, row-height: length) -> length {
         // 8 px more, for the ring around it.
         min(0px, max(min(now, height - row - row-height - 8px), 8px - row))
     }
+}
+
+// Belongs into every window once. Slint cannot move anything in the global itself.
+export component Turn inherits Rectangle {
+    width: 0px;
+    height: 0px;
+    property <float> now: Theme.paused ? 1 : 0;
+    animate now { duration: Theme.travel; easing: ease-out; }
+    changed now => { Theme.turned = now; }
 }

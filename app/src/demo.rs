@@ -1,12 +1,13 @@
 //! Every screen in every state, with made-up people, programs and pictures.
 use crate::code::Typed;
+use crate::motion::{self, Motion};
 use crate::*;
 use anyhow::{Context, bail};
 use slint::platform::{Key, WindowEvent};
-use slint::{ComponentHandle, Image, LogicalPosition, ModelRc, SharedString, VecModel, Window};
+use slint::{ComponentHandle, Image, LogicalPosition, Model, ModelRc, SharedString, VecModel, Window};
 use std::path::PathBuf;
 
-pub const SCREENS: [&str; 25] = [
+pub const SCREENS: [&str; 24] = [
     "home",
     "home-empty",
     "home-code",
@@ -31,7 +32,6 @@ pub const SCREENS: [&str; 25] = [
     "home-keys",
     "watching-trouble",
     "watching-paused",
-    "marks",
 ];
 
 const CODE: &str = "copper-otter-lantern-walnut-quill";
@@ -50,6 +50,27 @@ fn friends(many: bool) -> ModelRc<Friend> {
     }))
 }
 
+fn set_viewers(window: &MainWindow, count: usize) {
+    window.set_viewers(viewers(count));
+    window.set_watching(count as i32);
+}
+
+/// Closes the gap first, and then takes them out of the list.
+fn remove(window: &MainWindow, row: usize) {
+    let all = window.get_viewers();
+    let Some(mut viewer) = all.row_data(row).filter(|v| !v.leaving) else { return };
+    viewer.leaving = true;
+    let name = viewer.name.clone();
+    all.set_row_data(row, viewer);
+    window.set_watching(window.get_watching() - 1);
+    slint::Timer::single_shot(std::time::Duration::from_millis(250), move || {
+        let all = all.as_any().downcast_ref::<VecModel<Viewer>>().expect("made above");
+        if let Some(row) = all.iter().position(|v| v.leaving && v.name == name) {
+            all.remove(row);
+        }
+    });
+}
+
 fn viewers(count: usize) -> ModelRc<Viewer> {
     let all = [
         ("Anna", "Direct", "14 ms", 3),
@@ -66,6 +87,7 @@ fn viewers(count: usize) -> ModelRc<Viewer> {
         route: route.into(),
         delay: delay.into(),
         mark,
+        leaving: false,
     }))
 }
 
@@ -138,7 +160,7 @@ fn code_lines(code: &str) -> ModelRc<SharedString> {
     list(lines.into_iter().map(SharedString::from))
 }
 
-fn main_window(screen: &str) -> Result<MainWindow> {
+fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
     let window = MainWindow::new()?;
     let (windows, monitors, game) = sources();
     window.set_windows(windows);
@@ -149,7 +171,7 @@ fn main_window(screen: &str) -> Result<MainWindow> {
     window.set_code_lines(code_lines(CODE));
     window.set_number("442 490".into());
     window.set_friends(friends(screen == "home-many"));
-    window.set_viewers(viewers(2));
+    set_viewers(&window, 2);
     match screen {
         "home-empty" => window.set_friends(list([])),
         "home-code" => window.set_code(CODE.into()),
@@ -170,15 +192,15 @@ fn main_window(screen: &str) -> Result<MainWindow> {
         window.set_page(Page::Sharing);
         window.set_friends_only(screen == "sharing-friends");
         match screen {
-            "sharing" => window.set_viewers(viewers(1)),
+            "sharing" => set_viewers(&window, 1),
             "sharing-full" => {
                 window.set_code_hidden(true);
-                window.set_viewers(viewers(4));
+                set_viewers(&window, 4);
             }
             "sharing-many" => {
                 window.set_code_hidden(true);
                 window.set_expected(8);
-                window.set_viewers(viewers(8));
+                set_viewers(&window, 8);
             }
             _ => {}
         }
@@ -195,7 +217,17 @@ fn main_window(screen: &str) -> Result<MainWindow> {
         }
     };
     window.on_go(on(|w| {
-        w.set_viewers(viewers(if w.get_friends_only() { 2 } else { 1 }));
+        set_viewers(w, 1);
+        // Somebody else comes while one looks at it.
+        let weak = w.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_secs(2), move || {
+            let Some(w) = weak.upgrade().filter(|w| w.get_page() == Page::Sharing && w.get_viewers().row_count() == 1) else {
+                return;
+            };
+            let all = w.get_viewers();
+            all.as_any().downcast_ref::<VecModel<Viewer>>().expect("made above").extend(viewers(2).iter().skip(1));
+            w.set_watching(w.get_watching() + 1);
+        });
         w.set_page(Page::Sharing);
     }));
     window.on_join(on(|w| w.set_page(Page::Waiting)));
@@ -206,11 +238,15 @@ fn main_window(screen: &str) -> Result<MainWindow> {
         w.set_page(Page::Home);
     }));
     let weak = window.as_weak();
+    window.on_remove(move |row| remove(&weak.unwrap(), row as usize));
+    let weak = window.as_weak();
     window.on_code_edited(move |text| note(&weak.unwrap(), &text));
     let open: std::rc::Rc<std::cell::RefCell<Option<WatchWindow>>> = Default::default();
     window.on_watch(move |name| {
         if let Ok(watch) = watch_window("watching") {
             watch.set_who(name);
+            watch.set_hides(true);
+            motion.allow(&watch, |_| false);
             _ = watch.show();
             *open.borrow_mut() = Some(watch);
         }
@@ -242,14 +278,36 @@ fn watch_window(screen: &str) -> Result<WatchWindow> {
     Ok(window)
 }
 
-pub fn run(screen: &str, dark: bool, picture: Option<PathBuf>) -> Result<()> {
+/// Walks through the app by itself and measures how evenly it moves.
+pub fn frames() -> Result<()> {
+    let window = main_window("home", Motion::Always)?;
+    let weak = window.as_weak();
+    motion::measure(&window, 32, move |turn| {
+        let w = weak.unwrap();
+        match turn % 8 {
+            0 => w.set_page(Page::Picker),
+            1 => w.set_chosen((w.get_chosen() + 1) % 4),
+            2 => w.invoke_go(),
+            3 | 4 => w.invoke_pause(),
+            5 => set_viewers(&w, 4),
+            6 => remove(&w, 1),
+            _ => w.invoke_stop(),
+        }
+    })
+}
+
+pub fn run(screen: &str, dark: bool, motion: Motion, picture: Option<PathBuf>) -> Result<()> {
     if !SCREENS.contains(&screen) {
         bail!("no such screen, see --demo list");
     }
     // Each window has a theme of its own.
     macro_rules! show {
-        ($window:expr) => {{
+        ($window:expr, $calm:expr) => {{
             let window = $window;
+            // Pictures show how things look once they have come to rest.
+            if picture.is_none() {
+                motion.allow(&window, $calm);
+            }
             window.global::<Theme>().set_dark(dark);
             window.global::<Theme>().set_paused(screen == "paused" || screen == "bar-paused");
             finish(screen, &window, picture)
@@ -259,18 +317,21 @@ pub fn run(screen: &str, dark: bool, picture: Option<PathBuf>) -> Result<()> {
         "bar" | "bar-paused" => {
             let window = BarWindow::new()?;
             window.set_viewers(3);
-            show!(window)
+            show!(window, |_| true)
         }
         "question" => {
             let window = QuestionWindow::new()?;
             window.set_address("203.0.113.24".into());
             window.set_number("442 490".into());
             window.set_left(41);
-            show!(window)
+            show!(window, |_| true)
         }
-        "marks" => show!(MarksWindow::new()?),
-        s if s.starts_with("watching") => show!(watch_window(s)?),
-        s => show!(main_window(s)?),
+        s if s.starts_with("watching") => {
+            let window = watch_window(s)?;
+            window.set_hides(picture.is_none() && s == "watching");
+            show!(window, |_| false)
+        }
+        s => show!(main_window(s, motion)?, |w| w.get_page() == Page::Sharing),
     }
 }
 
@@ -335,7 +396,7 @@ mod tests {
     fn reach(screen: &str, key: Key, tabs: usize) -> Vec<String> {
         let mut done = Vec::new();
         for tab in 0..tabs {
-            let window = main_window(screen).unwrap();
+            let window = main_window(screen, Motion::Never).unwrap();
             started(window.window(), 920.0, 660.0);
             let said = Rc::new(RefCell::new(String::new()));
             macro_rules! note {
@@ -395,6 +456,19 @@ mod tests {
         has(&reach("picker", Key::Return, 20), &picker);
         has(&reach("sharing", Key::Return, 10), &["copied", "shrink", "pause", "page Picker", "stop"]);
         has(&reach("waiting", Key::Return, 3), &["page Home"]);
+    }
+
+    #[test]
+    fn a_click_never_waits_for_a_movement() {
+        init_no_event_loop();
+        let window = main_window("home", Motion::Always).unwrap();
+        started(window.window(), 920.0, 660.0);
+        window.global::<Theme>().set_still(false);
+        // No time passes in here, so everything has just begun to move.
+        window.set_page(Page::Picker);
+        press(window.window(), Key::Tab);
+        press(window.window(), Key::Return);
+        assert_eq!(window.get_page(), Page::Home);
     }
 
     #[test]
@@ -460,13 +534,12 @@ mod tests {
         init_no_event_loop();
         for screen in SCREENS {
             match screen {
-                "marks" => continue,
                 "bar" | "bar-paused" => check_controls(screen, &BarWindow::new().unwrap()),
                 "question" => check_controls(screen, &QuestionWindow::new().unwrap()),
                 "watching-plain" | "watching-trouble" => continue,
                 s if s.starts_with("watching") => check_controls(s, &watch_window(s).unwrap()),
                 s => {
-                    let window = main_window(s).unwrap();
+                    let window = main_window(s, Motion::Never).unwrap();
                     started(window.window(), 920.0, 660.0);
                     check_controls(s, &window)
                 }
@@ -489,6 +562,7 @@ mod tests {
         for (dark, paused) in [(true, false), (true, true), (false, false), (false, true)] {
             t.set_dark(dark);
             t.set_paused(paused);
+            t.set_turned(if paused { 1.0 } else { 0.0 });
             let mut pairs = vec![
                 ("white on rose", t.get_on_rose(), t.get_rose()),
                 ("white on deep rose", t.get_on_rose(), t.get_rose_deep()),

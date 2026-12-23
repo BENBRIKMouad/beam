@@ -1,8 +1,8 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { Words, Small, Button, IconButton, Kind, Tip } from "widgets.slint";
+import { Changing, Cover, Words, Small, Button, IconButton, Kind, Tip } from "widgets.slint";
 
-export struct Viewer { name: string, route: string, delay: string, mark: int }
+export struct Viewer { name: string, route: string, delay: string, mark: int, leaving: bool }
 
 // Three bars, and the word for them, so that it does not depend on colour.
 component Quality inherits HorizontalLayout {
@@ -20,6 +20,7 @@ component Quality inherits HorizontalLayout {
                     height: 5px + i * 4px;
                     border-radius: 1px;
                     background: i < root.mark ? Theme.text : Theme.line;
+                    animate background { duration: Theme.travel; }
                 }
             }
         }
@@ -31,8 +32,17 @@ component Person inherits Rectangle {
     in property <Viewer> viewer;
     callback remove;
     callback reached;
-    height: 48px;
+    // Makes room when somebody comes, and closes the gap when they go.
+    property <float> open: 0;
+    property <float> stays: viewer.leaving ? 0 : 1;
+    init => { open = 1; }
+    animate open, stays { duration: Theme.travel; easing: ease-out; }
+    // In whole pixels, because text between two of them is drawn anew.
+    height: round(48 * open * stays) * 1px;
+    clip: true;
     HorizontalLayout {
+        y: 0;
+        height: 48px;
         spacing: 16px;
         Words { text: root.viewer.name; horizontal-stretch: 1; overflow: elide; }
         Small { width: 132px; text: root.viewer.route + ", " + root.viewer.delay; }
@@ -52,6 +62,7 @@ component Person inherits Rectangle {
         }
     }
     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+    Cover { there: root.open * root.stays; }
 }
 
 export component Sharing inherits Rectangle {
@@ -63,6 +74,8 @@ export component Sharing inherits Rectangle {
     in-out property <bool> code-hidden;
     in property <int> expected: 4;
     in property <[Viewer]> viewers;
+    // Without those who are just leaving.
+    in property <int> watching;
     in property <image> preview;
     in property <bool> copied;
     callback copy;
@@ -75,9 +88,13 @@ export component Sharing inherits Rectangle {
     VerticalLayout {
         // The band says what is going on, before anything else is read.
         Rectangle {
-            height: 56px;
+            property <float> there: 0;
+            init => { there = 1; }
+            animate there { duration: Theme.travel; easing: ease-out; }
+            height: 56px * there;
+            clip: true;
             background: Theme.paused ? Theme.amber : Theme.rose;
-            animate background { duration: Theme.quick; }
+            animate background { duration: Theme.travel; easing: ease-out; }
             HorizontalLayout {
                 padding-left: 32px;
                 padding-right: 24px;
@@ -159,7 +176,7 @@ export component Sharing inherits Rectangle {
                         spacing: 8px;
                         alignment: start;
                         Words { text: @tr("Watching"); font-weight: 600; }
-                        Words { text: root.with-code ? @tr("{} of {}", root.viewers.length, root.expected) : root.viewers.length; color: Theme.quiet; }
+                        Changing { text: root.with-code ? @tr("{} of {}", root.watching, root.expected) : root.watching; ink: Theme.quiet; }
                     }
                     if root.viewers.length == 0: Small {
                         height: 32px;
@@ -188,7 +205,15 @@ export component Sharing inherits Rectangle {
                     border-radius: Theme.round;
                     background: #000000;
                     clip: true;
-                    if !Theme.paused: Image { source: root.preview; width: 100%; height: 100%; image-fit: cover; accessible-role: none; }
+                    Image {
+                        source: root.preview;
+                        width: 100%;
+                        height: 100%;
+                        image-fit: cover;
+                        accessible-role: none;
+                        opacity: Theme.paused ? 0 : 1;
+                        animate opacity { duration: Theme.travel; }
+                    }
                     if Theme.paused: Words { text: @tr("Black"); color: #a9a9b2; }
                 }
                 Small { text: @tr("What viewers get right now"); }
@@ -216,6 +241,7 @@ export component SmallBar inherits Rectangle {
     callback stop;
     callback expand;
     background: Theme.paused ? Theme.amber : Theme.raised;
+    animate background { duration: Theme.travel; easing: ease-out; }
     property <color> ink: Theme.paused ? Theme.on-amber : Theme.text;
     property <color> under: Theme.paused ? #00000026 : Theme.high;
     HorizontalLayout {
@@ -229,10 +255,10 @@ export component SmallBar inherits Rectangle {
         Rectangle { width: 8px; }
         Words { text: Theme.paused ? @tr("Paused") : @tr("Live"); font-weight: 600; color: root.ink; }
         Rectangle { width: 8px; }
-        Words {
+        Changing {
             text: root.viewers == 1 ? @tr("1 watching") : @tr("{} watching", root.viewers);
-            font-size: Theme.small;
-            color: root.ink;
+            size: Theme.small;
+            ink: root.ink;
             horizontal-stretch: 1;
         }
         VerticalLayout { alignment: center; IconButton { icon: Theme.paused ? Icons.play : Icons.pause; ink: root.ink; under: root.under; name: Theme.paused ? @tr("Resume") : @tr("Pause"); clicked => { root.pause(); } } }

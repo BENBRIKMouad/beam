@@ -21,7 +21,37 @@ export component Watching inherits Rectangle {
     property <color> under: #3a3a41;
     property <color> plate: #131316f2;
     background: #000000;
-    if !root.paused: Image { source: root.picture; width: 100%; height: 100%; image-fit: contain; accessible-role: none; }
+    property <float> there: controls ? 1 : 0;
+    animate there { duration: Theme.travel; easing: ease-out; }
+    // Out of the way, also for the keyboard.
+    property <bool> quiet: !controls && there == 0;
+    // Somebody finds their way with the keyboard, so nothing may vanish under them.
+    in-out property <bool> by-keyboard;
+    out property <bool> over: mouse.mouse-y > root.height - 88px && mouse.has-hover;
+    public function wake() {
+        controls = true;
+        hide.restart();
+    }
+    hide := Timer {
+        interval: 2s;
+        running: root.hides && root.controls && !root.by-keyboard && !root.over;
+        triggered => { root.controls = false; }
+    }
+    // The controls stay in pictures and tests.
+    in property <bool> hides;
+    mouse := TouchArea {
+        moved => { root.by-keyboard = false; root.wake(); }
+        double-clicked => { root.fullscreen(); }
+    }
+    Image {
+        source: root.picture;
+        width: 100%;
+        height: 100%;
+        image-fit: contain;
+        accessible-role: none;
+        opacity: root.paused ? 0 : 1;
+        animate opacity { duration: Theme.travel; }
+    }
     if root.paused: VerticalLayout {
         alignment: center;
         spacing: 12px;
@@ -30,7 +60,11 @@ export component Watching inherits Rectangle {
     }
 
     if root.trouble != "": Rectangle {
-        y: 16px;
+        property <float> there: 0;
+        init => { there = 1; }
+        animate there { duration: Theme.travel; easing: ease-out; }
+        opacity: there;
+        y: 16px - 12px * (1 - there);
         height: 36px;
         width: line.preferred-width;
         border-radius: 8px;
@@ -51,8 +85,9 @@ export component Watching inherits Rectangle {
         numbers := Text { text: root.figures; font-family: Theme.mono; font-size: Theme.small; color: root.ink; }
     }
 
-    if root.controls: Rectangle {
-        y: parent.height - self.height - 16px;
+    if !root.quiet: Rectangle {
+        opacity: root.there;
+        y: parent.height - self.height - 16px + 12px * (1 - root.there);
         x: 16px;
         width: parent.width - 32px;
         height: 56px;
