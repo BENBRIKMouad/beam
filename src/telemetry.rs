@@ -1,8 +1,9 @@
 //! Per-frame timing and correctness, including work that finishes later on the GPU.
 use crate::gpu::{Gpu, texture_desc};
 use anyhow::Result;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Graphics::Direct3D11::*;
@@ -56,7 +57,8 @@ struct Pending {
     fence_value: u64,
     number: u32,
     stage: Stage,
-    marker: Option<ID3D11Texture2D>,
+    /// And the size of its cells.
+    marker: Option<(ID3D11Texture2D, f32)>,
 }
 
 struct Submit {
@@ -69,6 +71,10 @@ pub struct Telemetry {
     pub frames: Mutex<Vec<[i64; STAGES]>>,
     /// Frame number, and the numbers read from the top and bottom rows of the decoded picture.
     pub seen: Mutex<Vec<(u32, [Option<u32>; 2])>>,
+    /// Pictures that came too fast to check them.
+    pub missed: AtomicU32,
+    /// Width of the pictures as they were made, if they may arrive smaller, and with smaller markers.
+    pub full: OnceLock<u32>,
     fence: ID3D11Fence,
     submit: Mutex<Submit>,
     waiter: Mutex<Option<JoinHandle<()>>>,
@@ -89,6 +95,8 @@ impl Telemetry {
         let this = Arc::new(Self {
             frames: Mutex::new(vec![[0; STAGES]; frames]),
             seen: Mutex::new(Vec::new()),
+            missed: AtomicU32::new(0),
+            full: OnceLock::new(),
             fence: fence.unwrap(),
             submit: Mutex::new(Submit { next: 1, ring, tx: Some(tx) }),
             waiter: Mutex::new(None),
@@ -108,18 +116,21 @@ impl Telemetry {
     }
 
     /// Marks the moment the GPU finishes everything submitted so far. With `picture`, a decoded
-    /// texture array, slice and visible height, also checks the frame number burned into it.
-    pub fn mark_when_done(&self, gpu: &Gpu, number: u32, stage: Stage, picture: Option<(&ID3D11Texture2D, u32, u32)>) {
+    /// texture array, slice and visible size, also checks the frame number burned into it.
+    pub fn mark_when_done(&self, gpu: &Gpu, number: u32, stage: Stage, picture: Option<(&ID3D11Texture2D, u32, (u32, u32))>) {
         let mut s = self.submit.lock().unwrap();
         let fence_value = s.next;
         s.next += 1;
-        let marker = picture.map(|(texture, slice, height)| {
+        let marker = picture.map(|(texture, slice, (width, height))| {
+            let cell = CELL as f32 * self.full.get().map_or(1.0, |full| width as f32 / *full as f32);
+            // This kind of texture only copies in steps of two.
+            let (right, tall) = ((CELLS as f32 * cell) as u32 / 2 * 2, (cell.ceil() as u32).next_multiple_of(2));
             let copy = s.ring[fence_value as usize % RING].clone();
-            for (row, top) in [0, height - CELL as u32].into_iter().enumerate() {
-                let area = D3D11_BOX { left: 0, top, front: 0, right: MARKER_W, bottom: top + CELL as u32, back: 1 };
+            for (row, top) in [0, height - tall].into_iter().enumerate() {
+                let area = D3D11_BOX { left: 0, top, front: 0, right, bottom: top + tall, back: 1 };
                 unsafe { gpu.ctx.CopySubresourceRegion(&copy, 0, 0, (row * CELL) as u32, 0, texture, slice, Some(&area)) };
             }
-            copy
+            (copy, cell)
         });
         unsafe {
             _ = gpu.ctx.Signal(&self.fence, fence_value);
@@ -148,9 +159,15 @@ impl Telemetry {
                 }
             }
             self.mark(p.number, p.stage, now());
-            if let Some(copy) = p.marker {
-                let number = read_marker(gpu, &copy).unwrap_or_default();
-                self.seen.lock().unwrap().push((p.number, number));
+            if let Some((copy, cell)) = p.marker {
+                // In a burst, a later picture takes this one's place. Nothing may copy there while it is read.
+                let submit = self.submit.lock().unwrap();
+                if submit.next > p.fence_value + RING as u64 {
+                    self.missed.fetch_add(1, Relaxed);
+                } else {
+                    let number = read_marker(gpu, &copy, cell).unwrap_or_default();
+                    self.seen.lock().unwrap().push((p.number, number));
+                }
             }
         }
         unsafe { _ = CloseHandle(event) };
@@ -158,13 +175,13 @@ impl Telemetry {
 }
 
 /// The numbers in the top and bottom rows, where intact.
-fn read_marker(gpu: &Gpu, copy: &ID3D11Texture2D) -> Result<[Option<u32>; 2]> {
+fn read_marker(gpu: &Gpu, copy: &ID3D11Texture2D, size: f32) -> Result<[Option<u32>; 2]> {
     let mut map = D3D11_MAPPED_SUBRESOURCE::default();
     unsafe { gpu.ctx.Map(copy, 0, D3D11_MAP_READ, 0, Some(&mut map))? };
     let numbers = [0, 1].map(|row| {
-        let y = row * CELL + CELL / 2;
+        let y = row * CELL + (size / 2.0) as usize;
         let bits = (0..CELLS).fold(0u64, |bits, cell| {
-            let x = cell * CELL + CELL / 2;
+            let x = ((cell as f32 + 0.5) * size) as usize;
             let luma = unsafe { *(map.pData as *const u8).add(y * map.RowPitch as usize + x) };
             bits | ((luma > 125) as u64) << cell
         });

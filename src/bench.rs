@@ -4,10 +4,11 @@ use crate::capture::{self, Capture};
 use crate::code::{self, Secrets};
 use crate::codec::{Coding, Format, Packet, can_decode};
 use crate::gpu::Gpu;
+use crate::guest::Guests;
 use crate::host::{self, Orders, Source, Synthetic};
 use crate::link::{self, Conditions};
 use crate::moving::Moving;
-use crate::net::{self, Net};
+use crate::net::Net;
 use crate::share::{self, Room};
 use crate::sound::{self, Audience};
 use crate::telemetry::{STAGES, Stage, Telemetry, micros, now, ticks_per_ms};
@@ -23,7 +24,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
 
 /// What the host did, for the report.
@@ -49,14 +50,14 @@ impl Sent {
 }
 
 /// Generated pictures, shown in a window.
-pub fn synthetic(format: Format, seconds: u32) -> Result<()> {
+pub fn synthetic(format: Format, seconds: u32, caged: bool) -> Result<()> {
     ensure!(format.width >= 1024 && format.height >= 64, "bench needs at least 1024x64");
     let telemetry = pipeline(
         format,
         seconds,
         |gpu| Synthetic::new(gpu, format.width, format.height),
         |gpu, packets, telemetry| {
-            viewer::run(gpu, Feed { packets, shared: None }, (format.width, format.height), Some(telemetry.clone()))
+            viewer::run(gpu, Feed { packets, shared: None, caged }, (format.width, format.height), Some(telemetry.clone()))
         },
     )?;
     check(&telemetry);
@@ -66,7 +67,15 @@ pub fn synthetic(format: Format, seconds: u32) -> Result<()> {
 fn check(telemetry: &Telemetry) {
     let seen = telemetry.seen.lock().unwrap();
     let wrong = seen.iter().filter(|(n, read)| *read != [Some(*n); 2]).count();
-    println!("checked  {wrong} wrong of {} decoded", seen.len());
+    let missed = telemetry.missed.load(Relaxed);
+    println!(
+        "checked  {wrong} wrong of {} decoded{}",
+        seen.len(),
+        if missed > 0 { format!(", {missed} not checked") } else { String::new() }
+    );
+    for (number, read) in seen.iter().filter(|(n, read)| *read != [Some(*n); 2]).take(5) {
+        println!("         picture {number} says {read:?}");
+    }
 }
 
 /// A moving picture on the primary monitor, captured for real. `work_ms` is the GPU time the
@@ -78,7 +87,7 @@ pub fn captured(fps: u32, bitrate: Option<u64>, seconds: u32, work_ms: f32) -> R
     let format = Format { width, height, fps, bitrate };
     let mut moving = Moving::start(work_ms)?;
     let watch = |gpu: &Gpu, packets, telemetry: &Arc<Telemetry>| {
-        viewer::decode_all(gpu, Feed { packets, shared: None }, Some(telemetry), |_| true)
+        viewer::decode_all(gpu, Feed { packets, shared: None, caged: false }, Some(telemetry), |_| true)
     };
     let telemetry = pipeline(format, seconds, |gpu| Capture::new(gpu, &target, fps), watch)?;
 
@@ -173,10 +182,26 @@ pub enum LinkKind {
     Squeeze,
     /// 30 ms round trip, and nothing gets through for 2 seconds, and later for 8
     Outage,
+    /// Room for only 4 Mbps, as with a slow upload
+    Slow,
+    /// Room for only 1 Mbps
+    Crawl,
+    /// 10 Mbps behind a router that queues two seconds of data
+    Queue,
+    /// Weak Wi-Fi: short stalls all the time, and 2% of packets lost each way
+    Wifi,
+    /// 250 ms round trip, and 1% of packets lost each way
+    Far,
+    /// 8% of packets lost each way
+    Storm,
+    /// A capacity that changes every 4 seconds, between 3 and 40 Mbps
+    Swing,
+    /// Through a real public relay on the internet, as when no direct connection is possible
+    Relay,
 }
 
 /// Generated pictures, sent to a viewer by a separate host process.
-pub fn networked(format: Format, seconds: u32, kind: LinkKind, hevc: bool) -> Result<()> {
+pub fn networked(format: Format, seconds: u32, kind: LinkKind, hevc: bool, caged: bool) -> Result<()> {
     describe(format, seconds);
     let code = code::generate();
     let size = format!("{}x{}", format.width, format.height);
@@ -193,6 +218,7 @@ pub fn networked(format: Format, seconds: u32, kind: LinkKind, hevc: bool) -> Re
     let mut child = Command::new(std::env::current_exe()?)
         .args(["bench-host", &code, &size])
         .args(numbers)
+        .args((kind == LinkKind::Relay).then_some("--relay"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -200,38 +226,53 @@ pub fn networked(format: Format, seconds: u32, kind: LinkKind, hevc: bool) -> Re
     let host: SocketAddr = lines.next().context("the host process ended early")??.parse()?;
     let reading = std::thread::spawn(move || lines.map_while(|l| l.ok()).collect::<Vec<_>>());
 
+    // Milliseconds one way, percent lost, Mbps, and milliseconds of queue.
+    let (delay, loss, rate, buffer) = match kind {
+        LinkKind::Lossy => (15, 1, 1000, 100),
+        // Just enough for the stream.
+        LinkKind::Squeeze => (15, 0, format.bitrate * 5 / 4_000_000, 100),
+        LinkKind::Slow => (20, 0, 4, 200),
+        LinkKind::Crawl => (30, 0, 1, 300),
+        LinkKind::Queue => (20, 0, 10, 2000),
+        LinkKind::Wifi => (10, 2, 60, 300),
+        LinkKind::Far => (125, 1, 100, 100),
+        LinkKind::Storm => (15, 8, 100, 100),
+        LinkKind::Swing => (20, 0, 40, 200),
+        LinkKind::Clean | LinkKind::Outage | LinkKind::Relay => (15, 0, 1000, 100),
+    };
     let conditions = Arc::new(Conditions {
-        delay: Duration::from_millis(15),
-        loss: if kind == LinkKind::Lossy { 0.01 } else { 0.0 },
-        // Just enough for the stream, or far more than enough.
-        rate: AtomicU64::new(if kind == LinkKind::Squeeze { format.bitrate * 5 / 4 } else { 1_000_000_000 }),
-        buffer: Duration::from_millis(100),
+        delay: Duration::from_millis(delay),
+        loss: loss as f64 / 100.0,
+        rate: AtomicU64::new(rate * 1_000_000),
+        buffer: Duration::from_millis(buffer),
         cut: AtomicBool::new(false),
+        stalled: Mutex::new(Instant::now()),
     });
     let (address, ours): (SocketAddr, SocketAddr) = match kind {
-        LinkKind::Clean => (host, (Ipv4Addr::LOCALHOST, 0).into()),
+        LinkKind::Clean | LinkKind::Relay => (host, (Ipv4Addr::LOCALHOST, 0).into()),
         _ => (link::start(host, conditions.clone())?, (Ipv6Addr::LOCALHOST, 0).into()),
     };
 
     let runtime = Runtime::new()?;
     let secrets = Secrets::derive(&code);
-    let to = EndpointAddr::new(secrets.host.public()).with_ip_addr(address);
+    let to = EndpointAddr::new(secrets.host.public());
+    let (net, to) = if kind == LinkKind::Relay { (Net::Relay, to) } else { (Net::Loopback(ours), to.with_ip_addr(address)) };
     let gpu = Gpu::new()?;
     let frames = format.fps * seconds;
     let telemetry = Telemetry::new(&gpu, frames as usize)?;
-    let endpoint = runtime.block_on(net::endpoint(&Net::Loopback(ours), SecretKey::generate()))?;
+    _ = telemetry.full.set(format.width);
     let av1 = !hevc && can_decode(&gpu, Coding::Av1, (format.width, format.height));
     println!("{} video", if av1 { Coding::Av1 } else { Coding::Hevc });
-    let door = Door { endpoint: endpoint.clone(), host: to, secrets, av1 };
-    let session = runtime.block_on(door.join())?;
-    let shared = Shared::new();
+    let door = Arc::new(runtime.block_on(Door::new(net, to, secrets, av1, SecretKey::generate()))?);
+    let session = runtime.block_on(door.persist(Duration::from_secs(20)))?;
+    let shared = Shared::new(caged);
 
     let listening = Arc::new(AtomicBool::new(true));
     let sounds = [clicker, std::process::id()].map(|pid| clicks_from(pid, listening.clone()));
     let usage = Usage::start()?;
     let (tx, packets) = channel();
     runtime.spawn({
-        let shared = shared.clone();
+        let (door, shared) = (door.clone(), shared.clone());
         async move { door.stay(session, tx, &shared).await }
     });
     // A third of the time as it was, a third squeezed, a third as it was.
@@ -248,6 +289,25 @@ pub fn networked(format: Format, seconds: u32, kind: LinkKind, hevc: bool) -> Re
             }
         });
     }
+    if kind == LinkKind::Swing {
+        let conditions = conditions.clone();
+        std::thread::spawn(move || {
+            for mbps in [6, 15, 3, 25, 4, 40, 10].into_iter().cycle() {
+                std::thread::sleep(Duration::from_secs(4));
+                conditions.rate.store(mbps * 1_000_000, Relaxed);
+            }
+        });
+    }
+    if kind == LinkKind::Wifi {
+        let conditions = conditions.clone();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_millis(rand::random_range(200..2000)));
+                let stall = Duration::from_millis(rand::random_range(20..200));
+                *conditions.stalled.lock().unwrap() = Instant::now() + stall;
+            }
+        });
+    }
     let outages = Arc::new(Mutex::new(Vec::new()));
     if kind == LinkKind::Outage {
         let (outages, quarter) = (outages.clone(), Duration::from_secs(seconds as u64) / 4);
@@ -261,10 +321,10 @@ pub fn networked(format: Format, seconds: u32, kind: LinkKind, hevc: bool) -> Re
             }
         });
     }
-    let feed = Feed { packets, shared: Some(shared) };
+    let feed = Feed { packets, shared: Some(shared), caged };
     let watched = viewer::run(&gpu, feed, (format.width, format.height), Some(telemetry.clone()));
     let usage = usage.stop();
-    runtime.block_on(endpoint.close());
+    runtime.block_on(door.close());
     telemetry.finish();
     watched?;
     listening.store(false, Relaxed);
@@ -307,17 +367,18 @@ pub fn networked(format: Format, seconds: u32, kind: LinkKind, hevc: bool) -> Re
 }
 
 /// The other process: hosts generated pictures for one viewer, then prints what it measured.
-pub fn host_process(code: &str, format: Format, seconds: u32, clicker: u32) -> Result<()> {
+pub fn host_process(code: &str, format: Format, seconds: u32, clicker: u32, relay: bool) -> Result<()> {
     let runtime = Runtime::new()?;
-    let room = Room::new(Secrets::derive(code), format, 1, false);
-    let endpoint = runtime.block_on(share::open(&Net::Loopback((Ipv4Addr::LOCALHOST, 0).into()), &room))?;
-    println!("{}", endpoint.bound_sockets()[0]);
+    let room = Room::new(format, 1, false, Guests::anyone(1));
+    let net = if relay { Net::Relay } else { Net::Loopback((Ipv4Addr::LOCALHOST, 0).into()) };
+    let endpoint = runtime.block_on(share::open(&net, &room, share::Entry::code(Secrets::derive(code))))?;
+    let address = endpoint.bound_sockets().into_iter().find(|a| a.is_ipv4());
+    println!("{}", address.unwrap_or((Ipv4Addr::LOCALHOST, 0).into()));
     let gpu = Gpu::new()?;
     let mut source = Synthetic::new(&gpu, format.width, format.height)?;
     let sounding = room.clone();
     std::thread::spawn(move || {
-        let watched = || sounding.orders.watched.load(Relaxed);
-        sound::share(Audience::Program(clicker), watched, |piece| sounding.send_sound(piece));
+        sound::share(Audience::Program(clicker), || sounding.orders.sound(), |piece| sounding.send_sound(piece));
     });
     while !room.orders.watched.load(Relaxed) {
         std::thread::sleep(Duration::from_millis(1));
@@ -340,8 +401,7 @@ pub fn host_process(code: &str, format: Format, seconds: u32, clicker: u32) -> R
     let usage: usage::Report = usage.stop();
     // Let the last frames arrive.
     std::thread::sleep(Duration::from_millis(500));
-    room.close();
-    runtime.block_on(endpoint.close());
+    runtime.block_on(room.end());
     let mut out = std::io::stdout().lock();
     for (number, stage, time) in marks.into_inner().unwrap() {
         writeln!(out, "mark {number} {stage} {time}")?;

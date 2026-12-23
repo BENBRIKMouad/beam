@@ -1,6 +1,7 @@
 //! Sound from the host to the viewer: cut into short pieces, sent with their time, and played in
 //! step with the picture.
 use crate::audio::{Heard, RATE, Sample, Speaker, Tap, discord};
+use crate::cage::CagedSound;
 use crate::codec::{SoundDecoder, SoundEncoder};
 use crate::telemetry::{micros, now};
 use crate::watch::Playout;
@@ -30,10 +31,36 @@ pub enum Audience {
     Program(u32),
 }
 
-/// Records and encodes for as long as the program runs. `watched` tells whether anyone listens.
-pub fn share(what: Audience, watched: impl Fn() -> bool, send: impl Fn(Bytes)) {
+/// How much of a link sound may use.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Quality {
+    bitrate: u32,
+    /// Send each piece again with the next one, so that a lost packet is not heard.
+    twice: bool,
+}
+
+impl Quality {
+    const BEST: Self = Self { bitrate: 128_000, twice: true };
+
+    /// For a stream of this many bits per second.
+    pub fn suits(stream: u64) -> Self {
+        match stream {
+            3_000_000.. => Self::BEST,
+            1_000_000.. => Self { bitrate: 64_000, twice: true },
+            _ => Self { bitrate: 40_000, twice: false },
+        }
+    }
+
+    /// Bits per second on the network. Each of the 100 packets a second has about 70 bytes around it.
+    pub fn cost(self) -> u64 {
+        self.bitrate as u64 * (1 + self.twice as u64) + 56_000
+    }
+}
+
+/// Records and encodes for as long as the program runs. `wanted` tells how, or that nobody listens.
+pub fn share(what: Audience, wanted: impl Fn() -> Option<Quality>, send: impl Fn(Bytes)) {
     loop {
-        if !watched() {
+        if wanted().is_none() {
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }
@@ -43,11 +70,11 @@ pub fn share(what: Audience, watched: impl Fn() -> bool, send: impl Fn(Bytes)) {
             // Discord may have started or restarted.
             if checked.elapsed() > Duration::from_secs(2) {
                 checked = Instant::now();
-                return watched() && heard(what) == choice;
+                return heard(what) == choice;
             }
-            watched()
+            true
         };
-        if let Err(e) = record(choice, going_on, &send) {
+        if let Err(e) = record(choice, &wanted, going_on, &send) {
             println!("  Sound stopped: {e:#}. Trying again.");
             std::thread::sleep(Duration::from_secs(3));
         }
@@ -62,19 +89,38 @@ fn heard(what: Audience) -> Heard {
     }
 }
 
-fn record(heard: Heard, mut going_on: impl FnMut() -> bool, send: impl Fn(Bytes)) -> Result<()> {
+fn record(
+    heard: Heard,
+    wanted: impl Fn() -> Option<Quality>,
+    mut going_on: impl FnMut() -> bool,
+    send: impl Fn(Bytes),
+) -> Result<()> {
     let tap = Tap::open(heard)?;
-    let mut encoder = SoundEncoder::new()?;
+    let Some(mut quality) = wanted() else { return Ok(()) };
+    let mut encoder = SoundEncoder::new(quality.bitrate)?;
+    let mut poor = Instant::now();
     let mut cutter = Cutter::default();
     let (mut number, mut before) = (0u32, Bytes::new());
     while going_on() {
+        let Some(suits) = wanted() else { break };
+        // Less at once, but more only when it lasts, because every change can be heard.
+        if suits.cost() <= quality.cost() {
+            poor = Instant::now();
+        }
+        if suits.cost() < quality.cost() || poor.elapsed() > Duration::from_secs(5) {
+            (quality, poor) = (suits, Instant::now());
+            encoder = SoundEncoder::new(quality.bitrate)?;
+            before = Bytes::new();
+        }
         let mut result = Ok(());
         tap.read(|time, samples| {
             cutter.add(time, samples, |made, piece| match encoder.encode(piece) {
                 Ok(now) => {
                     number += 1;
                     send(write(number, made, &now, &before));
-                    before = now;
+                    if quality.twice {
+                        before = now;
+                    }
                 }
                 Err(e) => result = Err(e),
             })
@@ -137,12 +183,31 @@ fn read(data: &[u8]) -> Option<Received<'_>> {
     Some(Received { number: u32::from_be_bytes(*number), made: i64::from_be_bytes(*made), piece, before })
 }
 
+/// Decodes in this process or in one that is locked down.
+enum Decoding {
+    Here(SoundDecoder),
+    Caged(CagedSound),
+}
+
+impl Decoding {
+    fn new(caged: bool) -> Result<Self> {
+        Ok(if caged { Self::Caged(CagedSound::new()?) } else { Self::Here(SoundDecoder::new()?) })
+    }
+
+    fn decode(&mut self, data: &[u8]) -> Result<Vec<Sample>> {
+        match self {
+            Self::Here(decoder) => decoder.decode(data),
+            Self::Caged(decoder) => decoder.decode(data),
+        }
+    }
+}
+
 /// Plays what arrives until the sender is gone.
-pub fn play(packets: Receiver<Bytes>, playout: Arc<Mutex<Playout>>, muted: Arc<AtomicBool>) {
+pub fn play(packets: Receiver<Bytes>, playout: Arc<Mutex<Playout>>, muted: Arc<AtomicBool>, caged: bool) {
     let mut speaker = Speaker::open().ok();
     let mut mixer = Mixer::default();
     _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
-    let Ok(mut decoder) = SoundDecoder::new() else { return };
+    let Ok(mut decoder) = Decoding::new(caged) else { return };
     let mut last = 0;
     let mut checked = Instant::now();
     loop {
@@ -394,6 +459,30 @@ mod tests {
         assert!(read(&packet[..15]).is_none(), "shorter than it claims");
     }
 
+    /// The decoder is written in C, and fed by whoever shares.
+    #[test]
+    fn damaged_sound_does_no_harm() {
+        crate::codec::quiet();
+        let (mut encoder, mut decoder) = (SoundEncoder::new(128_000).unwrap(), SoundDecoder::new().unwrap());
+        for round in 0..20_000 {
+            let tone: Vec<Sample> = (0..PIECE).map(|n| [((n * (round % 50 + 1)) as f32 / 40.0).sin() * 0.5; 2]).collect();
+            let good = encoder.encode(&tone).unwrap();
+            let mut data = write(round as u32, 0, &good, &good).to_vec();
+            for _ in 0..rand::random_range(1..8) {
+                let at = rand::random_range(0..data.len());
+                data[at] = rand::random();
+            }
+            data.truncate(rand::random_range(0..=data.len()));
+            if let Some(got) = read(&data) {
+                _ = decoder.decode(got.piece);
+                _ = decoder.decode(got.before);
+            }
+        }
+        // And it still works afterwards.
+        let quiet = encoder.encode(&[[0.0; 2]; PIECE]).unwrap();
+        assert_eq!(decoder.decode(&quiet).unwrap().len(), PIECE);
+    }
+
     #[test]
     fn pieces_keep_their_time() {
         let mut cutter = Cutter::default();
@@ -503,7 +592,13 @@ mod tests {
     fn loudness(heard: Heard, pitches: [u32; 2]) -> [f64; 2] {
         let begun = Instant::now();
         let sent = Mutex::new(Vec::new());
-        record(heard, || begun.elapsed() < Duration::from_millis(1300), |piece| sent.lock().unwrap().push(piece)).unwrap();
+        record(
+            heard,
+            || Some(Quality::BEST),
+            || begun.elapsed() < Duration::from_millis(1300),
+            |piece| sent.lock().unwrap().push(piece),
+        )
+        .unwrap();
         let mut decoder = SoundDecoder::new().unwrap();
         let all: Vec<Sample> =
             sent.into_inner().unwrap().iter().flat_map(|p| decoder.decode(read(p).unwrap().piece).unwrap()).collect();

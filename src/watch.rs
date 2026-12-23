@@ -1,22 +1,27 @@
 //! The viewer's network side: gets in, puts frames in order, and decides when each is due.
-use crate::code::Secrets;
+use crate::code::{self, Secrets};
 use crate::codec::Packet;
-use crate::net::{self, Bye, Route, WANT_KEY, Welcome, read_frame};
+use crate::net::{self, Bye, MOST_ARRIVING, Net, Route, WANT_KEY, Welcome, read_frame};
+use crate::private;
 use crate::sound;
 use crate::telemetry::{micros, now};
 use crate::viewer::Board;
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use bytes::Bytes;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
-use iroh::{Endpoint, EndpointAddr};
+use iroh::{Endpoint, EndpointAddr, SecretKey};
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::{Sender, channel};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
+use std::sync::mpsc::{Sender, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
+
+/// How often a connection may break off between the two halves of a number.
+pub const TRIES: u32 = 3;
+pub const SUSPICIOUS: &str = "The connection broke off three times just before you were announced. The host may be busy with others, or someone may be sitting in between. Ask them, and try again.";
 
 pub struct Session {
     pub connection: Connection,
@@ -32,22 +37,149 @@ pub struct Door {
     pub secrets: Secrets,
     /// This GPU can decode AV1.
     pub av1: bool,
+    net: Net,
+    /// How often in a row we gave away our part of the number and got no answer.
+    cheated: Arc<AtomicU32>,
+    /// Where the host can call back.
+    back: Mutex<Option<Endpoint>>,
 }
 
 impl Door {
-    /// Connects and proves knowledge of the code.
+    /// `identity` is how the host recognises someone who was let in before.
+    pub async fn new(net: Net, host: EndpointAddr, secrets: Secrets, av1: bool, identity: SecretKey) -> Result<Self> {
+        let endpoint = net::endpoint(&net, identity).await?;
+        tokio::spawn(net::refuse(endpoint.clone()));
+        Ok(Self { endpoint, host, secrets, av1, net, cheated: Default::default(), back: Mutex::new(None) })
+    }
+
+    pub async fn close(&self) {
+        let back = self.back.lock().unwrap().take();
+        tokio::join!(self.endpoint.close(), async {
+            if let Some(back) = back {
+                back.close().await;
+            }
+        });
+    }
+
+    /// Connects, by whichever way turns out to be direct.
     pub async fn join(&self) -> Result<Session> {
         let connection = self.endpoint.connect(self.host.clone(), net::ALPN).await?;
+        let result = async {
+            let talk = self.knock(&connection).await?;
+            tokio::spawn(private::guard(self.net.clone(), connection.clone()));
+            if !matches!(self.net, Net::Private(_)) && !net::direct(&connection, Duration::from_secs(1)).await {
+                tokio::select! {
+                    _ = net::direct(&connection, Duration::from_secs(12)) => {}
+                    Some(other) = self.called_back(&connection) => {
+                        let talk = self.prove(&other).await?;
+                        return self.come_in(other, talk).await;
+                    }
+                }
+            }
+            // Nobody needs to call back any more.
+            if let Some(back) = self.back.lock().unwrap().take() {
+                tokio::spawn(async move { back.close().await });
+            }
+            self.come_in(connection.clone(), talk).await
+        };
+        result.await.map_err(|e| Bye::from(&connection).map_or(e, Into::into))
+    }
+
+    /// The start of the first connection to a host, which may have to ask its user about us.
+    pub async fn knock(&self, connection: &Connection) -> Result<(SendStream, RecvStream)> {
+        let talk = self.prove(connection).await?;
+        let (connection, number) = (connection.clone(), connection.open_bi().await?);
+        let cheated = self.cheated.clone();
+        tokio::spawn(async move {
+            // None comes if the host knows us already.
+            let sent = || _ = cheated.fetch_add(1, Relaxed);
+            if let Ok(number) = introduce(&connection, number, sent).await {
+                println!("The host is asked about you now. Your number is {number}.");
+            }
+        });
+        Ok(talk)
+    }
+
+    pub async fn prove(&self, connection: &Connection) -> Result<(SendStream, RecvStream)> {
+        let (mut say, hear) = connection.open_bi().await?;
+        say.write_all(&self.secrets.proof(connection)?).await?;
+        Ok((say, hear))
+    }
+
+    pub async fn come_in(&self, connection: Connection, (mut say, mut hear): (SendStream, RecvStream)) -> Result<Session> {
+        let mut word = [0];
+        let first = async {
+            say.write_all(&[net::COME_IN[self.av1 as usize]]).await?;
+            anyhow::Ok(hear.read_exact(&mut word).await?)
+        };
+        let told = |e| Bye::from(&connection).map_or(e, Into::into);
+        timeout(Duration::from_secs(10), first).await.context("the host did not answer")?.map_err(told)?;
         let talk = async {
-            let (mut say, mut hear) = connection.open_bi().await?;
-            say.write_all(&self.secrets.proof(&connection)?).await?;
-            say.write_all(&[self.av1 as u8]).await?;
+            if word == [net::WAIT] {
+                println!("Waiting for the host to let you in.");
+                hear.read_exact(&mut word).await?;
+            }
+            ensure!(word == [net::ENTER], "the host said something else");
             let mut welcome = [0; Welcome::SIZE];
             hear.read_exact(&mut welcome).await?;
-            Ok(Session { connection: connection.clone(), welcome: Welcome::from_bytes(welcome)?, say, _hear: hear })
+            Welcome::from_bytes(welcome)
         };
-        let result: Result<Session> = timeout(Duration::from_secs(10), talk).await.context("the host did not answer")?;
-        result.map_err(|e| Bye::from(&connection).map_or(e, Into::into))
+        // Others may be asked about first, for up to a minute each.
+        let result = timeout(Duration::from_secs(300), talk).await.context("the host did not answer")?;
+        let welcome = result.map_err(told)?;
+        Ok(Session { connection, welcome, say, _hear: hear })
+    }
+
+    /// Asks the host to connect to us instead, and waits until that is direct.
+    pub async fn called_back(&self, asking: &Connection) -> Option<Connection> {
+        let (mut say, mut hear) = asking.open_bi().await.ok()?;
+        say.write_all(&[net::CALL_BACK]).await.ok()?;
+        let back = net::endpoint(&self.net, SecretKey::generate()).await.ok()?;
+        let old = self.back.lock().unwrap().replace(back.clone());
+        if let Some(old) = old {
+            old.close().await;
+        }
+        let mut caller = [0; 32];
+        hear.read_exact(&mut caller).await.ok()?;
+        // The host can only send first if it knows our public address from the start.
+        net::ready(&self.net, &back).await;
+        say.write_all(&net::address_bytes(&back.addr())).await.ok()?;
+        // Side by side, so that a stranger who finds the port cannot keep the host waiting.
+        let mut arriving = JoinSet::new();
+        loop {
+            tokio::select! {
+                Some(incoming) = back.accept(), if arriving.len() < 16 => {
+                    arriving.spawn(async move { incoming.await });
+                }
+                Some(arrived) = arriving.join_next() => {
+                    let Ok(Ok(connection)) = arrived else { continue };
+                    if *connection.remote_id().as_bytes() == caller {
+                        tokio::spawn(net::refuse(back));
+                        return net::direct(&connection, Duration::from_secs(9)).await.then_some(connection);
+                    }
+                }
+                else => return None,
+            }
+        }
+    }
+
+    fn unreachable(&self) -> String {
+        let Net::Private(networks) = &self.net else {
+            return "Could not reach the host. Check the code, that they are still sharing, and that both have the same beam \
+                    version.\nIf they share with --private, use the whole command that they see."
+                .into();
+        };
+        let near = &networks[0];
+        let place = self.host.ip_addrs().next().map(|a| a.to_string()).unwrap_or_default();
+        let network = if near.tailscale {
+            "Both PCs need Tailscale switched on, in one Tailscale network or with one shared to the other.".into()
+        } else {
+            format!("Both PCs have to be in the local network that you reach through {}.", near.name)
+        };
+        format!(
+            "Nothing answered at {place}. Check the command, that they are still sharing with --private, and that both have \
+             the same beam version.\n{network} The Windows firewall there may also block beam."
+        )
     }
 
     /// Keeps trying to join for a while. The host may still be appearing on the network, or coming back.
@@ -55,11 +187,15 @@ impl Door {
         let begun = Instant::now();
         loop {
             match self.join().await {
-                Ok(session) => return Ok(session),
-                Err(e) if e.is::<Bye>() && e.downcast_ref() != Some(&Bye::Full) => return Err(e),
+                Ok(session) => {
+                    self.cheated.store(0, Relaxed);
+                    return Ok(session);
+                }
+                Err(e) if e.is::<Bye>() && !matches!(e.downcast_ref(), Some(Bye::Full | Bye::Busy)) => return Err(e),
+                // Someone in between could use each try to look for a number that fits.
+                Err(_) if self.cheated.load(Relaxed) >= TRIES => bail!(SUSPICIOUS),
                 Err(e) if begun.elapsed() > patience => {
-                    let lost = "Could not reach the host. Check the code, and that they are still sharing.";
-                    return Err(if e.is::<Bye>() { e } else { anyhow!(lost) });
+                    return Err(if e.is::<Bye>() { e } else { anyhow!(self.unreachable()) });
                 }
                 Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
             }
@@ -84,17 +220,45 @@ impl Door {
     }
 }
 
+/// Agrees on a number with the host, if someone there has to say yes. It is ready when they are asked.
+/// See `code::commitment`.
+///
+/// `sent` is called once our part is on its way.
+pub async fn introduce(
+    connection: &Connection,
+    (mut say, mut hear): (SendStream, RecvStream),
+    sent: impl FnOnce(),
+) -> Result<String> {
+    let (mine, mut promised, mut theirs): ([u8; 32], _, _) = (rand::random(), [0; 32], [0; 32]);
+    say.write_all(&[net::NUMBER]).await?;
+    hear.read_exact(&mut promised).await?;
+    sent();
+    say.write_all(&mine).await?;
+    hear.read_exact(&mut theirs).await?;
+    if code::commitment(&theirs) != promised {
+        println!("Someone may be sitting between you and the host, so beam hung up.");
+        connection.close(0u32.into(), b"");
+        bail!("the host changed its part of the number");
+    }
+    code::number(connection, &theirs, &mine)
+}
+
 /// How the window and the network talk while watching.
 #[derive(Clone)]
 pub struct Shared {
     pub board: Arc<Board>,
     pub playout: Arc<Mutex<Playout>>,
-    /// Sound as it arrives.
-    pub sound: Sender<Bytes>,
+    /// Sound as it arrives. Two seconds at most can wait, whatever a host sends.
+    pub sound: SyncSender<Bytes>,
     pub muted: Arc<AtomicBool>,
     /// The decoder cannot continue without a keyframe.
     pub want_key: Arc<Notify>,
+    /// Bytes of video that wait to be decoded.
+    pub waiting: Arc<AtomicUsize>,
 }
+
+/// Several seconds of the highest rate.
+const MOST_WAITING: usize = 256 << 20;
 
 /// Why receiving stopped.
 #[derive(Debug, PartialEq)]
@@ -109,14 +273,14 @@ pub enum End {
 
 impl Shared {
     /// Starts playing sound as well.
-    pub fn new() -> Self {
-        let (sound, pieces) = channel();
+    pub fn new(caged: bool) -> Self {
+        let (sound, pieces) = sync_channel(200);
         let (playout, muted) = (Arc::new(Mutex::new(Playout::new())), Arc::new(AtomicBool::new(false)));
         std::thread::spawn({
             let (playout, muted) = (playout.clone(), muted.clone());
-            move || sound::play(pieces, playout, muted)
+            move || sound::play(pieces, playout, muted, caged)
         });
-        Self { board: Default::default(), playout, sound, muted, want_key: Default::default() }
+        Self { board: Default::default(), playout, sound, muted, want_key: Default::default(), waiting: Default::default() }
     }
 }
 
@@ -125,19 +289,26 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
     let connection = session.connection.clone();
     let mut order = Order::default();
     let mut reading = JoinSet::new();
+    let room = Arc::new(Semaphore::new(MOST_ARRIVING));
     let mut tick = tokio::time::interval(Duration::from_secs(1));
-    let (mut bytes, mut since) = (0, Instant::now());
+    let mut paused = false;
+    let (mut bytes, mut since, mut size) = (0, Instant::now(), (0, 0));
     shared.playout.lock().unwrap().restart();
     loop {
         tokio::select! {
             stream = connection.accept_uni() => match stream {
-                Ok(stream) => { reading.spawn(read_frame(stream)); }
+                Ok(stream) => { reading.spawn(read_frame(stream, room.clone())); }
                 Err(_) => return Bye::from(&connection).map_or(End::Lost, End::Told),
             },
             Some(read) = reading.join_next() => {
                 // The host takes back frames that would come too late, which shows up here as an error.
                 let Ok(Ok(packet)) = read else { continue };
                 bytes += packet.data.len();
+                size = packet.size;
+                if packet.paused != paused {
+                    paused = packet.paused;
+                    *shared.board.notice.lock().unwrap() = if paused { "The host paused the share." } else { "" }.into();
+                }
                 let (ready, jumped) = order.add(packet);
                 if order.overflowing() {
                     return End::Closed;
@@ -148,21 +319,31 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
                 }
                 for packet in ready {
                     playout.ready(packet.made, micros(now()));
+                    let size = packet.data.len();
+                    // Late frames are not decoded, so only a decoder that is stuck lets this many wait.
+                    if shared.waiting.fetch_add(size, Relaxed) + size > MOST_WAITING {
+                        println!("This PC could not keep up with the video at all.");
+                        return End::Closed;
+                    }
                     if frames.send(packet).is_err() {
                         return End::Closed;
                     }
                 }
             }
-            Ok(piece) = connection.read_datagram() => { _ = shared.sound.send(piece); }
+            Ok(piece) = connection.read_datagram() => { _ = shared.sound.try_send(piece); }
             _ = shared.want_key.notified() => { _ = session.say.write_all(&[WANT_KEY]).await; }
             _ = tick.tick() => {
                 let mbps = bytes as f64 * 8.0 / since.elapsed().as_secs_f64() / 1e6;
                 (bytes, since) = (0, Instant::now());
-                let route = Route::of(&connection).map_or("no route".into(), |r| r.describe());
-                let playout = shared.playout.lock().unwrap();
+                let route = Route::of(&connection);
+                let mut playout = shared.playout.lock().unwrap();
+                if let Some(route) = &route {
+                    playout.far(route.rtt);
+                }
+                let route = route.map_or("no route".into(), |r| r.describe());
                 let delay = (playout.delay() + playout.hold) / 1000;
                 drop(playout);
-                *shared.board.stats.lock().unwrap() = format!("{mbps:.1} Mbps, {route}, {delay} ms buffer");
+                *shared.board.stats.lock().unwrap() = format!("{}x{}, {mbps:.1} Mbps, {route}, {delay} ms buffer", size.0, size.1);
             }
         }
     }
@@ -219,6 +400,7 @@ pub struct Playout {
     pub hold: i64,
     counted: u32,
     began: i64,
+    most: i64,
 }
 
 impl Playout {
@@ -226,10 +408,11 @@ impl Playout {
     /// The first keyframe, and what queued behind it, say little about the link.
     const SETTLE: i64 = 400_000;
     const BASE: i64 = 20_000_000;
+    /// The longest wait, unless the round trip is so long that a resent packet takes more.
     const MOST: i64 = 250_000;
 
     pub fn new() -> Self {
-        Self { history: VecDeque::new(), base: VecDeque::new(), delay: 0, hold: 0, counted: 0, began: 0 }
+        Self { history: VecDeque::new(), base: VecDeque::new(), delay: 0, hold: 0, counted: 0, began: 0, most: Self::MOST }
     }
 
     /// Forgets old trouble, after a jump or a new connection.
@@ -238,6 +421,11 @@ impl Playout {
         self.base.clear();
         self.delay = 0;
         self.counted = 0;
+    }
+
+    /// Allows for a resent packet, which takes about two and a half round trips.
+    pub fn far(&mut self, rtt: Duration) {
+        self.most = (rtt.as_micros() as i64 * 5 / 2).clamp(Self::MOST, 700_000);
     }
 
     /// Notes a frame that can now be decoded. Times are in microseconds.
@@ -270,7 +458,7 @@ impl Playout {
         let base = self.base[0].1;
         let mut late: Vec<i64> = self.history.iter().map(|(_, trip)| trip - base).collect();
         let nth = late.len() * 97 / 100;
-        let need = (*late.select_nth_unstable(nth).1 + 1000).min(Self::MOST);
+        let need = (*late.select_nth_unstable(nth).1 + 1000).min(self.most);
         // Up at once, down gently, so that motion and sound do not lurch.
         self.delay = need.max(self.delay - 1000 - (self.delay - need) / 10);
     }
@@ -296,7 +484,17 @@ mod tests {
     use crate::codec::Coding;
 
     fn packet(number: u32, after: u32, key: bool) -> Packet {
-        Packet { number, after, key, coding: Coding::Hevc, size: (1280, 720), made: 0, arrived: 0, data: Default::default() }
+        Packet {
+            number,
+            after,
+            key,
+            paused: false,
+            coding: Coding::Hevc,
+            size: (1280, 720),
+            made: 0,
+            arrived: 0,
+            data: Default::default(),
+        }
     }
 
     fn numbers((packets, jumped): (Vec<Packet>, bool)) -> (Vec<u32>, bool) {

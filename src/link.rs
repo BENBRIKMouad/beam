@@ -8,7 +8,7 @@ use socket2::{Domain, Socket, Type};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub struct Conditions {
@@ -22,6 +22,8 @@ pub struct Conditions {
     pub buffer: Duration,
     /// Nothing gets through.
     pub cut: AtomicBool,
+    /// Everything waits until then, as on Wi-Fi when someone else is sending.
+    pub stalled: Mutex<Instant>,
 }
 
 /// Starts relaying to `host`. Returns the address viewers should use. Runs until the process ends.
@@ -59,7 +61,7 @@ fn receive(from: &UdpSocket, conditions: &Conditions, queue: &Sender<(Instant, V
         let Ok((size, sender)) = from.recv_from(&mut buffer) else { continue };
         note(sender);
         let now = Instant::now();
-        free = free.max(now);
+        free = free.max(now).max(*conditions.stalled.lock().unwrap());
         if conditions.cut.load(Relaxed) || rand::random_bool(conditions.loss) || free - now > conditions.buffer {
             continue;
         }

@@ -1,10 +1,15 @@
 //! The sharing side: a steady clock pulls pictures from the source and encodes them.
 use crate::codec::{Coding, Encoder, Format, Packet};
 use crate::gpu::{Gpu, Pass, ToNv12, go_first, texture_desc};
+use crate::ladder::{self, Ladder};
+use crate::sound;
 use crate::telemetry::{Stage, micros, now};
 use anyhow::Result;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicBool, AtomicU64,
+    Ordering::{Acquire, Relaxed},
+};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Graphics::Direct3D11::*;
@@ -63,6 +68,18 @@ impl Source for Synthetic {
     }
 }
 
+/// All a viewer sees during a pause.
+fn black(gpu: &Gpu) -> Result<ID3D11ShaderResourceView> {
+    let bind = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    let texture = gpu.texture(&texture_desc(16, 16, DXGI_FORMAT_B8G8R8A8_UNORM, bind))?;
+    let mut view = None;
+    unsafe {
+        gpu.ctx.ClearRenderTargetView(&gpu.target(&texture, DXGI_FORMAT_B8G8R8A8_UNORM)?, &[0.0, 0.0, 0.0, 1.0]);
+        gpu.device.CreateShaderResourceView(&texture, None, Some(&mut view))?;
+    }
+    Ok(view.unwrap())
+}
+
 /// What the viewers need from the encoder.
 pub struct Orders {
     pub bitrate: AtomicU64,
@@ -70,6 +87,8 @@ pub struct Orders {
     pub watched: AtomicBool,
     /// Someone cannot continue without a keyframe.
     pub key: AtomicBool,
+    /// Viewers get a black picture and no sound.
+    pub paused: AtomicBool,
     /// Everyone watching can decode AV1.
     pub av1: AtomicBool,
     /// What the stream looks like now. The bitrate in it is the highest one worth sending.
@@ -82,9 +101,15 @@ impl Orders {
             bitrate: format.bitrate.into(),
             watched: watched.into(),
             key: false.into(),
+            paused: false.into(),
             av1: false.into(),
             format: format.into(),
         }
+    }
+
+    /// How to send sound. None while nobody listens.
+    pub fn sound(&self) -> Option<sound::Quality> {
+        (self.watched.load(Relaxed) && !self.is_paused()).then(|| sound::Quality::suits(self.bitrate.load(Relaxed)))
     }
 }
 
@@ -105,35 +130,55 @@ pub fn run(
     go_first();
     /// A window being dragged changes size all the time. Wait until it is done.
     const SETTLE: Duration = Duration::from_millis(300);
-    let mut format = *orders.format.lock().unwrap();
+    let mut full = *orders.format.lock().unwrap();
+    let mut ladder = Ladder::new(full, Instant::now());
+    let mut format = full;
+    let (mut stepped, mut idle) = (false, true);
     let mut av1 = orders.av1.load(Relaxed);
-    let open = |format, av1| Encoder::best(gpu, Format { bitrate: orders.bitrate.load(Relaxed), ..format }, av1);
-    let mut encoder = open(format, av1)?;
-    let mut size = ((format.width, format.height), Instant::now());
+    let open = |format, av1, frugal| Encoder::best(gpu, Format { bitrate: orders.bitrate.load(Relaxed), ..format }, av1, frugal);
+    let mut encoder = open(format, av1, false)?;
+    let mut size = ((full.width, full.height), Instant::now());
     let convert = ToNv12::new(gpu)?;
+    let black = black(gpu)?;
     let clock = Clock::new()?;
     let start = Instant::now();
     let (mut number, mut last_key) = (0, None::<Instant>);
     // Bytes encoded beyond what the bitrate allows, with a quarter to spare, up to when.
     let (mut excess, mut counted) = (0.0f64, Instant::now());
     while number < frames {
-        if !orders.watched.load(Relaxed) {
+        if !orders.watched.load(Acquire) {
+            idle = true;
             // Still look now and then, to notice if the source is gone.
             source.next(gpu, number)?;
             std::thread::sleep(Duration::from_millis(50));
-            number = (start.elapsed().as_secs_f64() * format.fps as f64) as u32;
+            number = (start.elapsed().as_secs_f64() * full.fps as f64) as u32;
             continue;
         }
-        let due = Duration::from_secs(1) * number / format.fps;
+        if std::mem::take(&mut idle) {
+            // Whoever comes now has another link than those before.
+            stepped |= ladder.reduced();
+            ladder = Ladder::new(full, Instant::now());
+            ladder.begin(orders.bitrate.load(Relaxed));
+            stepped |= ladder.reduced();
+            excess = 0.0;
+        }
+        let due = Duration::from_secs(1) * number / full.fps;
         clock.sleep(due.saturating_sub(start.elapsed()));
 
-        // On a hard picture the encoder can miss a low bitrate. Then send fewer pictures.
+        // On a hard picture the encoder can miss a low bitrate. Then leave some out until the ladder reacts.
         let bitrate = orders.bitrate.load(Relaxed);
         excess = (excess - (bitrate * 5 / 4) as f64 / 8.0 * counted.elapsed().as_secs_f64()).max(0.0);
         counted = Instant::now();
         let over = excess > 3.0 * bitrate as f64 / 8.0 / format.fps as f64;
 
-        if let (false, Some(picture)) = (over, source.next(gpu, number)?) {
+        if over {
+            ladder.skipped();
+        } else if let Some(mut picture) = source.next(gpu, number)? {
+            let paused = orders.is_paused();
+            if paused {
+                // The source goes on, to notice when it is gone.
+                picture = Picture { view: black.clone(), used: [1.0; 2], white: 0.0, ..picture };
+            }
             if picture.fresh {
                 mark(number, Stage::Made, picture.at);
             }
@@ -143,23 +188,27 @@ pub fn run(
                 size = (picture.size, Instant::now());
             }
             let new = suit(picture.size);
-            let resized = (new.width, new.height) != (format.width, format.height) && size.1.elapsed() > SETTLE;
+            let resized = (new.width, new.height) != (full.width, full.height) && size.1.elapsed() > SETTLE;
             if resized {
-                format = new;
-                *orders.format.lock().unwrap() = format;
+                full = new;
+                *orders.format.lock().unwrap() = full;
+                ladder.resize(full);
+            }
+            if resized || stepped {
+                format = ladder.format();
             }
             let wanted = orders.av1.load(Relaxed);
-            let changed = resized || wanted != av1;
+            let changed = resized || stepped || wanted != av1;
             if changed || (bitrate != encoder.bitrate() && !encoder.set_bitrate(bitrate)) {
                 av1 = wanted;
                 // For another bitrate alone, do not try again what this GPU could not do before.
                 let coding = if changed { av1 } else { encoder.coding == Coding::Av1 };
-                encoder = match open(format, coding) {
+                encoder = match open(format, coding, ladder.reduced()) {
                     Ok(new) => new,
                     // Perhaps there was no room for two at a time.
                     Err(_) => {
                         drop(encoder);
-                        open(format, coding)?
+                        open(format, coding, ladder.reduced())?
                     }
                 };
                 last_key = None;
@@ -171,8 +220,11 @@ pub fn run(
                 // Cleared before encoding, so a request made meanwhile gets the next one.
                 orders.key.store(false, Relaxed);
             }
-            let packet = encoder.encode(frame, number, key, micros(taken))?;
+            let mut packet = encoder.encode(frame, number, key, micros(taken))?;
+            packet.paused = paused;
             excess += packet.data.len() as f64;
+            let coarse = encoder.coarse.unwrap_or_else(|| ladder::guess(format, bitrate, packet.data.len()));
+            stepped = ladder.encoded(Instant::now(), coarse, packet.key, bitrate);
             if packet.key {
                 last_key = Some(Instant::now());
             }
@@ -182,8 +234,8 @@ pub fn run(
             }
         }
         // After a stall, continue from the present: the pictures in between are lost.
-        let current = (start.elapsed().as_secs_f64() * format.fps as f64) as u32;
-        number = current.max(number + 1);
+        let current = (start.elapsed().as_secs_f64() * full.fps as f64) as u32;
+        number = current.max(number + 1).next_multiple_of(ladder.every());
     }
     Ok(())
 }

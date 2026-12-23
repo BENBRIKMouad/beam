@@ -36,6 +36,8 @@ pub struct Packet {
     pub after: u32,
     pub key: bool,
     pub coding: Coding,
+    /// The host made a pause, so the picture is black.
+    pub paused: bool,
     pub size: (u32, u32),
     /// When the picture was picked up for encoding, by the host's clock in microseconds.
     pub made: i64,
@@ -67,6 +69,34 @@ fn check(code: c_int, what: &str) -> Result<c_int> {
     let mut text = [0i8; 128];
     unsafe { av_strerror(code, text.as_mut_ptr(), text.len()) };
     Err(anyhow!("{what}: {}", unsafe { CStr::from_ptr(text.as_ptr()) }.to_string_lossy()))
+}
+
+/// A decoded picture, wherever it was decoded.
+pub trait Decoded: Send {
+    fn texture(&self) -> ID3D11Texture2D;
+    fn slice(&self) -> u32;
+    fn number(&self) -> u32;
+    fn size(&self) -> (u32, u32);
+    /// The same for all pictures that share textures.
+    fn pool(&self) -> usize;
+}
+
+impl Decoded for Frame {
+    fn texture(&self) -> ID3D11Texture2D {
+        self.texture()
+    }
+    fn slice(&self) -> u32 {
+        self.slice()
+    }
+    fn number(&self) -> u32 {
+        self.number()
+    }
+    fn size(&self) -> (u32, u32) {
+        self.size()
+    }
+    fn pool(&self) -> usize {
+        self.texture().as_raw() as usize
+    }
 }
 
 /// An FFmpeg frame holding a D3D11 texture that returns to its pool on drop.
@@ -158,6 +188,8 @@ struct Make {
     /// Longest distance between keyframes that this encoder takes. They come only when asked for.
     gop: c_int,
     options: &'static [(&'static str, &'static str)],
+    /// More options for when bits are scarce.
+    frugal: &'static [(&'static str, &'static str)],
     /// The bitrate can change without starting over.
     live_rate: bool,
     /// Textures have to be passed through Intel's own kind of frame.
@@ -178,6 +210,9 @@ const NVIDIA: Make = Make {
         ("forced-idr", "1"),
         ("split_encode_mode", "2"),
     ],
+    // Otherwise a keyframe takes several times the room that it should, and everything after it is late.
+    // With a large picture this takes too long, and its bitrate has room for that keyframe.
+    frugal: &[("multipass", "fullres")],
     live_rate: true,
     intel: false,
 };
@@ -195,6 +230,7 @@ const AMD: Make = Make {
         ("forced_idr", "1"),
         ("filler_data", "0"),
     ],
+    frugal: &[],
     live_rate: false,
     intel: false,
 };
@@ -205,6 +241,7 @@ const INTEL: Make = Make {
     av1: c"av1_qsv",
     gop: u16::MAX as c_int,
     options: &[("preset", "veryfast"), ("async_depth", "1"), ("low_delay_brc", "1"), ("forced_idr", "1")],
+    frugal: &[],
     // It can, but FFmpeg's buffer for the result would stay too small for a higher rate.
     live_rate: false,
     intel: true,
@@ -219,21 +256,24 @@ pub struct Encoder {
     fps: u64,
     /// The frame before, which the next one builds on.
     last: u32,
+    /// How coarse the last picture came out, from 0 to 51, if the encoder tells.
+    pub coarse: Option<f64>,
 }
 
 impl Encoder {
     pub fn new(gpu: &Gpu, format: Format, coding: Coding) -> Result<Self> {
-        Self::with(gpu, format, coding, &[])
+        Self::with(gpu, format, coding, false, &[])
     }
 
     /// With AV1 if `av1` and this GPU can, and HEVC otherwise.
-    pub fn best(gpu: &Gpu, format: Format, av1: bool) -> Result<Self> {
-        let first = if av1 { Self::new(gpu, format, Coding::Av1).ok() } else { None };
-        first.map_or_else(|| Self::new(gpu, format, Coding::Hevc), Ok)
+    /// `frugal` is for when bits are scarce.
+    pub fn best(gpu: &Gpu, format: Format, av1: bool, frugal: bool) -> Result<Self> {
+        let first = if av1 { Self::with(gpu, format, Coding::Av1, frugal, &[]).ok() } else { None };
+        first.map_or_else(|| Self::with(gpu, format, Coding::Hevc, frugal, &[]), Ok)
     }
 
     /// `changes` override the usual options.
-    pub fn with(gpu: &Gpu, format: Format, coding: Coding, changes: &[(&str, &str)]) -> Result<Self> {
+    pub fn with(gpu: &Gpu, format: Format, coding: Coding, frugal: bool, changes: &[(&str, &str)]) -> Result<Self> {
         let (maker, name) = gpu.maker()?;
         let make = match maker {
             0x10de => &NVIDIA,
@@ -241,7 +281,9 @@ impl Encoder {
             0x8086 => &INTEL,
             _ => bail!("{name} cannot encode video, so this PC cannot share. It can still watch."),
         };
-        Self::open(gpu, format, coding, make, changes).with_context(|| {
+        let mut options = if frugal { make.frugal.to_vec() } else { Vec::new() };
+        options.extend(changes);
+        Self::open(gpu, format, coding, make, &options).with_context(|| {
             format!("{name} cannot encode {coding} video at {}x{}, or needs a newer driver", format.width, format.height)
         })
     }
@@ -285,7 +327,7 @@ impl Encoder {
                 check(av_opt_set(c.priv_data, k.as_ptr(), v.as_ptr(), 0), key)?;
             }
             check(avcodec_open2(codec.ctx, found, null_mut()), "could not start")?;
-            Ok(Self { codec, coding, pool, make, fps: format.fps as u64, last: 0 })
+            Ok(Self { codec, coding, pool, make, fps: format.fps as u64, last: 0, coarse: None })
         }
     }
 
@@ -343,11 +385,18 @@ impl Encoder {
                 after: self.last,
                 key: p.flags & AV_PKT_FLAG_KEY as c_int != 0,
                 coding: self.coding,
+                paused: false,
                 size: ((*ctx).width as u32, (*ctx).height as u32),
                 made,
                 arrived: 0,
                 data: Bytes::copy_from_slice(std::slice::from_raw_parts(p.data, p.size as usize)),
             };
+            let side = av_packet_get_side_data(packet, AVPacketSideDataType::AV_PKT_DATA_QUALITY_STATS, null_mut());
+            self.coarse = (!side.is_null()).then(|| {
+                let quality = i32::from_le_bytes(*(side as *const [u8; 4])) as f64 / FF_QP2LAMBDA as f64;
+                // AV1 counts to 255.
+                if self.coding == Coding::Av1 { quality / 5.0 } else { quality }
+            });
             av_packet_unref(packet);
             ensure!(out.number == number, "the encoder is holding frames back");
             self.last = number;
@@ -493,7 +542,7 @@ pub struct SoundEncoder {
 }
 
 impl SoundEncoder {
-    pub fn new() -> Result<Self> {
+    pub fn new(bitrate: u32) -> Result<Self> {
         unsafe {
             let found = avcodec_find_encoder_by_name(c"libopus".as_ptr());
             ensure!(!found.is_null(), "this FFmpeg build has no Opus encoder");
@@ -501,7 +550,7 @@ impl SoundEncoder {
             let c = &mut *codec.ctx;
             c.sample_rate = RATE as c_int;
             c.sample_fmt = AVSampleFormat::AV_SAMPLE_FMT_FLT;
-            c.bit_rate = 128_000;
+            c.bit_rate = bitrate as i64;
             av_channel_layout_default(&mut c.ch_layout, 2);
             check(av_opt_set(c.priv_data, c"frame_duration".as_ptr(), c"10".as_ptr(), 0), "Opus")?;
             check(av_opt_set(c.priv_data, c"application".as_ptr(), c"lowdelay".as_ptr(), 0), "Opus")?;

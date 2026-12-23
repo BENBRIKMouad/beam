@@ -99,7 +99,7 @@ an IPv4 one, so iroh cannot find a way around it.
 - A wrong code, a missing proof, a short one and one replayed from another connection are all refused, and get no video.
   See the tests in `src/share.rs`.
 - Over the real iroh network, between two processes on this PC: the code appears after 3.7 s and the viewer's window
-  1.3 s after typing it. Not yet tested between two homes, or through a relay.
+  1.3 s after typing it. For two PCs on two connections, see the end.
 
 ## Phase 4: sound (2026-12-23)
 
@@ -166,8 +166,7 @@ leaves more time for it. Capture under full GPU load, 20 s at `--load 8`:
 - **AMD and Intel encoders.** The code has never run, for want of the hardware. A review compared it with
   FFmpeg's source and found mistakes that would have stopped both at the first frame. Those are fixed, so expect more.
   Watching uses the same Direct3D decoder on every GPU, but has only been tried on NVIDIA.
-- **Two PCs, two homes.** Everything ran on one PC. That includes relayed connections, `--relay`, and sound on two
-  clocks. Real connections did start on a public relay for a moment before they became direct.
+- **`--relay`** with a relay of one's own, and how well sound keeps up between two PCs with their own clocks.
 - **Several viewers with different links** over a real network. Tests cover two viewers and who sets the rate.
 - **A real old GPU** without HEVC, a second monitor, unplugging a monitor, HDR content brighter than plain white in a
   real game, and laptops with two GPUs.
@@ -199,3 +198,95 @@ Ordinary content says otherwise. PSNR of a page of code and of a photo, scrollin
 | 6 Mbps | 26.6 dB (6) | **27.1 dB** (6) | 32.7 dB (6) | **34.0 dB** (6) |
 
 So AV1 helps most when the link is slow. This comparison was a one-off and is not in the repository.
+
+## Two PCs on two internet connections (2026-12-23)
+
+A desktop (RTX 4080 SUPER, Ethernet) shared 3440x1440@120 with a moving picture. A laptop (AMD graphics, Wi-Fi) on another
+connection watched. The limit was 35 Mbps, and each run lasted about 18 s.
+
+| Way | Before | After |
+|---|---|---|
+| Plain internet | relayed, 230 to 250 ms, no usable picture | **direct, 16 to 19 ms**, up to the full 35 Mbps, 0.1% lost. 3 of 3 runs |
+| Tailscale on both | direct, 13 to 18 ms, but down to 5 to 8 Mbps with "10% lost" | full 35 Mbps, 0.0 to 0.3% lost. 3 of 3 runs |
+| Public relay | up to 8 Mbps assumed, 3 frames in 60 s | carries about 0.4 Mbps: see the next section |
+
+- **Why there was no direct connection.** The desktop's router blocks a friend for good on any port that the friend tried
+  before the desktop sent them something from it. iroh lets the viewer go first. A test with plain packets showed it: 0 of
+  about 80 arrived on a port the laptop had tried first, and 80 on one where the desktop went first. So when a viewer
+  sees no direct connection after a second, the host now connects back to them, from a new port. Joining takes 6 s then.
+- When both routers are like that, there is still no direct connection.
+- **Lost packets that were not lost.** Packets overtake each other on real links, and QUIC took the late ones for lost. It
+  now waits 1.5 round trips instead of 1.125, and for 100 later packets instead of 3. On `--link lossy`, where packets do get
+  lost, that costs time: 83 ms from made to on screen in the middle, 108 ms at p95, at 3440x1440.
+- **A queue of several seconds**, as on the public relay, was taken for a longer route, and the rate went up instead of
+  down. A viewer whose relay cannot carry even 0.3 Mbps is now told so after a few seconds.
+
+## Bad connections (2026-12-23)
+
+`beam bench --link`, 3440x1440@120, up to 35 Mbps, 24 s each. "Before" is the state after phase 5. The picture is generated
+and very hard to encode, so real games and desktops look better than this at the same bitrate.
+
+| `--link` | What it is like | Pictures per second, before / after | Made to on screen, p50 / p95, before | after | Longest freeze after |
+|---|---|---|---|---|---|
+| `slow` | 4 Mbps | 5.5 / **28.4** | 255 / 475 ms | **72 / 80 ms** | 0.19 s |
+| `crawl` | 1 Mbps | thrown out / **25.4** | none | **85 / 113 ms** | 1.7 s, at the start |
+| `queue` | 10 Mbps, and a router that queues 2 s | 49.3 / **58.0** | 68 / 212 ms | **62 / 75 ms** | 0.26 s |
+| `swing` | 3 to 40 Mbps, changing every 4 s | 21.3 / **41.8** | 76 / 340 ms | **71 / 86 ms** | 0.56 s (before: 1.2 s) |
+| `wifi` | stalls of 20 to 200 ms, 2% lost each way | 110.2 / 109.2 | 146 / 256 ms | 159 / 274 ms | 0.21 s |
+| `far` | 250 ms round trip, 1% lost each way | 77.9 / **114.8** | 420 / 513 ms | 642 / 688 ms | 0.34 s |
+| `storm` | 8% lost each way | 117.5 / 116.8 | 170 / 217 ms | 167 / 184 ms | 0.11 s |
+| `relay` | a real public relay, 0.4 Mbps, 20 s | gave up / **10.5 to 12.2** | none | 240 to 656 / 240 to 1020 ms | 0.3 to 0.6 s |
+
+The older gates with the same build: `clean` 118.4 pictures per second and 14 / 19 ms, `lossy` 116.5 and 80 / 94 ms, `squeeze` back
+in time after 0.70, 0.99 and 0.71 s, `outage` picture back 0.1 s after a gap of 2 s and 1.2 s after one of 8 s.
+Just before the last fixes, 5120x2160@120 on a clean link gave 118.9 pictures per second and 31 / 34 ms, and capturing at `--load 8` gave
+119.7 different pictures per second.
+
+What changed:
+
+- **Fewer or smaller pictures instead of ugly ones.** The encoder tells how coarse each picture came out. When that gets bad, the
+  stream goes from 120 to 60 per second, then to two thirds, half and a third of the size, and back up when there is room. A still
+  desktop stays sharp, because it needs few bits.
+- **Keyframes that fit.** NVENC made keyframes about eight times larger than allowed after each change of the bitrate: 310 KB
+  where 40 were asked for, so everything behind them came late. For reduced pictures it now encodes in two passes. At full size
+  that would take too long, and with AV1 the quarter-size variant went up to 23% over the bitrate.
+- **Frames that wait on the host are dropped** when a link shrinks, not only those on their way.
+- **Careful attempts** at a higher rate, taken back within a quarter of a second if the link does not have it.
+- **A lone viewer** can go down to 0.3 Mbps. With several, the limit stays at a twelfth of the full rate, because all get
+  the same stream. Sound uses less on slow links, down to 40 kbps.
+
+Known limits:
+
+- On `far`, more pictures arrive, but later: they wait long enough for a lost packet to be sent again. Sound is still far behind or
+  ahead there at times.
+- On `crawl`, the first two seconds show almost nothing, because the link is unknown until it is full. About 10 pictures of 610
+  there failed the check of their burnt-in number, probably because they are that small and coarse.
+- Real bad links were not tested, apart from the relay.
+
+## Locked-down decoder (2026-12-23)
+
+`beam bench` with and without `--sandbox`, generated picture, 120 fps, two runs each of 8 and 10 s.
+
+| Size | Decoder | Pictures per second | Made to on screen, p50 | p95 |
+|---|---|---|---|---|
+| 3440x1440 | normal | 119.6 / 119.7 | 15.0 / 15.4 ms | 19.3 / 19.6 ms |
+| 3440x1440 | `--sandbox` | 118.0 / 118.5 | 16.6 / 16.2 ms | 19.7 / 21.8 ms |
+| 5120x2160 | normal | 119.6 / 119.6 | 16.0 / 17.0 ms | 20.0 / 19.8 ms |
+| 5120x2160 | `--sandbox` | 117.5 / 118.0 | 17.5 / 16.9 ms | 24.2 / 20.0 ms |
+
+So it costs up to about 2 ms in the usual case. The pictures that are missing are those of the first 0.1 to 0.2 s, while the second
+process starts. Pictures stay on the GPU: both processes use the same textures.
+
+Between the desktop (NVIDIA) and a laptop (AMD, its screen at 60 Hz) on another internet connection, the viewer showed 55 to 60
+pictures per second with it and 58 to 60 without, with the same buffer of 28 to 30 ms.
+
+The gates from `PROMPT.md` with this version, 5120x2160@120 for 60 s:
+
+| Run | Pictures delivered | Made to on screen, p50 / p95 | CPU | Wrong pictures |
+|---|---|---|---|---|
+| one process | 99.96% | 16.4 / 20.0 ms | 0.10 cores | 0 of 7198 |
+| one process, `--sandbox` | 99.72% | 16.6 / 20.1 ms | 0.09 cores | 0 of 7198 |
+| `--link clean` | 99.54% | 25.0 / 28.2 ms | 0.19 cores | 0 of 7167 |
+
+In one earlier run with `--sandbox`, 1 of 1198 pictures counted as wrong. That did not happen again in the next 47,000 or so. The likely
+cause was the check itself, which could copy a picture into a texture that was still being read. It no longer does.

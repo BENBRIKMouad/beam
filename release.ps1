@@ -1,15 +1,36 @@
 # Builds target\beam-<version>.zip: everything a friend needs, with the licences that have to go along.
+param(
+    # Without a connection, build even though the libraries cannot be checked for new security holes.
+    [switch]$AllowOffline
+)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
-cargo build --release --locked
+.\get-ffmpeg.ps1 -Check
+.\check-libraries.ps1 -AllowOffline:$AllowOffline
+# The compiler writes the paths of source files into the program, and those hold the name of whoever
+# built it. Shorten them, and make sure that it worked.
+$flags = @(
+    "--remap-path-prefix=$PSScriptRoot=beam"
+    "--remap-path-prefix=$(if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$HOME\.cargo" })=cargo"
+    "--remap-path-prefix=$(rustc --print sysroot)=rust"
+    '-Clink-arg=/PDBALTPATH:%_PDB%'
+)
+cargo build --release --locked --config "target.x86_64-pc-windows-msvc.rustflags=[$(($flags | ForEach-Object { "'$_'" }) -join ', ')]"
 if ($LASTEXITCODE) { throw 'the build failed' }
+$bytes = [IO.File]::ReadAllBytes("$PSScriptRoot\target\release\beam.exe")
+foreach ($encoding in [Text.Encoding]::Latin1, [Text.Encoding]::Unicode) {
+    if ($encoding.GetString($bytes).Contains($env:USERNAME, 'OrdinalIgnoreCase')) { throw 'beam.exe contains your user name' }
+}
 
 $meta = cargo metadata --format-version 1 --locked --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json
 $version = ($meta.packages | Where-Object name -EQ 'beam').version
 $out = "target\beam-$version"
 if (Test-Path $out) { Remove-Item -Recurse $out }
 New-Item -ItemType Directory $out | Out-Null
-Copy-Item target\release\beam.exe, target\release\avcodec-*.dll, target\release\avutil-*.dll, target\release\swresample-*.dll $out
+# The DLLs come from the folder that was checked. Those in target\release can be older, because Cargo
+# does not notice when the folder is swapped.
+$dlls = 'avcodec', 'avutil', 'swresample' | ForEach-Object { "third_party\ffmpeg\bin\$_-*.dll" }
+Copy-Item (@('target\release\beam.exe') + $dlls) $out
 Copy-Item README.md, licences\* $out
 Copy-Item third_party\ffmpeg\LICENSE.txt "$out\LGPL-3.0.txt"
 
@@ -27,4 +48,7 @@ $texts.GetEnumerator() | ForEach-Object { "$($_.Value -join "`n")`n`n$($_.Key)`n
 $zip = "$out.zip"
 if (Test-Path $zip) { Remove-Item $zip }
 Compress-Archive "$out\*" $zip
+$sum = "$((Get-FileHash $zip).Hash.ToLower())  $(Split-Path -Leaf $zip)"
+Set-Content "$zip.sha256" "$sum`n" -NoNewline
 Get-Item $zip | Select-Object FullName, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } } | Format-List
+"SHA-256: $sum"

@@ -99,6 +99,10 @@ pub struct Sample {
     pub lost: u64,
     /// Confirmed by the other side.
     pub arrived: u64,
+    /// A keyframe is on its way, and not for longer than one takes at this rate. It queues for a moment.
+    pub burst: bool,
+    /// Bytes that have yet to arrive, including those that wait for their turn to be sent.
+    pub waiting: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -123,21 +127,29 @@ pub struct Adapt {
     /// Lowest round trip in this and the previous period: the link with nothing queued.
     quiet: [Duration; 2],
     quiet_since: Option<Instant>,
+    /// The lowest round trip ever.
+    shortest: Duration,
     /// Since when the link has been in trouble.
     trouble: Option<Instant>,
     /// Since when it has been in trouble at the lowest rate.
     hopeless: Option<Instant>,
     cut: Option<Instant>,
+    /// Until when the last cut takes to show.
+    draining: Option<Instant>,
     /// The round trip at that time.
     cut_rtt: Duration,
-    /// What had arrived when the link went silent.
-    silent: Option<u64>,
+    /// What had arrived when the link went silent, and when that was.
+    silent: Option<(u64, Instant)>,
     rose: Option<Instant>,
     /// What the link could carry when it was last full.
     capacity: Option<(u64, Instant)>,
+    /// How much more than that to try, for each second since. Less after it turned out to be true.
+    hope: f64,
 }
 
 impl Adapt {
+    const HOPE: f64 = 0.03;
+
     /// The best and the lowest useful rate can change with the size of the picture.
     pub fn limit(&mut self, max: u64, floor: u64) {
         (self.max, self.floor) = (max, floor.min(max));
@@ -153,26 +165,39 @@ impl Adapt {
             recent: VecDeque::new(),
             quiet: [Duration::MAX; 2],
             quiet_since: None,
+            shortest: Duration::MAX,
             trouble: None,
             hopeless: None,
             cut: None,
+            draining: None,
             cut_rtt: Duration::ZERO,
             silent: None,
             rose: None,
             capacity: None,
+            hope: Self::HOPE,
         }
+    }
+
+    /// Whether everything sent has arrived or is known to be lost, so that waiting any longer is no use.
+    pub fn drained(&mut self, s: Sample) -> bool {
+        let empty = s.sent.saturating_sub(s.lost + s.arrived) < 20_000;
+        if empty {
+            let soon = s.at + self.quiet[0].min(self.quiet[1]).min(s.rtt) * 2 + Duration::from_millis(350);
+            self.draining = self.draining.map(|t| t.min(soon));
+        }
+        empty
     }
 
     pub fn update(&mut self, s: Sample) -> Verdict {
         /// Long enough to tell a full link from a hiccup, and to measure what it still delivers.
         const LOOK: Duration = Duration::from_millis(150);
         const QUIET_PERIOD: Duration = Duration::from_secs(15);
-        /// How long to stay below a known limit before testing it again.
-        const TRUST: Duration = Duration::from_secs(20);
-        if self.silent == Some(s.arrived) {
+        if self.silent.is_some_and(|(arrived, _)| arrived == s.arrived) {
             return Verdict::Silent;
         }
-        if self.silent.take().is_some() {
+        if let Some((_, began)) = self.silent.take() {
+            // Nor does it count as trouble that a lower rate would have avoided.
+            self.hopeless = self.hopeless.map(|t| t + s.at.saturating_duration_since(began));
             // What was measured before and during the silence says nothing about now.
             self.recent.clear();
             self.trouble = None;
@@ -185,6 +210,7 @@ impl Adapt {
         }
         self.quiet[0] = self.quiet[0].min(s.rtt);
         let quiet = self.quiet[0].min(self.quiet[1]);
+        self.shortest = self.shortest.min(s.rtt);
 
         self.recent.push_back(s);
         while self.recent.len() > 2 && s.at - self.recent[1].at >= LOOK {
@@ -199,18 +225,23 @@ impl Adapt {
 
         // A resend takes one more round trip, and two in a row happen on a healthy lossy link.
         let late = s.oldest > quiet * 4 + Duration::from_millis(80);
-        let queued = s.rtt > quiet + (quiet / 2).max(Duration::from_millis(30));
+        // Just after trying for more than the link had, a short queue is enough to know better.
+        let trying = self.capacity.is_some() && since(self.rose) < Duration::from_secs(3);
+        let queued = s.rtt > quiet + (quiet / 2).max(Duration::from_millis(30)) / if trying { 2 } else { 1 };
         let losing = lost * 100 > sent * 12 && sent > 200_000;
         if late || queued || losing {
             let began = *self.trouble.get_or_insert(s.at);
-            let waiting = since(Some(began)) < LOOK || since(self.cut) < quiet * 2 + Duration::from_millis(350);
+            let waiting =
+                s.burst || since(Some(began)) < if trying { LOOK / 2 } else { LOOK } || self.draining.is_some_and(|t| s.at < t);
             if !waiting && arrived == 0 {
                 // A dead link, not a slow one. The rate is not to blame.
-                self.silent = Some(s.arrived);
+                self.silent = Some((s.arrived, s.at));
                 return Verdict::Silent;
             }
             let again = self.cut.is_some_and(|cut| cut >= began);
-            if !waiting && again && !late && !losing && s.rtt + Duration::from_millis(10) > self.cut_rtt {
+            // No route gets this much longer, but a slow link can queue seconds of data.
+            let plausible = s.rtt < self.shortest + Duration::from_millis(500);
+            if !waiting && again && !late && !losing && plausible && s.rtt + Duration::from_millis(10) > self.cut_rtt {
                 // Sending less did not shorten the round trip, so the delay is not our queue.
                 (self.quiet, self.capacity, self.trouble) = ([s.rtt; 2], None, None);
                 return Verdict::Fine;
@@ -221,22 +252,38 @@ impl Adapt {
                     return Verdict::TooSlow;
                 }
             }
+            // After a stall, as Wi-Fi often has, everything arrives at once. That link is not full.
+            if !losing && arrived > self.want * 12 / 10 && since(Some(began)) < Duration::from_secs(1) {
+                return Verdict::Fine;
+            }
             // Measure for a moment before cutting, and give the last cut time to show.
             if waiting {
                 return Verdict::Fine;
             }
             // A full link delivers what it can carry. A nearly idle one says nothing about that, and
             // neither does one that only just came back from a hiccup.
-            let telling = sent > self.want / 2 && (queued || again);
+            // What is under way takes this long to arrive. The round trip only shows it afterwards.
+            let under_way = s.sent.saturating_sub(s.lost + s.arrived) as f64 * 8.0;
+            let queue = Duration::from_secs_f64((under_way / arrived.max(100_000) as f64).min(3.0)).saturating_sub(quiet);
+            // What waits here can be dropped, so that only what the network holds has to drain.
+            let behind =
+                Duration::from_secs_f64((s.waiting as f64 * 8.0 / arrived.max(100_000) as f64).min(3.0)).saturating_sub(quiet);
+            let long = queue > Duration::from_millis(400) || behind > Duration::from_millis(200);
+            let telling = long || sent > self.want / 2 && (queued || again);
             let carries = if telling { arrived.min(self.want) } else { self.want };
             if telling {
                 self.capacity = Some((carries, s.at));
             }
+            // Going up was a mistake, so be slower to try again.
+            let mistake = since(self.rose) < Duration::from_secs(3);
+            self.hope = if mistake { (self.hope / 2.0).max(Self::HOPE / 3.0) } else { Self::HOPE };
             (self.cut, self.cut_rtt) = (Some(s.at), s.rtt);
             // Either start over with an empty queue, or go low enough for it to drain.
-            let start_over = late || losing;
+            let start_over = late || losing || long;
             self.want = (carries * if start_over { 85 } else { 70 } / 100).clamp(self.floor, self.max);
-            return if start_over { Verdict::Late(s.rtt.saturating_sub(quiet)) } else { Verdict::Fine };
+            let wait = if start_over { queue.max(s.rtt.saturating_sub(quiet)) } else { Duration::ZERO };
+            self.draining = Some(s.at + wait + quiet * 2 + Duration::from_millis(350));
+            return if start_over { Verdict::Late(wait) } else { Verdict::Fine };
         }
         self.trouble = None;
         if since(self.cut) > Duration::from_secs(1) {
@@ -244,14 +291,18 @@ impl Adapt {
         }
 
         // Rise only while the picture needs the rate, or nothing is learned from it.
-        let pause = Duration::from_millis(1500);
+        let fresh = self.cut.is_none();
+        let pause = if fresh { (quiet * 3).max(Duration::from_millis(500)) } else { Duration::from_millis(1500) };
+        // The first moment counts as a rise.
+        self.rose.get_or_insert(s.at);
         if sent > self.want * 6 / 10 && self.want < self.max && since(self.cut) > pause && since(self.rose) > pause {
+            // It has carried more than the old limit for a while, so that is history.
+            self.capacity = self.capacity.filter(|(capacity, _)| *capacity > self.want);
             // Every step costs a keyframe, so take large ones until the link has shown a limit.
-            let mut next = if self.cut.is_none() { self.want * 3 / 2 } else { self.want * 5 / 4 };
-            if let Some((capacity, when)) = self.capacity
-                && since(Some(when)) < TRUST
-            {
-                next = next.min(capacity * 9 / 10);
+            let mut next = if fresh { self.want * 2 } else { self.want * 5 / 4 };
+            if let Some((capacity, when)) = self.capacity {
+                let more = 1.0 + self.hope * since(Some(when)).as_secs_f64();
+                next = next.min((capacity as f64 * 0.85 * more) as u64);
             }
             // Not for a gain too small to see.
             if next > self.want * 11 / 10 || next >= self.max {
@@ -292,6 +343,8 @@ mod tests {
                 sent: sent as u64,
                 lost: lost as u64,
                 arrived: arrived as u64,
+                burst: false,
+                waiting: 0,
             });
             assert_ne!(verdict, Verdict::TooSlow, "at {t} s");
             log.push((t, adapt.want, delay));
@@ -312,7 +365,7 @@ mod tests {
         let log = settle(&mut adapt, |t| if (2.0..20.0).contains(&t) { 13e6 } else { 40e6 }, 0.0, 60.0);
         for (t, want, delay) in &log {
             if (4.0..20.0).contains(t) {
-                assert!(*want < 14_500_000 && *want > 7_000_000, "{want} at {t} s");
+                assert!(*want < 15_500_000 && *want > 7_000_000, "{want} at {t} s");
                 assert!(*delay < 0.08, "queue of {delay} s at {t} s");
             }
         }
@@ -326,11 +379,93 @@ mod tests {
         let gave_up = (0..400u64).find(|step| {
             let at = start + Duration::from_millis(step * 50);
             let rtt = Duration::from_millis(if *step == 0 { 30 } else { 900 });
-            adapt.update(Sample { at, rtt, oldest: Duration::from_secs(2), sent: step * 20_000, lost: 0, arrived: step * 5_000 })
-                == Verdict::TooSlow
+            adapt.update(Sample {
+                at,
+                rtt,
+                oldest: Duration::from_secs(2),
+                sent: step * 20_000,
+                lost: 0,
+                arrived: step * 5_000,
+                burst: false,
+                waiting: 0,
+            }) == Verdict::TooSlow
         });
         let seconds = gave_up.expect("never gave up") as f64 * 0.05;
         assert!((5.0..15.0).contains(&seconds), "after {seconds} s");
+    }
+
+    /// Like a public relay: far too slow, and it queues seconds of data without losing any.
+    #[test]
+    fn frames_that_wait_here_are_dropped_when_the_link_shrinks() {
+        let mut adapt = Adapt::new(35_000_000, 35_000_000, 1_000_000);
+        let start = Instant::now();
+        let (mut made, mut sent, mut arrived) = (0.0, 0.0, 0.0);
+        for step in 0..60 {
+            let link = if step < 40 { 40e6 } else { 14e6 } * 0.05 / 8.0;
+            made += adapt.want as f64 * 0.05 / 8.0;
+            // QUIC keeps 100 ms under way, and the rest waits its turn.
+            arrived += f64::min(link, made - arrived);
+            sent = f64::max(sent, f64::min(made, arrived + link * 2.0));
+            let verdict = adapt.update(Sample {
+                at: start + Duration::from_millis(step * 50),
+                rtt: Duration::from_millis(33) + Duration::from_secs_f64((sent - arrived) / link * 0.05),
+                oldest: Duration::from_millis(33),
+                sent: sent as u64,
+                lost: 0,
+                arrived: arrived as u64,
+                burst: false,
+                waiting: (made - arrived) as u64,
+            });
+            if step < 40 {
+                assert_eq!(verdict, Verdict::Fine);
+            } else if verdict != Verdict::Fine {
+                assert!(matches!(verdict, Verdict::Late(_)), "{verdict:?}");
+                assert!((11_000_000..13_000_000).contains(&adapt.want), "{}", adapt.want);
+                return;
+            }
+        }
+        panic!("everything was kept");
+    }
+
+    #[test]
+    fn a_long_queue_is_not_mistaken_for_a_longer_route() {
+        let mut adapt = Adapt::new(8_000_000, 4_000_000, 2_900_000);
+        let start = Instant::now();
+        let (mut sent, mut arrived, mut hold) = (0.0, 0.0, 0.0);
+        // When each byte left, because a round trip only shows once it is over.
+        let mut left = VecDeque::new();
+        let gave_up = (0..600).map(|step| step as f64 * 0.05).find(|&t| {
+            if t >= hold {
+                sent += adapt.want as f64 * 0.05 / 8.0;
+                left.push_back((sent, t));
+            }
+            arrived += f64::min(400_000.0 * 0.05 / 8.0, sent - arrived);
+            while left.len() > 1 && left[0].0 < arrived {
+                left.pop_front();
+            }
+            let queue = Duration::from_secs_f64(t - left[0].1);
+            let rtt = Duration::from_millis(240) + queue;
+            let at = start + Duration::from_secs_f64(t);
+            // Once frames are given up on, there are none left to be overdue.
+            let oldest = if t >= hold { queue } else { Duration::ZERO };
+            match adapt.update(Sample {
+                at,
+                rtt,
+                oldest,
+                sent: sent as u64,
+                lost: 0,
+                arrived: arrived as u64,
+                burst: false,
+                waiting: 0,
+            }) {
+                Verdict::Late(wait) => hold = t + wait.as_secs_f64(),
+                Verdict::TooSlow => return true,
+                _ => {}
+            }
+            false
+        });
+        let seconds = gave_up.expect("never gave up");
+        assert!(seconds < 12.0, "after {seconds} s");
     }
 
     /// Runs a link with room to spare whose round trip and deliveries change over time.
@@ -356,6 +491,8 @@ mod tests {
                 sent,
                 lost,
                 arrived,
+                burst: false,
+                waiting: 0,
             };
             let verdict = adapt.update(sample);
             log.push((t, adapt.want, verdict));

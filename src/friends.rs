@@ -1,0 +1,269 @@
+//! The people this PC is paired with, kept encrypted on disk.
+use crate::code::Secrets;
+use anyhow::{Context, Result, bail, ensure};
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+use windows::Win32::Foundation::{HLOCAL, LocalFree};
+use windows::Win32::Security::Cryptography::*;
+use windows::core::PCWSTR;
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Friend {
+    pub name: String,
+    /// Only the two PCs have it, and each pair has its own. So nobody else can pose as either of them, not
+    /// even another friend, and nothing about it is the same for two friends.
+    pub secret: [u8; 32],
+    /// We began the pairing, and not they. Tells the two apart.
+    pub first: bool,
+}
+
+impl Friend {
+    /// Changes every day, so that the public servers cannot recognise a PC by it.
+    pub fn secrets(&self, we_share: bool, day: u64) -> Secrets {
+        Secrets::pair(&self.secret, self.first == we_share, day)
+    }
+}
+
+/// Days since 1970, the same everywhere.
+pub fn today() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86400)
+}
+
+pub fn check_name(name: &str) -> Result<()> {
+    let fine = (1..=30).contains(&name.chars().count())
+        && name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+        && !name.starts_with('-');
+    ensure!(fine, "a name has up to 30 letters, digits, - or _, and no spaces");
+    Ok(())
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+pub struct Book {
+    folder: PathBuf,
+}
+
+const TITLE: &str = "beam friends 1";
+
+impl Book {
+    pub fn open() -> Result<Self> {
+        let folder = std::env::var_os("LOCALAPPDATA").context("Windows has no folder for the data of programs")?;
+        Ok(Self::at(PathBuf::from(folder).join("beam")))
+    }
+
+    pub fn at(folder: PathBuf) -> Self {
+        Self { folder }
+    }
+
+    pub fn friends(&self) -> Result<Vec<Friend>> {
+        let Some(data) = self.read("friends")? else { return Ok(Vec::new()) };
+        let text = String::from_utf8(data).ok();
+        let read = |line: &str| {
+            let mut parts = line.splitn(3, ' ');
+            let first = parts.next()? == "1";
+            let secret = from_hex(parts.next()?)?;
+            Some(Friend { first, secret, name: parts.next()?.into() })
+        };
+        let lines = text.as_deref().and_then(|t| t.strip_prefix(TITLE)).context("the list of friends is from another version")?;
+        lines.lines().skip(1).map(|l| read(l).context("the list of friends is damaged")).collect()
+    }
+
+    pub fn find(&self, name: &str) -> Result<Friend> {
+        let friends = self.friends()?;
+        ensure!(!friends.is_empty(), "You are not paired with anyone yet. To do that: beam --pair");
+        let names = friends.iter().map(|f| f.name.clone()).collect::<Vec<_>>().join(", ");
+        let found = friends.into_iter().find(|f| same(&f.name, name));
+        found.with_context(|| format!("You are not paired with \"{name}\". You are with: {names}."))
+    }
+
+    pub fn is_free(&self, name: &str) -> Result<bool> {
+        Ok(!self.friends()?.iter().any(|f| same(&f.name, name)))
+    }
+
+    pub fn add(&self, friend: Friend) -> Result<()> {
+        check_name(&friend.name)?;
+        let _lock = self.lock()?;
+        let mut friends = self.friends()?;
+        ensure!(!friends.iter().any(|f| same(&f.name, &friend.name)), "there is already a friend called {}", friend.name);
+        friends.push(friend);
+        self.write(&friends)
+    }
+
+    /// Fails now if adding a friend would fail later, when the other side has already added us.
+    pub fn check(&self) -> Result<()> {
+        let _lock = self.lock()?;
+        self.write(&self.friends()?)
+    }
+
+    pub fn forget(&self, name: &str) -> Result<()> {
+        let _lock = self.lock()?;
+        let gone = self.find(name)?;
+        let mut friends = self.friends()?;
+        friends.retain(|f| f.secret != gone.secret);
+        self.write(&friends)
+    }
+
+    /// A secret that stands for this PC, for hosts to recognise it when it comes back with the same code.
+    pub fn this_pc(&self) -> Result<[u8; 32]> {
+        let _lock = self.lock()?;
+        if let Some(secret) = self.read("this-pc")? {
+            return secret.try_into().ok().context("the file this-pc is damaged");
+        }
+        let secret: [u8; 32] = rand::random();
+        self.save("this-pc", &secret)?;
+        Ok(secret)
+    }
+
+    /// Two beams at once must not undo each other's changes.
+    fn lock(&self) -> Result<File> {
+        fs::create_dir_all(&self.folder)?;
+        let file = File::options().create(true).truncate(false).write(true).open(self.folder.join("lock"))?;
+        file.lock()?;
+        Ok(file)
+    }
+
+    fn write(&self, friends: &[Friend]) -> Result<()> {
+        let mut text = TITLE.to_string() + "\n";
+        for friend in friends {
+            text += &format!("{} {} {}\n", friend.first as u8, to_hex(&friend.secret), friend.name);
+        }
+        self.save("friends", text.as_bytes())
+    }
+
+    fn read(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        let path = self.folder.join(name);
+        let data = match fs::read(&path) {
+            Ok(data) => data,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+        };
+        let open = crypt(&data, false);
+        Ok(Some(open.with_context(|| format!("{} was made by another user or PC, or is damaged", path.display()))?))
+    }
+
+    /// The old file stays until the new one is complete.
+    fn save(&self, name: &str, data: &[u8]) -> Result<()> {
+        let new = self.folder.join(format!("{name}.new"));
+        let mut file = File::create(&new)?;
+        file.write_all(&crypt(data, true)?)?;
+        // Otherwise a power cut could leave the name without the contents.
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&new, self.folder.join(name)).context("could not save")
+    }
+}
+
+/// Windows encrypts for this user on this PC. That stops other users and whoever gets hold of the disk or a
+/// backup, but not programs that this user runs.
+fn crypt(data: &[u8], lock: bool) -> Result<Vec<u8>> {
+    let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as _ };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        if lock {
+            CryptProtectData(&input, PCWSTR::null(), None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut output)?;
+        } else {
+            CryptUnprotectData(&input, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut output)?;
+        }
+        if output.pbData.is_null() {
+            bail!("Windows gave nothing back");
+        }
+        let result = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+        _ = LocalFree(Some(HLOCAL(output.pbData as _)));
+        Ok(result)
+    }
+}
+
+pub fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn from_hex(text: &str) -> Option<[u8; 32]> {
+    let digits = text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit());
+    let mut out = [0; 32];
+    for (i, byte) in out.iter_mut().enumerate().take_while(|_| digits) {
+        *byte = u8::from_str_radix(&text[2 * i..][..2], 16).ok()?;
+    }
+    digits.then_some(out)
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    /// A folder of its own for each test, gone afterwards.
+    pub struct Scratch(PathBuf);
+
+    impl Scratch {
+        pub fn new() -> Self {
+            Self(std::env::temp_dir().join(format!("beam test {}", to_hex(&rand::random::<[u8; 8]>()))))
+        }
+
+        pub fn book(&self) -> Book {
+            Book::at(self.0.clone())
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    pub fn friend(name: &str) -> Friend {
+        Friend { name: name.into(), secret: rand::random(), first: true }
+    }
+
+    #[test]
+    fn friends_are_kept_until_they_are_removed() {
+        let scratch = Scratch::new();
+        let (anna, jose) = (friend("Anna"), friend("José_2"));
+        assert_eq!(scratch.book().friends().unwrap(), []);
+        scratch.book().add(anna.clone()).unwrap();
+        scratch.book().add(jose.clone()).unwrap();
+        assert_eq!(scratch.book().friends().unwrap(), [anna.clone(), jose.clone()]);
+        assert_eq!(scratch.book().find("anna").unwrap(), anna);
+        assert!(scratch.book().add(friend("ANNA")).is_err());
+        assert!(scratch.book().add(friend("two words")).is_err() && scratch.book().add(friend("a\n1")).is_err());
+        assert!(scratch.book().forget("ann").is_err());
+        scratch.book().forget("ANNA").unwrap();
+        assert_eq!(scratch.book().friends().unwrap(), [jose]);
+    }
+
+    #[test]
+    fn the_disk_holds_no_readable_secret() {
+        let scratch = Scratch::new();
+        let anna = friend("Anna");
+        scratch.book().add(anna.clone()).unwrap();
+        let pc = scratch.book().this_pc().unwrap();
+        assert_eq!(scratch.book().this_pc().unwrap(), pc);
+        for file in fs::read_dir(&scratch.0).unwrap() {
+            let data = fs::read(file.unwrap().path()).unwrap();
+            for secret in [&anna.secret[..], to_hex(&anna.secret).as_bytes(), b"Anna", &pc] {
+                assert!(!data.windows(secret.len()).any(|w| w == secret));
+            }
+        }
+        // A damaged file is an error, and not an empty list that the next change would save.
+        let path = scratch.0.join("friends");
+        let mut data = fs::read(&path).unwrap();
+        *data.last_mut().unwrap() ^= 1;
+        fs::write(&path, data).unwrap();
+        assert!(scratch.book().friends().is_err() && scratch.book().add(friend("Ben")).is_err());
+    }
+
+    #[test]
+    fn only_the_two_of_a_pair_agree_and_only_for_a_day() {
+        let (ours, other) = (friend("them"), friend("someone"));
+        let theirs = Friend { name: "us".into(), first: false, ..ours };
+        let host = |f: &Friend, share, day| f.secrets(share, day).host.to_bytes();
+        assert_eq!(host(&ours, true, 5), host(&theirs, false, 5));
+        assert_eq!(host(&ours, false, 5), host(&theirs, true, 5));
+        // Who shares, the day and the friend each make a difference.
+        assert_ne!(host(&ours, true, 5), host(&ours, false, 5));
+        assert_ne!(host(&ours, true, 5), host(&ours, true, 6));
+        assert_ne!(host(&ours, true, 5), host(&other, true, 5));
+    }
+}

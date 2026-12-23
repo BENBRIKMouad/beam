@@ -4,6 +4,7 @@ use crate::codec::{Coding, Decoder, Encoder, Format, Frame, Packet, can_decode};
 use crate::gpu::{Gpu, Pass, ToNv12, texture_desc};
 use crate::host::{self, Orders, Picture, Source, Synthetic};
 use crate::telemetry::{Stage, Telemetry};
+use crate::viewer::Decoding;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct3D11::*;
@@ -24,11 +25,15 @@ struct Rig {
 
 impl Rig {
     fn new(format: Format, coding: Coding, changes: &[(&str, &str)]) -> Self {
+        Self::with(format, coding, false, changes)
+    }
+
+    fn with(format: Format, coding: Coding, frugal: bool, changes: &[(&str, &str)]) -> Self {
         let gpu = Gpu::new().unwrap();
         Self {
             source: Synthetic::new(&gpu, format.width, format.height).unwrap(),
             convert: ToNv12::new(&gpu).unwrap(),
-            encoder: Encoder::with(&gpu, format, coding, changes).unwrap(),
+            encoder: Encoder::with(&gpu, format, coding, frugal, changes).unwrap(),
             gpu,
             format,
         }
@@ -219,30 +224,73 @@ fn a_viewer_follows_a_new_size_and_a_new_codec() {
     )
     .unwrap();
 
-    let gpu = Gpu::new().unwrap();
-    let telemetry = Telemetry::new(&gpu, 270).unwrap();
-    let mut decoder = Decoder::new(&gpu);
-    let mut seen = Vec::new();
-    for packet in &packets {
-        let frame = decoder.decode(packet).unwrap().expect("no added delay");
-        if seen.last() != Some(&(frame.size(), packet.coding)) {
-            assert!(packet.key);
-            seen.push((frame.size(), packet.coding));
+    // In this process, and in a locked-down one.
+    for caged in [false, true] {
+        let gpu = Gpu::new().unwrap();
+        let telemetry = Telemetry::new(&gpu, 270).unwrap();
+        let mut decoder = Decoding::new(&gpu, caged).unwrap();
+        let mut seen = Vec::new();
+        for packet in &packets {
+            let frame = decoder.decode(packet).unwrap().expect("no added delay");
+            if seen.last() != Some(&(frame.size(), packet.coding)) {
+                assert!(packet.key);
+                seen.push((frame.size(), packet.coding));
+            }
+            // Scaled pictures cannot be read back.
+            let (size, number) = (frame.size(), packet.number);
+            if (size == (1600, 902) && number < 180) || size == (1920, 1080) {
+                telemetry.mark_when_done(&gpu, number, Stage::Decoded, Some((&frame.texture(), frame.slice(), size)));
+            }
+            // Checking takes a moment, and only so many can wait for it.
+            std::thread::sleep(Duration::from_millis(5));
         }
-        // Scaled pictures cannot be read back.
-        let (size, number) = (frame.size(), packet.number);
-        if (size == (1600, 902) && number < 180) || size == (1920, 1080) {
-            telemetry.mark_when_done(&gpu, number, Stage::Decoded, Some((&frame.texture(), frame.slice(), size.1)));
-        }
-        // Checking takes a moment, and only so many can wait for it.
-        std::thread::sleep(Duration::from_millis(5));
+        telemetry.finish();
+        let sizes =
+            [((1280, 720), Coding::Hevc), ((1600, 902), Coding::Hevc), ((1600, 902), Coding::Av1), ((1920, 1080), Coding::Av1)];
+        assert_eq!(seen, sizes, "one change each, and none while dragging (caged: {caged})");
+        let (checked, wrong) = tally(&telemetry);
+        assert!(checked > 60 && wrong == 0, "{wrong} wrong of {checked} (caged: {caged})");
     }
-    telemetry.finish();
-    let sizes =
-        [((1280, 720), Coding::Hevc), ((1600, 902), Coding::Hevc), ((1600, 902), Coding::Av1), ((1920, 1080), Coding::Av1)];
-    assert_eq!(seen, sizes, "one change each, and none while dragging");
-    let (checked, wrong) = tally(&telemetry);
-    assert!(checked > 60 && wrong == 0, "{wrong} wrong of {checked}");
+}
+
+/// Not a single picture may still show something, and nobody may be left with the last one.
+#[test]
+fn nothing_shows_during_a_pause() {
+    let gpu = Gpu::new().unwrap();
+    let mut source = Synthetic::new(&gpu, SMALL.width, SMALL.height).unwrap();
+    let orders = Orders::new(SMALL, true);
+    let mut packets = Vec::new();
+    let suit = |(width, height)| Format { width, height, ..SMALL };
+    host::run(
+        &gpu,
+        &mut source,
+        suit,
+        90,
+        &orders,
+        |_, _, _| (),
+        |packet| {
+            // The next picture after 30 or more is the first of the pause.
+            if (packets.len() == 30) != (packets.len() == 60) {
+                orders.pause();
+            }
+            packets.push(packet);
+            true
+        },
+    )
+    .unwrap();
+    let gpu = Gpu::new().unwrap();
+    let mut decoder = Decoder::new(&gpu);
+    let brightest = |packet, decoder: &mut Decoder| {
+        let picture = show(&gpu, &decoder.decode(packet).unwrap().unwrap());
+        picture.iter().map(|p| p[..3].iter().copied().max().unwrap()).max().unwrap()
+    };
+    assert!(packets.len() > 70, "only {} pictures", packets.len());
+    for (n, packet) in packets.iter().enumerate() {
+        let paused = (31..=60).contains(&n);
+        assert_eq!(packet.paused, paused, "picture {n}");
+        let light = brightest(packet, &mut decoder);
+        assert!(if paused { light <= 4 } else { light > 100 }, "picture {n} has {light}");
+    }
 }
 
 #[test]
@@ -386,7 +434,7 @@ fn frame_check_accepts_right_and_rejects_wrong_numbers() {
         let telemetry = Telemetry::new(&gpu, 10).unwrap();
         let packet = rig.encode_synthetic(7, true);
         let frame = decoder.decode(&packet).unwrap().unwrap();
-        telemetry.mark_when_done(&gpu, claimed, Stage::Decoded, Some((&frame.texture(), frame.slice(), frame.size().1)));
+        telemetry.mark_when_done(&gpu, claimed, Stage::Decoded, Some((&frame.texture(), frame.slice(), frame.size())));
         telemetry.finish();
         assert_eq!(tally(&telemetry), (1, wrong));
     }
@@ -403,10 +451,30 @@ fn late_start(coding: Coding) {
     let mut decoder = Decoder::new(&gpu);
     for packet in &packets[5..] {
         let frame = decoder.decode(packet).unwrap().expect("no added delay");
-        telemetry.mark_when_done(&gpu, packet.number, Stage::Decoded, Some((&frame.texture(), frame.slice(), frame.size().1)));
+        telemetry.mark_when_done(&gpu, packet.number, Stage::Decoded, Some((&frame.texture(), frame.slice(), frame.size())));
     }
     telemetry.finish();
     assert_eq!(tally(&telemetry), (3, 0));
+}
+
+/// On a slow link, everything after a large keyframe comes late.
+#[test]
+fn keyframes_stay_small_when_bits_are_scarce() {
+    let format = Format { width: 2294, height: 960, fps: 60, bitrate: 12_000_000 };
+    for coding in [Coding::Hevc, Coding::Av1] {
+        let mut rig = Rig::with(format, coding, true, &[]);
+        let usual = format.bitrate as usize / 8 / format.fps as usize;
+        for number in 0..60 {
+            if number == 30 {
+                rig.encoder.set_bitrate(format.bitrate * 5 / 4);
+            }
+            let packet = rig.encode_synthetic(number, false);
+            if packet.key {
+                let size = packet.data.len();
+                assert!(size < usual * 5 / 2, "{coding}, picture {number}: {size} bytes, and {usual} is usual");
+            }
+        }
+    }
 }
 
 #[test]

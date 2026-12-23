@@ -1,5 +1,6 @@
 //! The watching side: decode packets and show the newest picture in a window.
-use crate::codec::{Decoder, Frame, Packet};
+use crate::cage::CagedDecoder;
+use crate::codec::{Decoded, Decoder, Packet};
 use crate::draw::Text;
 use crate::gpu::{Gpu, Pass, fit};
 use crate::host::Clock;
@@ -24,9 +25,30 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F11, VK_M, VK_S}
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Interface, s, w};
 
+pub type Picture = Box<dyn Decoded>;
+
+/// Decodes in this process or in one that is locked down.
+pub enum Decoding {
+    Here(Decoder),
+    Caged(CagedDecoder),
+}
+
+impl Decoding {
+    pub fn new(gpu: &Gpu, caged: bool) -> Result<Self> {
+        Ok(if caged { Self::Caged(CagedDecoder::new(gpu)?) } else { Self::Here(Decoder::new(gpu)) })
+    }
+
+    pub fn decode(&mut self, packet: &Packet) -> Result<Option<Picture>> {
+        match self {
+            Self::Here(decoder) => Ok(decoder.decode(packet)?.map(|f| Box::new(f) as Picture)),
+            Self::Caged(decoder) => decoder.decode(packet),
+        }
+    }
+}
+
 /// Holds the newest decoded picture; the window takes it when the monitor is ready for one.
 struct Mailbox {
-    newest: Mutex<Option<Frame>>,
+    newest: Mutex<Option<Picture>>,
     /// No more pictures will come.
     closed: AtomicBool,
     /// The window is gone.
@@ -55,6 +77,8 @@ pub struct Board {
 pub struct Feed {
     pub packets: Receiver<Packet>,
     pub shared: Option<Shared>,
+    /// Decode in a locked-down process.
+    pub caged: bool,
 }
 
 /// Shows the stream until it ends or the user closes the window.
@@ -135,16 +159,17 @@ pub fn run(gpu: &Gpu, feed: Feed, size: (u32, u32), telemetry: Option<Arc<Teleme
 }
 
 /// Decodes until the packets end or `show` returns false.
-pub fn decode_all(gpu: &Gpu, feed: Feed, telemetry: Option<&Telemetry>, mut show: impl FnMut(Frame) -> bool) -> Result<()> {
+pub fn decode_all(gpu: &Gpu, feed: Feed, telemetry: Option<&Telemetry>, mut show: impl FnMut(Picture) -> bool) -> Result<()> {
     unsafe { _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
-    let mut decoder = Decoder::new(gpu);
+    let mut decoder = Decoding::new(gpu, feed.caged)?;
     let clock = Clock::new()?;
-    let (mut lost, mut failures) = (false, 0);
+    let (mut lost, mut failures) = (false, Vec::<Instant>::new());
     for packet in feed.packets {
         if let Some(t) = telemetry {
             t.mark(packet.number, Stage::Received, now());
         }
         if let Some(shared) = &feed.shared {
+            shared.waiting.fetch_sub(packet.data.len(), SeqCst);
             if lost && !packet.key {
                 continue;
             }
@@ -158,15 +183,17 @@ pub fn decode_all(gpu: &Gpu, feed: Feed, telemetry: Option<&Telemetry>, mut show
                 shared.want_key.notify_one();
                 continue;
             }
-            clock.sleep(Duration::from_micros((due - time).clamp(0, 500_000) as u64));
+            clock.sleep(Duration::from_micros((due - time).clamp(0, 1_000_000) as u64));
         }
 
+        failures.retain(|t| t.elapsed() < Duration::from_secs(60));
         let frame = match (decoder.decode(&packet), &feed.shared) {
             (Ok(frame), _) => frame,
-            (Err(e), Some(shared)) if failures < 5 => {
+            (Err(e), Some(shared)) if failures.len() < 10 => {
                 eprintln!("  {e}");
-                (lost, failures) = (true, failures + 1);
-                decoder = Decoder::new(gpu);
+                lost = true;
+                failures.push(Instant::now());
+                decoder = Decoding::new(gpu, feed.caged)?;
                 shared.want_key.notify_one();
                 continue;
             }
@@ -174,9 +201,8 @@ pub fn decode_all(gpu: &Gpu, feed: Feed, telemetry: Option<&Telemetry>, mut show
         };
         lost = false;
         let Some(frame) = frame else { continue };
-        failures = 0;
         if let Some(t) = telemetry {
-            t.mark_when_done(gpu, frame.number(), Stage::Decoded, Some((&frame.texture(), frame.slice(), frame.size().1)));
+            t.mark_when_done(gpu, frame.number(), Stage::Decoded, Some((&frame.texture(), frame.slice(), frame.size())));
         }
         if !show(frame) {
             break;
@@ -205,8 +231,10 @@ struct Window {
     pass: Pass,
     text: Text,
     views: HashMap<(usize, u32), [Option<ID3D11ShaderResourceView>; 2]>,
+    /// Where the textures of these views come from.
+    pool: usize,
     /// On screen or queued for it, so the decoder must not reuse it yet.
-    showing: Option<Frame>,
+    showing: Option<Picture>,
     /// Present count and frame number, for matching against display statistics.
     presented: VecDeque<(u32, u32)>,
 }
@@ -275,6 +303,7 @@ impl Window {
                 pass: Pass::new(gpu, s!("ps_show"))?,
                 text: Text::new(gpu)?,
                 views: HashMap::new(),
+                pool: 0,
                 showing: None,
                 presented: VecDeque::new(),
             })
@@ -298,11 +327,11 @@ impl Window {
         unsafe { WaitForSingleObject(self.ready, 50) == WAIT_OBJECT_0 }
     }
 
-    fn show(&mut self, gpu: &Gpu, frame: Frame, words: &str, telemetry: Option<&Telemetry>) -> Result<()> {
+    fn show(&mut self, gpu: &Gpu, frame: Picture, words: &str, telemetry: Option<&Telemetry>) -> Result<()> {
         if let Some(t) = telemetry {
             self.note_shown(t);
         }
-        self.draw(gpu, &frame, words)?;
+        self.draw(gpu, &*frame, words)?;
         if let Some(t) = telemetry {
             t.mark_when_done(gpu, frame.number(), Stage::Drawn, None);
             if let Ok(count) = unsafe { self.swap.GetLastPresentCount() } {
@@ -316,20 +345,21 @@ impl Window {
     /// Redraws the current picture.
     fn again(&mut self, gpu: &Gpu, words: &str) -> Result<()> {
         if let Some(frame) = self.showing.take() {
-            self.draw(gpu, &frame, words)?;
+            self.draw(gpu, &*frame, words)?;
             self.showing = Some(frame);
         }
         Ok(())
     }
 
-    fn draw(&mut self, gpu: &Gpu, frame: &Frame, words: &str) -> Result<()> {
+    fn draw(&mut self, gpu: &Gpu, frame: &dyn Decoded, words: &str) -> Result<()> {
         if RESIZED.take() {
             self.resize(gpu)?;
         }
         let texture = frame.texture();
         // Views keep their texture alive, so let go of those from an earlier decoder.
-        if self.views.keys().next().is_some_and(|(old, _)| *old != texture.as_raw() as usize) {
+        if self.pool != frame.pool() {
             self.views.clear();
+            self.pool = frame.pool();
         }
         let views = match self.views.entry((texture.as_raw() as usize, frame.slice())) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
