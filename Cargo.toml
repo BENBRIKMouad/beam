@@ -1,3 +1,7 @@
+# beam itself, as a library with a command line, and the app in a window. Without -p or --workspace, only the first is built.
+[workspace]
+members = ["app"]
+
 [package]
 name = "beam"
 version = "0.1.0"
@@ -69,3 +73,7 @@ features = [
 
 [profile.release]
 debug = "line-tables-only"
+
+# The made-up pictures of the app take long to draw otherwise, and its tests draw many.
+[profile.dev.package.beam-app]
+opt-level = 1

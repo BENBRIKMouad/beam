@@ -2,6 +2,7 @@
 use crate::cage::CagedDecoder;
 use crate::codec::{Decoded, Decoder, Packet};
 use crate::draw::Text;
+use crate::event::{Event, Figures};
 use crate::gpu::{Gpu, Pass, fit};
 use crate::host::Clock;
 use crate::telemetry::{Stage, Telemetry, micros, now};
@@ -9,7 +10,7 @@ use crate::watch::Shared;
 use anyhow::{Context, Result, anyhow, bail};
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -68,9 +69,37 @@ impl Drop for Mailbox {
 #[derive(Default)]
 pub struct Board {
     /// Shown whenever there is something to say.
-    pub notice: Mutex<String>,
-    /// Shown after pressing S.
-    pub stats: Mutex<String>,
+    notice: Mutex<Notice>,
+    /// Shown after pressing S. None until there are any.
+    pub figures: Mutex<Option<Figures>>,
+    /// Pictures shown in the last second.
+    pub fps: AtomicU32,
+    /// Closes the window.
+    pub close: AtomicBool,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Notice {
+    #[default]
+    None,
+    Paused,
+    Lost,
+}
+
+impl Notice {
+    fn words(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Paused => "The host paused the share.",
+            Self::Lost => "Connection lost. Reconnecting...",
+        }
+    }
+}
+
+impl Board {
+    pub fn say(&self, notice: Notice) {
+        *self.notice.lock().unwrap() = notice;
+    }
 }
 
 /// Where packets come from. Without `shared` it is this same process, and nothing can be late.
@@ -85,7 +114,7 @@ pub struct Feed {
 pub fn run(gpu: &Gpu, feed: Feed, size: (u32, u32), telemetry: Option<Arc<Telemetry>>) -> Result<()> {
     let mut window = Window::open(gpu, size)?;
     let board = feed.shared.as_ref().map(|s| s.board.clone()).unwrap_or_default();
-    let muted = feed.shared.as_ref().map(|s| s.muted.clone());
+    let muted = feed.shared.as_ref().map(|s| s.muted.clone()).unwrap_or_default();
     let mailbox = Arc::new(Mailbox {
         newest: Mutex::new(None),
         closed: AtomicBool::new(false),
@@ -109,20 +138,22 @@ pub fn run(gpu: &Gpu, feed: Feed, size: (u32, u32), telemetry: Option<Arc<Teleme
 
     let mut words = String::new();
     let (mut shown, mut since, mut fps) = (0, Instant::now(), 0.0);
-    while window.pump() {
+    while window.pump() && !board.close.load(SeqCst) {
         if since.elapsed() > Duration::from_secs(1) {
             fps = shown as f64 / since.elapsed().as_secs_f64();
             (shown, since) = (0, Instant::now());
+            board.fps.store(fps.round() as u32, SeqCst);
         }
-        let mut wanted = board.notice.lock().unwrap().clone();
-        if let Some(muted) = &muted {
-            muted.store(MUTE.get(), SeqCst);
+        let mut wanted = board.notice.lock().unwrap().words().to_string();
+        if MUTE.take() {
+            muted.fetch_xor(true, SeqCst);
         }
-        if MUTE.get() {
+        if muted.load(SeqCst) {
             wanted = format!("{wanted}\nMuted").trim().into();
         }
         if STATS.get() {
-            wanted = format!("{wanted}\n{fps:.0} fps, {}", board.stats.lock().unwrap()).trim().into();
+            let figures = board.figures.lock().unwrap().as_ref().map(Figures::to_string).unwrap_or_default();
+            wanted = format!("{wanted}\n{fps:.0} fps, {figures}").trim().into();
         }
         // A closed mailbox still holds the last picture, so read the flag first.
         let closed = mailbox.closed.load(SeqCst);
@@ -190,7 +221,7 @@ pub fn decode_all(gpu: &Gpu, feed: Feed, telemetry: Option<&Telemetry>, mut show
         let frame = match (decoder.decode(&packet), &feed.shared) {
             (Ok(frame), _) => frame,
             (Err(e), Some(shared)) if failures.len() < 10 => {
-                eprintln!("  {e}");
+                (shared.tell)(Event::Undecodable(e));
                 lost = true;
                 failures.push(Instant::now());
                 decoder = Decoding::new(gpu, feed.caged)?;
@@ -218,6 +249,7 @@ thread_local! {
     // Set by the window procedure, read by `pump`.
     static OPEN: Cell<bool> = const { Cell::new(false) };
     static RESIZED: Cell<bool> = const { Cell::new(false) };
+    // M was pressed.
     static MUTE: Cell<bool> = const { Cell::new(false) };
     static STATS: Cell<bool> = const { Cell::new(false) };
 }

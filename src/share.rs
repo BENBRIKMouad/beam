@@ -1,6 +1,7 @@
 //! The host's network side: lets viewers in, sends each one every frame, and watches their links.
 use crate::code::{self, Secrets};
 use crate::codec::{Format, Packet};
+use crate::event::{Event, Failure, Viewer, Watcher};
 use crate::guest::{Answer, Guests};
 use crate::host::Orders;
 use crate::net::{self, Bye, Net, Route, WANT_KEY, Welcome, frame_header};
@@ -100,6 +101,8 @@ struct Member {
     id: u64,
     /// The identity that the host said yes to.
     guest: PublicKey,
+    /// The name of a paired friend.
+    friend: Option<String>,
     packets: mpsc::Sender<Packet>,
     connection: Connection,
     flow: Arc<Flow>,
@@ -168,6 +171,27 @@ impl Room {
         _ = timeout(Duration::from_secs(3), gone).await;
     }
 
+    pub fn tell(&self, event: Event) {
+        (self.guests.tell)(event);
+    }
+
+    /// Who is watching right now, and how it goes.
+    pub fn watchers(&self) -> Vec<Watcher> {
+        let members = self.members.lock().unwrap();
+        let watcher = |m: &Member| Watcher {
+            viewer: Viewer { id: m.id, friend: m.friend.clone() },
+            route: Route::of(&m.connection),
+            rate: m.want,
+        };
+        members.iter().map(watcher).collect()
+    }
+
+    /// Hangs up on a viewer, whose identity cannot come back.
+    pub fn remove_viewer(&self, id: u64) {
+        let guest = self.members.lock().unwrap().iter().find(|m| m.id == id).map(|m| m.guest);
+        guest.inspect(|g| self.remove(*g));
+    }
+
     /// Hangs up on a friend, and never lets them in again.
     pub fn remove(&self, friend: PublicKey) {
         self.removed.lock().unwrap().insert(friend);
@@ -205,9 +229,10 @@ impl Room {
         let (packets, receiver) = mpsc::channel(self.format().fps as usize);
         let id = self.count.fetch_add(1, Relaxed) + 1;
         let (connection, flow) = (connection.clone(), flow.clone());
-        members.push(Member { id, guest: guest.id, packets, connection, flow, av1, want: None, full: None });
-        let name = guest.name.clone().unwrap_or_else(|| format!("viewer {id}"));
-        Some((Seat { room: self, id, name }, receiver))
+        let friend = guest.name.clone();
+        let viewer = Viewer { id, friend: friend.clone() };
+        members.push(Member { id, guest: guest.id, friend, packets, connection, flow, av1, want: None, full: None });
+        Some((Seat { room: self, viewer }, receiver))
     }
 
     /// Everyone gets the same stream, so the slowest link sets its rate.
@@ -383,7 +408,7 @@ impl Room {
             // Only now, so that nobody learns a number without a question on the host's screen. Without waiting,
             // because they could take a part, work out the rest, and leave before the question shows.
             tokio::spawn(async move { say.write_all(&mine).await });
-            Ok(format!("{}. Their number is {number}", Route::origin(connection)))
+            Ok((Route::origin(connection), number))
         };
         Ok(self.guests.decide(connection.remote_id(), who, async { _ = connection.closed().await }).await)
     }
@@ -427,16 +452,16 @@ impl Room {
         if say.write_all(&welcome).await.is_ok() {
             // Held open: it ends when the connection does.
             let result = self.stream(connection, &flow, &seat, packets, &mut hear).await;
-            let why = match (result, Bye::from(connection)) {
+            let too_slow = match (result, Bye::from(connection)) {
                 (Ok(Verdict::TooSlow), _) => {
                     let relayed = Route::of(connection).is_some_and(|r| r.relayed);
                     let bye = if relayed && !self.own_relay { Bye::NoRoute } else { Bye::TooSlow };
                     bye.say(connection);
-                    "their connection is too slow for this stream"
+                    true
                 }
-                _ => "left",
+                _ => false,
             };
-            println!("  - {} {why}", seat.name);
+            self.tell(Event::Left { viewer: seat.viewer.clone(), too_slow });
         }
     }
 
@@ -449,7 +474,7 @@ impl Room {
         hear: &mut RecvStream,
     ) -> Result<Verdict> {
         let mut route = self.settled(connection).await?;
-        self.announce(&seat.name, &route, true);
+        self.announce(&seat.viewer, &route, true);
         // Unless others already watch.
         let start = if self.orders.watched.load(Relaxed) { self.orders.bitrate.load(Relaxed) } else { self.start(&route) };
         let mut adapt = self.adapt(&route, start);
@@ -490,7 +515,7 @@ impl Room {
                         let other = now.relayed != route.relayed;
                         adapt = self.adapt(&now, if other { self.start(&now) } else { adapt.want });
                         if other {
-                            self.announce(&seat.name, &now, false);
+                            self.announce(&seat.viewer, &now, false);
                         }
                         news = Some(false);
                         others = elsewhere(&now);
@@ -572,15 +597,9 @@ impl Room {
         self.format().bitrate.min(cap)
     }
 
-    fn announce(&self, name: &str, route: &Route, new: bool) {
-        let Format { width, height, fps, bitrate } = self.format();
-        let max = self.most(route);
-        let what = if new { format!("+ {name} joined") } else { format!("~ {name} is now") };
-        println!("  {what}, {}, {width}x{height}@{fps}, up to {} Mbps", route.describe(), max / 1_000_000);
-        if max < bitrate {
-            println!("    No direct connection was possible. Through a public relay, the picture will be small and slow.");
-            println!("    Tailscale on both PCs fixes that: https://tailscale.com. So does your own relay, with --relay.");
-        }
+    fn announce(&self, viewer: &Viewer, route: &Route, new: bool) {
+        let (viewer, route, format, most) = (viewer.clone(), route.clone(), self.format(), self.most(route));
+        self.tell(if new { Event::Joined { viewer, route, format, most } } else { Event::Moved { viewer, route, format, most } });
     }
 }
 
@@ -597,14 +616,12 @@ impl Drop for Close<'_> {
 /// A viewer's place in the room, given up on drop.
 struct Seat<'a> {
     room: &'a Room,
-    id: u64,
-    /// For the host's screen.
-    name: String,
+    viewer: Viewer,
 }
 
 impl Seat<'_> {
     fn want(&self, rate: u64, full: bool) {
-        if let Some(member) = self.room.members.lock().unwrap().iter_mut().find(|m| m.id == self.id) {
+        if let Some(member) = self.room.members.lock().unwrap().iter_mut().find(|m| m.id == self.viewer.id) {
             member.want = Some(rate);
             if full {
                 member.full = Some(Instant::now());
@@ -617,7 +634,7 @@ impl Seat<'_> {
 impl Drop for Seat<'_> {
     fn drop(&mut self) {
         let mut members = self.room.members.lock().unwrap();
-        members.retain(|m| m.id != self.id);
+        members.retain(|m| m.id != self.viewer.id);
         self.room.orders.watched.store(members.iter().any(|m| m.want.is_some()), Relaxed);
         drop(members);
         self.room.settle();
@@ -701,7 +718,7 @@ impl Line {
 
 /// Opens a share on the network, under the identity that the code gives.
 pub async fn open(net: &net::Net, room: &Arc<Room>, entry: Entry) -> Result<Endpoint> {
-    ensure!(room.max_viewers > 0, "--max-viewers must be at least 1");
+    ensure!(room.max_viewers > 0, Failure::NobodyExpected);
     let endpoint = net::endpoint(net, entry.secrets.host.clone()).await?;
     room.entries.lock().unwrap().push(endpoint.clone());
     tokio::spawn(room.clone().serve(net.clone(), endpoint.clone(), entry.into()));
@@ -712,6 +729,7 @@ pub async fn open(net: &net::Net, room: &Arc<Room>, entry: Entry) -> Result<Endp
 mod tests {
     use super::*;
     use crate::codec::Coding;
+    use crate::event::silent;
     use crate::friends::{Friend, tests::friend, today};
     use crate::watch::{self, Door, End, Shared};
     use iroh::EndpointAddr;
@@ -750,12 +768,15 @@ mod tests {
         }
 
         /// Waits for the question, and answers it once it could have been read.
-        async fn answer(&self, line: &str) {
-            while !self.room.guests.asking() {
+        async fn answer(&self, yes: bool) {
+            let question = loop {
+                if let Some(question) = self.room.guests.question() {
+                    break question;
+                }
                 tokio::time::sleep(Duration::from_millis(5)).await;
-            }
+            };
             tokio::time::sleep(Duration::from_millis(600)).await;
-            self.room.guests.answer(line);
+            _ = self.room.guests.answer(question.id, yes);
         }
 
         /// Frames are for viewers whose route has settled.
@@ -817,8 +838,10 @@ mod tests {
         let mut watching = Vec::new();
         for mut session in sessions {
             let (frames, received) = std::sync::mpsc::channel();
-            watching
-                .push((tokio::spawn(async move { watch::receive(&mut session, &frames, &Shared::new(false)).await }), received));
+            watching.push((
+                tokio::spawn(async move { watch::receive(&mut session, &frames, &Shared::new(false, silent())).await }),
+                received,
+            ));
         }
         for number in 0..60 {
             rig.room.send(&packet(number, number == 0));
@@ -883,7 +906,7 @@ mod tests {
         let mut word = [0];
         hear.read_exact(&mut word).await.unwrap();
         assert_eq!(word, [net::WAIT]);
-        while !rig.room.guests.asking() {
+        while rig.room.guests.question().is_none() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         rig.room.send(&packet(1, true));
@@ -895,7 +918,7 @@ mod tests {
             _ = hear.read_exact(&mut word) => panic!("got details"),
             _ = tokio::time::sleep(Duration::from_millis(300)) => {}
         }
-        rig.answer("y").await;
+        rig.answer(true).await;
         hear.read_exact(&mut word).await.unwrap();
         assert_eq!(word, [net::ENTER]);
         let mut welcome = [0; Welcome::SIZE];
@@ -907,7 +930,7 @@ mod tests {
     async fn whoever_was_let_in_comes_back_without_a_question() {
         let rig = Rig::with(1, Guests::ask(4)).await;
         let door = rig.door(CODE, false).await;
-        let (first, _) = tokio::join!(door.join(), rig.answer("y"));
+        let (first, _) = tokio::join!(door.join(), rig.answer(true));
         first.unwrap().connection.close(VarInt::from_u32(0), b"");
         let again = timeout(Duration::from_secs(5), door.persist(Duration::from_secs(5))).await.unwrap().unwrap();
         assert_eq!(again.welcome.width, FORMAT.width);
@@ -930,8 +953,8 @@ mod tests {
 
     async fn asked(rig: &Rig) -> String {
         loop {
-            if let Some(who) = rig.room.guests.asking_about() {
-                return who;
+            if let Some(question) = rig.room.guests.question() {
+                return question.number;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
@@ -944,10 +967,11 @@ mod tests {
         for _ in 0..2 {
             let door = rig.door(CODE, false).await;
             let (connection, _talk, number) = unknown(&rig, &door).await;
-            let (theirs, ours) = tokio::join!(asked(&rig), watch::introduce(&connection, number, || ()));
+            let nobody = silent();
+            let (theirs, ours) = tokio::join!(asked(&rig), watch::introduce(&connection, number, || (), &nobody));
             let ours = ours.unwrap();
-            assert!(theirs.ends_with(&ours), "{theirs} and {ours}");
-            rig.answer("n").await;
+            assert_eq!(theirs, ours);
+            rig.answer(false).await;
             connection.closed().await;
             numbers.push(ours);
         }
@@ -961,7 +985,7 @@ mod tests {
         let (one, two) = (rig.door(CODE, false).await, rig.door(CODE, false).await);
         let (_first, _talk, number) = unknown(&rig, &one).await;
         let first = one.endpoint.clone();
-        let shown = tokio::spawn(async move { watch::introduce(&_first, number, || ()).await });
+        let shown = tokio::spawn(async move { watch::introduce(&_first, number, || (), &silent()).await });
         asked(&rig).await;
         shown.await.unwrap().unwrap();
 
@@ -972,7 +996,7 @@ mod tests {
         say.write_all(&[7; 32]).await.unwrap();
         // While the host is busy with someone else, the second part stays away.
         assert!(timeout(Duration::from_millis(1500), hear.read_exact(&mut part)).await.is_err());
-        rig.answer("n").await;
+        rig.answer(false).await;
         let who = asked(&rig).await;
         hear.read_exact(&mut part).await.unwrap();
         assert_eq!(code::commitment(&part), promise);
@@ -1016,7 +1040,7 @@ mod tests {
         let friend = async {
             let connection = viewer.connect(address, net::ALPN).await.unwrap();
             let number = connection.open_bi().await.unwrap();
-            assert!(watch::introduce(&connection, number, || ()).await.is_err());
+            assert!(watch::introduce(&connection, number, || (), &silent()).await.is_err());
             assert!(connection.close_reason().is_some());
         };
         timeout(Duration::from_secs(10), async { tokio::join!(host, friend) }).await.unwrap();
@@ -1026,7 +1050,7 @@ mod tests {
     async fn refused_people_take_no_places() {
         let rig = Rig::with(1, Guests::ask(1)).await;
         let bad = rig.door(CODE, false).await;
-        let (refused, _) = tokio::join!(bad.join(), rig.answer("n"));
+        let (refused, _) = tokio::join!(bad.join(), rig.answer(false));
         assert_eq!(refused.err().unwrap().downcast_ref(), Some(&Bye::Refused));
         for _ in 0..3 {
             // They prove the code, and then only stay.
@@ -1049,7 +1073,7 @@ mod tests {
         // As when the friend closes the program and starts it again.
         let door = || Door::new(net(), rig.address(), Secrets::derive(CODE), false, rig.secrets.viewer(b"their PC"));
         let first = door().await.unwrap();
-        let (session, _) = tokio::join!(first.join(), rig.answer("y"));
+        let (session, _) = tokio::join!(first.join(), rig.answer(true));
         drop(session.unwrap());
         first.close().await;
         let second = door().await.unwrap();
@@ -1058,7 +1082,7 @@ mod tests {
         // Even with a free seat, nobody else gets in, and the host is not asked.
         let other = rig.door(CODE, false).await;
         assert_eq!(other.persist(Duration::from_secs(5)).await.err().unwrap().downcast_ref(), Some(&Bye::Used));
-        assert!(!rig.room.guests.asking());
+        assert!(rig.room.guests.question().is_none());
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1079,7 +1103,7 @@ mod tests {
     async fn a_no_is_final_and_silence_is_not_a_yes() {
         let rig = Rig::with(4, Guests::ask_first(4, Duration::from_secs(2))).await;
         let door = rig.door(CODE, false).await;
-        let (refused, _) = tokio::join!(door.persist(Duration::from_secs(20)), rig.answer("n"));
+        let (refused, _) = tokio::join!(door.persist(Duration::from_secs(20)), rig.answer(false));
         assert_eq!(refused.err().unwrap().downcast_ref(), Some(&Bye::Refused));
         let again = timeout(Duration::from_secs(1), door.persist(Duration::from_secs(20))).await.unwrap();
         assert_eq!(again.err().unwrap().downcast_ref(), Some(&Bye::Refused));
@@ -1098,7 +1122,7 @@ mod tests {
         let _talk = door.knock(&first).await.unwrap();
         let second = door.called_back(&first).await.unwrap();
         let talk = door.prove(&second).await.unwrap();
-        let (session, _) = tokio::join!(door.come_in(second, talk), rig.answer("yes"));
+        let (session, _) = tokio::join!(door.come_in(second, talk), rig.answer(true));
         assert_eq!(session.unwrap().welcome.width, FORMAT.width);
         assert_eq!(rig.room.members.lock().unwrap().len(), 1);
     }
@@ -1161,7 +1185,7 @@ mod tests {
         session.connection.closed().await;
         assert_eq!(Bye::from(&session.connection), Some(Bye::Again));
         assert_eq!(room.members.lock().unwrap().len(), 2);
-        assert!(!room.guests.asking());
+        assert!(room.guests.question().is_none());
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -1,4 +1,5 @@
 //! Sharing over Tailscale or the local network only, without any public server.
+use crate::event::Failure;
 use crate::net::Net;
 use anyhow::{Context, Result, bail, ensure};
 use iroh::TransportAddr;
@@ -59,10 +60,7 @@ fn ensure_range(ip: Ipv4Addr) -> Option<()> {
 
 pub fn host() -> Result<Net> {
     let networks = networks();
-    ensure!(
-        !networks.is_empty(),
-        "--private needs Tailscale or a local network, and this PC is on neither. Is Tailscale switched on?"
-    );
+    ensure!(!networks.is_empty(), Failure::NoOwnNetwork);
     Ok(Net::Private(networks.into()))
 }
 
@@ -71,20 +69,15 @@ pub fn viewer(host: SocketAddr) -> Result<Net> {
     match networks().into_iter().find(|n| n.contains(host.ip())) {
         Some(near) => Ok(Net::Private([near].into())),
         None if matches!(host.ip(), IpAddr::V4(ip) if ensure_range(ip).is_some()) => {
-            bail!("{} is an address in Tailscale, and Tailscale is not switched on here.", host.ip())
+            bail!(Failure::TailscaleOff(host.ip()))
         }
-        None => bail!(
-            "{} is not in the same local network as this PC. If the host has Tailscale, ask for the command with that address.",
-            host.ip()
-        ),
+        None => bail!(Failure::OtherNetwork(host.ip())),
     }
 }
 
 /// Reads what follows `--private` for a viewer.
 pub fn address(text: &str) -> Result<SocketAddr> {
-    text.parse().ok().filter(SocketAddr::is_ipv4).with_context(|| {
-        format!("\"{text}\" is not an address like 100.101.102.103:51234. Copy the whole command that the host sees.")
-    })
+    text.parse().ok().filter(SocketAddr::is_ipv4).with_context(|| Failure::NotAnAddress(text.into()))
 }
 
 /// Whether someone at this address may take part.

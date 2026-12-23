@@ -1,4 +1,4 @@
-# Takes a picture of every screen: pictures.sh [folder]. They show made-up data, never the real desktop.
+# Takes a picture of every screen, from the main folder: app/pictures.sh [folder]. They show made-up data, never the real desktop.
 out=${1:-target/pictures}; mkdir -p "$out"; app=target/release/beam-app.exe
 shot() { SLINT_SCALE_FACTOR=$3 $app --demo $1 $2 --picture "$out/$1${2:+-light}-$3x.png" || echo "failed: $1 $2 $3"; }
 export -f shot; export out app

@@ -89,6 +89,8 @@ pub struct Orders {
     pub key: AtomicBool,
     /// Viewers get a black picture and no sound.
     pub paused: AtomicBool,
+    /// The share is over.
+    pub stopped: AtomicBool,
     /// Everyone watching can decode AV1.
     pub av1: AtomicBool,
     /// What the stream looks like now. The bitrate in it is the highest one worth sending.
@@ -102,6 +104,7 @@ impl Orders {
             watched: watched.into(),
             key: false.into(),
             paused: false.into(),
+            stopped: false.into(),
             av1: false.into(),
             format: format.into(),
         }
@@ -114,7 +117,8 @@ impl Orders {
 }
 
 /// Encodes `source` at a steady rate for `frames` ticks. `mark` is told when each frame reaches a
-/// stage. `send` returns false to stop early. `suit` gives the format for pictures of some size.
+/// stage. `send` returns false to stop early. `suit` gives the format for pictures of some size, always with the
+/// same frame rate.
 pub fn run(
     gpu: &Gpu,
     source: &mut impl Source,
@@ -145,7 +149,7 @@ pub fn run(
     let (mut number, mut last_key) = (0, None::<Instant>);
     // Bytes encoded beyond what the bitrate allows, with a quarter to spare, up to when.
     let (mut excess, mut counted) = (0.0f64, Instant::now());
-    while number < frames {
+    while number < frames && !orders.stopped.load(Relaxed) {
         if !orders.watched.load(Acquire) {
             idle = true;
             // Still look now and then, to notice if the source is gone.
@@ -188,7 +192,7 @@ pub fn run(
                 size = (picture.size, Instant::now());
             }
             let new = suit(picture.size);
-            let resized = (new.width, new.height) != (full.width, full.height) && size.1.elapsed() > SETTLE;
+            let resized = new != full && size.1.elapsed() > SETTLE;
             if resized {
                 full = new;
                 *orders.format.lock().unwrap() = full;

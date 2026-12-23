@@ -1,0 +1,772 @@
+//! Sharing, watching and pairing from beginning to end, for the command line and the app alike.
+use crate::cage;
+use crate::capture::{Capture, Target};
+use crate::code::Secrets;
+use crate::codec::{Coding, Encoder, Format, can_decode};
+use crate::event::{Event, Failure, Figures, Invitation, NoAnswer, Place, Question, Tell, Watcher};
+use crate::friends::{self, Book, Friend};
+use crate::gpu::Gpu;
+use crate::guest::Guests;
+use crate::host::{self, Picture, Source};
+use crate::net::{self, Net};
+use crate::pair;
+use crate::pause::Pause;
+use crate::private::Near;
+use crate::share::{self, Entry, Room};
+use crate::sound::{self, Audience};
+use crate::viewer::{self, Feed};
+use crate::watch::{Door, Session, Shared};
+use anyhow::{Result, bail, ensure};
+use iroh::{Endpoint, EndpointAddr, PublicKey, SecretKey, TransportAddr};
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed, Ordering::SeqCst};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+use tokio::runtime::Runtime;
+use tokio::sync::Notify;
+use tokio::task::JoinSet;
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
+
+/// What to share, how, and with whom.
+pub struct Options {
+    pub target: Target,
+    pub limits: Limits,
+    pub fps: u32,
+    pub sound: bool,
+    /// How many people are expected. None for four, or for all friends.
+    pub people: Option<usize>,
+    pub who: Who,
+    /// What the sign says during a pause if the key belongs to another program.
+    pub without_key: &'static str,
+}
+
+/// These can change during a share.
+#[derive(Clone, Copy, Default)]
+pub struct Limits {
+    /// None for the source's own.
+    pub size: Option<(u32, u32)>,
+    /// Bits per second. None for what suits the size and the frame rate.
+    pub bitrate: Option<u64>,
+}
+
+/// Who may watch.
+pub enum Who {
+    /// Everyone who has the code, and gets a yes if `ask`.
+    Code { code: String, ask: bool },
+    /// These friends, and nobody else.
+    Paired(Vec<Friend>),
+}
+
+/// The nearest size that every encoder takes.
+fn suitable((width, height): (u32, u32)) -> (u32, u32) {
+    let shrink = (8192.0 / width.max(height).max(1) as f64).min(1.0);
+    let side = |length: u32, least| ((length as f64 * shrink) as u32).max(least) & !1;
+    (side(width, 256), side(height, 144))
+}
+
+pub fn format((width, height): (u32, u32), fps: u32, bitrate: Option<u64>) -> Format {
+    Format { width, height, fps, bitrate: bitrate.unwrap_or(Format::default_bitrate(width, height, fps)) }
+}
+
+impl Limits {
+    fn suit(&self, size: (u32, u32), fps: u32) -> Format {
+        format(suitable(self.size.unwrap_or(size)), fps, self.bitrate)
+    }
+}
+
+/// A share that is open, and runs once `run` is called. It stays on one thread, and its `Control` goes to others.
+pub struct Share {
+    control: Control,
+    gpu: Gpu,
+    source: Switchable,
+    fps: u32,
+    runtime: Runtime,
+    _alone: Option<Alone>,
+}
+
+/// Steers a share, from any thread.
+#[derive(Clone)]
+pub struct Control(Arc<Steering>);
+
+struct Steering {
+    room: Arc<Room>,
+    pause: Pause,
+    limits: Mutex<Limits>,
+    /// What to share instead from the next picture on.
+    next: Mutex<Option<Target>>,
+    switching: AtomicBool,
+    /// None without sound.
+    audience: Mutex<Option<Audience>>,
+}
+
+impl Control {
+    pub fn question(&self) -> Option<Question> {
+        self.0.room.guests.question()
+    }
+
+    /// Whether an answer would still be too quick to count.
+    pub fn too_quick(&self) -> bool {
+        self.0.room.guests.too_quick()
+    }
+
+    /// Answers the question with this id, if it is still there.
+    pub fn answer(&self, id: u64, yes: bool) -> Result<(), NoAnswer> {
+        self.0.room.guests.answer(id, yes)
+    }
+
+    /// Starts or ends a pause.
+    pub fn pause(&self) {
+        self.0.pause.press();
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.0.room.orders.is_paused()
+    }
+
+    /// Shares something else from now on, without a new code.
+    pub fn switch(&self, target: Target) {
+        *self.0.next.lock().unwrap() = Some(target);
+        self.0.switching.store(true, Relaxed);
+    }
+
+    pub fn limit(&self, limits: Limits) {
+        *self.0.limits.lock().unwrap() = limits;
+    }
+
+    pub fn watchers(&self) -> Vec<Watcher> {
+        self.0.room.watchers()
+    }
+
+    /// Hangs up on a viewer. They cannot come back unless they are asked about anew.
+    pub fn remove(&self, viewer: u64) {
+        self.0.room.remove_viewer(viewer);
+    }
+
+    /// Ends the share. `Share::run` returns soon.
+    pub fn stop(&self) {
+        self.0.room.orders.stopped.store(true, Relaxed);
+    }
+}
+
+/// Can go on with something else to share.
+struct Switchable {
+    capture: Capture,
+    control: Control,
+    fps: u32,
+}
+
+impl Source for Switchable {
+    fn next(&mut self, gpu: &Gpu, number: u32) -> Result<Option<Picture>> {
+        if self.control.0.switching.load(Relaxed) {
+            self.control.0.switching.store(false, Relaxed);
+            let next = self.control.0.next.lock().unwrap().take();
+            if let Some(target) = next {
+                match Capture::new(gpu, &target, self.fps) {
+                    Ok(capture) => {
+                        self.capture = capture;
+                        if let Some(heard) = self.control.0.audience.lock().unwrap().as_mut() {
+                            *heard = audience(&target);
+                        }
+                    }
+                    Err(e) => self.control.0.room.tell(Event::NotSwitched(e)),
+                }
+            }
+        }
+        self.capture.next(gpu, number)
+    }
+}
+
+fn audience(target: &Target) -> Audience {
+    target.program().map_or(Audience::Monitor, Audience::Program)
+}
+
+impl Share {
+    pub fn open(net: Net, options: Options, tell: Tell) -> Result<Self> {
+        let Options { target, limits, fps, sound, people, who, without_key } = options;
+        let mut alone = None;
+        if let Who::Paired(friends) = &who {
+            ensure!(!friends.is_empty(), Failure::NoFriends);
+            alone = Some(Alone::new("paired share").ok_or(Failure::AlreadyShared)?);
+        }
+        let format = limits.suit(target.size()?, fps);
+        // First whatever can fail on this PC, then the network.
+        let gpu = Gpu::new()?;
+        let capture = Capture::new(&gpu, &target, format.fps)?;
+        Encoder::new(&gpu, format, Coding::Hevc)?;
+
+        let runtime = Runtime::new()?;
+        let most = people.unwrap_or(match &who {
+            Who::Code { .. } => 4,
+            Who::Paired(friends) => friends.len(),
+        });
+        let own_relay = matches!(net, Net::Internet { relay: Some(_) });
+        let guests = if matches!(who, Who::Code { ask: true, .. }) { Guests::ask(most) } else { Guests::anyone(most) };
+        let room = Room::new(format, most, own_relay, guests.telling(tell));
+        let opened = |endpoint: &Endpoint| {
+            room.tell(Event::Open);
+            if !runtime.block_on(online(&net, endpoint)) {
+                room.tell(Event::NoRelay);
+            }
+        };
+        match who {
+            Who::Code { code, .. } => {
+                let endpoint = runtime.block_on(share::open(&net, &room, Entry::code(Secrets::derive(&code))))?;
+                opened(&endpoint);
+                room.tell(Event::Invitation(Invitation::Code { code, places: places(&net, &endpoint) }));
+            }
+            Who::Paired(friends) => {
+                // Each friend has a way in of their own. So one who was removed does not even learn that we share.
+                let mut entries = Vec::new();
+                for friend in friends {
+                    let entry = Entry::friend(friend.name.clone(), friend.secrets(true, friends::today()));
+                    let guest = entry.guest();
+                    entries.push((friend, guest, runtime.block_on(share::open(&net, &room, entry))?));
+                }
+                opened(&entries[0].2);
+                let invited = entries.iter().map(|(f, _, e)| (f.name.clone(), places(&net, e).unwrap_or_default())).collect();
+                room.tell(Event::Invitation(Invitation::Friends(invited)));
+                runtime.spawn(watch_book(Book::open()?, room.clone(), entries));
+            }
+        }
+        let control = Control(Arc::new(Steering {
+            pause: Pause::new(room.clone(), without_key),
+            limits: limits.into(),
+            next: None.into(),
+            switching: false.into(),
+            audience: sound.then(|| audience(&target)).into(),
+            room,
+        }));
+        let source = Switchable { capture, control: control.clone(), fps };
+        Ok(Self { control, gpu, source, fps, runtime, _alone: alone })
+    }
+
+    pub fn control(&self) -> Control {
+        self.control.clone()
+    }
+
+    /// Shares until `Control::stop`, or until what is shared is gone. This thread captures and encodes.
+    pub fn run(mut self) -> Result<()> {
+        let Self { control, gpu, source, fps, runtime, .. } = &mut self;
+        let room = &control.0.room;
+        if control.0.audience.lock().unwrap().is_some() {
+            let steering = control.0.clone();
+            std::thread::spawn(move || {
+                let Steering { room, audience, .. } = &*steering;
+                let what = || audience.lock().unwrap().filter(|_| !room.orders.stopped.load(Relaxed));
+                sound::share(what, || room.orders.sound(), |piece| room.send_sound(piece), room.guests.tell.clone());
+            });
+        }
+        let ended = host::run(
+            gpu,
+            source,
+            |size| control.0.limits.lock().unwrap().suit(size, *fps),
+            u32::MAX,
+            &room.orders,
+            |_, _, _| (),
+            |packet| {
+                room.send(&packet);
+                true
+            },
+        );
+        // Also ends the sound, if it was not `stop`.
+        control.stop();
+        runtime.block_on(room.end());
+        ended
+    }
+}
+
+impl Drop for Share {
+    fn drop(&mut self) {
+        self.control.stop();
+        self.control.0.pause.end();
+    }
+}
+
+/// Waits for a relay, if there can be one. False if none answered.
+async fn online(net: &Net, endpoint: &Endpoint) -> bool {
+    match net {
+        Net::Internet { .. } | Net::Relay => tokio::time::timeout(Duration::from_secs(10), endpoint.online()).await.is_ok(),
+        Net::Private(_) | Net::Loopback(_) => true,
+    }
+}
+
+/// Where a private endpoint can be reached, in each of its networks. None if it is not private.
+fn places(net: &Net, endpoint: &Endpoint) -> Option<Vec<Place>> {
+    let Net::Private(networks) = net else { return None };
+    let sockets = endpoint.bound_sockets();
+    let place = |near: &Near| {
+        let address = *sockets.iter().find(|s| s.ip() == near.address.addr())?;
+        Some(Place { address, tailscale: near.tailscale, network: near.name.clone() })
+    };
+    Some(networks.iter().filter_map(place).collect())
+}
+
+/// Throws out friends who are removed while we share.
+async fn watch_book(book: Book, room: Arc<Room>, mut entries: Vec<(Friend, Option<PublicKey>, Endpoint)>) {
+    while !entries.is_empty() {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let Ok(now) = book.friends() else { continue };
+        for (friend, guest, endpoint) in entries.extract_if(.., |(f, ..)| !now.iter().any(|n| n.secret == f.secret)) {
+            room.tell(Event::Removed { name: friend.name });
+            guest.inspect(|g| room.remove(*g));
+            endpoint.close().await;
+        }
+    }
+}
+
+/// Holds a name that only one beam on this PC can have at a time.
+struct Alone(HANDLE);
+unsafe impl Send for Alone {}
+
+impl Alone {
+    fn new(what: &str) -> Option<Self> {
+        use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+        use windows::Win32::System::Threading::CreateMutexW;
+        use windows::core::HSTRING;
+        let made = unsafe { CreateMutexW(None, true, &HSTRING::from(format!("Local\\beam {what}"))) };
+        let taken = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+        made.ok().map(Self).filter(|_| !taken)
+    }
+}
+
+impl Drop for Alone {
+    fn drop(&mut self) {
+        unsafe { _ = CloseHandle(self.0) };
+    }
+}
+
+/// Our identity, and the secrets we share with the host.
+type Keys = Vec<(SecretKey, Secrets)>;
+
+/// Whom to watch.
+pub struct Host {
+    /// Keys to try at once, and for how many seconds.
+    tries: Vec<(Keys, u64)>,
+    friend: Option<String>,
+    _alone: Option<Alone>,
+}
+
+impl Host {
+    /// With a code that `code::parse` made.
+    pub fn code(code: &str) -> Self {
+        let secrets = Secrets::derive(code);
+        // The same for the same code, so that whoever closes the program can come back. A second viewer on this PC
+        // needs another one, because the network knows only one place for each.
+        let own = Book::open().and_then(|b| b.this_pc()).ok().map(|pc| secrets.viewer(&pc));
+        let alone = own.as_ref().and_then(|i| Alone::new(&i.public().to_string()));
+        let identity = own.filter(|_| alone.is_some()).unwrap_or_else(SecretKey::generate);
+        Self { tries: vec![(vec![(identity, secrets)], 20)], friend: None, _alone: alone }
+    }
+
+    pub fn friend(friend: &Friend) -> Self {
+        // A share keeps the keys of the day it began on, and clocks differ.
+        let today = friends::today();
+        let keys = |days: &[u64]| days.iter().map(|d| (SecretKey::generate(), friend.secrets(false, *d))).collect();
+        let tries = vec![(keys(&[today]), 6), (keys(&[today - 1, today + 1]), 8), (keys(&[today]), 6)];
+        Self { tries, friend: Some(friend.name.clone()), _alone: None }
+    }
+}
+
+/// Steers watching, from any thread, also before anything has arrived.
+#[derive(Clone, Default)]
+pub struct Remote(Arc<Reach>);
+
+#[derive(Default)]
+struct Reach {
+    stop: Notify,
+    stopped: AtomicBool,
+    begun: OnceLock<Shared>,
+}
+
+impl Remote {
+    /// Gives up, or closes the window. `Watch::join` or `Watch::run` returns soon.
+    pub fn stop(&self) {
+        self.0.stopped.store(true, SeqCst);
+        self.0.stop.notify_one();
+        self.0.begun.get().inspect(|shared| shared.board.close.store(true, SeqCst));
+    }
+
+    pub fn mute(&self, muted: bool) {
+        self.0.begun.get().inspect(|shared| shared.muted.store(muted, Relaxed));
+    }
+
+    /// From 0 to 100.
+    pub fn volume(&self, volume: u32) {
+        self.0.begun.get().inspect(|shared| shared.volume.store(volume, Relaxed));
+    }
+
+    /// How it goes, and how many pictures were shown in the last second.
+    pub fn figures(&self) -> Option<(Figures, u32)> {
+        let shared = self.0.begun.get()?;
+        let figures = shared.board.figures.lock().unwrap().clone()?;
+        Some((figures, shared.board.fps.load(Relaxed)))
+    }
+}
+
+/// Watching, from the moment the host lets us in.
+pub struct Watch {
+    gpu: Gpu,
+    door: Arc<Door>,
+    session: Session,
+    shared: Shared,
+    caged: bool,
+    runtime: Runtime,
+    _host: Host,
+}
+
+impl Watch {
+    /// `address` is where a private share is. `caged` decodes in a locked-down process.
+    pub fn join(net: Net, address: Option<SocketAddr>, mut host: Host, caged: bool, remote: &Remote, tell: Tell) -> Result<Self> {
+        let gpu = Gpu::new()?;
+        let cannot = |size| Ok::<_, anyhow::Error>(Failure::CannotDecode { gpu: gpu.maker()?.1, size });
+        // Everyone needs this, whatever the host will send.
+        if !can_decode(&gpu, Coding::Hevc, (1920, 1080)) {
+            bail!(cannot(None)?);
+        }
+        let runtime = Runtime::new()?;
+        if caged {
+            // Before anybody is asked to let us in.
+            cage::Cage::start("sound")?;
+        }
+        tell(Event::Connecting);
+        let av1 = can_decode(&gpu, Coding::Av1, (8192, 4320));
+        let tries = std::mem::take(&mut host.tries);
+        let doors = Mutex::new(Vec::new());
+        let (door, session) = runtime.block_on(async {
+            tokio::select! {
+                joined = knock(&net, address, tries, av1, &tell, &doors) => match joined {
+                    Err(e) if e.is::<net::Bye>() => Err(e),
+                    Err(_) if host.friend.is_some() && address.is_none() => {
+                        bail!(Failure::FriendUnreachable(host.friend.clone().unwrap_or_default()))
+                    }
+                    joined => joined,
+                },
+                _ = remote.0.stop.notified() => {
+                    // So that the host is not asked about someone who has left.
+                    let doors = std::mem::take(&mut *doors.lock().unwrap());
+                    let mut closing = JoinSet::new();
+                    for door in doors {
+                        closing.spawn(async move { door.close().await });
+                    }
+                    _ = tokio::time::timeout(Duration::from_secs(2), closing.join_all()).await;
+                    bail!(Failure::Stopped)
+                }
+            }
+        })?;
+        let size = (session.welcome.width, session.welcome.height);
+        if !can_decode(&gpu, Coding::Hevc, size) {
+            bail!(cannot(Some(size))?);
+        }
+        tell(Event::Watching(session.welcome));
+        let shared = Shared::new(caged, tell);
+        _ = remote.0.begun.set(shared.clone());
+        // It may have come after the last look and before there was a window to close.
+        shared.board.close.store(remote.0.stopped.load(SeqCst), SeqCst);
+        Ok(Self { gpu, door, session, shared, caged, runtime, _host: host })
+    }
+
+    /// Shows the share in a window of its own on this thread, until either side ends it.
+    pub fn run(self) -> Result<()> {
+        let Self { gpu, door, session, shared, caged, runtime, .. } = self;
+        let size = (session.welcome.width, session.welcome.height);
+        let (frames, packets) = std::sync::mpsc::channel();
+        let receiving = runtime.spawn({
+            let (door, shared) = (door.clone(), shared.clone());
+            async move { door.stay(session, frames, &shared).await }
+        });
+        let tell = shared.tell.clone();
+        let watched = viewer::run(&gpu, Feed { packets, shared: Some(shared), caged }, size, None);
+        if receiving.is_finished()
+            && let Ok(Some(reason)) = runtime.block_on(receiving)
+        {
+            tell(Event::Over(reason));
+        }
+        runtime.block_on(door.close());
+        watched
+    }
+}
+
+/// Tries the keys one group after the other. `all` holds every door for as long as it may be open.
+async fn knock(
+    net: &Net,
+    address: Option<SocketAddr>,
+    tries: Vec<(Keys, u64)>,
+    av1: bool,
+    tell: &Tell,
+    all: &Mutex<Vec<Arc<Door>>>,
+) -> Result<(Arc<Door>, Session)> {
+    let mut failed = None;
+    for (keys, seconds) in tries {
+        let mut joining = JoinSet::new();
+        for (identity, secrets) in keys {
+            let mut host = EndpointAddr::new(secrets.host.public());
+            host.addrs.extend(address.map(TransportAddr::Ip));
+            let door = Arc::new(Door::new(net.clone(), host, secrets, av1, identity).await?.telling(tell.clone()));
+            all.lock().unwrap().push(door.clone());
+            joining.spawn(async move {
+                let session = door.persist(Duration::from_secs(seconds)).await;
+                (door, session)
+            });
+        }
+        let mut result = None;
+        while let Some(joined) = joining.join_next().await {
+            match joined? {
+                (door, Ok(session)) => {
+                    result = Some(Ok((door, session)));
+                    break;
+                }
+                (_, Err(e)) if e.is::<net::Bye>() => {
+                    result = Some(Err(e));
+                    break;
+                }
+                (_, Err(e)) => failed = Some(e),
+            }
+        }
+        joining.abort_all();
+        // Those that did not fit should not stay on the network.
+        for door in std::mem::take(&mut *all.lock().unwrap()) {
+            if !matches!(&result, Some(Ok((best, _))) if Arc::ptr_eq(best, &door)) {
+                tokio::spawn(async move { door.close().await });
+            }
+        }
+        if let Some(result) = result {
+            return result;
+        }
+    }
+    Err(failed.expect("there is at least one key"))
+}
+
+/// Pairing with a friend's PC, once it is ready for them.
+pub struct Pairing {
+    net: Net,
+    secrets: Secrets,
+    endpoint: Endpoint,
+    /// The other side, if that one showed the code.
+    host: Option<EndpointAddr>,
+    book: Book,
+    runtime: Runtime,
+    tell: Tell,
+}
+
+impl Pairing {
+    /// `visiting` if the friend made the code. `address` is where they are, in private mode.
+    pub fn open(net: Net, code: &str, visiting: bool, address: Option<SocketAddr>, tell: Tell) -> Result<Self> {
+        let (book, runtime) = (Book::open()?, Runtime::new()?);
+        // Before anybody is asked anything.
+        book.check()?;
+        let secrets = Secrets::derive(code);
+        let (endpoint, host) = if visiting {
+            tell(Event::Connecting);
+            let mut host = EndpointAddr::new(secrets.host.public());
+            host.addrs.extend(address.map(TransportAddr::Ip));
+            (runtime.block_on(pair::visitor(&net))?, Some(host))
+        } else {
+            let endpoint = runtime.block_on(pair::open(&net, &secrets))?;
+            runtime.block_on(online(&net, &endpoint));
+            tell(Event::Invitation(Invitation::Code { code: code.into(), places: places(&net, &endpoint) }));
+            (endpoint, None)
+        };
+        Ok(Self { net, secrets, endpoint, host, book, runtime, tell })
+    }
+
+    /// Whether a friend could be called this.
+    pub fn check_name(name: &str) -> Result<()> {
+        friends::check_name(name)?;
+        ensure!(Book::open()?.is_free(name)?, Failure::NameTaken(name.into()));
+        Ok(())
+    }
+
+    /// `ask` shows the user the number, and returns what to call the friend, or None if the numbers differ.
+    pub fn run<A: Future<Output = Result<Option<String>>>>(self, ask: impl FnOnce(String) -> A) -> Result<String> {
+        let Self { net, secrets, endpoint, host, book, runtime, tell } = self;
+        let result = runtime.block_on(pair::run(&net, secrets, endpoint, host, &book, &tell, ask));
+        // A question that nobody waits for any more may still wait for the keyboard.
+        runtime.shutdown_background();
+        result
+    }
+}
+
+/// Copies a share code. It is a key, so Windows should neither remember it nor send it to other devices.
+pub fn copy(text: &str) -> Result<()> {
+    use windows::Win32::System::DataExchange::*;
+    use windows::Win32::System::Memory::*;
+    use windows::core::w;
+    const CF_UNICODETEXT: u32 = 13;
+    let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    // Windows owns the memory from here on.
+    let put = |format: u32, data: &[u16]| unsafe {
+        let memory = GlobalAlloc(GMEM_MOVEABLE, data.len() * 2)?;
+        std::ptr::copy_nonoverlapping(data.as_ptr(), GlobalLock(memory) as *mut u16, data.len());
+        _ = GlobalUnlock(memory);
+        SetClipboardData(format, Some(HANDLE(memory.0))).map(|_| ())
+    };
+    unsafe {
+        OpenClipboard(None)?;
+        // Each of these holds a 32-bit zero, for "no".
+        let done = EmptyClipboard()
+            .and_then(|_| put(RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory")), &[0; 2]))
+            .and_then(|_| put(RegisterClipboardFormatW(w!("CanUploadToCloudClipboard")), &[0; 2]))
+            .and_then(|_| put(CF_UNICODETEXT, &text));
+        CloseClipboard()?;
+        done?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capture;
+    use crate::codec::Packet;
+    use crate::event::Unasked;
+    use std::net::Ipv4Addr;
+    use std::sync::mpsc::{Receiver, channel};
+    use std::time::Instant;
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    use windows::core::{HSTRING, w};
+
+    const CODE: &str = "abacus-abdomen-zoom-yam-zen";
+
+    /// An empty window beyond the edge of the screen.
+    struct Window(Target, u32);
+
+    impl Window {
+        fn new(name: &'static str, (width, height): (i32, i32)) -> Self {
+            let (tell, ready) = channel();
+            std::thread::spawn(move || unsafe {
+                let style = WS_POPUP | WS_VISIBLE;
+                let title = HSTRING::from(name);
+                CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), &title, style, -9000, 0, width, height, None, None, None, None)
+                    .unwrap();
+                tell.send(windows::Win32::System::Threading::GetCurrentThreadId()).unwrap();
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                    DispatchMessageW(&msg);
+                }
+            });
+            let thread = ready.recv().unwrap();
+            Self(capture::find_window(name).unwrap(), thread)
+        }
+    }
+
+    impl Drop for Window {
+        fn drop(&mut self) {
+            unsafe { _ = PostThreadMessageW(self.1, WM_QUIT, WPARAM(0), LPARAM(0)) };
+        }
+    }
+
+    fn until(what: &str, mut done: impl FnMut() -> bool) {
+        let began = Instant::now();
+        while !done() {
+            assert!(began.elapsed() < Duration::from_secs(15), "waited in vain: {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Waits for an event of some kind, and leaves out those before it.
+    fn hear<T>(events: &Receiver<Event>, what: &str, wanted: impl Fn(Event) -> Option<T>) -> T {
+        let mut heard = None;
+        until(what, || {
+            heard = events.try_iter().find_map(&wanted);
+            heard.is_some()
+        });
+        heard.unwrap()
+    }
+
+    fn heard_by() -> (Tell, Receiver<Event>) {
+        let (tell, events) = channel();
+        let tell = Mutex::new(tell);
+        (Arc::new(move |event| _ = tell.lock().unwrap().send(event)), events)
+    }
+
+    fn stranger() -> Host {
+        let keys = vec![(SecretKey::generate(), Secrets::derive(CODE))];
+        Host { tries: vec![(keys, 20)], friend: None, _alone: None }
+    }
+
+    #[test]
+    fn a_share_can_be_steered() {
+        let one = Window::new("beam test one", (640, 360));
+        let two = Window::new("beam test two", (800, 450));
+        let gone = Window::new("beam test three", (320, 200)).0.clone();
+        let free = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let (tell, events) = heard_by();
+        let options = Options {
+            target: one.0.clone(),
+            limits: Limits::default(),
+            fps: 60,
+            sound: false,
+            people: None,
+            who: Who::Code { code: CODE.into(), ask: true },
+            without_key: "",
+        };
+        let (hand, over) = channel();
+        let sharing = std::thread::spawn(move || {
+            let share = Share::open(Net::Loopback(free), options, tell)?;
+            hand.send(share.control())?;
+            share.run()
+        });
+        let control: Control = over.recv().unwrap();
+
+        let join = |remote: &Remote| {
+            let (remote, (tell, events)) = (remote.clone(), heard_by());
+            let nowhere = Net::Loopback((Ipv4Addr::LOCALHOST, 0).into());
+            (std::thread::spawn(move || Watch::join(nowhere, Some(free), stranger(), false, &remote, tell)), events)
+        };
+        // Who gives up is not asked about any more.
+        let remote = Remote::default();
+        let (joining, _) = join(&remote);
+        until("a question", || control.question().is_some());
+        remote.stop();
+        let failed = joining.join().unwrap().err().unwrap();
+        assert!(matches!(failed.downcast_ref(), Some(Failure::Stopped)), "{failed}");
+        hear(&events, "leaving", |e| matches!(e, Event::Unasked(Unasked::Left)).then_some(()));
+        assert!(control.question().is_none() && control.watchers().is_empty());
+
+        let remote = Remote::default();
+        let (joining, seen) = join(&remote);
+        let question = hear(&events, "a question", |e| if let Event::Asked(q) = e { Some(q) } else { None });
+        assert_eq!(control.question().as_ref(), Some(&question));
+        let number = hear(&seen, "a number", |e| if let Event::Announced { number } = e { Some(number) } else { None });
+        assert_eq!(number, question.number);
+        assert_eq!(control.answer(question.id, true), Err(NoAnswer::TooQuick));
+        until("time to read", || !control.too_quick());
+        control.answer(question.id, true).unwrap();
+        let watch = joining.join().unwrap().unwrap();
+        let Watch { door, session, shared, runtime, .. } = watch;
+        let (frames, packets) = channel::<Packet>();
+        let staying = runtime.spawn(async move { door.stay(session, frames, &shared).await });
+
+        let size = |wanted: (u32, u32)| until(&format!("{wanted:?}"), || packets.try_iter().any(|p| p.size == wanted));
+        size((640, 360));
+        control.switch(two.0.clone());
+        size((800, 450));
+        control.switch(gone);
+        hear(&events, "a refusal", |e| matches!(e, Event::NotSwitched(_)).then_some(()));
+        control.limit(Limits { size: Some((400, 226)), bitrate: Some(1_500_000) });
+        size((400, 226));
+        until("a lower rate", || control.0.room.orders.bitrate.load(Relaxed) <= 1_500_000);
+        control.pause();
+        hear(&seen, "a pause", |e| matches!(e, Event::HostPaused(true)).then_some(()));
+        assert!(control.is_paused());
+        control.pause();
+        hear(&seen, "the end of it", |e| matches!(e, Event::HostPaused(false)).then_some(()));
+        until("figures", || remote.figures().is_some_and(|(f, _)| f.size == (400, 226) && f.route.is_some()));
+
+        let watchers = control.watchers();
+        assert_eq!(watchers.len(), 1);
+        control.remove(watchers[0].viewer.id);
+        let why = runtime.block_on(staying).unwrap().unwrap();
+        assert!(matches!(why.downcast_ref(), Some(net::Bye::Refused)), "{why}");
+        assert!(control.watchers().is_empty());
+
+        let had_key = Pause::has_key();
+        control.stop();
+        sharing.join().unwrap().unwrap();
+        // Although the control is still there, the next share can have the key.
+        let next = Pause::new(control.0.room.clone(), "");
+        assert_eq!(Pause::has_key(), had_key);
+        next.end();
+    }
+}

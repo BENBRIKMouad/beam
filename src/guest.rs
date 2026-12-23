@@ -1,6 +1,8 @@
 //! Asks whoever shares before someone new gets in. Then a code that leaked is not enough.
+use crate::event::{Event, NoAnswer, Question, Tell, Unasked, silent};
 use anyhow::Result;
 use iroh::PublicKey;
+use std::net::IpAddr;
 
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -31,6 +33,8 @@ pub struct Guests {
     places: Semaphore,
     turn: Semaphore,
     list: Mutex<List>,
+    /// Who hears what happens, also in the rest of the share.
+    pub tell: Tell,
 }
 
 #[derive(Default)]
@@ -38,19 +42,20 @@ struct List {
     /// By network identity, which nobody can fake. A PC keeps the same one for the same code.
     welcome: HashSet<PublicKey>,
     refused: HashSet<PublicKey>,
-    question: Option<Question>,
+    question: Option<Open>,
+    /// Questions so far. An answer names the one it is for.
+    asked: u64,
     /// Until when no new question comes up, and how many in a row nobody answered.
     quiet: Option<Instant>,
     unanswered: u32,
 }
 
 /// A question on the screen.
-struct Question {
+struct Open {
+    question: Question,
     since: Instant,
     /// Where the answer goes.
     say: oneshot::Sender<bool>,
-    #[cfg(test)]
-    who: String,
 }
 
 /// How long the host has to answer.
@@ -77,7 +82,11 @@ impl Guests {
 
     pub fn ask_first(most: usize, patience: Duration) -> Self {
         let (places, turn) = (Semaphore::new(PLACES), Semaphore::new(1));
-        Self { open: false, most, patience, places, turn, list: Default::default() }
+        Self { open: false, most, patience, places, turn, list: Default::default(), tell: silent() }
+    }
+
+    pub fn telling(self, tell: Tell) -> Self {
+        Self { tell, ..self }
     }
 
     /// What is already decided about someone.
@@ -97,11 +106,11 @@ impl Guests {
     }
 
     /// Asks about someone, unless it is decided already. Others wait for their turn. `gone` ends when the
-    /// one who asks has given up. `who` describes them, and is only asked for when their turn has come.
+    /// one who asks has given up. `who` is their address and number, and only asked for when their turn has come.
     pub async fn decide(
         &self,
         id: PublicKey,
-        who: impl Future<Output = Result<String>>,
+        who: impl Future<Output = Result<(Option<IpAddr>, String)>>,
         gone: impl Future<Output = ()>,
     ) -> Answer {
         let Ok(_place) = self.places.try_acquire() else { return Answer::Busy };
@@ -116,23 +125,22 @@ impl Guests {
             if let Some(answer) = self.known(id) {
                 return answer;
             }
-            let Ok(Ok(who)) = timeout(Duration::from_secs(2), who).await else { return Answer::Silence };
+            let Ok(Ok((from, number))) = timeout(Duration::from_secs(2), who).await else { return Answer::Silence };
             let (say, hear) = oneshot::channel();
-            self.list.lock().unwrap().question = Some(Question {
-                since: Instant::now(),
-                say,
-                #[cfg(test)]
-                who: who.clone(),
-            });
+            let question = {
+                let mut list = self.list.lock().unwrap();
+                list.asked += 1;
+                let question = Question { id: list.asked, from, number, patience: self.patience };
+                list.question = Some(Open { question: question.clone(), since: Instant::now(), say });
+                question
+            };
             let _over = Over(self);
             shown.store(true, Relaxed);
-            // With the bell, because a game may cover the terminal.
-            println!("\x07  ? Someone with the code wants to watch, {who}.");
-            println!("    Let them in? Type y or n, then Enter.");
+            (self.tell)(Event::Asked(question));
             match timeout(self.patience, hear).await {
                 Ok(Ok(yes)) => self.note(id, yes),
                 _ => {
-                    println!("    No answer, so they were turned away.");
+                    (self.tell)(Event::Unasked(Unasked::Late));
                     Answer::Silence
                 }
             }
@@ -141,7 +149,7 @@ impl Guests {
             answer = asked => answer,
             _ = gone => {
                 if shown.load(Relaxed) {
-                    println!("    They left.");
+                    (self.tell)(Event::Unasked(Unasked::Left));
                 }
                 Answer::Silence
             }
@@ -155,7 +163,7 @@ impl Guests {
         }
         list.refused.insert(id);
         if list.refused.len() == MOST_REFUSED {
-            println!("    You said no {MOST_REFUSED} times, so nobody new gets in any more. For a new code, share again.");
+            (self.tell)(Event::Shut { refused: MOST_REFUSED });
         }
         Answer::No
     }
@@ -163,41 +171,32 @@ impl Guests {
     fn let_in(&self, list: &mut List, id: PublicKey) -> Answer {
         list.welcome.insert(id);
         if list.welcome.len() == self.most {
-            println!("  That was everyone you expected ({}). The code lets nobody new in now.", self.most);
+            (self.tell)(Event::Complete { people: self.most });
         }
         Answer::Yes
     }
 
-    /// Whether a question is on the screen.
-    #[cfg(test)]
-    pub fn asking(&self) -> bool {
-        self.asking_about().is_some()
+    /// The question on the screen.
+    pub fn question(&self) -> Option<Question> {
+        self.list.lock().unwrap().question.as_ref().map(|q| q.question.clone())
     }
 
-    #[cfg(test)]
-    pub fn asking_about(&self) -> Option<String> {
-        self.list.lock().unwrap().question.as_ref().map(|q| q.who.clone())
-    }
-
-    /// Takes a line that the host typed.
-    pub fn answer(&self, line: &str) {
+    /// Answers a question. It has to be the one on the screen, for long enough to have been read.
+    pub fn answer(&self, id: u64, yes: bool) -> Result<(), NoAnswer> {
         let mut list = self.list.lock().unwrap();
-        let Some(Question { since, .. }) = &list.question else {
-            if !line.trim().is_empty() {
-                println!("    There is no question to answer now.");
-            }
-            return;
-        };
-        let yes = match line.trim().to_lowercase().as_str() {
-            _ if since.elapsed() < READING => return println!("    That was too quick. Please type y or n again."),
-            "y" | "yes" => true,
-            "n" | "no" => false,
-            _ => return println!("    Please type y or n, then Enter."),
-        };
-        list.unanswered = 0;
-        if let Some(question) = list.question.take() {
-            _ = question.say.send(yes);
+        let open = list.question.take_if(|q| q.question.id == id).ok_or(NoAnswer::Gone)?;
+        if open.since.elapsed() < READING {
+            list.question = Some(open);
+            return Err(NoAnswer::TooQuick);
         }
+        list.unanswered = 0;
+        _ = open.say.send(yes);
+        Ok(())
+    }
+
+    /// Whether `answer` would still be too quick.
+    pub fn too_quick(&self) -> bool {
+        self.list.lock().unwrap().question.as_ref().is_some_and(|q| q.since.elapsed() < READING)
     }
 }
 
@@ -228,24 +227,41 @@ mod tests {
         }
     }
 
+    async fn someone() -> anyhow::Result<(Option<IpAddr>, String)> {
+        Ok((None, "123 456".into()))
+    }
+
+    fn asking(guests: &Guests) -> bool {
+        guests.question().is_some()
+    }
+
+    /// Answers whatever is on the screen.
+    fn say(guests: &Guests, yes: bool) -> Result<(), NoAnswer> {
+        guests.answer(guests.question().map_or(0, |q| q.id), yes)
+    }
+
     fn ask(guests: &Arc<Guests>, id: PublicKey) -> tokio::task::JoinHandle<Answer> {
         let guests = guests.clone();
-        tokio::spawn(async move { guests.decide(id, async { Ok("from a test".into()) }, pending()).await })
+        tokio::spawn(async move { guests.decide(id, someone(), pending()).await })
     }
 
     #[tokio::test]
-    async fn a_hasty_or_unclear_answer_lets_nobody_in() {
+    async fn a_hasty_answer_or_one_for_another_question_lets_nobody_in() {
         let guests = Arc::new(Guests::ask(4));
         let asked = ask(&guests, SecretKey::generate().public());
-        until(|| guests.asking()).await;
-        guests.answer("y");
-        assert!(guests.asking());
+        until(|| asking(&guests)).await;
+        assert_eq!(say(&guests, true), Err(NoAnswer::TooQuick));
+        assert!(asking(&guests) && guests.too_quick());
         tokio::time::sleep(READING).await;
-        for line in ["", "maybe", "yn"] {
-            guests.answer(line);
-            assert!(guests.asking());
+        assert!(!guests.too_quick());
+        let id = guests.question().unwrap().id;
+        for other in [0, id - 1, id + 1] {
+            assert_eq!(guests.answer(other, true), Err(NoAnswer::Gone));
+            assert!(asking(&guests));
         }
-        guests.answer(" Yes ");
+        assert_eq!(say(&guests, true), Ok(()));
+        // The same answer again is not one for the next question.
+        assert_eq!(guests.answer(id, true), Err(NoAnswer::Gone));
         assert_eq!(asked.await.unwrap(), Answer::Yes);
     }
 
@@ -257,9 +273,9 @@ mod tests {
         until(|| guests.places.available_permits() == 0).await;
         assert_eq!(ask(&guests, new()).await.unwrap(), Answer::Busy);
         let no = async |one: tokio::task::JoinHandle<Answer>| {
-            until(|| guests.asking()).await;
+            until(|| asking(&guests)).await;
             tokio::time::sleep(READING).await;
-            guests.answer("n");
+            assert_eq!(say(&guests, false), Ok(()));
             assert_eq!(one.await.unwrap(), Answer::No);
         };
         for one in asked {
@@ -292,30 +308,27 @@ mod tests {
     async fn a_question_goes_away_with_the_one_who_asked() {
         let guests = Guests::ask(4);
         let gone = tokio::time::sleep(Duration::from_millis(50));
-        assert_eq!(
-            guests.decide(SecretKey::generate().public(), async { Ok("from a test".into()) }, gone).await,
-            Answer::Silence
-        );
-        assert!(!guests.asking());
+        assert_eq!(guests.decide(SecretKey::generate().public(), someone(), gone).await, Answer::Silence);
+        assert!(!asking(&guests));
     }
 
     #[tokio::test]
     async fn a_yes_never_lands_on_the_next_one() {
         let guests = Arc::new(Guests::ask(4));
         let first = ask(&guests, SecretKey::generate().public());
-        until(|| guests.asking()).await;
+        until(|| asking(&guests)).await;
         let next = ask(&guests, SecretKey::generate().public());
         // The first one gives up just before the host presses Enter.
         first.abort();
-        until(|| !guests.asking()).await;
+        until(|| !asking(&guests)).await;
         for _ in 0..4 {
             tokio::time::sleep(READING).await;
-            guests.answer("y");
-            assert!(!guests.asking() && !next.is_finished());
+            assert_eq!(say(&guests, true), Err(NoAnswer::Gone));
+            assert!(!asking(&guests) && !next.is_finished());
         }
-        until(|| guests.asking()).await;
+        until(|| asking(&guests)).await;
         tokio::time::sleep(READING).await;
-        guests.answer("n");
+        assert_eq!(say(&guests, false), Ok(()));
         assert_eq!(next.await.unwrap(), Answer::No);
     }
 
@@ -323,8 +336,11 @@ mod tests {
     fn questions_nobody_answers_come_ever_more_rarely() {
         let guests = Guests::ask(4);
         for least in [3, 6, 12, 24, 48, 48] {
-            guests.list.lock().unwrap().question =
-                Some(Question { since: Instant::now(), say: oneshot::channel().0, who: String::new() });
+            guests.list.lock().unwrap().question = Some(Open {
+                question: Question { id: 1, from: None, number: String::new(), patience: PATIENCE },
+                since: Instant::now(),
+                say: oneshot::channel().0,
+            });
             let begun = Instant::now();
             drop(Over(&guests));
             let quiet = guests.list.lock().unwrap().quiet.unwrap() - begun;

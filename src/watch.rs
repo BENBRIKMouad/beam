@@ -1,12 +1,13 @@
 //! The viewer's network side: gets in, puts frames in order, and decides when each is due.
 use crate::code::{self, Secrets};
 use crate::codec::Packet;
+use crate::event::{Event, Failure, Figures, Tell, silent};
 use crate::net::{self, Bye, MOST_ARRIVING, Net, Route, WANT_KEY, Welcome, read_frame};
 use crate::private;
 use crate::sound;
 use crate::telemetry::{micros, now};
-use crate::viewer::Board;
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use crate::viewer::{Board, Notice};
+use anyhow::{Context, Result, bail, ensure};
 use bytes::Bytes;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr, SecretKey};
@@ -21,7 +22,6 @@ use tokio::time::timeout;
 
 /// How often a connection may break off between the two halves of a number.
 pub const TRIES: u32 = 3;
-pub const SUSPICIOUS: &str = "The connection broke off three times just before you were announced. The host may be busy with others, or someone may be sitting in between. Ask them, and try again.";
 
 pub struct Session {
     pub connection: Connection,
@@ -42,6 +42,8 @@ pub struct Door {
     cheated: Arc<AtomicU32>,
     /// Where the host can call back.
     back: Mutex<Option<Endpoint>>,
+    /// Who hears what happens.
+    pub tell: Tell,
 }
 
 impl Door {
@@ -49,7 +51,11 @@ impl Door {
     pub async fn new(net: Net, host: EndpointAddr, secrets: Secrets, av1: bool, identity: SecretKey) -> Result<Self> {
         let endpoint = net::endpoint(&net, identity).await?;
         tokio::spawn(net::refuse(endpoint.clone()));
-        Ok(Self { endpoint, host, secrets, av1, net, cheated: Default::default(), back: Mutex::new(None) })
+        Ok(Self { endpoint, host, secrets, av1, net, cheated: Default::default(), back: Mutex::new(None), tell: silent() })
+    }
+
+    pub fn telling(self, tell: Tell) -> Self {
+        Self { tell, ..self }
     }
 
     pub async fn close(&self) {
@@ -89,12 +95,12 @@ impl Door {
     pub async fn knock(&self, connection: &Connection) -> Result<(SendStream, RecvStream)> {
         let talk = self.prove(connection).await?;
         let (connection, number) = (connection.clone(), connection.open_bi().await?);
-        let cheated = self.cheated.clone();
+        let (cheated, tell) = (self.cheated.clone(), self.tell.clone());
         tokio::spawn(async move {
             // None comes if the host knows us already.
             let sent = || _ = cheated.fetch_add(1, Relaxed);
-            if let Ok(number) = introduce(&connection, number, sent).await {
-                println!("The host is asked about you now. Your number is {number}.");
+            if let Ok(number) = introduce(&connection, number, sent, &tell).await {
+                tell(Event::Announced { number });
             }
         });
         Ok(talk)
@@ -116,7 +122,7 @@ impl Door {
         timeout(Duration::from_secs(10), first).await.context("the host did not answer")?.map_err(told)?;
         let talk = async {
             if word == [net::WAIT] {
-                println!("Waiting for the host to let you in.");
+                (self.tell)(Event::Waiting);
                 hear.read_exact(&mut word).await?;
             }
             ensure!(word == [net::ENTER], "the host said something else");
@@ -163,23 +169,11 @@ impl Door {
         }
     }
 
-    fn unreachable(&self) -> String {
-        let Net::Private(networks) = &self.net else {
-            return "Could not reach the host. Check the code, that they are still sharing, and that both have the same beam \
-                    version.\nIf they share with --private, use the whole command that they see."
-                .into();
-        };
+    fn unreachable(&self) -> Failure {
+        let Net::Private(networks) = &self.net else { return Failure::Unreachable };
         let near = &networks[0];
-        let place = self.host.ip_addrs().next().map(|a| a.to_string()).unwrap_or_default();
-        let network = if near.tailscale {
-            "Both PCs need Tailscale switched on, in one Tailscale network or with one shared to the other.".into()
-        } else {
-            format!("Both PCs have to be in the local network that you reach through {}.", near.name)
-        };
-        format!(
-            "Nothing answered at {place}. Check the command, that they are still sharing with --private, and that both have \
-             the same beam version.\n{network} The Windows firewall there may also block beam."
-        )
+        let address = self.host.ip_addrs().next().map(|a| a.to_string()).unwrap_or_default();
+        Failure::NothingAt { address, tailscale: near.tailscale, network: near.name.clone() }
     }
 
     /// Keeps trying to join for a while. The host may still be appearing on the network, or coming back.
@@ -193,9 +187,9 @@ impl Door {
                 }
                 Err(e) if e.is::<Bye>() && !matches!(e.downcast_ref(), Some(Bye::Full | Bye::Busy)) => return Err(e),
                 // Someone in between could use each try to look for a number that fits.
-                Err(_) if self.cheated.load(Relaxed) >= TRIES => bail!(SUSPICIOUS),
+                Err(_) if self.cheated.load(Relaxed) >= TRIES => bail!(Failure::Suspicious),
                 Err(e) if begun.elapsed() > patience => {
-                    return Err(if e.is::<Bye>() { e } else { anyhow!(self.unreachable()) });
+                    return Err(if e.is::<Bye>() { e } else { self.unreachable().into() });
                 }
                 Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
             }
@@ -203,19 +197,21 @@ impl Door {
     }
 
     /// Watches, and comes back after a dropped connection. Returns why it ended, if not by our choice.
-    pub async fn stay(&self, mut session: Session, frames: Sender<Packet>, shared: &Shared) -> Option<String> {
+    pub async fn stay(&self, mut session: Session, frames: Sender<Packet>, shared: &Shared) -> Option<anyhow::Error> {
         loop {
             match receive(&mut session, &frames, shared).await {
-                End::Told(bye) => return Some(bye.to_string()),
+                End::Told(bye) => return Some(bye.into()),
                 End::Closed => return None,
                 End::Lost => {}
             }
-            *shared.board.notice.lock().unwrap() = "Connection lost. Reconnecting...".into();
+            shared.board.say(Notice::Lost);
+            (shared.tell)(Event::Lost);
             match self.persist(Duration::from_secs(60)).await {
                 Ok(again) => session = again,
-                Err(e) => return Some(format!("The connection was lost. {e}")),
+                Err(e) => return Some(Failure::LostFor(e).into()),
             }
-            shared.board.notice.lock().unwrap().clear();
+            shared.board.say(Notice::None);
+            (shared.tell)(Event::Back);
         }
     }
 }
@@ -228,6 +224,7 @@ pub async fn introduce(
     connection: &Connection,
     (mut say, mut hear): (SendStream, RecvStream),
     sent: impl FnOnce(),
+    tell: &Tell,
 ) -> Result<String> {
     let (mine, mut promised, mut theirs): ([u8; 32], _, _) = (rand::random(), [0; 32], [0; 32]);
     say.write_all(&[net::NUMBER]).await?;
@@ -236,7 +233,7 @@ pub async fn introduce(
     say.write_all(&mine).await?;
     hear.read_exact(&mut theirs).await?;
     if code::commitment(&theirs) != promised {
-        println!("Someone may be sitting between you and the host, so beam hung up.");
+        tell(Event::Tampered);
         connection.close(0u32.into(), b"");
         bail!("the host changed its part of the number");
     }
@@ -251,10 +248,14 @@ pub struct Shared {
     /// Sound as it arrives. Two seconds at most can wait, whatever a host sends.
     pub sound: SyncSender<Bytes>,
     pub muted: Arc<AtomicBool>,
+    /// How loud, from 0 to 100.
+    pub volume: Arc<AtomicU32>,
     /// The decoder cannot continue without a keyframe.
     pub want_key: Arc<Notify>,
     /// Bytes of video that wait to be decoded.
     pub waiting: Arc<AtomicUsize>,
+    /// Who hears what happens.
+    pub tell: Tell,
 }
 
 /// Several seconds of the highest rate.
@@ -273,14 +274,24 @@ pub enum End {
 
 impl Shared {
     /// Starts playing sound as well.
-    pub fn new(caged: bool) -> Self {
+    pub fn new(caged: bool, tell: Tell) -> Self {
         let (sound, pieces) = sync_channel(200);
         let (playout, muted) = (Arc::new(Mutex::new(Playout::new())), Arc::new(AtomicBool::new(false)));
+        let volume = Arc::new(AtomicU32::new(100));
         std::thread::spawn({
-            let (playout, muted) = (playout.clone(), muted.clone());
-            move || sound::play(pieces, playout, muted, caged)
+            let (playout, muted, volume) = (playout.clone(), muted.clone(), volume.clone());
+            move || sound::play(pieces, playout, muted, volume, caged)
         });
-        Self { board: Default::default(), playout, sound, muted, want_key: Default::default(), waiting: Default::default() }
+        Self {
+            board: Default::default(),
+            playout,
+            sound,
+            muted,
+            volume,
+            want_key: Default::default(),
+            waiting: Default::default(),
+            tell,
+        }
     }
 }
 
@@ -307,7 +318,8 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
                 size = packet.size;
                 if packet.paused != paused {
                     paused = packet.paused;
-                    *shared.board.notice.lock().unwrap() = if paused { "The host paused the share." } else { "" }.into();
+                    shared.board.say(if paused { Notice::Paused } else { Notice::None });
+                    (shared.tell)(Event::HostPaused(paused));
                 }
                 let (ready, jumped) = order.add(packet);
                 if order.overflowing() {
@@ -322,7 +334,7 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
                     let size = packet.data.len();
                     // Late frames are not decoded, so only a decoder that is stuck lets this many wait.
                     if shared.waiting.fetch_add(size, Relaxed) + size > MOST_WAITING {
-                        println!("This PC could not keep up with the video at all.");
+                        (shared.tell)(Event::Overwhelmed);
                         return End::Closed;
                     }
                     if frames.send(packet).is_err() {
@@ -340,10 +352,9 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
                 if let Some(route) = &route {
                     playout.far(route.rtt);
                 }
-                let route = route.map_or("no route".into(), |r| r.describe());
-                let delay = (playout.delay() + playout.hold) / 1000;
+                let buffer = (playout.delay() + playout.hold) / 1000;
                 drop(playout);
-                *shared.board.stats.lock().unwrap() = format!("{}x{}, {mbps:.1} Mbps, {route}, {delay} ms buffer", size.0, size.1);
+                *shared.board.figures.lock().unwrap() = Some(Figures { size, mbps, route, buffer });
             }
         }
     }

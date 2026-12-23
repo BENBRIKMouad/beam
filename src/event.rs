@@ -1,0 +1,344 @@
+//! What the engine has to say. Whoever uses it finds their own words for it. Those here are for the command line.
+use crate::code::LENGTH;
+use crate::codec::Format;
+use crate::net::{Bye, Route, Welcome};
+use std::fmt::{Display, Formatter, Result};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Told about everything, on whatever thread it happens. It must neither keep that thread waiting
+/// nor ask the engine anything, which may be in the middle of something.
+pub type Tell = Arc<dyn Fn(Event) + Send + Sync>;
+
+/// For those who do not want to know.
+pub fn silent() -> Tell {
+    Arc::new(|_| ())
+}
+
+/// There is no `Debug` for this on purpose, because some of it is secret.
+pub enum Event {
+    // While sharing.
+    /// Viewers can come from now on, once they know how.
+    Open,
+    /// No relay answered, so only those get in who can reach this PC directly.
+    NoRelay,
+    /// How to get in.
+    Invitation(Invitation),
+    /// Someone wants to watch, and gets nothing until `Control::answer`.
+    Asked(Question),
+    /// The question is over without an answer.
+    Unasked(Unasked),
+    /// So many were refused that nobody new gets in any more.
+    Shut {
+        refused: usize,
+    },
+    /// Everyone expected is in, so the code lets nobody new in.
+    Complete {
+        people: usize,
+    },
+    Joined {
+        viewer: Viewer,
+        route: Route,
+        format: Format,
+        most: u64,
+    },
+    /// Their route is another one now.
+    Moved {
+        viewer: Viewer,
+        route: Route,
+        format: Format,
+        most: u64,
+    },
+    Left {
+        viewer: Viewer,
+        too_slow: bool,
+    },
+    /// A friend was forgotten, and is out.
+    Removed {
+        name: String,
+    },
+    Paused(bool),
+    /// The key was pressed with the right Alt key, which does not end a pause.
+    StillPaused,
+    /// It is tried again.
+    SoundStopped(anyhow::Error),
+    /// Something else could not be shared, so the old one still is.
+    NotSwitched(anyhow::Error),
+
+    // While watching.
+    Connecting,
+    /// The host is asked about us. They should see the same number.
+    Announced {
+        number: String,
+    },
+    /// Nothing comes until the host has decided.
+    Waiting,
+    Watching(Welcome),
+    /// Someone may be sitting in between, so the connection was cut.
+    Tampered,
+    HostPaused(bool),
+    /// The connection is lost, and we try to come back.
+    Lost,
+    Back,
+    /// Some frames could not be decoded. The next ones are tried anew.
+    Undecodable(anyhow::Error),
+    /// This PC could not keep up at all.
+    Overwhelmed,
+    /// Why it is over, if not by our choice.
+    Over(anyhow::Error),
+}
+
+pub enum Invitation {
+    /// The code. For a private share also the addresses, one of which has to go with it.
+    Code { code: String, places: Option<Vec<Place>> },
+    /// These friends need no code. For a private share, each has addresses of their own.
+    Friends(Vec<(String, Vec<Place>)>),
+}
+
+/// An address of this PC in one of its own networks.
+pub struct Place {
+    pub address: SocketAddr,
+    pub tailscale: bool,
+    /// What Windows calls the network.
+    pub network: String,
+}
+
+/// Someone who proved that they know the code.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Question {
+    /// For the answer.
+    pub id: u64,
+    /// None if only a relay's address is known.
+    pub from: Option<IpAddr>,
+    /// They see the same one.
+    pub number: String,
+    /// How long there is to answer.
+    pub patience: Duration,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Unasked {
+    /// Nobody answered in time.
+    Late,
+    /// They left before.
+    Left,
+}
+
+/// Why an answer did not count.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NoAnswer {
+    /// The question is not there any more.
+    Gone,
+    /// Nobody can have read it yet.
+    TooQuick,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Viewer {
+    /// Counts up during a share. Whoever comes back gets a new one.
+    pub id: u64,
+    /// The name of a paired friend.
+    pub friend: Option<String>,
+}
+
+impl Display for Viewer {
+    fn fmt(&self, f: &mut Formatter) -> Result {
+        match &self.friend {
+            Some(name) => f.write_str(name),
+            None => write!(f, "viewer {}", self.id),
+        }
+    }
+}
+
+/// Someone who is watching.
+#[derive(Clone, Debug)]
+pub struct Watcher {
+    pub viewer: Viewer,
+    /// None for a moment while it changes.
+    pub route: Option<Route>,
+    /// Bits per second that their link takes. None until that is known.
+    pub rate: Option<u64>,
+}
+
+/// How watching goes, updated every second.
+#[derive(Clone, Debug)]
+pub struct Figures {
+    pub size: (u32, u32),
+    pub mbps: f64,
+    /// None while there is no connection.
+    pub route: Option<Route>,
+    /// Milliseconds that pictures are held back, so that they come evenly.
+    pub buffer: i64,
+}
+
+impl Display for Figures {
+    fn fmt(&self, f: &mut Formatter) -> Result {
+        let route = self.route.as_ref().map_or("no route".into(), Route::describe);
+        write!(f, "{}x{}, {:.1} Mbps, {route}, {} ms buffer", self.size.0, self.size.1, self.mbps, self.buffer)
+    }
+}
+
+/// What can go wrong and has a remedy. Anything else is an error without a type.
+#[derive(Debug)]
+pub enum Failure {
+    NotACode,
+    NotAWord(String),
+
+    // Sharing.
+    CannotEncode {
+        gpu: String,
+    },
+    NoSuchWindow(String),
+    /// The window was closed or the monitor unplugged.
+    SourceGone,
+    /// Another beam on this PC shares with the paired friends.
+    AlreadyShared,
+    NobodyExpected,
+
+    // Watching.
+    CannotDecode {
+        gpu: String,
+        size: Option<(u32, u32)>,
+    },
+    /// Neither the code nor the network led anywhere.
+    Unreachable,
+    /// The same in a private share, with the host's address and our network there.
+    NothingAt {
+        address: String,
+        tailscale: bool,
+        network: String,
+    },
+    FriendUnreachable(String),
+    /// Connections broke off when a number had just been given away, again and again.
+    Suspicious,
+    /// The connection was lost, and this is why we could not come back.
+    LostFor(anyhow::Error),
+    /// Told to stop before it had begun.
+    Stopped,
+
+    // Private mode.
+    NoOwnNetwork,
+    TailscaleOff(IpAddr),
+    OtherNetwork(IpAddr),
+    NotAnAddress(String),
+
+    // Friends.
+    NoFriends,
+    NoSuchFriend {
+        name: String,
+        friends: String,
+    },
+    BadName,
+    NameTaken(String),
+    NobodyCame,
+    NotPaired(Unpaired),
+    NoPartner,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Unpaired {
+    TooLong,
+    /// The other side said no or left.
+    TheyStopped,
+    /// We said no.
+    Refused,
+}
+
+impl std::error::Error for Failure {}
+
+impl Display for Failure {
+    fn fmt(&self, f: &mut Formatter) -> Result {
+        match self {
+            Self::NotACode => write!(f, "a code is {LENGTH} words, like maple-orbit-tundra-fig-quill"),
+            Self::NotAWord(word) => write!(f, "\"{word}\" is not a word that codes use; check the spelling"),
+            Self::CannotEncode { gpu } => write!(f, "{gpu} cannot encode video, so this PC cannot share. It can still watch."),
+            Self::NoSuchWindow(title) => write!(f, "no open window has \"{title}\" in its title; try `beam --list`"),
+            Self::SourceGone => f.write_str("the shared window or monitor is gone"),
+            Self::AlreadyShared => f.write_str("This PC already shares with your paired friends. Stop that one first."),
+            Self::NobodyExpected => f.write_str("--max-viewers must be at least 1"),
+            Self::CannotDecode { gpu, size: None } => {
+                write!(f, "{gpu} cannot decode HEVC video, so this PC cannot watch.")
+            }
+            Self::CannotDecode { gpu, size: Some((w, h)) } => write!(f, "{gpu} cannot decode video of {w}x{h}."),
+            Self::Unreachable => f.write_str(
+                "Could not reach the host. Check the code, that they are still sharing, and that both have the same beam \
+                 version.\nIf they share with --private, use the whole command that they see.",
+            ),
+            Self::NothingAt { address, tailscale, network } => {
+                writeln!(
+                    f,
+                    "Nothing answered at {address}. Check the command, that they are still sharing with --private, and that both \
+                     have the same beam version."
+                )?;
+                if *tailscale {
+                    f.write_str(
+                        "Both PCs need Tailscale switched on, in one Tailscale network or with one shared to the other.",
+                    )?;
+                } else {
+                    write!(f, "Both PCs have to be in the local network that you reach through {network}.")?;
+                }
+                f.write_str(" The Windows firewall there may also block beam.")
+            }
+            Self::FriendUnreachable(name) => write!(
+                f,
+                "Could not reach {name}. They have to share with beam --paired. If they do, they may have removed you, or one of \
+                 you has another beam version or a wrong date."
+            ),
+            Self::Suspicious => f.write_str(
+                "The connection broke off three times just before you were announced. The host may be busy with others, or \
+                 someone may be sitting in between. Ask them, and try again.",
+            ),
+            Self::LostFor(why) => write!(f, "The connection was lost. {why}"),
+            Self::Stopped => f.write_str("Stopped."),
+            Self::NoOwnNetwork => {
+                f.write_str("--private needs Tailscale or a local network, and this PC is on neither. Is Tailscale switched on?")
+            }
+            Self::TailscaleOff(ip) => {
+                write!(f, "{ip} is an address in Tailscale, and Tailscale is not switched on here.")
+            }
+            Self::OtherNetwork(ip) => write!(
+                f,
+                "{ip} is not in the same local network as this PC. If the host has Tailscale, ask for the command with that address."
+            ),
+            Self::NotAnAddress(text) => {
+                write!(f, "\"{text}\" is not an address like 100.101.102.103:51234. Copy the whole command that the host sees.")
+            }
+            Self::NoFriends => f.write_str("You are not paired with anyone yet. To do that: beam --pair"),
+            Self::NoSuchFriend { name, friends } => {
+                write!(f, "You are not paired with \"{name}\". You are with: {friends}.")
+            }
+            Self::BadName => f.write_str("a name has up to 30 letters, digits, - or _, and no spaces"),
+            Self::NameTaken(name) => write!(f, "there is already a friend called {name}"),
+            Self::NobodyCame => f.write_str("Nobody came within ten minutes."),
+            Self::NotPaired(Unpaired::TooLong) => f.write_str("That took too long, so you are not paired."),
+            Self::NotPaired(Unpaired::TheyStopped) => f.write_str("The other side stopped, so you are not paired."),
+            Self::NotPaired(Unpaired::Refused) => f.write_str(
+                "You are not paired. If the numbers differ, someone else may have the code, so try again with a new one.",
+            ),
+            Self::NoPartner => {
+                f.write_str("Could not reach the other PC. Check the code, and that beam --pair still waits there.")
+            }
+        }
+    }
+}
+
+impl Display for Bye {
+    fn fmt(&self, f: &mut Formatter) -> Result {
+        f.write_str(match self {
+            Self::WrongCode => "The host did not accept this code.",
+            Self::Full => "This share already has as many viewers as it allows.",
+            Self::TooSlow => "Your connection is too slow for this stream, so the host stopped sending.",
+            Self::Ended => "The share has ended.",
+            Self::Refused => "The host did not let you in.",
+            Self::Unanswered => "The host did not answer in time. Tell them you are here, then try again.",
+            Self::Used => "This code has been used up: everyone the host expected has joined. Ask them for a new one.",
+            Self::Busy => "Several others are waiting for the host's answer already. Try again in a minute.",
+            Self::Again => "You joined this share again, so the connection here has ended.",
+            Self::NoRoute => {
+                "No direct connection to the host was possible, and the public relay is too slow for this stream.\n\
+                 Tailscale on both PCs fixes that: https://tailscale.com. So does a relay of your own, with --relay."
+            }
+        })
+    }
+}

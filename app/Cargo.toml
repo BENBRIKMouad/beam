@@ -1,6 +1,4 @@
 # The app's window. So far only its look, with made-up data: it does not use the engine yet.
-# A workspace of its own, so that nothing changes for `beam` until the engine becomes a library.
-[workspace]
 
 [package]
 name = "beam-app"
@@ -24,10 +22,3 @@ i-slint-backend-testing = "=1.19.1"
 
 [build-dependencies]
 slint-build = "1.19"
-
-[profile.release]
-debug = 1
-
-# The made-up pictures take long to draw otherwise, and the tests draw many.
-[profile.dev.package.beam-app]
-opt-level = 1

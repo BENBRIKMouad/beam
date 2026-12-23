@@ -1,4 +1,5 @@
 //! The share code, and the two secrets both sides derive from it.
+use crate::event::Failure;
 use anyhow::{Result, ensure};
 use argon2::{Algorithm, Argon2, Params, Version};
 use hkdf::Hkdf;
@@ -9,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 /// The EFF large word list, without its four hyphenated words. 7772^5 is about 64 bits.
 const WORDS: &str = include_str!("words.txt");
-const LENGTH: usize = 5;
+pub const LENGTH: usize = 5;
 
 pub struct Secrets {
     /// The host's network identity. Whoever has the code can work out its public half and dial it.
@@ -30,9 +31,9 @@ pub fn generate() -> String {
 /// Accepts a code as people type it: any case, with spaces or hyphens.
 pub fn parse(text: &str) -> Result<String> {
     let words: Vec<String> = text.split([' ', '-']).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
-    ensure!(words.len() == LENGTH, "a code is {LENGTH} words, like maple-orbit-tundra-fig-quill");
+    ensure!(words.len() == LENGTH, Failure::NotACode);
     for word in &words {
-        ensure!(WORDS.lines().any(|w| w == word), "\"{word}\" is not a word that codes use; check the spelling");
+        ensure!(WORDS.lines().any(|w| w == word), Failure::NotAWord(word.clone()));
     }
     Ok(words.join("-"))
 }

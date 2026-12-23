@@ -23,7 +23,18 @@ foreach ($encoding in [Text.Encoding]::Latin1, [Text.Encoding]::Unicode) {
 }
 
 $meta = cargo metadata --format-version 1 --locked --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json
-$version = ($meta.packages | Where-Object name -EQ 'beam').version
+$beam = $meta.packages | Where-Object name -EQ 'beam'
+$version = $beam.version
+# Only what beam itself needs. The app in the same workspace has more.
+$needs = @{}
+$meta.resolve.nodes | ForEach-Object { $needs[$_.id] = $_.dependencies }
+$used = [Collections.Generic.HashSet[string]]::new()
+$next = [Collections.Generic.Stack[string]]::new()
+$next.Push($beam.id)
+while ($next.Count) {
+    $id = $next.Pop()
+    if ($used.Add($id)) { $needs[$id] | ForEach-Object { $next.Push($_) } }
+}
 $out = "target\beam-$version"
 if (Test-Path $out) { Remove-Item -Recurse $out }
 New-Item -ItemType Directory $out | Out-Null
@@ -36,7 +47,7 @@ Copy-Item third_party\ffmpeg\LICENSE.txt "$out\LGPL-3.0.txt"
 
 # The text of every licence, once, with the crates it covers.
 $texts = [ordered]@{}
-foreach ($package in $meta.packages | Where-Object name -NE 'beam' | Sort-Object name) {
+foreach ($package in $meta.packages | Where-Object { $used.Contains($_.id) -and $_.name -ne 'beam' } | Sort-Object name) {
     $name = "$($package.name) $($package.version) ($($package.license))"
     $files = Get-ChildItem (Split-Path $package.manifest_path) -File | Where-Object Name -Match '^(licen[sc]e|copying|notice|unlicense)'
     $found = if ($files) { $files | ForEach-Object { (Get-Content -Raw $_).Trim() } } else { "The package has no licence file of its own. It is used under the licence named above; the text of Apache-2.0 is in this file.`nSource: https://crates.io/crates/$($package.name)/$($package.version)" }

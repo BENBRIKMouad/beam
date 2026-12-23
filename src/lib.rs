@@ -1,0 +1,41 @@
+//! The engine of beam: captures, encodes, sends, receives and shows. It says what happens as `Event`s. Only
+//! `bench` prints. The command line is one user of it, and the app another.
+mod audio;
+pub mod bench;
+mod cage;
+pub mod capture;
+pub mod code;
+pub mod codec;
+mod draw;
+pub mod engine;
+pub mod event;
+pub mod friends;
+mod gpu;
+mod guest;
+mod hdr;
+mod host;
+mod ladder;
+mod link;
+pub mod moving;
+pub mod net;
+mod pace;
+mod pair;
+pub mod pause;
+pub mod private;
+mod share;
+mod sound;
+mod telemetry;
+#[cfg(test)]
+mod tests;
+mod usage;
+mod viewer;
+mod watch;
+
+/// Has to come first in every program that uses this. The locked-down decoder is another process of the same
+/// program, and does not come back from here.
+pub fn begin() {
+    codec::quiet();
+    cage::enter();
+    use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
+    unsafe { _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+}

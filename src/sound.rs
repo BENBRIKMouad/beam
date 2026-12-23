@@ -3,12 +3,13 @@
 use crate::audio::{Heard, RATE, Sample, Speaker, Tap, discord};
 use crate::cage::CagedSound;
 use crate::codec::{SoundDecoder, SoundEncoder};
+use crate::event::{Event, Tell};
 use crate::telemetry::{micros, now};
 use crate::watch::Playout;
 use anyhow::Result;
 use bytes::Bytes;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -23,7 +24,7 @@ fn length(samples: usize) -> i64 {
 }
 
 /// Which programs a share lets viewers hear.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Audience {
     /// Everything but Discord, so that friends do not hear themselves.
     Monitor,
@@ -57,25 +58,29 @@ impl Quality {
     }
 }
 
-/// Records and encodes for as long as the program runs. `wanted` tells how, or that nobody listens.
-pub fn share(what: Audience, wanted: impl Fn() -> Option<Quality>, send: impl Fn(Bytes)) {
-    loop {
+/// Records and encodes until `what` is None. `wanted` tells how, or that nobody listens.
+pub fn share(what: impl Fn() -> Option<Audience>, wanted: impl Fn() -> Option<Quality>, send: impl Fn(Bytes), tell: Tell) {
+    while let Some(audience) = what() {
         if wanted().is_none() {
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }
-        let choice = heard(what);
+        let choice = heard(audience);
         let mut checked = Instant::now();
         let going_on = || {
+            // Nothing of the old one may be heard once something else is shared.
+            if what() != Some(audience) {
+                return false;
+            }
             // Discord may have started or restarted.
             if checked.elapsed() > Duration::from_secs(2) {
                 checked = Instant::now();
-                return heard(what) == choice;
+                return heard(audience) == choice;
             }
             true
         };
         if let Err(e) = record(choice, &wanted, going_on, &send) {
-            println!("  Sound stopped: {e:#}. Trying again.");
+            tell(Event::SoundStopped(e));
             std::thread::sleep(Duration::from_secs(3));
         }
     }
@@ -202,8 +207,16 @@ impl Decoding {
     }
 }
 
+/// Ears hear 0 to 100 as even steps like this.
+fn soften(samples: &mut [Sample], volume: u32) {
+    if volume < 100 {
+        let loud = (volume as f32 / 100.0).powi(2);
+        samples.iter_mut().flatten().for_each(|s| *s *= loud);
+    }
+}
+
 /// Plays what arrives until the sender is gone.
-pub fn play(packets: Receiver<Bytes>, playout: Arc<Mutex<Playout>>, muted: Arc<AtomicBool>, caged: bool) {
+pub fn play(packets: Receiver<Bytes>, playout: Arc<Mutex<Playout>>, muted: Arc<AtomicBool>, volume: Arc<AtomicU32>, caged: bool) {
     let mut speaker = Speaker::open().ok();
     let mut mixer = Mixer::default();
     _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
@@ -262,8 +275,11 @@ pub fn play(packets: Receiver<Bytes>, playout: Arc<Mutex<Playout>>, muted: Arc<A
                 mixer.fill(samples, time, base, delay);
                 let muted = muted.load(Relaxed);
                 playout.lock().unwrap().hold = if muted { 0 } else { mixer.hold() };
+                let volume = volume.load(Relaxed);
                 if muted {
                     samples.fill([0.0; 2]);
+                } else {
+                    soften(samples, volume);
                 }
             },
         );
@@ -449,6 +465,15 @@ impl Mixer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn volume_only_ever_softens() {
+        for (volume, wanted) in [(0, 0.0), (50, 0.2), (100, 0.8), (1000, 0.8)] {
+            let mut samples = [[0.8, -0.8]; 3];
+            soften(&mut samples, volume);
+            assert!(samples.iter().all(|[l, r]| (l - wanted).abs() < 1e-6 && *r == -l), "{volume}: {samples:?}");
+        }
+    }
 
     #[test]
     fn packets_survive_and_nonsense_is_refused() {

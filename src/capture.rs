@@ -1,5 +1,6 @@
 //! Real pictures, from a monitor or a window, through Windows.Graphics.Capture.
 use crate::audio::Event;
+use crate::event::Failure;
 use crate::gpu::Gpu;
 use crate::hdr::White;
 use crate::host::{Clock, Picture, Source};
@@ -75,10 +76,7 @@ pub fn windows() -> Vec<Target> {
 /// The frontmost window whose title contains `text`, ignoring case.
 pub fn find_window(text: &str) -> Result<Target> {
     let wanted = text.to_lowercase();
-    windows()
-        .into_iter()
-        .find(|w| w.name.to_lowercase().contains(&wanted))
-        .with_context(|| format!("no open window has \"{text}\" in its title; try `beam --list`"))
+    windows().into_iter().find(|w| w.name.to_lowercase().contains(&wanted)).with_context(|| Failure::NoSuchWindow(text.into()))
 }
 
 /// Starts COM for every thread and never stops it. If it stopped with the thread that captures,
@@ -223,7 +221,7 @@ impl Capture {
 impl Source for Capture {
     fn next(&mut self, gpu: &Gpu, _: u32) -> Result<Option<Picture>> {
         if !self.target.exists() {
-            bail!("the shared window or monitor is gone");
+            bail!(Failure::SourceGone);
         }
         let white = self.white.level();
         let hdr = white > 0.0;

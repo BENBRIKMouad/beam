@@ -71,26 +71,6 @@ impl Bye {
 
 impl std::error::Error for Bye {}
 
-impl std::fmt::Display for Bye {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::WrongCode => "The host did not accept this code.",
-            Self::Full => "This share already has as many viewers as it allows.",
-            Self::TooSlow => "Your connection is too slow for this stream, so the host stopped sending.",
-            Self::Ended => "The share has ended.",
-            Self::Refused => "The host did not let you in.",
-            Self::Unanswered => "The host did not answer in time. Tell them you are here, then try again.",
-            Self::Used => "This code has been used up: everyone the host expected has joined. Ask them for a new one.",
-            Self::Busy => "Several others are waiting for the host's answer already. Try again in a minute.",
-            Self::Again => "You joined this share again, so the connection here has ended.",
-            Self::NoRoute => {
-                "No direct connection to the host was possible, and the public relay is too slow for this stream.\n\
-                 Tailscale on both PCs fixes that: https://tailscale.com. So does a relay of your own, with --relay."
-            }
-        })
-    }
-}
-
 /// What a host accepts from others is tiny, so that strangers cannot fill its memory.
 pub fn transport(flow: Arc<Flow>, host: bool) -> QuicTransportConfig {
     let (streams, stream, all) = if host { (0, 1 << 10, 4 << 10) } else { (512, MAX_FRAME, 4 * MAX_FRAME) };
@@ -314,6 +294,7 @@ pub async fn direct(connection: &Connection, patience: Duration) -> bool {
 }
 
 /// The path that carries the traffic.
+#[derive(Clone, Debug)]
 pub struct Route {
     pub id: String,
     pub relayed: bool,
@@ -337,12 +318,12 @@ impl Route {
         })
     }
 
-    /// Where the other side is, as far as this shows.
-    pub fn origin(connection: &Connection) -> String {
+    /// Where the other side is. None if this shows only a relay.
+    pub fn origin(connection: &Connection) -> Option<IpAddr> {
         let paths = connection.paths();
-        match paths.iter().find(|p| p.is_selected()).map(|p| p.remote_addr().clone()) {
-            Some(TransportAddr::Ip(address)) => format!("from {}", address.ip().to_canonical()),
-            _ => "from an unknown address".into(),
+        match paths.iter().find(|p| p.is_selected())?.remote_addr() {
+            TransportAddr::Ip(address) => Some(address.ip().to_canonical()),
+            _ => None,
         }
     }
 

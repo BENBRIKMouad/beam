@@ -1,5 +1,6 @@
 //! Encoding and decoding through FFmpeg, video on D3D11 textures. All FFmpeg calls live here.
 use crate::audio::{RATE, Sample};
+use crate::event::Failure;
 use crate::gpu::Gpu;
 use crate::sound::PIECE;
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -46,7 +47,7 @@ pub struct Packet {
     pub data: Bytes,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Format {
     pub width: u32,
     pub height: u32,
@@ -279,7 +280,7 @@ impl Encoder {
             0x10de => &NVIDIA,
             0x1002 => &AMD,
             0x8086 => &INTEL,
-            _ => bail!("{name} cannot encode video, so this PC cannot share. It can still watch."),
+            _ => bail!(Failure::CannotEncode { gpu: name }),
         };
         let mut options = if frugal { make.frugal.to_vec() } else { Vec::new() };
         options.extend(changes);

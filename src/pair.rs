@@ -1,5 +1,6 @@
 //! Pairing: two PCs agree on a secret once, with a code and a look at a number. Afterwards no code is needed.
 use crate::code::{self, Secrets};
+use crate::event::{Failure, Tell, Unpaired};
 use crate::friends::{Book, Friend, check_name};
 use crate::net::{self, Net};
 use crate::pace::Flow;
@@ -9,7 +10,6 @@ use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr, SecretKey};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
@@ -89,12 +89,12 @@ pub async fn wait(net: &Net, endpoint: &Endpoint, secrets: Arc<Secrets>) -> Resu
 }
 
 /// The side that types the code.
-pub async fn join(net: &Net, connection: Connection, secrets: &Secrets) -> Result<Partner> {
+pub async fn join(net: &Net, connection: Connection, secrets: &Secrets, tell: &Tell) -> Result<Partner> {
     let result = async {
         tokio::spawn(private::guard(net.clone(), connection.clone()));
         let (mut say, mut hear) = connection.open_bi().await?;
         say.write_all(&secrets.proof(&connection)?).await?;
-        let number = watch::introduce(&connection, connection.open_bi().await?, || ()).await?;
+        let number = watch::introduce(&connection, connection.open_bi().await?, || (), tell).await?;
         hear.read_exact(&mut [0]).await?;
         Ok(Partner { connection: connection.clone(), talk: (say, hear), number, first: false })
     };
@@ -105,14 +105,14 @@ pub async fn join(net: &Net, connection: Connection, secrets: &Secrets) -> Resul
 impl Partner {
     /// Both users have to agree. Only then either side gets the secret.
     pub async fn agree(mut self, name: impl Future<Output = Result<Option<String>>>) -> Result<Friend> {
-        let left = "The other side stopped, so you are not paired.";
+        let left = || Failure::NotPaired(Unpaired::TheyStopped);
         let name = tokio::select! {
-            name = timeout(THINKING, name) => name.context("That took too long, so you are not paired.")??,
-            _ = self.connection.closed() => bail!(left),
+            name = timeout(THINKING, name) => name.context(Failure::NotPaired(Unpaired::TooLong))??,
+            _ = self.connection.closed() => bail!(left()),
         };
         let Some(name) = name else {
             self.connection.close(0u32.into(), b"");
-            bail!("You are not paired. If the numbers differ, someone else may have the code, so try again with a new one.");
+            bail!(Failure::NotPaired(Unpaired::Refused));
         };
         let mut secret = [0; 32];
         self.connection
@@ -129,60 +129,27 @@ impl Partner {
             _ = timeout(PATIENCE, say.stopped()).await;
             anyhow::Ok(())
         };
-        timeout(THINKING, both).await.context(left)?.context(left)?;
+        timeout(THINKING, both).await.context(left())?.context(left())?;
         Ok(Friend { name, secret, first: self.first })
     }
 }
 
-/// Reads a line that the user types. The thread stays behind if nobody waits any more.
-async fn line() -> Result<String> {
-    let (tell, typed) = oneshot::channel();
-    std::thread::spawn(move || {
-        let mut line = String::new();
-        let read = std::io::stdin().read_line(&mut line);
-        _ = tell.send(read.map(|n| (n > 0).then(|| line.trim().to_string())));
-    });
-    typed.await??.context("nothing was typed")
-}
-
-/// Forgets what was typed before, because it cannot be an answer to what comes now.
-fn fresh() {
-    use windows::Win32::System::Console::{FlushConsoleInputBuffer, GetStdHandle, STD_INPUT_HANDLE};
-    unsafe { _ = GetStdHandle(STD_INPUT_HANDLE).and_then(|h| FlushConsoleInputBuffer(h)) };
-}
-
-/// Shows the number, and asks what to call the friend. None if the numbers differ.
-async fn question(number: &str, book: &Book) -> Result<Option<String>> {
-    println!("Your number is {number}. Ask your friend for the one on their screen.");
-    loop {
-        println!("Is it the same? Type y or n, then Enter.");
-        fresh();
-        match line().await?.to_lowercase().as_str() {
-            "y" | "yes" => break,
-            "n" | "no" => return Ok(None),
-            _ => {}
-        }
-    }
-    loop {
-        println!("What do you want to call this friend? One word, like anna.");
-        let name = line().await?;
-        if let Err(e) = check_name(&name) {
-            println!("Please try again: {e}.");
-        } else if !book.is_free(&name)? {
-            println!("You already have a friend with that name.");
-        } else {
-            return Ok(Some(name));
-        }
-    }
-}
-
-/// The whole conversation, for the first side without `host` and for the other with it.
-pub async fn run(net: &Net, secrets: Secrets, endpoint: Endpoint, host: Option<EndpointAddr>, book: &Book) -> Result<()> {
+/// The whole conversation, for the first side without `host` and for the other with it. `ask` shows the user the
+/// number and returns what to call the friend, or None if the numbers differ. Returns the friend's name.
+pub async fn run<A: Future<Output = Result<Option<String>>>>(
+    net: &Net,
+    secrets: Secrets,
+    endpoint: Endpoint,
+    host: Option<EndpointAddr>,
+    book: &Book,
+    tell: &Tell,
+    ask: impl FnOnce(String) -> A,
+) -> Result<String> {
     let result = async {
         let partner = match host {
             None => {
                 let waiting = timeout(Duration::from_secs(600), wait(net, &endpoint, secrets.into()));
-                waiting.await.context("Nobody came within ten minutes.")??
+                waiting.await.context(Failure::NobodyCame)??
             }
             Some(host) => {
                 tokio::spawn(net::refuse(endpoint.clone()));
@@ -192,7 +159,7 @@ pub async fn run(net: &Net, secrets: Secrets, endpoint: Endpoint, host: Option<E
                     let result = match endpoint.connect(host.clone(), ALPN).await {
                         Ok(connection) => {
                             tries += 1;
-                            join(net, connection, &secrets).await
+                            join(net, connection, &secrets, tell).await
                         }
                         Err(e) => Err(e.into()),
                     };
@@ -200,9 +167,9 @@ pub async fn run(net: &Net, secrets: Secrets, endpoint: Endpoint, host: Option<E
                         Ok(partner) => break partner,
                         Err(e) if e.is::<net::Bye>() => return Err(e),
                         // Someone in between could use each try to look for a number that fits.
-                        Err(_) if tries >= watch::TRIES => bail!(watch::SUSPICIOUS),
+                        Err(_) if tries >= watch::TRIES => bail!(Failure::Suspicious),
                         Err(_) if begun.elapsed() > Duration::from_secs(20) => {
-                            bail!("Could not reach the other PC. Check the code, and that beam --pair still waits there.")
+                            bail!(Failure::NoPartner)
                         }
                         Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
                     }
@@ -212,19 +179,18 @@ pub async fn run(net: &Net, secrets: Secrets, endpoint: Endpoint, host: Option<E
         let number = partner.number.clone();
         let friend = partner
             .agree(async {
-                let name = question(&number, book).await?;
-                if name.is_some() {
-                    println!("Waiting until your friend has answered too.");
+                let name = ask(number).await?;
+                // Before the other side hears a yes, because saving it later must not fail.
+                if let Some(name) = &name {
+                    check_name(name)?;
+                    ensure!(book.is_free(name)?, Failure::NameTaken(name.clone()));
                 }
                 Ok(name)
             })
             .await?;
         let name = friend.name.clone();
         book.add(friend)?;
-        println!("You are paired with {name}. No codes are needed any more:");
-        println!("  beam --paired          shares with all friends you are paired with");
-        println!("  {:<21}  watches when {name} does that", format!("beam --watch {name}"));
-        Ok(())
+        Ok(name)
     };
     let result = result.await;
     endpoint.close().await;
@@ -239,6 +205,7 @@ pub async fn visitor(net: &Net) -> Result<Endpoint> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::event::silent;
     use crate::friends::today;
     use std::net::Ipv4Addr;
 
@@ -256,9 +223,9 @@ mod tests {
             async move { wait(&net, &first, secrets).await.unwrap() }
         });
         let wrong = second.connect(host.clone(), ALPN).await.unwrap();
-        assert!(join(&net, wrong, &Secrets::derive("abacus-abdomen-zoom-yam-yam")).await.is_err());
+        assert!(join(&net, wrong, &Secrets::derive("abacus-abdomen-zoom-yam-yam"), &silent()).await.is_err());
         drop(stranger);
-        let two = join(&net, second.connect(host, ALPN).await.unwrap(), &secrets).await.unwrap();
+        let two = join(&net, second.connect(host, ALPN).await.unwrap(), &secrets, &silent()).await.unwrap();
         (waiting.await.unwrap(), two, [first, second])
     }
 

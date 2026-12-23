@@ -1,52 +1,18 @@
-mod audio;
-mod bench;
-mod cage;
-mod capture;
-mod code;
-mod codec;
-mod draw;
-mod friends;
-mod gpu;
-mod guest;
-mod hdr;
-mod host;
-mod ladder;
-mod link;
-mod moving;
-mod net;
-mod pace;
-mod pair;
-mod pause;
-mod private;
-mod share;
-mod sound;
-mod telemetry;
-#[cfg(test)]
-mod tests;
-mod usage;
-mod viewer;
-mod watch;
-
-use anyhow::{Context, Result, anyhow, bail, ensure};
-use capture::{Capture, Target};
+//! The command line of beam: reads what is asked for, and puts what happens into words.
+use anyhow::{Context, Result, bail, ensure};
+use beam::codec::Format;
+use beam::engine::{self, Control, Host, Limits, Options, Pairing, Remote, Share, Watch, Who};
+use beam::event::{Event, Failure, Invitation, NoAnswer, Place, Tell, Unasked, Viewer};
+use beam::friends::Book;
+use beam::net::{Net, Route};
+use beam::pause::{self, Pause};
+use beam::{bench, capture, code, moving, private};
 use clap::{Args, Parser, Subcommand};
-use code::Secrets;
-use codec::{Coding, Encoder, Format, can_decode};
-use friends::{Book, Friend};
-use gpu::Gpu;
-use guest::Guests;
-use iroh::{Endpoint, EndpointAddr, PublicKey, RelayUrl, SecretKey, TransportAddr};
-use net::Net;
-use pause::Pause;
-use share::{Entry, Room};
+use iroh::RelayUrl;
 use std::io::IsTerminal;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::runtime::Runtime;
-use tokio::task::JoinSet;
-use watch::{Door, Shared};
-use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 
 /// croc, but for screen sharing. Without a code it shares, with one it watches.
 #[derive(Parser)]
@@ -172,9 +138,7 @@ fn parse_size(text: &str) -> Result<(u32, u32)> {
 }
 
 fn main() -> std::process::ExitCode {
-    codec::quiet();
-    cage::enter();
-    unsafe { _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    beam::begin();
     match run(Cli::parse()) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
@@ -185,6 +149,8 @@ fn main() -> std::process::ExitCode {
 }
 
 fn run(cli: Cli) -> Result<()> {
+    let bitrate = |video: &Video| video.bitrate.map(|m| m * 1_000_000);
+    let format = |size, video: &Video| engine::format(size, video.fps, bitrate(video));
     match cli.command {
         Some(Command::MovingPicture { work_ms }) => moving::run(work_ms),
         Some(Command::Clicks { seconds, detach }) => bench::click(seconds, detach),
@@ -192,7 +158,7 @@ fn run(cli: Cli) -> Result<()> {
             bench::host_process(&code, Format { width, height, fps, bitrate }, seconds, clicker, relay)
         }
         Some(Command::Bench { video, capture: true, load, seconds, .. }) => {
-            bench::captured(video.fps, video.bitrate.map(|m| m * 1_000_000), seconds, load)
+            bench::captured(video.fps, bitrate(&video), seconds, load)
         }
         Some(Command::Bench { video, size, seconds, link: Some(kind), hevc, sandbox, .. }) => {
             bench::networked(format(size, &video), seconds, kind, hevc, sandbox)
@@ -210,7 +176,7 @@ fn run(cli: Cli) -> Result<()> {
         None if cli.friends => {
             let friends = Book::open()?.friends()?;
             if friends.is_empty() {
-                println!("You are not paired with anyone yet. To do that: beam --pair");
+                println!("{}", Failure::NoFriends);
             }
             for friend in friends {
                 println!("{}", friend.name);
@@ -225,24 +191,20 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         None if cli.pair => {
-            let watching = !cli.code.is_empty();
-            let code = if watching { typed(&cli.code)? } else { code::generate() };
-            let (net, address) = network(cli.relay, cli.private, watching)?;
-            pair(&code, &net, watching, address)
+            let visiting = !cli.code.is_empty();
+            let code = if visiting { typed(&cli.code)? } else { code::generate() };
+            let (net, address) = network(cli.relay, cli.private, visiting)?;
+            pair(net, &code, visiting, address)
         }
         None if cli.watch.is_some() => {
             let friend = Book::open()?.find(&cli.watch.unwrap_or_default())?;
             let (net, address) = network(cli.relay, cli.private, true)?;
-            // A share keeps the keys of the day it began on, and clocks differ.
-            let today = friends::today();
-            let keys = |days: &[u64]| days.iter().map(|d| (SecretKey::generate(), friend.secrets(false, *d))).collect();
-            let tries = vec![(keys(&[today]), 6), (keys(&[today - 1, today + 1]), 8), (keys(&[today]), 6)];
-            watch(net, address, tries, Some(&friend.name), cli.sandbox)
+            watch(net, address, Host::friend(&friend), cli.sandbox)
         }
         None if !cli.code.is_empty() => {
-            let secrets = Secrets::derive(&typed(&cli.code)?);
+            let code = typed(&cli.code)?;
             let (net, address) = network(cli.relay, cli.private, true)?;
-            watch(net, address, vec![(vec![(identity(&secrets), secrets)], 20)], None, cli.sandbox)
+            watch(net, address, Host::code(&code), cli.sandbox)
         }
         None => {
             let target = match &cli.window {
@@ -253,17 +215,27 @@ fn run(cli: Cli) -> Result<()> {
                     .and_then(|n| capture::monitors().into_iter().nth(n))
                     .with_context(|| format!("there is no monitor {}", cli.monitor))?,
             };
-            let suit = |size| format(suitable(cli.size.unwrap_or(size)), &cli.video);
             let (net, _) = network(cli.relay, cli.private, false)?;
             let who = if cli.paired {
-                let friends = Book::open()?.friends()?;
-                ensure!(!friends.is_empty(), "You are not paired with anyone yet. To do that: beam --pair");
-                ensure!(alone("paired share"), "This PC already shares with your paired friends. Stop that one first.");
-                Who::Paired(friends)
+                Who::Paired(Book::open()?.friends()?)
             } else {
-                Who::Code { ask: !cli.no_ask }
+                ensure!(
+                    cli.no_ask || std::io::stdin().is_terminal(),
+                    "beam asks you before it lets someone in, which needs a terminal. With --no-ask, everyone who has the \
+                     code gets in."
+                );
+                Who::Code { code: code::generate(), ask: !cli.no_ask }
             };
-            share(&target, suit, !cli.no_audio, cli.max_viewers, net, who)
+            let options = Options {
+                target,
+                limits: Limits { size: cli.size, bitrate: bitrate(&cli.video) },
+                fps: cli.video.fps,
+                sound: !cli.no_audio,
+                people: cli.max_viewers,
+                who,
+                without_key: "Go on in the terminal",
+            };
+            share(net, options)
         }
     }
 }
@@ -293,344 +265,264 @@ fn network(relay: Option<RelayUrl>, private: Option<Option<String>>, watching: b
     }
 }
 
-/// Where a private endpoint can be reached, in each of its networks.
-fn places(networks: &[private::Near], endpoint: &Endpoint) -> Vec<(SocketAddr, String)> {
-    let sockets = endpoint.bound_sockets();
-    let place = |near: &private::Near| {
-        let at = sockets.iter().find(|s| s.ip() == near.address.addr())?;
-        Some((*at, if near.tailscale { "over Tailscale".into() } else { format!("in the local network ({})", near.name) }))
-    };
-    networks.iter().filter_map(place).collect()
-}
-
-/// Says how a friend gets in. Without a private network, `command` is all they need.
-fn invite(net: &Net, endpoint: &Endpoint, command: &str) {
-    let copied = |text: &str| if copy(text).is_ok() { "  (copied to clipboard)" } else { "" };
-    let Net::Private(networks) = net else { return println!("    {command}{}", copied(command)) };
-    for (n, (at, place)) in places(networks, endpoint).into_iter().enumerate() {
-        let command = format!("{command} --private={at}");
-        println!("    {command}    {place}{}", if n == 0 { copied(&command) } else { "" });
-    }
-}
-
-fn pair(code: &str, net: &Net, watching: bool, address: Option<SocketAddr>) -> Result<()> {
-    ensure!(std::io::stdin().is_terminal(), "Pairing asks you questions, which needs a terminal.");
-    let (book, runtime) = (Book::open()?, Runtime::new()?);
-    // Before anybody is asked anything.
-    book.check()?;
-    let secrets = Secrets::derive(code);
-    let (endpoint, host) = if watching {
-        println!("Connecting. This can take a few seconds.");
-        let mut host = EndpointAddr::new(secrets.host.public());
-        host.addrs.extend(address.map(TransportAddr::Ip));
-        (runtime.block_on(pair::visitor(net))?, Some(host))
-    } else {
-        let endpoint = runtime.block_on(pair::open(net, &secrets))?;
-        if !matches!(net, Net::Private(_)) {
-            _ = runtime.block_on(async { tokio::time::timeout(Duration::from_secs(10), endpoint.online()).await });
-        }
-        println!("To pair, your friend runs this command. Send it privately. It works once, for ten minutes.");
-        invite(net, &endpoint, &format!("beam --pair {code}"));
-        (endpoint, None)
-    };
-    let result = runtime.block_on(pair::run(net, secrets, endpoint, host, &book));
-    // A question that nobody waits for any more may still wait for the keyboard.
-    runtime.shutdown_background();
-    result
-}
-
-/// The nearest size that every encoder takes.
-fn suitable((width, height): (u32, u32)) -> (u32, u32) {
-    let shrink = (8192.0 / width.max(height).max(1) as f64).min(1.0);
-    let side = |length: u32, least| ((length as f64 * shrink) as u32).max(least) & !1;
-    (side(width, 256), side(height, 144))
-}
-
-fn format((width, height): (u32, u32), video: &Video) -> Format {
-    let bitrate = video.bitrate.map(|m| m * 1_000_000).unwrap_or(Format::default_bitrate(width, height, video.fps));
-    Format { width, height, fps: video.fps, bitrate }
-}
-
-/// Who may watch.
-enum Who {
-    Code { ask: bool },
-    Paired(Vec<Friend>),
-}
-
-fn share(
-    target: &Target,
-    suit: impl Fn((u32, u32)) -> Format,
-    sound: bool,
-    max_viewers: Option<usize>,
-    net: Net,
-    who: Who,
-) -> Result<()> {
-    let ask = matches!(who, Who::Code { ask: true });
-    ensure!(
-        !ask || std::io::stdin().is_terminal(),
-        "beam asks you before it lets someone in, which needs a terminal. With --no-ask, everyone who has the code gets in."
-    );
-    let format = suit(target.size()?);
-    // First whatever can fail on this PC, then the network.
-    let gpu = Gpu::new()?;
-    let mut source = Capture::new(&gpu, target, format.fps)?;
-    Encoder::new(&gpu, format, Coding::Hevc)?;
-
-    let runtime = Runtime::new()?;
-    let most = max_viewers.unwrap_or(match &who {
-        Who::Code { .. } => 4,
-        Who::Paired(friends) => friends.len(),
-    });
-    let own_relay = matches!(net, Net::Internet { relay: Some(_) });
-    let room = Room::new(format, most, own_relay, if ask { Guests::ask(most) } else { Guests::anyone(most) });
-    let online = |endpoint: &Endpoint| {
-        let online = async { tokio::time::timeout(Duration::from_secs(10), endpoint.online()).await.is_ok() };
-        if !matches!(net, Net::Private(_)) && !runtime.block_on(online) {
-            println!("  No relay answered, so only viewers who can reach this PC directly will get in.");
-        }
-    };
-    match who {
-        Who::Code { .. } => {
-            let code = code::generate();
-            let endpoint = runtime.block_on(share::open(&net, &room, Entry::code(Secrets::derive(&code))))?;
-            println!("Sharing {}. Ctrl+C stops.", target.name);
-            online(&endpoint);
-            if matches!(net, Net::Private(_)) {
+fn share(net: Net, options: Options) -> Result<()> {
+    let name = options.target.name.clone();
+    let whole_monitor = options.target.program().is_none();
+    let asks = !matches!(options.who, Who::Code { ask: false, .. });
+    let tell: Tell = Arc::new(move |event| match event {
+        Event::Open => println!("Sharing {name}. Ctrl+C stops."),
+        Event::Invitation(Invitation::Code { code, places }) => {
+            if let Some(places) = places {
                 println!("  Private: no public server is used. Your friend runs this whole command:");
-                invite(&net, &endpoint, &format!("beam {code}"));
+                invite(&format!("beam {code}"), Some(places));
             } else {
-                let copied = if copy(&code).is_ok() { "  (copied to clipboard)" } else { "" };
-                println!("  Code: {code}{copied}");
+                println!("  Code: {code}{}", copied(&code));
             }
-            if !ask {
+            if !asks {
                 println!("  Everyone who has the code gets in, without asking you.");
             }
         }
-        Who::Paired(friends) => {
-            // Each friend has a way in of their own. So one who was removed does not even learn that we share.
-            let mut entries = Vec::new();
-            for friend in friends {
-                let entry = Entry::friend(friend.name.clone(), friend.secrets(true, friends::today()));
-                let guest = entry.guest();
-                entries.push((friend, guest, runtime.block_on(share::open(&net, &room, entry))?));
-            }
-            println!("Sharing {}. Ctrl+C stops.", target.name);
-            online(&entries[0].2);
+        Event::Invitation(Invitation::Friends(friends)) => {
             println!("  These friends can watch, without a question. They run beam --watch and your name.");
-            for (friend, _, endpoint) in &entries {
-                println!("    {}", friend.name);
-                if let Net::Private(networks) = &net {
-                    for (at, place) in places(networks, endpoint) {
-                        println!("      private, so they have to add --private={at}    {place}");
-                    }
+            for (friend, places) in friends {
+                println!("    {friend}");
+                for place in places {
+                    println!("      private, so they have to add --private={}    {}", place.address, network_of(&place));
                 }
             }
-            runtime.spawn(watch_book(Book::open()?, room.clone(), entries));
         }
-    }
-    runtime.spawn({
-        let room = room.clone();
-        async move {
-            if tokio::signal::ctrl_c().await.is_ok() {
-                room.end().await;
-                std::process::exit(0);
-            }
-        }
+        event => say(event),
     });
-    if target.program().is_none() {
+    let share = Share::open(net, options, tell)?;
+    let control = share.control();
+    on_ctrl_c({
+        let control = control.clone();
+        move || control.stop()
+    });
+    if whole_monitor {
         println!("  Everything on this monitor can be seen, also messages and passwords that pop up.");
         println!("  To share a single window instead: beam --window \"part of its title\"");
     }
-    let pause = Pause::new(room.clone());
-    println!("  To pause: {}.", Pause::how());
-    std::thread::spawn({
-        let room = room.clone();
-        move || {
-            let input = std::io::stdin();
-            loop {
-                let mut line = String::new();
-                match input.read_line(&mut line) {
-                    // In a terminal this is only Ctrl+Z or a strange character, and more can follow.
-                    Ok(0) | Err(_) if input.is_terminal() => std::thread::sleep(Duration::from_millis(200)),
-                    Ok(0) | Err(_) => return,
-                    Ok(_) if line.trim().eq_ignore_ascii_case("p") => pause.press(),
-                    Ok(_) => room.guests.answer(&line),
-                }
+    println!("  To pause: {}.", how_to_pause());
+    std::thread::spawn(move || {
+        let input = std::io::stdin();
+        loop {
+            let mut line = String::new();
+            match input.read_line(&mut line) {
+                // In a terminal this is only Ctrl+Z or a strange character, and more can follow.
+                Ok(0) | Err(_) if input.is_terminal() => std::thread::sleep(Duration::from_millis(200)),
+                Ok(0) | Err(_) => return,
+                Ok(_) if line.trim().eq_ignore_ascii_case("p") => control.pause(),
+                Ok(_) => answer(&control, &line),
             }
         }
     });
-    if sound {
-        let room = room.clone();
-        let what = target.program().map_or(sound::Audience::Monitor, sound::Audience::Program);
-        std::thread::spawn(move || sound::share(what, || room.orders.sound(), |piece| room.send_sound(piece)));
-    }
-    let ended = host::run(
-        &gpu,
-        &mut source,
-        suit,
-        u32::MAX,
-        &room.orders,
-        |_, _, _| (),
-        |packet| {
-            room.send(&packet);
-            true
-        },
-    );
-    runtime.block_on(room.end());
-    ended
+    share.run()
 }
 
-/// Throws out friends who are removed while we share.
-async fn watch_book(book: Book, room: Arc<Room>, mut entries: Vec<(Friend, Option<PublicKey>, Endpoint)>) {
-    while !entries.is_empty() {
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        let Ok(now) = book.friends() else { continue };
-        for (friend, guest, endpoint) in entries.extract_if(.., |(f, ..)| !now.iter().any(|n| n.secret == f.secret)) {
-            println!("  - {} was removed", friend.name);
-            guest.inspect(|g| room.remove(*g));
-            endpoint.close().await;
+/// Takes a line that the host typed.
+fn answer(control: &Control, line: &str) {
+    const GONE: &str = "    There is no question to answer now.";
+    const TOO_QUICK: &str = "    That was too quick. Please type y or n again.";
+    let Some(question) = control.question() else {
+        if !line.trim().is_empty() {
+            println!("{GONE}");
         }
-    }
-}
-
-/// Whether this is the only beam here that does something. It counts until the program ends.
-fn alone(what: &str) -> bool {
-    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
-    use windows::Win32::System::Threading::CreateMutexW;
-    use windows::core::HSTRING;
-    let made = unsafe { CreateMutexW(None, true, &HSTRING::from(format!("Local\\beam {what}"))) };
-    made.is_ok() && unsafe { GetLastError() } != ERROR_ALREADY_EXISTS
-}
-
-/// The same for the same code, so that whoever closes the program can come back. A second viewer on this PC
-/// needs another one, because the network knows only one place for each.
-fn identity(secrets: &Secrets) -> SecretKey {
-    let Ok(pc) = Book::open().and_then(|b| b.this_pc()) else { return SecretKey::generate() };
-    let identity = secrets.viewer(&pc);
-    if alone(&identity.public().to_string()) { identity } else { SecretKey::generate() }
-}
-
-/// Our identity, and the secrets we share with the host.
-type Keys = Vec<(SecretKey, Secrets)>;
-
-/// `tries` are keys to try at once, and for how many seconds. `address` is where a private share is.
-fn watch(net: Net, address: Option<SocketAddr>, tries: Vec<(Keys, u64)>, friend: Option<&str>, caged: bool) -> Result<()> {
-    let gpu = Gpu::new()?;
-    // Everyone needs this, whatever the host will send.
-    ensure!(
-        can_decode(&gpu, Coding::Hevc, (1920, 1080)),
-        "{} cannot decode HEVC video, so this PC cannot watch.",
-        gpu.maker()?.1
-    );
-    let runtime = Runtime::new()?;
-    if caged {
-        // Before anybody is asked to let us in.
-        cage::Cage::start("sound")?;
-    }
-    println!("Connecting. This can take a few seconds.");
-    let av1 = can_decode(&gpu, Coding::Av1, (8192, 4320));
-    let (door, session) = runtime.block_on(async {
-        let mut failed = None;
-        for (keys, seconds) in tries {
-            let mut joining = JoinSet::new();
-            let mut doors = Vec::new();
-            for (identity, secrets) in keys {
-                let mut host = EndpointAddr::new(secrets.host.public());
-                host.addrs.extend(address.map(TransportAddr::Ip));
-                let door = Arc::new(Door::new(net.clone(), host, secrets, av1, identity).await?);
-                doors.push(door.clone());
-                joining.spawn(async move {
-                    let session = door.persist(Duration::from_secs(seconds)).await;
-                    (door, session)
-                });
-            }
-            let mut result = None;
-            while let Some(joined) = joining.join_next().await {
-                match joined? {
-                    (door, Ok(session)) => {
-                        result = Some(Ok((door, session)));
-                        break;
-                    }
-                    (_, Err(e)) if e.is::<net::Bye>() => {
-                        result = Some(Err(e));
-                        break;
-                    }
-                    (_, Err(e)) => failed = Some(e),
-                }
-            }
-            joining.abort_all();
-            // Those that did not fit should not stay on the network.
-            for door in doors {
-                if !matches!(&result, Some(Ok((best, _))) if Arc::ptr_eq(best, &door)) {
-                    tokio::spawn(async move { door.close().await });
-                }
-            }
-            if let Some(result) = result {
-                return result;
-            }
-        }
-        let failed = failed.expect("there is at least one key");
-        Err(match friend {
-            Some(name) if address.is_none() => anyhow!(
-                "Could not reach {name}. They have to share with beam --paired. If they do, they may have removed you, or one of \
-                 you has another beam version or a wrong date."
-            ),
-            _ => failed,
-        })
-    })?;
-    let size = (session.welcome.width, session.welcome.height);
-    ensure!(can_decode(&gpu, Coding::Hevc, size), "{} cannot decode video of {}x{}.", gpu.maker()?.1, size.0, size.1);
-    println!("Watching {}x{}@{}. F11 fullscreen, M mute, S stats, Esc quit.", size.0, size.1, session.welcome.fps);
-
-    let shared = Shared::new(caged);
-    runtime.spawn({
-        let door = door.clone();
-        async move {
-            if tokio::signal::ctrl_c().await.is_ok() {
-                door.close().await;
-                std::process::exit(0);
-            }
-        }
-    });
-    let (frames, packets) = std::sync::mpsc::channel();
-    let receiving = runtime.spawn({
-        let (door, shared) = (door.clone(), shared.clone());
-        async move { door.stay(session, frames, &shared).await }
-    });
-    let watched = viewer::run(&gpu, viewer::Feed { packets, shared: Some(shared), caged }, size, None);
-    if receiving.is_finished()
-        && let Ok(Some(reason)) = runtime.block_on(receiving)
-    {
-        println!("{reason}");
-    }
-    runtime.block_on(door.close());
-    watched
-}
-
-/// Copies a share code. It is a key, so Windows should neither remember it nor send it to other devices.
-fn copy(text: &str) -> Result<()> {
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::System::DataExchange::*;
-    use windows::Win32::System::Memory::*;
-    use windows::core::w;
-    const CF_UNICODETEXT: u32 = 13;
-    let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
-    // Windows owns the memory from here on.
-    let put = |format: u32, data: &[u16]| unsafe {
-        let memory = GlobalAlloc(GMEM_MOVEABLE, data.len() * 2)?;
-        std::ptr::copy_nonoverlapping(data.as_ptr(), GlobalLock(memory) as *mut u16, data.len());
-        _ = GlobalUnlock(memory);
-        SetClipboardData(format, Some(HANDLE(memory.0))).map(|_| ())
+        return;
     };
-    unsafe {
-        OpenClipboard(None)?;
-        // Each of these holds a 32-bit zero, for "no".
-        let done = EmptyClipboard()
-            .and_then(|_| put(RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory")), &[0; 2]))
-            .and_then(|_| put(RegisterClipboardFormatW(w!("CanUploadToCloudClipboard")), &[0; 2]))
-            .and_then(|_| put(CF_UNICODETEXT, &text));
-        CloseClipboard()?;
-        done?;
+    match yes_or_no(line) {
+        _ if control.too_quick() => println!("{TOO_QUICK}"),
+        None => println!("    Please type y or n, then Enter."),
+        Some(yes) => match control.answer(question.id, yes) {
+            Ok(()) => {}
+            Err(NoAnswer::Gone) => println!("{GONE}"),
+            Err(NoAnswer::TooQuick) => println!("{TOO_QUICK}"),
+        },
     }
+}
+
+fn yes_or_no(line: &str) -> Option<bool> {
+    match line.trim().to_lowercase().as_str() {
+        "y" | "yes" => Some(true),
+        "n" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+fn watch(net: Net, address: Option<SocketAddr>, host: Host, caged: bool) -> Result<()> {
+    let remote = Remote::default();
+    let watch = Watch::join(net, address, host, caged, &remote, Arc::new(say))?;
+    on_ctrl_c(move || remote.stop());
+    watch.run()
+}
+
+/// Until this is called, Ctrl+C ends the program at once.
+fn on_ctrl_c(stop: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
+        if runtime.is_ok_and(|r| r.block_on(tokio::signal::ctrl_c()).is_ok()) {
+            stop();
+            // The program ends when the other side knows. Something that hangs must not keep it.
+            std::thread::sleep(Duration::from_secs(5));
+            std::process::exit(0);
+        }
+    });
+}
+
+fn pair(net: Net, code: &str, visiting: bool, address: Option<SocketAddr>) -> Result<()> {
+    ensure!(std::io::stdin().is_terminal(), "Pairing asks you questions, which needs a terminal.");
+    let tell: Tell = Arc::new(|event| match event {
+        Event::Invitation(Invitation::Code { code, places }) => {
+            println!("To pair, your friend runs this command. Send it privately. It works once, for ten minutes.");
+            invite(&format!("beam --pair {code}"), places);
+        }
+        event => say(event),
+    });
+    let name = Pairing::open(net, code, visiting, address, tell)?.run(ask_for_name)?;
+    println!("You are paired with {name}. No codes are needed any more:");
+    println!("  beam --paired          shares with all friends you are paired with");
+    println!("  {:<21}  watches when {name} does that", format!("beam --watch {name}"));
     Ok(())
+}
+
+/// Shows the number, and asks what to call the friend. None if the numbers differ.
+async fn ask_for_name(number: String) -> Result<Option<String>> {
+    println!("Your number is {number}. Ask your friend for the one on their screen.");
+    loop {
+        println!("Is it the same? Type y or n, then Enter.");
+        forget_typed();
+        match yes_or_no(&line().await?) {
+            Some(true) => break,
+            Some(false) => return Ok(None),
+            None => {}
+        }
+    }
+    loop {
+        println!("What do you want to call this friend? One word, like anna.");
+        let name = line().await?;
+        match Pairing::check_name(&name) {
+            Ok(()) => {
+                println!("Waiting until your friend has answered too.");
+                return Ok(Some(name));
+            }
+            Err(e) => match e.downcast_ref() {
+                Some(Failure::BadName) => println!("Please try again: {e}."),
+                Some(Failure::NameTaken(_)) => println!("You already have a friend with that name."),
+                _ => return Err(e),
+            },
+        }
+    }
+}
+
+/// Reads a line that the user types. The thread stays behind if nobody waits any more.
+async fn line() -> Result<String> {
+    let (tell, typed) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let read = std::io::stdin().read_line(&mut line);
+        _ = tell.send(read.map(|n| (n > 0).then(|| line.trim().to_string())));
+    });
+    typed.await??.context("nothing was typed")
+}
+
+/// Forgets what was typed before, because it cannot be an answer to what comes now.
+fn forget_typed() {
+    use windows::Win32::System::Console::{FlushConsoleInputBuffer, GetStdHandle, STD_INPUT_HANDLE};
+    unsafe { _ = GetStdHandle(STD_INPUT_HANDLE).and_then(|h| FlushConsoleInputBuffer(h)) };
+}
+
+/// Copies it, and says so if that worked.
+fn copied(text: &str) -> &'static str {
+    if engine::copy(text).is_ok() { "  (copied to clipboard)" } else { "" }
+}
+
+/// Says how a friend gets in. Without a private network, `command` is all they need.
+fn invite(command: &str, places: Option<Vec<Place>>) {
+    let Some(places) = places else { return println!("    {command}{}", copied(command)) };
+    for (n, place) in places.iter().enumerate() {
+        let command = format!("{command} --private={}", place.address);
+        println!("    {command}    {}{}", network_of(place), if n == 0 { copied(&command) } else { "" });
+    }
+}
+
+fn network_of(place: &Place) -> String {
+    if place.tailscale { "over Tailscale".into() } else { format!("in the local network ({})", place.network) }
+}
+
+fn how_to_pause() -> String {
+    if Pause::has_key() { format!("{}, or p and Enter here", pause::KEY) } else { "p and Enter here".into() }
+}
+
+/// Puts into words what is the same for everyone.
+fn say(event: Event) {
+    match event {
+        Event::NoRelay => println!("  No relay answered, so only viewers who can reach this PC directly will get in."),
+        Event::Asked(question) => {
+            let from = question.from.map_or("an unknown address".into(), |ip| ip.to_string());
+            // With the bell, because a game may cover the terminal.
+            println!("\x07  ? Someone with the code wants to watch, from {from}. Their number is {}.", question.number);
+            println!("    Let them in? Type y or n, then Enter.");
+        }
+        Event::Unasked(Unasked::Late) => println!("    No answer, so they were turned away."),
+        Event::Unasked(Unasked::Left) => println!("    They left."),
+        Event::Shut { refused } => {
+            println!("    You said no {refused} times, so nobody new gets in any more. For a new code, share again.");
+        }
+        Event::Complete { people } => {
+            println!("  That was everyone you expected ({people}). The code lets nobody new in now.");
+        }
+        Event::Joined { viewer, route, format, most } => arrived(format!("+ {viewer} joined"), route, format, most),
+        Event::Moved { viewer, route, format, most } => arrived(format!("~ {viewer} is now"), route, format, most),
+        Event::Left { viewer, too_slow } => goodbye(viewer, too_slow),
+        Event::Removed { name } => println!("  - {name} was removed"),
+        Event::Paused(true) => {
+            aside(format!("  || PAUSED. Viewers see a black picture and hear nothing. To go on: {}.", how_to_pause()))
+        }
+        Event::Paused(false) => aside("  > Sharing again.".into()),
+        Event::StillPaused => aside("    Still paused. To go on, use the left Alt key.".into()),
+        Event::SoundStopped(e) => println!("  Sound stopped: {e:#}. Trying again."),
+        Event::Connecting => println!("Connecting. This can take a few seconds."),
+        Event::Announced { number } => println!("The host is asked about you now. Your number is {number}."),
+        Event::Waiting => println!("Waiting for the host to let you in."),
+        Event::Watching(host) => {
+            println!("Watching {}x{}@{}. F11 fullscreen, M mute, S stats, Esc quit.", host.width, host.height, host.fps);
+        }
+        Event::Tampered => println!("Someone may be sitting between you and the host, so beam hung up."),
+        Event::Undecodable(e) => eprintln!("  {e}"),
+        Event::Overwhelmed => println!("This PC could not keep up with the video at all."),
+        Event::Over(why) => println!("{why}"),
+        // The window shows these.
+        Event::HostPaused(_) | Event::Lost | Event::Back => {}
+        // Nothing here asks for the first, and the others are put into words where they are expected.
+        Event::NotSwitched(_) | Event::Open | Event::Invitation(_) => {}
+    }
+}
+
+fn arrived(what: String, route: Route, Format { width, height, fps, bitrate }: Format, most: u64) {
+    println!("  {what}, {}, {width}x{height}@{fps}, up to {} Mbps", route.describe(), most / 1_000_000);
+    if most < bitrate {
+        println!("    No direct connection was possible. Through a public relay, the picture will be small and slow.");
+        println!("    Tailscale on both PCs fixes that: https://tailscale.com. So does your own relay, with --relay.");
+    }
+}
+
+fn goodbye(viewer: Viewer, too_slow: bool) {
+    println!("  - {viewer} {}", if too_slow { "their connection is too slow for this stream" } else { "left" });
+}
+
+/// Prints from another thread, because a terminal in which text is being selected keeps programs waiting.
+fn aside(text: String) {
+    std::thread::spawn(move || println!("{text}"));
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_a_clear_answer_counts() {
+        for line in ["", "\n", "maybe", "yn", "y n", "p"] {
+            assert_eq!(super::yes_or_no(line), None, "{line:?}");
+        }
+        assert_eq!(super::yes_or_no(" Yes \r\n"), Some(true));
+        assert_eq!(super::yes_or_no("N\n"), Some(false));
+    }
 }

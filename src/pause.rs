@@ -1,9 +1,11 @@
 //! Pausing a share with a key that works in a game too, and a sign on the screen while it is paused.
+use crate::event::Event;
 use crate::host::Orders;
 use crate::share::Room;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Diagnostics::Debug::Beep;
@@ -19,16 +21,21 @@ pub const KEY: &str = "Ctrl+Alt+P";
 const CHANGED: u32 = WM_APP;
 /// The key is ours. Another program may have it already.
 static HAS_KEY: AtomicBool = AtomicBool::new(false);
+/// What the sign says if it is not.
+static OTHERWISE: Mutex<&str> = Mutex::new("");
 
 pub struct Pause {
     room: Arc<Room>,
     thread: u32,
+    running: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Pause {
-    pub fn new(room: Arc<Room>) -> Self {
+    /// `otherwise` says how to go on when the key is not ours.
+    pub fn new(room: Arc<Room>, otherwise: &'static str) -> Self {
+        *OTHERWISE.lock().unwrap() = otherwise;
         let (tell, ready) = channel();
-        std::thread::spawn({
+        let running = std::thread::spawn({
             let room = room.clone();
             move || unsafe {
                 let keys = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
@@ -44,7 +51,7 @@ impl Pause {
                         // AltGr counts as Ctrl and Alt, and types a letter with P on some keyboards. That may
                         // start a pause, but must not end one.
                         WM_HOTKEY if room.orders.is_paused() && GetAsyncKeyState(VK_RMENU.0 as i32) < 0 => {
-                            say("    Still paused. To go on, use the left Alt key.");
+                            room.tell(Event::StillPaused);
                         }
                         WM_HOTKEY => paused = Some(room.orders.pause()),
                         CHANGED => {}
@@ -57,17 +64,17 @@ impl Pause {
                         _ = ShowWindow(sign, if room.orders.is_paused() { SW_SHOWNOACTIVATE } else { SW_HIDE });
                     }
                     if let Some(paused) = paused {
-                        announce(paused);
+                        announce(&room, paused);
                     }
                 }
             }
         });
-        Self { room, thread: ready.recv().unwrap_or_default() }
+        Self { room, thread: ready.recv().unwrap_or_default(), running: Some(running).into() }
     }
 
-    /// What to press, for people.
-    pub fn how() -> String {
-        if HAS_KEY.load(Relaxed) { format!("{KEY}, or p and Enter here") } else { "p and Enter here".into() }
+    /// Whether the key works.
+    pub fn has_key() -> bool {
+        HAS_KEY.load(Relaxed)
     }
 
     /// The same as the key.
@@ -75,21 +82,20 @@ impl Pause {
         // First what matters, and then the sign.
         let paused = self.room.orders.pause();
         unsafe { _ = PostThreadMessageW(self.thread, CHANGED, WPARAM(0), LPARAM(0)) };
-        announce(paused);
+        announce(&self.room, paused);
+    }
+
+    /// Gives the key back and takes the sign away, before the next share wants them.
+    pub fn end(&self) {
+        if let Some(running) = self.running.lock().unwrap().take() {
+            unsafe { _ = PostThreadMessageW(self.thread, WM_QUIT, WPARAM(0), LPARAM(0)) };
+            _ = running.join();
+        }
     }
 }
 
-/// Prints from another thread, because a terminal in which text is being selected keeps programs waiting.
-fn say(text: impl std::fmt::Display + Send + 'static) {
-    std::thread::spawn(move || println!("{text}"));
-}
-
-fn announce(paused: bool) {
-    if paused {
-        say(format!("  || PAUSED. Viewers see a black picture and hear nothing. To go on: {}.", Pause::how()));
-    } else {
-        say("  > Sharing again.");
-    }
+fn announce(room: &Room, paused: bool) {
+    room.tell(Event::Paused(paused));
     // Down for a pause, up for going on.
     std::thread::spawn(move || unsafe {
         for pitch in if paused { [880, 440] } else { [440, 880] } {
@@ -130,7 +136,7 @@ unsafe fn sign() -> Option<HWND> {
                 w!("Segoe UI"),
             );
             let before = SelectObject(dc, font.into());
-            let how = if HAS_KEY.load(Relaxed) { format!("{KEY} goes on") } else { "Go on in the terminal".into() };
+            let how = if HAS_KEY.load(Relaxed) { format!("{KEY} goes on") } else { OTHERWISE.lock().unwrap().to_string() };
             let mut words: Vec<u16> = format!("Sharing is paused.  {how}").encode_utf16().collect();
             DrawTextW(dc, &mut words, &mut area, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             SelectObject(dc, before);

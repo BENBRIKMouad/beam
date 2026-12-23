@@ -3,6 +3,7 @@ use crate::audio::{Heard, RATE, Speaker, Tap};
 use crate::capture::{self, Capture};
 use crate::code::{self, Secrets};
 use crate::codec::{Coding, Format, Packet, can_decode};
+use crate::event::{Event, Tell};
 use crate::gpu::Gpu;
 use crate::guest::Guests;
 use crate::host::{self, Orders, Source, Synthetic};
@@ -265,7 +266,7 @@ pub fn networked(format: Format, seconds: u32, kind: LinkKind, hevc: bool, caged
     println!("{} video", if av1 { Coding::Av1 } else { Coding::Hevc });
     let door = Arc::new(runtime.block_on(Door::new(net, to, secrets, av1, SecretKey::generate()))?);
     let session = runtime.block_on(door.persist(Duration::from_secs(20)))?;
-    let shared = Shared::new(caged);
+    let shared = Shared::new(caged, trouble());
 
     let listening = Arc::new(AtomicBool::new(true));
     let sounds = [clicker, std::process::id()].map(|pid| clicks_from(pid, listening.clone()));
@@ -378,7 +379,8 @@ pub fn host_process(code: &str, format: Format, seconds: u32, clicker: u32, rela
     let mut source = Synthetic::new(&gpu, format.width, format.height)?;
     let sounding = room.clone();
     std::thread::spawn(move || {
-        sound::share(Audience::Program(clicker), || sounding.orders.sound(), |piece| sounding.send_sound(piece));
+        let what = || Some(Audience::Program(clicker));
+        sound::share(what, || sounding.orders.sound(), |piece| sounding.send_sound(piece), trouble());
     });
     while !room.orders.watched.load(Relaxed) {
         std::thread::sleep(Duration::from_millis(1));
@@ -599,4 +601,14 @@ fn report(format: Format, frames: u32, telemetry: &Telemetry) {
     line("between frames", taken.windows(2).map(|w| (w[1] - w[0]) as f64 / ticks_per_ms()).collect());
     println!();
     const _: () = assert!(STAGES == Stage::Shown as usize + 1);
+}
+
+/// Trouble shows up between the figures.
+fn trouble() -> Tell {
+    Arc::new(|event| match event {
+        Event::Undecodable(e) => eprintln!("  {e}"),
+        Event::SoundStopped(e) => println!("  Sound stopped: {e:#}. Trying again."),
+        Event::Overwhelmed => println!("This PC could not keep up with the video at all."),
+        _ => {}
+    })
 }

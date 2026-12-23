@@ -1,5 +1,6 @@
 //! The people this PC is paired with, kept encrypted on disk.
 use crate::code::Secrets;
+use crate::event::Failure;
 use anyhow::{Context, Result, bail, ensure};
 use std::fs::{self, File};
 use std::io::Write;
@@ -35,7 +36,7 @@ pub fn check_name(name: &str) -> Result<()> {
     let fine = (1..=30).contains(&name.chars().count())
         && name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_')
         && !name.starts_with('-');
-    ensure!(fine, "a name has up to 30 letters, digits, - or _, and no spaces");
+    ensure!(fine, Failure::BadName);
     Ok(())
 }
 
@@ -74,10 +75,10 @@ impl Book {
 
     pub fn find(&self, name: &str) -> Result<Friend> {
         let friends = self.friends()?;
-        ensure!(!friends.is_empty(), "You are not paired with anyone yet. To do that: beam --pair");
+        ensure!(!friends.is_empty(), Failure::NoFriends);
         let names = friends.iter().map(|f| f.name.clone()).collect::<Vec<_>>().join(", ");
         let found = friends.into_iter().find(|f| same(&f.name, name));
-        found.with_context(|| format!("You are not paired with \"{name}\". You are with: {names}."))
+        found.with_context(|| Failure::NoSuchFriend { name: name.into(), friends: names })
     }
 
     pub fn is_free(&self, name: &str) -> Result<bool> {
@@ -88,7 +89,7 @@ impl Book {
         check_name(&friend.name)?;
         let _lock = self.lock()?;
         let mut friends = self.friends()?;
-        ensure!(!friends.iter().any(|f| same(&f.name, &friend.name)), "there is already a friend called {}", friend.name);
+        ensure!(!friends.iter().any(|f| same(&f.name, &friend.name)), Failure::NameTaken(friend.name));
         friends.push(friend);
         self.write(&friends)
     }
@@ -195,7 +196,7 @@ pub mod tests {
     use super::*;
 
     /// A folder of its own for each test, gone afterwards.
-    pub struct Scratch(PathBuf);
+    pub(crate) struct Scratch(PathBuf);
 
     impl Scratch {
         pub fn new() -> Self {

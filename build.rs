@@ -1,6 +1,8 @@
 //! Puts the FFmpeg DLLs where the built executables can find them.
 use std::{env, fs, path::Path};
 
+include!("assets/icon.rs");
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=FFMPEG_DIR");
@@ -19,5 +21,6 @@ fn main() {
         }
     }
     // Cargo adds link-search folders to PATH for `cargo run` and `cargo test`.
+    give_icon("assets/night.ico");
     println!("cargo:rustc-link-search=native={}", out.display());
 }
