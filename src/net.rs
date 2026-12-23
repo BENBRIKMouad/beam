@@ -13,7 +13,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 
-pub const ALPN: &[u8] = b"beam/3";
+/// Goes up when two versions cannot talk to each other any more.
+pub const VERSION: u8 = 3;
+pub const ALPN: &[u8] = &[b'b', b'e', b'a', b'm', b'/', b'0' + VERSION];
 /// How long the other side may be silent before the connection counts as lost.
 pub const SILENCE: Duration = Duration::from_secs(5);
 /// No honest frame comes close: the whole stream is at most 1 Gbit/s.
@@ -124,6 +126,43 @@ pub async fn endpoint(net: &Net, identity: SecretKey) -> Result<Endpoint> {
     let builder =
         builder.secret_key(identity).alpns(vec![ALPN.to_vec()]).transport_config(transport(Flow::new(1_000_000), false));
     builder.bind().await.context("could not open a network socket")
+}
+
+/// Whether a connection failed because the other side speaks none of our languages.
+pub fn another_version(error: &iroh::endpoint::ConnectError) -> bool {
+    // How TLS says "no application protocol".
+    const NONE_IN_COMMON: u64 = 0x100 + 120;
+    let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(error) = cause {
+        use iroh::endpoint::ConnectionError::*;
+        match error.downcast_ref() {
+            Some(ConnectionClosed(close)) => return u64::from(close.error_code) == NONE_IN_COMMON,
+            Some(TransportError(e)) => return u64::from(e.code) == NONE_IN_COMMON,
+            _ => cause = error.source(),
+        }
+    }
+    false
+}
+
+/// Whether their version is older than ours, or None if that does not become clear.
+pub async fn older(endpoint: &Endpoint, host: &EndpointAddr) -> Option<bool> {
+    let speaks = async |version: u8| {
+        let alpn = [b"beam/", &[b'0' + version][..]].concat();
+        let connection = tokio::time::timeout(Duration::from_secs(3), endpoint.connect(host.clone(), &alpn)).await.ok()?.ok()?;
+        connection.close(VarInt::from_u32(0), b"");
+        Some(version)
+    };
+    // The nearest ones first.
+    for distance in 1..=3 {
+        for version in
+            [VERSION.checked_sub(distance), Some(VERSION + distance)].into_iter().flatten().filter(|v| (1..=9).contains(v))
+        {
+            if speaks(version).await.is_some() {
+                return Some(version < VERSION);
+            }
+        }
+    }
+    None
 }
 
 /// What the viewer opens with is proof that it knows the code.

@@ -228,7 +228,7 @@ fn run(cli: Cli) -> Result<()> {
             };
             let options = Options {
                 target,
-                limits: Limits { size: cli.size, bitrate: bitrate(&cli.video) },
+                limits: Limits { size: cli.size, longest: None, bitrate: bitrate(&cli.video) },
                 fps: cli.video.fps,
                 sound: !cli.no_audio,
                 people: cli.max_viewers,
@@ -353,7 +353,7 @@ fn watch(net: Net, address: Option<SocketAddr>, host: Host, caged: bool) -> Resu
     let remote = Remote::default();
     let watch = Watch::join(net, address, host, caged, &remote, Arc::new(say))?;
     on_ctrl_c(move || remote.stop());
-    watch.run()
+    watch.run(None)
 }
 
 /// Until this is called, Ctrl+C ends the program at once.
@@ -492,7 +492,7 @@ fn say(event: Event) {
         Event::Overwhelmed => println!("This PC could not keep up with the video at all."),
         Event::Over(why) => println!("{why}"),
         // The window shows these.
-        Event::HostPaused(_) | Event::Lost | Event::Back => {}
+        Event::HostPaused(_) | Event::Lost | Event::Back | Event::Window(_) => {}
         // Nothing here asks for the first, and the others are put into words where they are expected.
         Event::NotSwitched(_) | Event::Open | Event::Invitation(_) => {}
     }

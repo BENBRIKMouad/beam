@@ -21,6 +21,7 @@ pub mod net;
 mod pace;
 mod pair;
 pub mod pause;
+pub mod peek;
 pub mod private;
 mod share;
 mod sound;

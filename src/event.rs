@@ -85,8 +85,27 @@ pub enum Event {
     Undecodable(anyhow::Error),
     /// This PC could not keep up at all.
     Overwhelmed,
+    /// Something was done with the window, if it is `Led`.
+    Window(Act),
     /// Why it is over, if not by our choice.
     Over(anyhow::Error),
+}
+
+/// What people do with a window whose controls are not its own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Act {
+    /// It is there. This is its handle.
+    Opened(isize),
+    /// The mouse moved in it.
+    Stirred,
+    /// It is somewhere else, has another size, or is in front or not any more.
+    Placed,
+    /// These keys were pressed. Others do what they always do.
+    Escape,
+    Tab,
+    Figures,
+    /// M was pressed, and this is how it is now.
+    Muted(bool),
 }
 
 pub enum Invitation {
@@ -210,6 +229,10 @@ pub enum Failure {
         network: String,
     },
     FriendUnreachable(String),
+    /// They have another version of beam, and an older one or not.
+    OtherVersion {
+        older: Option<bool>,
+    },
     /// Connections broke off when a number had just been given away, again and again.
     Suspicious,
     /// The connection was lost, and this is why we could not come back.
@@ -261,7 +284,8 @@ impl Display for Failure {
                 write!(f, "{gpu} cannot decode HEVC video, so this PC cannot watch.")
             }
             Self::CannotDecode { gpu, size: Some((w, h)) } => write!(f, "{gpu} cannot decode video of {w}x{h}."),
-            Self::Unreachable => f.write_str(
+            // The same words for both, because the command line has always had them.
+            Self::Unreachable | Self::OtherVersion { .. } => f.write_str(
                 "Could not reach the host. Check the code, that they are still sharing, and that both have the same beam \
                  version.\nIf they share with --private, use the whole command that they see.",
             ),

@@ -2,6 +2,7 @@
 use crate::codec::{Coding, Encoder, Format, Packet};
 use crate::gpu::{Gpu, Pass, ToNv12, go_first, texture_desc};
 use crate::ladder::{self, Ladder};
+use crate::peek::{Peeker, Small};
 use crate::sound;
 use crate::telemetry::{Stage, micros, now};
 use anyhow::Result;
@@ -93,6 +94,9 @@ pub struct Orders {
     pub stopped: AtomicBool,
     /// Everyone watching can decode AV1.
     pub av1: AtomicBool,
+    /// Someone here wants to see what viewers get. Small, and twice a second.
+    pub peek: AtomicBool,
+    pub seen: Mutex<Option<Small>>,
     /// What the stream looks like now. The bitrate in it is the highest one worth sending.
     pub format: Mutex<Format>,
 }
@@ -106,6 +110,8 @@ impl Orders {
             paused: false.into(),
             stopped: false.into(),
             av1: false.into(),
+            peek: false.into(),
+            seen: None.into(),
             format: format.into(),
         }
     }
@@ -113,6 +119,34 @@ impl Orders {
     /// How to send sound. None while nobody listens.
     pub fn sound(&self) -> Option<sound::Quality> {
         (self.watched.load(Relaxed) && !self.is_paused()).then(|| sound::Quality::suits(self.bitrate.load(Relaxed)))
+    }
+}
+
+/// Makes the small copies on the way. Whatever goes wrong with them must not disturb the share.
+#[derive(Default)]
+struct Aside {
+    peeker: Option<Peeker>,
+    last: Option<Instant>,
+}
+
+impl Aside {
+    fn pass(&mut self, gpu: &Gpu, orders: &Orders, picture: &Picture) {
+        if !orders.peek.load(Relaxed) {
+            // Then the next one is new.
+            self.last = None;
+            return;
+        }
+        if self.peeker.is_none() {
+            self.peeker = Peeker::new(gpu).ok();
+        }
+        let Some(peeker) = &mut self.peeker else { return };
+        if let Ok(Some(small)) = peeker.fetch(gpu, false) {
+            *orders.seen.lock().unwrap() = Some(small);
+        }
+        if self.last.is_none_or(|t| t.elapsed() > Duration::from_millis(500)) {
+            self.last = Some(Instant::now());
+            _ = peeker.take(gpu, picture);
+        }
     }
 }
 
@@ -144,6 +178,11 @@ pub fn run(
     let mut size = ((full.width, full.height), Instant::now());
     let convert = ToNv12::new(gpu)?;
     let black = black(gpu)?;
+    // All that viewers get during a pause. The source goes on, to notice when it is gone.
+    let shown = |picture: Picture, paused| {
+        if paused { Picture { view: black.clone(), used: [1.0; 2], white: 0.0, ..picture } } else { picture }
+    };
+    let mut aside = Aside::default();
     let clock = Clock::new()?;
     let start = Instant::now();
     let (mut number, mut last_key) = (0, None::<Instant>);
@@ -153,7 +192,9 @@ pub fn run(
         if !orders.watched.load(Acquire) {
             idle = true;
             // Still look now and then, to notice if the source is gone.
-            source.next(gpu, number)?;
+            if let Some(picture) = source.next(gpu, number)? {
+                aside.pass(gpu, orders, &shown(picture, orders.is_paused()));
+            }
             std::thread::sleep(Duration::from_millis(50));
             number = (start.elapsed().as_secs_f64() * full.fps as f64) as u32;
             continue;
@@ -177,12 +218,9 @@ pub fn run(
 
         if over {
             ladder.skipped();
-        } else if let Some(mut picture) = source.next(gpu, number)? {
+        } else if let Some(picture) = source.next(gpu, number)? {
             let paused = orders.is_paused();
-            if paused {
-                // The source goes on, to notice when it is gone.
-                picture = Picture { view: black.clone(), used: [1.0; 2], white: 0.0, ..picture };
-            }
+            let picture = shown(picture, paused);
             if picture.fresh {
                 mark(number, Stage::Made, picture.at);
             }
@@ -236,6 +274,7 @@ pub fn run(
             if !send(packet) {
                 break;
             }
+            aside.pass(gpu, orders, &picture);
         }
         // After a stall, continue from the present: the pictures in between are lost.
         let current = (start.elapsed().as_secs_f64() * full.fps as f64) as u32;

@@ -2,13 +2,13 @@
 use crate::cage::CagedDecoder;
 use crate::codec::{Decoded, Decoder, Packet};
 use crate::draw::Text;
-use crate::event::{Event, Figures};
+use crate::event::{Act, Event, Figures, Tell};
 use crate::gpu::{Gpu, Pass, fit};
 use crate::host::Clock;
 use crate::telemetry::{Stage, Telemetry, micros, now};
 use crate::watch::Shared;
 use anyhow::{Context, Result, anyhow, bail};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::sync::mpsc::Receiver;
@@ -16,15 +16,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F11, VK_M, VK_S};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F11, VK_M, VK_S, VK_TAB};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{Interface, s, w};
+use windows::core::{BOOL, HSTRING, Interface, PCWSTR, s, w};
 
 pub type Picture = Box<dyn Decoded>;
 
@@ -74,6 +75,8 @@ pub struct Board {
     pub figures: Mutex<Option<Figures>>,
     /// Pictures shown in the last second.
     pub fps: AtomicU32,
+    /// Shown instead of all that, in a window that is `Led`.
+    pub written: Mutex<String>,
     /// Closes the window.
     pub close: AtomicBool,
 }
@@ -108,11 +111,28 @@ pub struct Feed {
     pub shared: Option<Shared>,
     /// Decode in a locked-down process.
     pub caged: bool,
+    /// Without it, the window looks after itself.
+    pub led: Option<Led>,
+}
+
+/// A window with its controls elsewhere. It tells what is done with it as `Event::Window`, shows only the words that
+/// it is given, and cannot be captured.
+pub struct Led {
+    pub title: String,
 }
 
 /// Shows the stream until it ends or the user closes the window.
 pub fn run(gpu: &Gpu, feed: Feed, size: (u32, u32), telemetry: Option<Arc<Telemetry>>) -> Result<()> {
-    let mut window = Window::open(gpu, size)?;
+    let tell = feed.shared.as_ref().map(|s| s.tell.clone()).filter(|_| feed.led.is_some());
+    LED.set(tell.clone());
+    let mut window = Window::open(gpu, size, feed.led.as_ref())?;
+    let tell = |act| {
+        if let Some(tell) = &tell {
+            tell(Event::Window(act));
+        }
+    };
+    tell(Act::Opened(window.hwnd.0 as isize));
+    let led = feed.led.is_some();
     let board = feed.shared.as_ref().map(|s| s.board.clone()).unwrap_or_default();
     let muted = feed.shared.as_ref().map(|s| s.muted.clone()).unwrap_or_default();
     let mailbox = Arc::new(Mailbox {
@@ -146,7 +166,7 @@ pub fn run(gpu: &Gpu, feed: Feed, size: (u32, u32), telemetry: Option<Arc<Teleme
         }
         let mut wanted = board.notice.lock().unwrap().words().to_string();
         if MUTE.take() {
-            muted.fetch_xor(true, SeqCst);
+            tell(Act::Muted(!muted.fetch_xor(true, SeqCst)));
         }
         if muted.load(SeqCst) {
             wanted = format!("{wanted}\nMuted").trim().into();
@@ -154,6 +174,9 @@ pub fn run(gpu: &Gpu, feed: Feed, size: (u32, u32), telemetry: Option<Arc<Teleme
         if STATS.get() {
             let figures = board.figures.lock().unwrap().as_ref().map(Figures::to_string).unwrap_or_default();
             wanted = format!("{wanted}\n{fps:.0} fps, {figures}").trim().into();
+        }
+        if led {
+            wanted = board.written.lock().unwrap().clone();
         }
         // A closed mailbox still holds the last picture, so read the flag first.
         let closed = mailbox.closed.load(SeqCst);
@@ -252,6 +275,9 @@ thread_local! {
     // M was pressed.
     static MUTE: Cell<bool> = const { Cell::new(false) };
     static STATS: Cell<bool> = const { Cell::new(false) };
+    // Hears what is done with the window, if it is `Led`.
+    static LED: RefCell<Option<Tell>> = const { RefCell::new(None) };
+    static MOUSE: Cell<(isize, Option<Instant>)> = const { Cell::new((0, None)) };
 }
 
 struct Window {
@@ -272,13 +298,17 @@ struct Window {
 }
 
 impl Window {
-    fn open(gpu: &Gpu, (video_w, video_h): (u32, u32)) -> Result<Self> {
+    fn open(gpu: &Gpu, (video_w, video_h): (u32, u32), led: Option<&Led>) -> Result<Self> {
+        let title = HSTRING::from(led.map_or("beam", |l| &l.title));
         unsafe {
             let instance: HINSTANCE = GetModuleHandleW(None)?.into();
             let class = WNDCLASSW {
+                style: CS_DBLCLKS,
                 lpfnWndProc: Some(window_proc),
                 hInstance: instance,
                 hCursor: LoadCursorW(None, IDC_ARROW)?,
+                // The first one of the program.
+                hIcon: LoadIconW(Some(instance), PCWSTR(1 as _)).unwrap_or_default(),
                 lpszClassName: w!("beam"),
                 ..Default::default()
             };
@@ -296,7 +326,7 @@ impl Window {
             let hwnd = CreateWindowExW(
                 Default::default(),
                 w!("beam"),
-                w!("beam"),
+                &title,
                 WS_OVERLAPPEDWINDOW,
                 desk.left + (desk_w as i32 - w) / 2,
                 desk.top + (desk_h as i32 - h) / 2,
@@ -307,6 +337,13 @@ impl Window {
                 Some(instance),
                 None,
             )?;
+
+            if led.is_some() {
+                // Otherwise a friend who shares their monitor with us would see themselves.
+                _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+                let dark = BOOL(1);
+                _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const dark).cast(), 4);
+            }
 
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -454,8 +491,30 @@ impl Drop for Window {
     }
 }
 
+/// Tells an act to whoever leads this window. False if nobody does.
+fn led(act: Act) -> bool {
+    let tell = LED.with_borrow(Clone::clone);
+    tell.as_ref().inspect(|tell| tell(Event::Window(act))).is_some()
+}
+
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
+        WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize && led(Act::Escape) => {}
+        WM_KEYDOWN if wparam.0 == VK_TAB.0 as usize && led(Act::Tab) => {}
+        WM_KEYDOWN if wparam.0 == VK_S.0 as usize && led(Act::Figures) => {}
+        WM_LBUTTONDBLCLK if LED.with_borrow(Option::is_some) => toggle_fullscreen(hwnd),
+        WM_MOUSEMOVE => {
+            // Windows also says so when only the window has changed.
+            let (place, last) = MOUSE.get();
+            if place != lparam.0 && last.is_none_or(|t| t.elapsed() > Duration::from_millis(100)) {
+                MOUSE.set((lparam.0, Some(Instant::now())));
+                led(Act::Stirred);
+            }
+        }
+        WM_WINDOWPOSCHANGED | WM_ACTIVATE => {
+            led(Act::Placed);
+            return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+        }
         WM_DESTROY => OPEN.set(false),
         WM_SIZE => RESIZED.set(true),
         WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => OPEN.set(false),

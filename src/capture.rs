@@ -87,6 +87,15 @@ pub fn com() {
 }
 
 impl Target {
+    /// The same for as long as it exists.
+    pub fn id(&self) -> isize {
+        self.handle
+    }
+
+    pub fn is_window(&self) -> bool {
+        self.is_window
+    }
+
     fn item(&self) -> Result<GraphicsCaptureItem> {
         com();
         unsafe {

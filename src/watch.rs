@@ -69,7 +69,13 @@ impl Door {
 
     /// Connects, by whichever way turns out to be direct.
     pub async fn join(&self) -> Result<Session> {
-        let connection = self.endpoint.connect(self.host.clone(), net::ALPN).await?;
+        let connection = match self.endpoint.connect(self.host.clone(), net::ALPN).await {
+            Err(e) if net::another_version(&e) => {
+                let older = net::older(&self.endpoint, &self.host).await;
+                bail!(Failure::OtherVersion { older })
+            }
+            connection => connection?,
+        };
         let result = async {
             let talk = self.knock(&connection).await?;
             tokio::spawn(private::guard(self.net.clone(), connection.clone()));
@@ -188,6 +194,7 @@ impl Door {
                 Err(e) if e.is::<Bye>() && !matches!(e.downcast_ref(), Some(Bye::Full | Bye::Busy)) => return Err(e),
                 // Someone in between could use each try to look for a number that fits.
                 Err(_) if self.cheated.load(Relaxed) >= TRIES => bail!(Failure::Suspicious),
+                Err(e) if matches!(e.downcast_ref(), Some(Failure::OtherVersion { .. })) => return Err(e),
                 Err(e) if begun.elapsed() > patience => {
                     return Err(if e.is::<Bye>() { e } else { self.unreachable().into() });
                 }
@@ -510,6 +517,28 @@ mod tests {
 
     fn numbers((packets, jumped): (Vec<Packet>, bool)) -> (Vec<u32>, bool) {
         (packets.iter().map(|p| p.number).collect(), jumped)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn another_version_is_told_apart() {
+        use crate::net::{VERSION, endpoint};
+        let here = || Net::Loopback((std::net::Ipv4Addr::LOCALHOST, 0).into());
+        for (theirs, older) in [(VERSION - 1, Some(true)), (VERSION + 1, Some(false)), (0, None)] {
+            let secrets = Secrets::derive("abacus-abdomen-zoom-yam-zen");
+            let host = endpoint(&here(), secrets.host.clone()).await.unwrap();
+            host.set_alpns(vec![format!("beam/{theirs}").into_bytes()]);
+            let there = host.clone();
+            tokio::spawn(async move {
+                while let Some(incoming) = there.accept().await {
+                    tokio::spawn(incoming.into_future());
+                }
+            });
+            let address = EndpointAddr::new(host.id()).with_ip_addr(host.bound_sockets()[0]);
+            let door = Door::new(here(), address, secrets, true, SecretKey::generate()).await.unwrap();
+            let failed = door.persist(Duration::from_secs(20)).await.err().unwrap();
+            let Some(Failure::OtherVersion { older: found }) = failed.downcast_ref() else { panic!("{failed:#}") };
+            assert_eq!(*found, older, "they have {theirs}");
+        }
     }
 
     #[test]

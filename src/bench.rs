@@ -58,7 +58,12 @@ pub fn synthetic(format: Format, seconds: u32, caged: bool) -> Result<()> {
         seconds,
         |gpu| Synthetic::new(gpu, format.width, format.height),
         |gpu, packets, telemetry| {
-            viewer::run(gpu, Feed { packets, shared: None, caged }, (format.width, format.height), Some(telemetry.clone()))
+            viewer::run(
+                gpu,
+                Feed { packets, shared: None, caged, led: None },
+                (format.width, format.height),
+                Some(telemetry.clone()),
+            )
         },
     )?;
     check(&telemetry);
@@ -88,7 +93,7 @@ pub fn captured(fps: u32, bitrate: Option<u64>, seconds: u32, work_ms: f32) -> R
     let format = Format { width, height, fps, bitrate };
     let mut moving = Moving::start(work_ms)?;
     let watch = |gpu: &Gpu, packets, telemetry: &Arc<Telemetry>| {
-        viewer::decode_all(gpu, Feed { packets, shared: None, caged: false }, Some(telemetry), |_| true)
+        viewer::decode_all(gpu, Feed { packets, shared: None, caged: false, led: None }, Some(telemetry), |_| true)
     };
     let telemetry = pipeline(format, seconds, |gpu| Capture::new(gpu, &target, fps), watch)?;
 
@@ -322,7 +327,7 @@ pub fn networked(format: Format, seconds: u32, kind: LinkKind, hevc: bool, caged
             }
         });
     }
-    let feed = Feed { packets, shared: Some(shared), caged };
+    let feed = Feed { packets, shared: Some(shared), caged, led: None };
     let watched = viewer::run(&gpu, feed, (format.width, format.height), Some(telemetry.clone()));
     let usage = usage.stop();
     runtime.block_on(door.close());

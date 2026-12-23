@@ -11,9 +11,11 @@ use crate::host::{self, Picture, Source};
 use crate::net::{self, Net};
 use crate::pair;
 use crate::pause::Pause;
+use crate::peek::Small;
 use crate::private::Near;
 use crate::share::{self, Entry, Room};
 use crate::sound::{self, Audience};
+pub use crate::viewer::Led;
 use crate::viewer::{self, Feed};
 use crate::watch::{Door, Session, Shared};
 use anyhow::{Result, bail, ensure};
@@ -45,6 +47,8 @@ pub struct Options {
 pub struct Limits {
     /// None for the source's own.
     pub size: Option<(u32, u32)>,
+    /// The most for the longer side of the source's own size.
+    pub longest: Option<u32>,
     /// Bits per second. None for what suits the size and the frame rate.
     pub bitrate: Option<u64>,
 }
@@ -69,8 +73,13 @@ pub fn format((width, height): (u32, u32), fps: u32, bitrate: Option<u64>) -> Fo
 }
 
 impl Limits {
-    fn suit(&self, size: (u32, u32), fps: u32) -> Format {
-        format(suitable(self.size.unwrap_or(size)), fps, self.bitrate)
+    /// The format for something of this size.
+    pub fn suit(&self, size: (u32, u32), fps: u32) -> Format {
+        let size = self.size.unwrap_or_else(|| {
+            let shrink = self.longest.map_or(1.0, |most| most as f64 / size.0.max(size.1).max(1) as f64).min(1.0);
+            ((size.0 as f64 * shrink).round() as u32, (size.1 as f64 * shrink).round() as u32)
+        });
+        format(suitable(size), fps, self.bitrate)
     }
 }
 
@@ -140,6 +149,12 @@ impl Control {
     /// Hangs up on a viewer. They cannot come back unless they are asked about anew.
     pub fn remove(&self, viewer: u64) {
         self.0.room.remove_viewer(viewer);
+    }
+
+    /// Whether to make small copies of what viewers get, and the newest one.
+    pub fn peek(&self, wanted: bool) -> Option<Small> {
+        self.0.room.orders.peek.store(wanted, Relaxed);
+        self.0.room.orders.seen.lock().unwrap().take()
     }
 
     /// Ends the share. `Share::run` returns soon.
@@ -395,6 +410,16 @@ impl Remote {
         self.0.begun.get().inspect(|shared| shared.volume.store(volume, Relaxed));
     }
 
+    /// Whether it is muted now. The M key does that too.
+    pub fn is_muted(&self) -> bool {
+        self.0.begun.get().is_some_and(|shared| shared.muted.load(Relaxed))
+    }
+
+    /// Puts these words over the picture, if the window is `Led`.
+    pub fn write(&self, words: String) {
+        self.0.begun.get().inspect(|shared| *shared.board.written.lock().unwrap() = words);
+    }
+
     /// How it goes, and how many pictures were shown in the last second.
     pub fn figures(&self) -> Option<(Figures, u32)> {
         let shared = self.0.begun.get()?;
@@ -465,8 +490,9 @@ impl Watch {
         Ok(Self { gpu, door, session, shared, caged, runtime, _host: host })
     }
 
-    /// Shows the share in a window of its own on this thread, until either side ends it.
-    pub fn run(self) -> Result<()> {
+    /// Shows the share in a window of its own on this thread, until either side ends it. The command line leaves the
+    /// window to itself, without `led`.
+    pub fn run(self, led: Option<Led>) -> Result<()> {
         let Self { gpu, door, session, shared, caged, runtime, .. } = self;
         let size = (session.welcome.width, session.welcome.height);
         let (frames, packets) = std::sync::mpsc::channel();
@@ -475,7 +501,7 @@ impl Watch {
             async move { door.stay(session, frames, &shared).await }
         });
         let tell = shared.tell.clone();
-        let watched = viewer::run(&gpu, Feed { packets, shared: Some(shared), caged }, size, None);
+        let watched = viewer::run(&gpu, Feed { packets, shared: Some(shared), caged, led }, size, None);
         if receiving.is_finished()
             && let Ok(Some(reason)) = runtime.block_on(receiving)
         {
@@ -622,7 +648,7 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::sync::mpsc::{Receiver, channel};
     use std::time::Instant;
-    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::Foundation::{COLORREF, LPARAM, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::*;
     use windows::core::{HSTRING, w};
 
@@ -635,10 +661,13 @@ mod tests {
         fn new(name: &'static str, (width, height): (i32, i32)) -> Self {
             let (tell, ready) = channel();
             std::thread::spawn(move || unsafe {
-                let style = WS_POPUP | WS_VISIBLE;
+                // SS_WHITERECT, so that it differs from a pause. Only a layered window is painted out there.
+                let style = WS_POPUP | WS_VISIBLE | WINDOW_STYLE(6);
+                let kind = WS_EX_NOACTIVATE | WS_EX_LAYERED;
                 let title = HSTRING::from(name);
-                CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), &title, style, -9000, 0, width, height, None, None, None, None)
-                    .unwrap();
+                let hwnd =
+                    CreateWindowExW(kind, w!("STATIC"), &title, style, -9000, 0, width, height, None, None, None, None).unwrap();
+                SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA).unwrap();
                 tell.send(windows::Win32::System::Threading::GetCurrentThreadId()).unwrap();
                 let mut msg = MSG::default();
                 while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
@@ -740,13 +769,32 @@ mod tests {
 
         let size = |wanted: (u32, u32)| until(&format!("{wanted:?}"), || packets.try_iter().any(|p| p.size == wanted));
         size((640, 360));
+        // Peeks at what viewers get.
+        let mut dark = None;
+        let mut peek = |wanted: bool, what: &str| {
+            until(what, || {
+                let seen = control.peek(true);
+                dark = seen.map(|s| (s.size, s.rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0; 3]))).or(dark);
+                dark == Some(((480, 270), wanted))
+            })
+        };
+        peek(false, "a picture");
+        control.pause();
+        peek(true, "black");
+        control.pause();
+        peek(false, "a picture again");
+        control.peek(false);
+        control.limit(Limits { longest: Some(512), ..Default::default() });
+        size((512, 288));
+        control.limit(Limits::default());
         control.switch(two.0.clone());
         size((800, 450));
         control.switch(gone);
         hear(&events, "a refusal", |e| matches!(e, Event::NotSwitched(_)).then_some(()));
-        control.limit(Limits { size: Some((400, 226)), bitrate: Some(1_500_000) });
+        control.limit(Limits { size: Some((400, 226)), longest: None, bitrate: Some(1_500_000) });
         size((400, 226));
         until("a lower rate", || control.0.room.orders.bitrate.load(Relaxed) <= 1_500_000);
+        seen.try_iter().for_each(drop);
         control.pause();
         hear(&seen, "a pause", |e| matches!(e, Event::HostPaused(true)).then_some(()));
         assert!(control.is_paused());

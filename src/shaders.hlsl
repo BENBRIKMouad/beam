@@ -84,6 +84,15 @@ float2 ps_uv(Vertex v) : SV_Target {
     return (128 + 224 * float2((c.b - y) / 1.8556, (c.r - y) / 1.5748)) / 255;
 }
 
+// A small copy to look at. Each of its pixels stands for many, so it takes 16 looks.
+float4 ps_small(Vertex v) : SV_Target {
+    float2 right = ddx(v.uv), down = ddy(v.uv);
+    float3 sum = 0;
+    [unroll] for (int i = 0; i < 16; i++)
+        sum += colour((v.uv + right * ((i % 4 - 1.5) / 4) + down * ((i / 4 - 1.5) / 4)) * used);
+    return float4(sum / 16, 1);
+}
+
 // ---- NV12 to the window ----------------------------------------------------
 
 Texture2DArray<float> plane_y : register(t0);
