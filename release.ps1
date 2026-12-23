@@ -18,7 +18,7 @@ $texts = [ordered]@{}
 foreach ($package in $meta.packages | Where-Object name -NE 'beam' | Sort-Object name) {
     $name = "$($package.name) $($package.version) ($($package.license))"
     $files = Get-ChildItem (Split-Path $package.manifest_path) -File | Where-Object Name -Match '^(licen[sc]e|copying|notice|unlicense)'
-    $found = if ($files) { $files | ForEach-Object { (Get-Content -Raw $_).Trim() } } else { "The package has no licence file of its own. Used under Apache-2.0 where offered, whose text is in this file.`nSource: https://crates.io/crates/$($package.name)/$($package.version)" }
+    $found = if ($files) { $files | ForEach-Object { (Get-Content -Raw $_).Trim() } } else { "The package has no licence file of its own. It is used under the licence named above; the text of Apache-2.0 is in this file.`nSource: https://crates.io/crates/$($package.name)/$($package.version)" }
     foreach ($text in $found) { $texts[$text] = @($texts[$text]) + $name | Where-Object { $_ } }
 }
 $texts.GetEnumerator() | ForEach-Object { "$($_.Value -join "`n")`n`n$($_.Key)`n`n$('-' * 80)`n" } |

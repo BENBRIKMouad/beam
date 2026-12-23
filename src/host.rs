@@ -1,5 +1,5 @@
 //! The sharing side: a steady clock pulls pictures from the source and encodes them.
-use crate::codec::{Encoder, Format, Packet};
+use crate::codec::{Coding, Encoder, Format, Packet};
 use crate::gpu::{Gpu, Pass, ToNv12, go_first, texture_desc};
 use crate::telemetry::{Stage, micros, now};
 use anyhow::Result;
@@ -149,14 +149,17 @@ pub fn run(
                 *orders.format.lock().unwrap() = format;
             }
             let wanted = orders.av1.load(Relaxed);
-            if resized || wanted != av1 || (bitrate != encoder.bitrate() && !encoder.set_bitrate(bitrate)) {
+            let changed = resized || wanted != av1;
+            if changed || (bitrate != encoder.bitrate() && !encoder.set_bitrate(bitrate)) {
                 av1 = wanted;
-                encoder = match open(format, av1) {
+                // For another bitrate alone, do not try again what this GPU could not do before.
+                let coding = if changed { av1 } else { encoder.coding == Coding::Av1 };
+                encoder = match open(format, coding) {
                     Ok(new) => new,
                     // Perhaps there was no room for two at a time.
                     Err(_) => {
                         drop(encoder);
-                        open(format, av1)?
+                        open(format, coding)?
                     }
                 };
                 last_key = None;

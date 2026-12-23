@@ -11,7 +11,6 @@ use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::*;
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
-
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Direct3D11::{D3D11_TEXTURE2D_DESC, ID3D11ShaderResourceView, ID3D11Texture2D};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
@@ -151,7 +150,7 @@ pub struct Capture {
     /// How long to wait for a new picture before repeating the last one.
     patience: Duration,
     white: White,
-    /// Since when pictures do not fit their textures, because the size or HDR changed.
+    /// When a picture last did not fit its texture, because the size or HDR changed.
     misfit: Option<Instant>,
     /// Windows writes into this texture again once the frame is dropped.
     held: Option<(Direct3D11CaptureFrame, Picture)>,
@@ -231,8 +230,11 @@ impl Source for Capture {
         // Once the size has changed, nothing more may come until something moves. But a new feed always
         // starts with a picture.
         if self.misfit.is_some_and(|t| t.elapsed() > Duration::from_millis(150)) {
-            self.feed = Feed::open(&self.target, &self.device, hdr, &self.arrived)?;
-            self.misfit = None;
+            match Feed::open(&self.target, &self.device, hdr, &self.arrived) {
+                Ok(feed) => (self.feed, self.misfit) = (feed, None),
+                // It may be hidden or changing at this very moment. Keep the old one and try again.
+                Err(_) => self.misfit = Some(Instant::now()),
+            }
         }
         if let Some(frame) = self.newest() {
             let size = frame.ContentSize()?;
@@ -265,7 +267,7 @@ impl Source for Capture {
             if fits || size.Width <= 0 || size.Height <= 0 {
                 self.misfit = None;
             } else {
-                self.misfit.get_or_insert(Instant::now());
+                self.misfit = Some(Instant::now());
                 self.feed.pool.Recreate(&self.device, format(hdr), BUFFERS, size)?;
             }
             return Ok(self.held.as_ref().map(|(_, p)| p.clone()));

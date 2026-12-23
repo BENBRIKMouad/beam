@@ -191,7 +191,6 @@ const AMD: Make = Make {
         ("usage", "ultralowlatency"),
         ("quality", "speed"),
         ("rc", "cbr"),
-        ("latency", "1"),
         ("async_depth", "1"),
         ("forced_idr", "1"),
         ("filler_data", "0"),
@@ -277,7 +276,7 @@ impl Encoder {
                 c.flags |= AV_CODEC_FLAG_LOW_DELAY as c_int;
             }
             let more: &[_] = match (amd, coding) {
-                (true, Coding::Hevc) => &[("header_insertion_mode", "idr")],
+                (true, Coding::Hevc) => &[("header_insertion_mode", "idr"), ("latency", "1")],
                 (true, Coding::Av1) => &[("header_insertion_mode", "gop"), ("align", "64x16")],
                 _ => &[],
             };
@@ -369,7 +368,6 @@ fn frame_pool(gpu: &Gpu, format: Format, intel: bool) -> Result<Shared> {
         let pool = Shared(av_hwframe_ctx_alloc(hw_device(gpu)?.0));
         ensure!(!pool.0.is_null(), "out of memory");
         let frames = &mut *((*pool.0).data as *mut AVHWFramesContext);
-
         frames.format = AVPixelFormat::AV_PIX_FMT_D3D11;
         frames.sw_format = AVPixelFormat::AV_PIX_FMT_NV12;
         // FFmpeg tells Intel's encoder that textures are this much larger than the picture.
