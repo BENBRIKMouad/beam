@@ -290,3 +290,39 @@ The gates from `PROMPT.md` with this version, 5120x2160@120 for 60 s:
 
 In one earlier run with `--sandbox`, 1 of 1198 pictures counted as wrong. That did not happen again in the next 47,000 or so. The likely
 cause was the check itself, which could copy a picture into a texture that was still being read. It no longer does.
+
+## The engine as a library (2026-12-23)
+
+`beam` before and after, in turns: `bench --link clean --seconds 12`, 5120x2160@120.
+
+| | Pictures delivered | Made to on screen, p50 / p95 | CPU |
+|---|---|---|---|
+| before | 97.64% / 97.71% | 24.0 / 34.7 and 23.7 / 33.6 ms | 0.19 / 0.20 cores |
+| after | 97.71% / 97.64% | 24.4 / 31.4 and 23.8 / 32.2 ms | 0.20 / 0.20 cores |
+
+The missing pictures are those of the first third of a second. Over 60 s with `--sandbox`, 99.51% were delivered.
+
+## The app's window (2026-12-23)
+
+So far with made-up data. A 3440x1440 monitor at 144 Hz, the window beyond its edge, going through every screen and movement.
+
+| | Budget | Measured |
+|---|---|---|
+| From one picture to the next | 6.94 ms | 6.90 ms, p99 7.11 |
+| Late by a picture or more | < 1% | 0.18% |
+| Work for each picture, median | | 0.22 ms |
+| CPU while nothing moves | 0% | 0% on every screen |
+| Private memory | 100 MB | 63 to 104 MB |
+
+Whether it costs the video something: `bench --capture --load 6 --seconds 12`, which draws like a heavy game, in turns with the
+window moving all the time or not there.
+
+| | Pictures delivered | Made to decoded, p50 / p95 | The game draws |
+|---|---|---|---|
+| without the app | 1437 / 1437 of 1440 | 8.5 / 12.6 and 8.4 / 12.7 ms | 169 fps |
+| the app moving | 1437 / 1437 of 1440 | 7.3 / 10.6 and 7.3 / 10.6 ms | 180 fps |
+
+It takes no picture from the video. Why the game is even faster then is unknown; perhaps the GPU clocks higher. The window itself
+suffers more: next to that load, 0.8% and 2.6% of its pictures were late, and one took a quarter of a second.
+
+Not measured: a second monitor with another refresh rate, the window in plain sight, and other graphics cards.
