@@ -1,0 +1,102 @@
+//! Reads a code while it is being typed or pasted.
+
+/// The list that the engine makes codes from.
+const WORDS: &str = include_str!("../../src/words.txt");
+const LENGTH: usize = 5;
+
+#[derive(Debug, PartialEq)]
+pub enum Typed {
+    Nothing,
+    /// So many words are fine, and the unfinished one could become this.
+    Partly(usize, Option<&'static str>),
+    /// This is not one of the words, but may be meant to be that one.
+    Wrong(String, Option<&'static str>),
+    TooMany,
+    /// A whole code, the way the engine wants it.
+    Whole(String),
+}
+
+fn find(word: &str) -> Option<&'static str> {
+    WORDS.lines().find(|w| *w == word)
+}
+
+pub fn read(text: &str) -> Typed {
+    let text = text.to_lowercase();
+    let words: Vec<&str> = text.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty()).collect();
+    // Pasted from a message, with other words around it. A code is the only place with hyphens like that.
+    if let Some(code) = text.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_ascii_alphabetic())).find(|w| {
+        let parts: Vec<_> = w.split('-').collect();
+        parts.len() == LENGTH && parts.iter().all(|p| find(p).is_some())
+    }) {
+        return Typed::Whole(code.into());
+    }
+    let Some((last, before)) = words.split_last() else { return Typed::Nothing };
+    if let Some(wrong) = before.iter().find(|w| find(w).is_none()) {
+        return Typed::Wrong(wrong.to_string(), closest(wrong));
+    }
+    if words.len() > LENGTH {
+        return Typed::TooMany;
+    }
+    if find(last).is_some() {
+        return if words.len() == LENGTH { Typed::Whole(words.join("-")) } else { Typed::Partly(words.len(), None) };
+    }
+    match WORDS.lines().find(|w| w.starts_with(last)) {
+        Some(word) => Typed::Partly(before.len(), Some(word)),
+        None => Typed::Wrong(last.to_string(), closest(last)),
+    }
+}
+
+/// A word that is one or two slips away.
+fn closest(word: &str) -> Option<&'static str> {
+    WORDS.lines().map(|w| (slips(word, w), w)).min().filter(|(n, _)| *n <= 2).map(|(_, w)| w)
+}
+
+/// Letters to add, drop, change or swap with the next one.
+fn slips(a: &str, b: &str) -> usize {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut rows = vec![vec![0; b.len() + 1]; a.len() + 1];
+    for i in 0..=a.len() {
+        for j in 0..=b.len() {
+            rows[i][j] = if i == 0 || j == 0 {
+                i + j
+            } else {
+                let change = rows[i - 1][j - 1] + (a[i - 1] != b[j - 1]) as usize;
+                let best = change.min(rows[i - 1][j] + 1).min(rows[i][j - 1] + 1);
+                let swapped = i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1];
+                if swapped { best.min(rows[i - 2][j - 2] + 1) } else { best }
+            };
+        }
+    }
+    rows[a.len()][b.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CODE: &str = "copper-otter-lantern-walnut-quill";
+
+    #[test]
+    fn a_code_is_found_however_it_is_written() {
+        for text in [
+            CODE,
+            "Copper Otter  lantern walnut quill ",
+            "COPPER-OTTER-LANTERN-WALNUT-QUILL",
+            "hey, use copper-otter-lantern-walnut-quill, see you there",
+            "beam copper-otter-lantern-walnut-quill",
+            "\"copper-otter-lantern-walnut-quill\".",
+        ] {
+            assert_eq!(read(text), Typed::Whole(CODE.into()), "{text}");
+        }
+    }
+
+    #[test]
+    fn typing_is_followed_word_by_word() {
+        assert_eq!(read(" "), Typed::Nothing);
+        assert_eq!(read("copper"), Typed::Partly(1, None));
+        assert!(matches!(read("copper-lant"), Typed::Partly(1, Some(w)) if w.starts_with("lant")));
+        assert_eq!(read("copper-ottre-lantern"), Typed::Wrong("ottre".into(), Some("otter")));
+        assert_eq!(read("copper-xqzvvk"), Typed::Wrong("xqzvvk".into(), None));
+        assert_eq!(read("copper otter lantern walnut quill copper"), Typed::TooMany);
+    }
+}

@@ -1,0 +1,510 @@
+//! Every screen in every state, with made-up people, programs and pictures.
+use crate::code::Typed;
+use crate::*;
+use anyhow::{Context, bail};
+use slint::platform::{Key, WindowEvent};
+use slint::{ComponentHandle, Image, LogicalPosition, ModelRc, SharedString, VecModel, Window};
+use std::path::PathBuf;
+
+pub const SCREENS: [&str; 25] = [
+    "home",
+    "home-empty",
+    "home-code",
+    "home-wrong",
+    "home-many",
+    "picker",
+    "picker-code",
+    "picker-monitor",
+    "picker-keys",
+    "sharing",
+    "sharing-friends",
+    "sharing-full",
+    "sharing-many",
+    "paused",
+    "bar",
+    "bar-paused",
+    "question",
+    "waiting",
+    "watching",
+    "watching-plain",
+    "watching-names",
+    "home-keys",
+    "watching-trouble",
+    "watching-paused",
+    "marks",
+];
+
+const CODE: &str = "copper-otter-lantern-walnut-quill";
+
+fn list<T: Clone + 'static>(items: impl IntoIterator<Item = T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from_iter(items))
+}
+
+fn friends(many: bool) -> ModelRc<Friend> {
+    let few = [("Anna", true), ("Ben", false), ("Mika", false)];
+    let more = [("Oliver-Alexander from the climbing club", true), ("Jo", false), ("Sana", true), ("Theo", false), ("Lu", false)];
+    list(few.iter().chain(more.iter().take(if many { 5 } else { 0 })).map(|(name, sharing)| Friend {
+        name: (*name).into(),
+        letter: name[..1].into(),
+        sharing: *sharing,
+    }))
+}
+
+fn viewers(count: usize) -> ModelRc<Viewer> {
+    let all = [
+        ("Anna", "Direct", "14 ms", 3),
+        ("Viewer 2", "Tailscale", "31 ms", 3),
+        ("Viewer 3", "Relayed", "96 ms", 1),
+        ("Ben", "Direct", "22 ms", 3),
+        ("Oliver-Alexander from the climbing club", "Direct", "48 ms", 2),
+        ("Mika", "Direct", "18 ms", 3),
+        ("Viewer 7", "Tailscale", "40 ms", 2),
+        ("Sana", "Direct", "27 ms", 3),
+    ];
+    list(all.into_iter().take(count).map(|(name, route, delay, mark)| Viewer {
+        name: name.into(),
+        route: route.into(),
+        delay: delay.into(),
+        mark,
+    }))
+}
+
+fn sources() -> (ModelRc<Source>, ModelRc<Source>, Image) {
+    // Drawn once, because the tests open many windows.
+    thread_local!(static DRAWN: (ModelRc<Source>, ModelRc<Source>, Image) = draw_sources());
+    DRAWN.with(Clone::clone)
+}
+
+fn draw_sources() -> (ModelRc<Source>, ModelRc<Source>, Image) {
+    let game = art::game(640, 360);
+    let window = |name: &str, program: &str, picture: Image| Source {
+        name: name.into(),
+        program: program.into(),
+        picture,
+        ..Default::default()
+    };
+    let monitor = |name: &str, size: &str, picture: Image| Source {
+        name: name.into(),
+        size: size.into(),
+        picture,
+        monitor: true,
+        ..Default::default()
+    };
+    let windows = [
+        window("Glider over Lake Aru", "Glider", game.clone()),
+        window("Cabins for the weekend, 6 results, sorted by distance", "Browser", art::page(480, 270)),
+        window("notes.txt", "Editor", art::text(480, 270, 0xfdfdfb, 0x2b2b2b, 0xb4552d, false)),
+        window("main.rs", "Code", art::text(480, 270, 0x1c1f26, 0xe3e6ea, 0x7fb4a2, true)),
+    ];
+    let monitors = [
+        monitor("Main monitor", "3440 x 1440, 144 Hz", art::desktop(480, 270, false)),
+        monitor("Monitor 2", "1920 x 1080, 60 Hz", art::desktop(480, 270, true)),
+    ];
+    (list(windows), list(monitors), game)
+}
+
+/// What the field says while someone types.
+fn note(window: &MainWindow, text: &str) {
+    let (note, wrong, ready) = match code::read(text) {
+        Typed::Nothing => (String::new(), false, false),
+        Typed::Partly(1, None) => ("1 of 5 words".into(), false, false),
+        Typed::Partly(n, None) => (format!("{n} of 5 words"), false, false),
+        Typed::Partly(n, Some(word)) => (format!("{n} of 5 words. Next: {word}"), false, false),
+        Typed::Wrong(word, meant) => {
+            let word: String = word.chars().take(20).collect();
+            (
+                meant.map_or(format!("No code has the word {word}."), |m| format!("No code has the word {word}. Is it {m}?")),
+                true,
+                false,
+            )
+        }
+        Typed::TooMany => ("A code has only 5 words.".into(), true, false),
+        Typed::Whole(_) => ("Looks right.".into(), false, true),
+    };
+    window.set_code_note(note.into());
+    window.set_code_wrong(wrong);
+    window.set_code_ready(ready);
+}
+
+/// Broken after a hyphen, so that even the longest words fit at this size.
+fn code_lines(code: &str) -> ModelRc<SharedString> {
+    let mut lines = vec![String::new()];
+    for word in code.split_inclusive('-') {
+        if lines.last().unwrap().len() + word.len() > 22 {
+            lines.push(String::new());
+        }
+        lines.last_mut().unwrap().push_str(word);
+    }
+    list(lines.into_iter().map(SharedString::from))
+}
+
+fn main_window(screen: &str) -> Result<MainWindow> {
+    let window = MainWindow::new()?;
+    let (windows, monitors, game) = sources();
+    window.set_windows(windows);
+    window.set_monitors(monitors);
+    window.set_preview(game);
+    window.set_what("Glider over Lake Aru".into());
+    window.set_since("12:41".into());
+    window.set_code_lines(code_lines(CODE));
+    window.set_number("442 490".into());
+    window.set_friends(friends(screen == "home-many"));
+    window.set_viewers(viewers(2));
+    match screen {
+        "home-empty" => window.set_friends(list([])),
+        "home-code" => window.set_code(CODE.into()),
+        "home-wrong" => window.set_code("copper-ottre-lantern".into()),
+        "picker" | "picker-keys" => window.set_page(Page::Picker),
+        "picker-code" => {
+            window.set_page(Page::Picker);
+            window.set_friends_only(false);
+        }
+        "picker-monitor" => {
+            window.set_page(Page::Picker);
+            window.set_chosen(4);
+        }
+        "waiting" => window.set_page(Page::Waiting),
+        _ => {}
+    }
+    if screen.starts_with("sharing") || screen == "paused" {
+        window.set_page(Page::Sharing);
+        window.set_friends_only(screen == "sharing-friends");
+        match screen {
+            "sharing" => window.set_viewers(viewers(1)),
+            "sharing-full" => {
+                window.set_code_hidden(true);
+                window.set_viewers(viewers(4));
+            }
+            "sharing-many" => {
+                window.set_code_hidden(true);
+                window.set_expected(8);
+                window.set_viewers(viewers(8));
+            }
+            _ => {}
+        }
+    }
+    note(&window, &window.get_code());
+
+    // Enough behind the buttons to walk through it.
+    let on = |act: fn(&MainWindow)| {
+        let weak = window.as_weak();
+        move || {
+            if let Some(window) = weak.upgrade() {
+                act(&window)
+            }
+        }
+    };
+    window.on_go(on(|w| {
+        w.set_viewers(viewers(if w.get_friends_only() { 2 } else { 1 }));
+        w.set_page(Page::Sharing);
+    }));
+    window.on_join(on(|w| w.set_page(Page::Waiting)));
+    window.on_pause(on(|w| w.global::<Theme>().set_paused(!w.global::<Theme>().get_paused())));
+    window.on_stop(on(|w| {
+        w.global::<Theme>().set_paused(false);
+        w.set_copied(false);
+        w.set_page(Page::Home);
+    }));
+    let weak = window.as_weak();
+    window.on_code_edited(move |text| note(&weak.unwrap(), &text));
+    let open: std::rc::Rc<std::cell::RefCell<Option<WatchWindow>>> = Default::default();
+    window.on_watch(move |name| {
+        if let Ok(watch) = watch_window("watching") {
+            watch.set_who(name);
+            _ = watch.show();
+            *open.borrow_mut() = Some(watch);
+        }
+    });
+    Ok(window)
+}
+
+fn watch_window(screen: &str) -> Result<WatchWindow> {
+    let window = WatchWindow::new()?;
+    window.set_picture(art::game(1720, 720));
+    window.set_who("Anna".into());
+    window.set_figures("120 fps, 3440x1440, 31.2 Mbps\ndirect, 14 ms, 29 ms buffer".into());
+    match screen {
+        "watching-plain" => window.set_controls(false),
+        "watching-trouble" => {
+            window.set_controls(false);
+            window.set_trouble("Anna's upload is slow, so the picture is smaller for now".into());
+        }
+        "watching-paused" => window.set_paused(true),
+        _ => window.set_show_figures(true),
+    }
+    let weak = window.as_weak();
+    window.on_leave(move || _ = weak.unwrap().hide());
+    let weak = window.as_weak();
+    window.on_fullscreen(move || {
+        let window = weak.unwrap();
+        window.window().set_fullscreen(!window.window().is_fullscreen());
+    });
+    Ok(window)
+}
+
+pub fn run(screen: &str, dark: bool, picture: Option<PathBuf>) -> Result<()> {
+    if !SCREENS.contains(&screen) {
+        bail!("no such screen, see --demo list");
+    }
+    // Each window has a theme of its own.
+    macro_rules! show {
+        ($window:expr) => {{
+            let window = $window;
+            window.global::<Theme>().set_dark(dark);
+            window.global::<Theme>().set_paused(screen == "paused" || screen == "bar-paused");
+            finish(screen, &window, picture)
+        }};
+    }
+    match screen {
+        "bar" | "bar-paused" => {
+            let window = BarWindow::new()?;
+            window.set_viewers(3);
+            show!(window)
+        }
+        "question" => {
+            let window = QuestionWindow::new()?;
+            window.set_address("203.0.113.24".into());
+            window.set_number("442 490".into());
+            window.set_left(41);
+            show!(window)
+        }
+        "marks" => show!(MarksWindow::new()?),
+        s if s.starts_with("watching") => show!(watch_window(s)?),
+        s => show!(main_window(s)?),
+    }
+}
+
+fn finish(screen: &str, window: &(impl ComponentHandle + 'static), picture: Option<PathBuf>) -> Result<()> {
+    let Some(path) = picture else { return Ok(window.run()?) };
+    window.show()?;
+    let screen = screen.to_owned();
+    let result = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let done = result.clone();
+    let weak = window.as_weak();
+    // What only shows up while somebody uses it.
+    let weak_too = window.as_weak();
+    slint::Timer::single_shot(std::time::Duration::from_millis(100), move || {
+        let Some(window) = weak_too.upgrade() else { return };
+        let send = |event| _ = window.window().dispatch_event_with_result(event);
+        match &screen[..] {
+            "watching-names" => send(WindowEvent::PointerMoved { position: LogicalPosition::new(988.0, 406.0) }),
+            "home-keys" | "picker-keys" => {
+                for _ in 0..if screen == "home-keys" { 2 } else { 8 } {
+                    send(WindowEvent::KeyPressed { text: Key::Tab.into() });
+                    send(WindowEvent::KeyReleased { text: Key::Tab.into() });
+                }
+            }
+            _ => {}
+        }
+    });
+    slint::Timer::single_shot(std::time::Duration::from_millis(500), move || {
+        *done.borrow_mut() = Some(weak.upgrade().context("no window").and_then(|w| save(w.window(), &path)));
+        _ = slint::quit_event_loop();
+    });
+    slint::run_event_loop()?;
+    result.take().context("no picture")?
+}
+
+fn save(window: &Window, path: &std::path::Path) -> Result<()> {
+    let picture = window.take_snapshot()?;
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(path)?), picture.width(), picture.height());
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.write_header()?.write_image_data(picture.as_bytes())?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use i_slint_backend_testing::{AccessibleRole, ElementRoot, init_no_event_loop};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    fn press(window: &Window, key: impl Into<SharedString>) {
+        let text = key.into();
+        window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        window.dispatch_event(WindowEvent::KeyReleased { text });
+    }
+
+    fn started(window: &Window, width: f32, height: f32) {
+        window.dispatch_event(WindowEvent::Resized { size: slint::LogicalSize::new(width, height) });
+        window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+    }
+
+    /// What `key` does after 0, 1, 2... times Tab. Each time in a new window.
+    fn reach(screen: &str, key: Key, tabs: usize) -> Vec<String> {
+        let mut done = Vec::new();
+        for tab in 0..tabs {
+            let window = main_window(screen).unwrap();
+            started(window.window(), 920.0, 660.0);
+            let said = Rc::new(RefCell::new(String::new()));
+            macro_rules! note {
+                ($on:ident, $what:expr) => {{
+                    let said = said.clone();
+                    window.$on(move || *said.borrow_mut() = $what.into());
+                }};
+            }
+            note!(on_go, "go");
+            note!(on_join, "join");
+            note!(on_pause, "pause");
+            note!(on_stop, "stop");
+            note!(on_shrink, "shrink");
+            let watched = said.clone();
+            window.on_watch(move |name| *watched.borrow_mut() = format!("watch {name}"));
+            let before =
+                (window.get_page(), window.get_chosen(), window.get_friends_only(), window.get_sound(), window.get_copied());
+            for _ in 0..tab {
+                press(window.window(), Key::Tab);
+            }
+            press(window.window(), key);
+            let after =
+                (window.get_page(), window.get_chosen(), window.get_friends_only(), window.get_sound(), window.get_copied());
+            if before.0 != after.0 {
+                *said.borrow_mut() = format!("page {:?}", after.0);
+            }
+            if before.1 != after.1 {
+                *said.borrow_mut() = format!("chosen {}", after.1);
+            }
+            if before.2 != after.2 {
+                *said.borrow_mut() = format!("friends only {}", after.2);
+            }
+            if before.3 != after.3 {
+                *said.borrow_mut() = format!("sound {}", after.3);
+            }
+            if before.4 != after.4 {
+                *said.borrow_mut() = "copied".into();
+            }
+            done.push(said.take());
+        }
+        done
+    }
+
+    fn has(all: &[String], wanted: &[&str]) {
+        for what in wanted {
+            assert!(all.iter().any(|x| x == what), "{what} cannot be reached, only {all:?}");
+        }
+    }
+
+    #[test]
+    fn everything_works_with_the_keyboard() {
+        init_no_event_loop();
+        has(&reach("home-code", Key::Return, 8), &["page Picker", "join", "watch Anna"]);
+        has(&reach("home-code", Key::Space, 8), &["page Picker", "join", "watch Anna"]);
+        let picker =
+            ["page Home", "chosen 1", "chosen 2", "chosen 3", "chosen 4", "chosen 5", "friends only false", "sound false", "go"];
+        has(&reach("picker", Key::Return, 20), &picker);
+        has(&reach("sharing", Key::Return, 10), &["copied", "shrink", "pause", "page Picker", "stop"]);
+        has(&reach("waiting", Key::Return, 3), &["page Home"]);
+    }
+
+    #[test]
+    fn enter_never_lets_anyone_in() {
+        init_no_event_loop();
+        let answers = |key: Key, tabs: usize, ready: bool| {
+            let window = QuestionWindow::new().unwrap();
+            window.set_ready(ready);
+            started(window.window(), 400.0, 372.0);
+            let said = Rc::new(RefCell::new(Vec::new()));
+            let answered = said.clone();
+            window.on_answer(move |yes| answered.borrow_mut().push(yes));
+            for _ in 0..tabs {
+                press(window.window(), Key::Tab);
+            }
+            press(window.window(), key);
+            said.take()
+        };
+        for tabs in 0..6 {
+            assert!(answers(Key::Return, tabs, true).is_empty(), "Enter after {tabs} times Tab");
+            assert!(answers(Key::Space, tabs, false).is_empty(), "too early after {tabs} times Tab");
+        }
+        // Nothing is chosen beforehand either.
+        assert!(answers(Key::Space, 0, true).is_empty());
+        assert_eq!(answers(Key::Space, 1, true), [false]);
+        assert_eq!(answers(Key::Space, 2, true), [true]);
+    }
+
+    #[test]
+    fn letters_work_while_watching() {
+        init_no_event_loop();
+        let window = watch_window("watching").unwrap();
+        started(window.window(), 1075.0, 450.0);
+        press(window.window(), "m");
+        press(window.window(), "s");
+        assert!(window.get_muted() && !window.get_show_figures());
+        // Also from one of the buttons.
+        press(window.window(), Key::Tab);
+        press(window.window(), "m");
+        assert!(!window.get_muted());
+    }
+
+    fn check_controls(screen: &str, root: &impl ElementRoot) {
+        let mut names = Vec::new();
+        for element in root.root_element().query_descendants().find_all() {
+            use AccessibleRole::*;
+            let Some(Button | Checkbox | RadioButton | Slider | TextInput) = element.accessible_role() else { continue };
+            let name = element.accessible_label().unwrap_or_default().to_string();
+            assert!(!name.is_empty(), "something without a name on {screen}");
+            let height = element.size().height;
+            assert!(height >= 32.0 || element.accessible_role() == Some(TextInput), "{name} on {screen} is only {height} high");
+            names.push(name);
+        }
+        let count = names.len();
+        assert!(count > 0, "nothing on {screen}");
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), count, "two things with the same name on {screen}: {names:?}");
+    }
+
+    #[test]
+    fn everything_has_a_name_of_its_own_and_is_large_enough() {
+        init_no_event_loop();
+        for screen in SCREENS {
+            match screen {
+                "marks" => continue,
+                "bar" | "bar-paused" => check_controls(screen, &BarWindow::new().unwrap()),
+                "question" => check_controls(screen, &QuestionWindow::new().unwrap()),
+                "watching-plain" | "watching-trouble" => continue,
+                s if s.starts_with("watching") => check_controls(s, &watch_window(s).unwrap()),
+                s => {
+                    let window = main_window(s).unwrap();
+                    started(window.window(), 920.0, 660.0);
+                    check_controls(s, &window)
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn colours_can_be_told_apart() {
+        init_no_event_loop();
+        fn light(c: slint::Color) -> f64 {
+            let part = |v: u8| {
+                let v = f64::from(v) / 255.0;
+                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * part(c.red()) + 0.7152 * part(c.green()) + 0.0722 * part(c.blue())
+        }
+        let window = MainWindow::new().unwrap();
+        let t = window.global::<Theme>();
+        for (dark, paused) in [(true, false), (true, true), (false, false), (false, true)] {
+            t.set_dark(dark);
+            t.set_paused(paused);
+            let mut pairs = vec![
+                ("white on rose", t.get_on_rose(), t.get_rose()),
+                ("white on deep rose", t.get_on_rose(), t.get_rose_deep()),
+                ("on amber", t.get_on_amber(), t.get_amber()),
+            ];
+            for (ground, colour) in [("ground", t.get_ground()), ("raised", t.get_raised()), ("high", t.get_high())] {
+                pairs.push((ground, t.get_text(), colour));
+                pairs.push((ground, t.get_quiet(), colour));
+            }
+            pairs.push(("green", t.get_green(), t.get_raised()));
+            pairs.push(("wrong", t.get_wrong(), t.get_raised()));
+            for (name, ink, under) in pairs {
+                let (a, b) = (light(ink).max(light(under)), light(ink).min(light(under)));
+                let ratio = (a + 0.05) / (b + 0.05);
+                assert!(ratio >= 4.5, "{name}, dark {dark}, paused {paused}: only {ratio:.2}");
+            }
+        }
+    }
+}

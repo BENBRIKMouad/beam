@@ -1,0 +1,242 @@
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Words, Small, Button, IconButton, Kind, Tip } from "widgets.slint";
+
+export struct Viewer { name: string, route: string, delay: string, mark: int }
+
+// Three bars, and the word for them, so that it does not depend on colour.
+component Quality inherits HorizontalLayout {
+    in property <int> mark;
+    spacing: 8px;
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            spacing: 2px;
+            height: 14px;
+            for i in 3: VerticalLayout {
+                alignment: end;
+                Rectangle {
+                    width: 4px;
+                    height: 5px + i * 4px;
+                    border-radius: 1px;
+                    background: i < root.mark ? Theme.text : Theme.line;
+                }
+            }
+        }
+    }
+    Small { width: 36px; text: mark == 3 ? @tr("Good") : mark == 2 ? @tr("Fair") : @tr("Weak"); }
+}
+
+component Person inherits Rectangle {
+    in property <Viewer> viewer;
+    callback remove;
+    callback reached;
+    height: 48px;
+    HorizontalLayout {
+        spacing: 16px;
+        Words { text: root.viewer.name; horizontal-stretch: 1; overflow: elide; }
+        Small { width: 132px; text: root.viewer.route + ", " + root.viewer.delay; }
+        Quality { mark: root.viewer.mark; }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                width: 32px;
+                height: 32px;
+                icon: Icons.cross;
+                name: @tr("Remove");
+                tip: Tip.left;
+                said: @tr("Remove {}", root.viewer.name);
+                reached => { root.reached(); }
+                clicked => { root.remove(); }
+            }
+        }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+}
+
+export component Sharing inherits Rectangle {
+    in property <string> what;
+    in property <string> since;
+    in property <[string]> code-lines;
+    in property <bool> with-code: true;
+    // Everyone who was expected is in, so nobody needs the code.
+    in-out property <bool> code-hidden;
+    in property <int> expected: 4;
+    in property <[Viewer]> viewers;
+    in property <image> preview;
+    in property <bool> copied;
+    callback copy;
+    callback pause;
+    callback change;
+    callback stop;
+    callback shrink;
+    callback remove(int);
+
+    VerticalLayout {
+        // The band says what is going on, before anything else is read.
+        Rectangle {
+            height: 56px;
+            background: Theme.paused ? Theme.amber : Theme.rose;
+            animate background { duration: Theme.quick; }
+            HorizontalLayout {
+                padding-left: 32px;
+                padding-right: 24px;
+                spacing: 12px;
+                VerticalLayout {
+                    alignment: center;
+                    Icon { shape: Theme.paused ? Icons.pause : Icons.monitor; ink: Theme.paused ? Theme.on-amber : Theme.on-rose; size: 22px; }
+                }
+                Words {
+                    text: Theme.paused ? @tr("Paused. Viewers see black and hear nothing.") : @tr("You are live: {}", root.what);
+                    color: Theme.paused ? Theme.on-amber : Theme.on-rose;
+                    font-weight: 600;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                    accessible-live-region: AccessibleLiveness.polite;
+                }
+                Words { text: root.since; color: Theme.paused ? Theme.on-amber : Theme.on-rose; }
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: Icons.mini;
+                        name: @tr("Shrink to a small bar");
+                        tip: Tip.left;
+                        ink: Theme.paused ? Theme.on-amber : Theme.on-rose;
+                        under: Theme.paused ? #00000026 : #ffffff33;
+                        clicked => { root.shrink(); }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding: 32px;
+            padding-top: 28px;
+            spacing: 32px;
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 28px;
+                if root.with-code && !root.code-hidden: VerticalLayout {
+                    alignment: start;
+                    spacing: 8px;
+                    Words { text: @tr("Send this code to your friend, and to nobody else"); }
+                    for line in root.code-lines: Text {
+                        text: line;
+                        font-family: Theme.mono;
+                        font-size: Theme.huge;
+                        font-weight: 700;
+                        color: Theme.text;
+                        height: 48px;
+                        vertical-alignment: center;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        padding-top: 14px;
+                        Button {
+                            text: root.copied ? @tr("Copied") : @tr("Copy code");
+                            icon: root.copied ? Icons.check : Icons.copy;
+                            clicked => { root.copy(); }
+                        }
+                    }
+                }
+                if root.with-code && root.code-hidden: HorizontalLayout {
+                    height: 40px;
+                    spacing: 16px;
+                    Words { text: @tr("Everyone you expected is here, so the code is used up."); color: Theme.quiet; }
+                }
+                if !root.with-code: Words {
+                    text: @tr("Your paired friends can join now, without a code.");
+                    color: Theme.quiet;
+                    height: 40px;
+                }
+                VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: 4px;
+                    HorizontalLayout {
+                        height: 28px;
+                        spacing: 8px;
+                        alignment: start;
+                        Words { text: @tr("Watching"); font-weight: 600; }
+                        Words { text: root.with-code ? @tr("{} of {}", root.viewers.length, root.expected) : root.viewers.length; color: Theme.quiet; }
+                    }
+                    if root.viewers.length == 0: Small {
+                        height: 32px;
+                        text: root.with-code ? @tr("Nobody yet. You will be asked before anyone gets in.") : @tr("Nobody yet.");
+                    }
+                    if root.viewers.length > 0: list := Flickable {
+                        vertical-stretch: 1;
+                        content-height: root.viewers.length * 48px;
+                        VerticalLayout {
+                            alignment: start;
+                            for viewer[i] in root.viewers: Person {
+                                viewer: viewer;
+                                remove => { root.remove(i); }
+                                reached => { list.content-y = Theme.seen(list.content-y, list.height, self.y, self.height); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                width: 280px;
+                spacing: 12px;
+                Rectangle {
+                    height: 158px;
+                    border-radius: Theme.round;
+                    background: #000000;
+                    clip: true;
+                    if !Theme.paused: Image { source: root.preview; width: 100%; height: 100%; image-fit: cover; accessible-role: none; }
+                    if Theme.paused: Words { text: @tr("Black"); color: #a9a9b2; }
+                }
+                Small { text: @tr("What viewers get right now"); }
+                Rectangle { height: 8px; }
+                Button {
+                    text: Theme.paused ? @tr("Resume") : @tr("Pause");
+                    icon: Theme.paused ? Icons.play : Icons.pause;
+                    kind: Theme.paused ? Kind.amber : Kind.plain;
+                    hint: "Ctrl+Alt+P";
+                    large: true;
+                    clicked => { root.pause(); }
+                }
+                Button { text: @tr("Share something else"); icon: Icons.swap; clicked => { root.change(); } }
+                Rectangle { vertical-stretch: 1; }
+                Button { text: @tr("Stop sharing"); icon: Icons.stop; clicked => { root.stop(); } }
+            }
+        }
+    }
+}
+
+// What is left of it beside a game.
+export component SmallBar inherits Rectangle {
+    in property <int> viewers;
+    callback pause;
+    callback stop;
+    callback expand;
+    background: Theme.paused ? Theme.amber : Theme.raised;
+    property <color> ink: Theme.paused ? Theme.on-amber : Theme.text;
+    property <color> under: Theme.paused ? #00000026 : Theme.high;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 6px;
+        spacing: 2px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle { width: 10px; height: 10px; border-radius: 5px; background: Theme.paused ? Theme.on-amber : Theme.rose; }
+        }
+        Rectangle { width: 8px; }
+        Words { text: Theme.paused ? @tr("Paused") : @tr("Live"); font-weight: 600; color: root.ink; }
+        Rectangle { width: 8px; }
+        Words {
+            text: root.viewers == 1 ? @tr("1 watching") : @tr("{} watching", root.viewers);
+            font-size: Theme.small;
+            color: root.ink;
+            horizontal-stretch: 1;
+        }
+        VerticalLayout { alignment: center; IconButton { icon: Theme.paused ? Icons.play : Icons.pause; ink: root.ink; under: root.under; name: Theme.paused ? @tr("Resume") : @tr("Pause"); clicked => { root.pause(); } } }
+        VerticalLayout { alignment: center; IconButton { icon: Icons.stop; ink: root.ink; under: root.under; name: @tr("Stop sharing"); clicked => { root.stop(); } } }
+        VerticalLayout { alignment: center; IconButton { icon: Icons.expand; ink: root.ink; under: root.under; name: @tr("Open beam"); clicked => { root.expand(); } } }
+    }
+}

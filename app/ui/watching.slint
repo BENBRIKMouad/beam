@@ -1,0 +1,76 @@
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Words, Small, Button, IconButton, Slider, Tip } from "widgets.slint";
+
+// Always dark, in both themes, because it lies on a picture.
+export component Watching inherits Rectangle {
+    in property <image> picture;
+    in property <string> who;
+    in property <string> trouble;
+    in property <string> figures;
+    in property <bool> paused;
+    in-out property <bool> controls: true;
+    in-out property <bool> muted;
+    in-out property <bool> show-figures;
+    in-out property <bool> on-top;
+    in-out property <float> volume: 0.7;
+    callback leave;
+    callback mini;
+    callback fullscreen;
+    property <color> ink: #f4f4f5;
+    property <color> under: #3a3a41;
+    property <color> plate: #131316f2;
+    background: #000000;
+    if !root.paused: Image { source: root.picture; width: 100%; height: 100%; image-fit: contain; accessible-role: none; }
+    if root.paused: VerticalLayout {
+        alignment: center;
+        spacing: 12px;
+        HorizontalLayout { alignment: center; Icon { shape: Icons.pause; ink: root.ink; size: 40px; } }
+        Words { text: @tr("Paused by {}", root.who); color: root.ink; horizontal-alignment: center; }
+    }
+
+    if root.trouble != "": Rectangle {
+        y: 16px;
+        height: 36px;
+        width: line.preferred-width;
+        border-radius: 8px;
+        background: root.plate;
+        line := HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            Words { text: root.trouble; font-size: Theme.small; color: root.ink; accessible-live-region: AccessibleLiveness.polite; }
+        }
+    }
+    if root.show-figures: Rectangle {
+        x: 16px;
+        y: 16px;
+        width: numbers.preferred-width + 24px;
+        height: numbers.preferred-height + 16px;
+        border-radius: 8px;
+        background: root.plate;
+        numbers := Text { text: root.figures; font-family: Theme.mono; font-size: Theme.small; color: root.ink; }
+    }
+
+    if root.controls: Rectangle {
+        y: parent.height - self.height - 16px;
+        x: 16px;
+        width: parent.width - 32px;
+        height: 56px;
+        border-radius: 12px;
+        background: root.plate;
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 4px;
+            VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: root.muted ? Icons.muted : Icons.speaker; ink: root.ink; under: root.under; name: root.muted ? @tr("Sound on (M)") : @tr("Mute (M)"); clicked => { root.muted = !root.muted; } } }
+            VerticalLayout { alignment: center; Slider { name: @tr("Volume"); ink: root.muted ? #8a8a93 : root.ink; under: root.under; value <=> root.volume; } }
+            Rectangle { width: 12px; }
+            Words { text: root.who; color: root.ink; horizontal-stretch: 1; overflow: elide; }
+            VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: Icons.figures; on: root.show-figures; ink: root.ink; under: root.under; name: @tr("Figures (S)"); clicked => { root.show-figures = !root.show-figures; } } }
+            VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: Icons.pin; on: root.on-top; ink: root.ink; under: root.under; name: @tr("Always on top"); clicked => { root.on-top = !root.on-top; } } }
+            VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: Icons.mini; ink: root.ink; under: root.under; name: @tr("Mini player"); clicked => { root.mini(); } } }
+            VerticalLayout { alignment: center; IconButton { tip: Tip.above; room: 92px; icon: Icons.full; ink: root.ink; under: root.under; name: @tr("Full screen (F11)"); clicked => { root.fullscreen(); } } }
+            VerticalLayout { alignment: center; IconButton { tip: Tip.above; room: 48px; icon: Icons.leave; ink: root.ink; under: root.under; name: @tr("Stop watching"); clicked => { root.leave(); } } }
+        }
+    }
+}

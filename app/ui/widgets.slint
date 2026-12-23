@@ -1,0 +1,312 @@
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+
+export component Words inherits Text {
+    font-size: Theme.body;
+    color: Theme.text;
+    vertical-alignment: center;
+}
+// Inside something that already says it. Slint wants "none" here and again where it is used.
+export component Silent inherits Text {
+    font-size: Theme.body;
+    color: Theme.text;
+    vertical-alignment: center;
+    accessible-role: none;
+}
+export component Small inherits Text {
+    font-size: Theme.small;
+    color: Theme.quiet;
+    vertical-alignment: center;
+}
+export component Title inherits Text {
+    font-size: Theme.title;
+    font-weight: 600;
+    color: Theme.text;
+    vertical-alignment: center;
+}
+
+// Shows where the keyboard is. Only there while it is used.
+export component Ring inherits Rectangle {
+    in property <bool> on;
+    in property <length> around: Theme.round;
+    if on: Rectangle {
+        x: -4px;
+        y: -4px;
+        width: parent.width + 8px;
+        height: parent.height + 8px;
+        border-radius: root.around + 4px;
+        border-width: 2px;
+        border-color: Theme.text;
+    }
+}
+
+// Anything that can be clicked: with the mouse, with Enter or Space, and by a screen reader.
+export component Press {
+    in property <string> name;
+    // Said instead of the name, where it would not be clear on its own: "Watch Anna".
+    in property <string> said;
+    in property <string> about;
+    in property <bool> enabled: true;
+    // Enter does nothing where a yes must not happen by accident.
+    in property <bool> only-space: false;
+    in property <length> around: Theme.round;
+    out property <bool> hover: touch.has-hover && root.enabled;
+    out property <bool> down: touch.pressed;
+    out property <bool> focused: scope.has-focus;
+    callback clicked;
+    callback double-clicked;
+    callback reached;
+    changed focused => { if root.focused { root.reached(); } }
+
+    accessible-role: button;
+    accessible-label: said != "" ? said : name;
+    accessible-description: about;
+    accessible-enabled: enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    forward-focus: scope;
+
+    scope := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || (event.text == Key.Return && !root.only-space) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: root.enabled ? pointer : default;
+            clicked => { root.clicked(); }
+            double-clicked => { root.double-clicked(); }
+        }
+    }
+    @children
+    Ring { on: scope.has-focus; around: root.around; }
+}
+
+export enum Kind { main, plain, bare, amber }
+
+export component Button inherits Press {
+    in property <string> text <=> root.name;
+    in property <string> icon;
+    in property <Kind> kind: plain;
+    in property <bool> large: false;
+    in property <string> hint;
+    property <color> ink: !root.enabled ? Theme.quiet
+        : kind == Kind.main ? Theme.on-rose : kind == Kind.amber ? Theme.on-amber : Theme.text;
+    min-height: large ? 56px : 36px;
+    max-height: self.min-height;
+    min-width: row.preferred-width;
+    horizontal-stretch: 0;
+
+    Rectangle {
+        border-radius: Theme.round;
+        background: !root.enabled ? Theme.high
+            : root.kind == Kind.main ? (root.hover ? Theme.rose-deep : Theme.rose)
+            : root.kind == Kind.amber ? (root.hover ? Theme.amber.darker(8%) : Theme.amber)
+            : root.kind == Kind.bare ? (root.hover ? Theme.high : transparent)
+            : (root.hover ? Theme.line : Theme.high);
+        animate background { duration: Theme.quick; }
+        row := HorizontalLayout {
+            padding-left: root.large ? 20px : 14px;
+            padding-right: self.padding-left;
+            spacing: 10px;
+            alignment: center;
+            if root.icon != "": VerticalLayout {
+                alignment: center;
+                Icon { shape: root.icon; ink: root.ink; size: root.large ? 22px : 18px; }
+            }
+            Silent { text: root.text; color: root.ink; font-weight: 600; font-size: root.large ? Theme.body : Theme.small; accessible-role: none; }
+            if root.hint != "": Small { text: root.hint; color: root.kind == Kind.plain || root.kind == Kind.bare ? Theme.quiet : root.ink; }
+        }
+    }
+}
+
+export enum Tip { none, above, left }
+
+// The name shows up beside it, because an icon alone leaves people guessing.
+export component IconButton inherits Press {
+    in property <string> icon;
+    in property <Tip> tip: none;
+    in property <color> ink: Theme.text;
+    in property <color> under: Theme.high;
+    in property <bool> on: false;
+    // How far to the right a label may go.
+    in property <length> room: 1000px;
+    width: 40px;
+    height: 40px;
+    Rectangle {
+        border-radius: Theme.round;
+        background: root.hover || root.on ? root.under : transparent;
+        animate background { duration: Theme.quick; }
+        Icon { shape: root.icon; ink: root.ink; }
+    }
+    if root.tip != Tip.none && (root.hover || root.focused): Rectangle {
+        width: said.preferred-width + 20px;
+        height: 32px;
+        x: root.tip == Tip.left ? -self.width - 8px : min((root.width - self.width) / 2, root.room - self.width);
+        y: root.tip == Tip.left ? (root.height - self.height) / 2 : -self.height - 16px;
+        border-radius: 8px;
+        background: #f4f4f5;
+        said := Silent { font-size: Theme.small; text: root.name; color: #17171a; accessible-role: none; }
+    }
+}
+
+export component Switch inherits Press {
+    in-out property <bool> on;
+    width: 44px;
+    height: 32px;
+    around: 12px;
+    // Slint tells Windows that a "switch" cannot have the keyboard, so it is a checkbox there.
+    accessible-role: checkbox;
+    accessible-checkable: true;
+    accessible-checked: on;
+    clicked => { root.on = !root.on; }
+    Rectangle {
+        width: 44px;
+        height: 24px;
+        border-radius: 12px;
+        background: root.on ? Theme.text : Theme.high;
+        border-width: root.on ? 0px : 1px;
+        border-color: Theme.quiet;
+        Rectangle {
+            x: root.on ? 24px : 4px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: root.on ? Theme.ground : Theme.quiet;
+            animate x { duration: Theme.quick; easing: ease-out; }
+        }
+    }
+}
+
+// One of several, only one of which is on.
+export component Choice inherits Press {
+    in property <bool> on;
+    in property <string> note;
+    accessible-role: radio-button;
+    accessible-checkable: true;
+    accessible-checked: on;
+    around: 8px;
+    min-height: max(32px, body.preferred-height);
+    body := HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 7px;
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: 8px;
+                border-width: root.on ? 5px : 1.5px;
+                border-color: root.on || root.hover ? Theme.text : Theme.quiet;
+            }
+        }
+        VerticalLayout {
+            padding-top: 5px;
+            padding-bottom: 5px;
+            spacing: 1px;
+            horizontal-stretch: 1;
+            Silent { text: root.name; font-size: Theme.small; accessible-role: none; }
+            if root.note != "": Small { text: root.note; wrap: word-wrap; }
+        }
+    }
+}
+
+export component Field inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    in property <string> name;
+    in property <string> icon;
+    in property <bool> mono: false;
+    in property <bool> wrong: false;
+    callback accepted <=> input.accepted;
+    callback edited <=> input.edited;
+    forward-focus: input;
+    height: 40px;
+    border-radius: Theme.round;
+    background: Theme.ground;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: wrong ? Theme.wrong : input.has-focus ? Theme.text : Theme.line;
+    clip: true;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 8px;
+        if root.icon != "": VerticalLayout {
+            alignment: center;
+            Icon { shape: root.icon; ink: Theme.quiet; size: 18px; }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            if input.text == "": Silent {
+                accessible-role: none;
+                x: 0;
+                text: root.placeholder;
+                color: Theme.quiet;
+                font-size: root.mono ? Theme.small : Theme.body;
+                font-family: root.mono ? Theme.mono : Theme.face;
+            }
+            input := TextInput {
+                font-size: root.mono ? Theme.small : Theme.body;
+                font-family: root.mono ? Theme.mono : Theme.face;
+                color: Theme.text;
+                selection-background-color: Theme.line;
+                selection-foreground-color: Theme.text;
+                vertical-alignment: center;
+                single-line: true;
+                accessible-role: text-input;
+                accessible-label: root.name;
+                accessible-placeholder-text: root.placeholder;
+            }
+        }
+    }
+}
+
+export component Slider inherits Rectangle {
+    in-out property <float> value: 0.7;
+    in property <string> name;
+    in property <color> ink: Theme.text;
+    in property <color> under: Theme.line;
+    width: 120px;
+    height: 40px;
+    accessible-role: slider;
+    accessible-label: name;
+    accessible-value: round(value * 100);
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-value-step: 5;
+    accessible-action-increment => { root.value = min(1, root.value + 0.05); }
+    accessible-action-decrement => { root.value = max(0, root.value - 0.05); }
+    scope := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.RightArrow || event.text == Key.UpArrow {
+                root.value = min(1, root.value + 0.05);
+                return accept;
+            }
+            if event.text == Key.LeftArrow || event.text == Key.DownArrow {
+                root.value = max(0, root.value - 0.05);
+                return accept;
+            }
+            reject
+        }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            moved => { if self.pressed { root.value = clamp(self.mouse-x / self.width, 0, 1); } }
+            clicked => { root.value = clamp(self.mouse-x / self.width, 0, 1); }
+        }
+    }
+    Rectangle { height: 4px; border-radius: 2px; background: root.under; }
+    Rectangle { x: 0; height: 4px; width: parent.width * root.value; border-radius: 2px; background: root.ink; }
+    Rectangle {
+        x: (parent.width - self.width) * root.value;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: root.ink;
+    }
+    Ring { on: scope.has-focus; }
+}

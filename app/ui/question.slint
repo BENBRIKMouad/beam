@@ -1,0 +1,96 @@
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Words, Silent, Small, Title, Button, Press } from "widgets.slint";
+
+component Digits inherits Text {
+    font-family: Theme.mono;
+    font-size: Theme.huge;
+    font-weight: 700;
+    color: Theme.text;
+    letter-spacing: 2px;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+}
+
+// Both answers look the same, none is chosen beforehand, and Enter does nothing.
+component Answer inherits Press {
+    in property <string> icon;
+    in property <string> keys;
+    only-space: true;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    height: 72px;
+    Rectangle {
+        border-radius: Theme.round;
+        background: root.hover ? Theme.line : Theme.high;
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                VerticalLayout { alignment: center; Icon { shape: root.icon; ink: Theme.text; size: 18px; } }
+                Silent { text: root.name; font-weight: 600; accessible-role: none; }
+            }
+            Small { text: root.keys; horizontal-alignment: center; }
+        }
+    }
+}
+
+export component Question inherits Rectangle {
+    in property <string> address;
+    in property <string> number;
+    in property <int> left;
+    in property <int> most: 60;
+    // Too soon to have been read.
+    in property <bool> ready: true;
+    callback answer(bool);
+    background: Theme.raised;
+    // The time runs out along the top edge.
+    Rectangle { x: 0; y: 0; height: 4px; background: Theme.line; }
+    Rectangle { x: 0; y: 0; height: 4px; width: parent.width * root.left / root.most; background: Theme.text; }
+    VerticalLayout {
+        padding: 24px;
+        spacing: 16px;
+        VerticalLayout {
+            spacing: 4px;
+            HorizontalLayout {
+                Title { text: @tr("Let them watch?"); horizontal-stretch: 1; }
+                Small { text: @tr("{} s left", root.left); }
+            }
+            Small { text: @tr("Someone at {} has your code.", root.address); }
+        }
+        Rectangle {
+            height: 84px;
+            Digits { text: root.number; accessible-label: @tr("Your number is {}", root.number); }
+        }
+        Words {
+            text: @tr("Ask your friend for the number on their screen. Let them in only if it is the same.");
+            wrap: word-wrap;
+        }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            spacing: 12px;
+            Answer { name: @tr("Refuse"); icon: Icons.cross; keys: @tr("Hold Ctrl+Alt+N"); enabled: root.ready; clicked => { root.answer(false); } }
+            Answer { name: @tr("Let in"); icon: Icons.check; keys: @tr("Hold Ctrl+Alt+Y"); enabled: root.ready; clicked => { root.answer(true); } }
+        }
+    }
+}
+
+// The same moment on the other side.
+export component Waiting inherits Rectangle {
+    in property <string> number;
+    callback cancel;
+    VerticalLayout {
+        alignment: center;
+        spacing: 20px;
+        Title { text: @tr("Read this number to your friend"); horizontal-alignment: center; }
+        Digits { text: root.number; height: 72px; accessible-label: @tr("Your number is {}", root.number); }
+        Words {
+            text: @tr("They see the same one, and let you in when it matches.");
+            color: Theme.quiet;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout { alignment: center; padding-top: 12px; Button { text: @tr("Cancel"); clicked => { root.cancel(); } } }
+    }
+}

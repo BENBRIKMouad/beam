@@ -1,0 +1,224 @@
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Words, Silent, Small, Title, Button, Kind, Field, Press } from "widgets.slint";
+
+export struct Friend { name: string, letter: string, sharing: bool }
+
+// The letter b, whose bowl is a play sign.
+export component Mark inherits Rectangle {
+    width: 32px;
+    height: 32px;
+    border-radius: self.width * 0.22;
+    background: Theme.rose;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 28;
+        viewbox-height: 28;
+        commands: "M7.5 5 H11.5 V11 L21.5 16.5 L11.5 22.5 H7.5 Z";
+        fill: Theme.on-rose;
+    }
+}
+
+// One screen thrown onto a larger one, which goes on past the edge.
+component Throw inherits Rectangle {
+    width: 190px;
+    height: 104px;
+    Rectangle { x: 0px; y: 36px; width: 46px; height: 32px; border-radius: 4px; background: Theme.on-rose; }
+    Path {
+        x: 46px;
+        y: 0px;
+        width: 54px;
+        height: 104px;
+        viewbox-width: 54;
+        viewbox-height: 104;
+        commands: "M0 39 L54 3 V101 L0 65 Z";
+        fill: #ffffff.with-alpha(0.22);
+    }
+    Rectangle { x: 100px; y: 0px; width: 185px; height: 104px; border-radius: 6px; border-width: 3px; border-color: Theme.on-rose; }
+}
+
+component FriendCard inherits Rectangle {
+    in property <Friend> friend;
+    callback watch;
+    callback reached;
+    height: 72px;
+    border-radius: Theme.round;
+    background: Theme.raised;
+    HorizontalLayout {
+        padding: 16px;
+        spacing: 14px;
+        Rectangle {
+            width: 40px;
+            border-radius: 20px;
+            background: Theme.high;
+            Silent { text: root.friend.letter; font-weight: 600; accessible-role: none; }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Words { text: root.friend.name; font-weight: 600; overflow: elide; }
+            // Without an answer the app does not know, so it says nothing.
+            if root.friend.sharing: HorizontalLayout {
+                spacing: 7px;
+                alignment: start;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.green; }
+                }
+                Small { text: @tr("Sharing now"); color: Theme.green; }
+            }
+        }
+        if root.friend.sharing: VerticalLayout {
+            alignment: center;
+            Button { text: @tr("Watch"); said: @tr("Watch {}", root.friend.name); reached => { root.reached(); } clicked => { root.watch(); } }
+        }
+    }
+}
+
+export component Home inherits Rectangle {
+    in property <[Friend]> friends;
+    in-out property <string> code;
+    // What the field says about the words so far.
+    in property <string> code-note;
+    in property <bool> code-wrong;
+    in property <bool> code-ready;
+    callback share;
+    callback join;
+    callback watch(string);
+    callback pair;
+    callback settings;
+    callback code-edited(string);
+
+    VerticalLayout {
+        padding: 32px;
+        padding-top: 24px;
+        padding-bottom: 0px;
+        spacing: 28px;
+
+        HorizontalLayout {
+            height: 40px;
+            spacing: 10px;
+            VerticalLayout { alignment: center; Mark { } }
+            Title { text: "beam"; }
+            Rectangle { horizontal-stretch: 1; }
+            Button { icon: Icons.settings; text: @tr("Settings"); kind: Kind.bare; clicked => { root.settings(); } }
+        }
+
+        HorizontalLayout {
+            height: 208px;
+            spacing: 16px;
+
+            main := Press {
+                width: (root.width - 80px) / 2;
+                name: @tr("Share my screen");
+                clicked => { root.share(); }
+                Rectangle {
+                    border-radius: Theme.round;
+                    background: main.hover ? Theme.rose-deep : Theme.rose;
+                    clip: true;
+                    animate background { duration: Theme.quick; }
+                    Throw { x: parent.width - 190px; y: 20px; }
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 4px;
+                        alignment: end;
+                        Silent { font-size: Theme.title; font-weight: 600; text: main.name; color: Theme.on-rose; accessible-role: none; }
+                        Words { text: @tr("A window or a whole monitor"); color: Theme.on-rose; }
+                    }
+                }
+            }
+
+            Rectangle {
+                width: (root.width - 80px) / 2;
+                border-radius: Theme.round;
+                background: Theme.raised;
+                VerticalLayout {
+                    padding: 24px;
+                    padding-bottom: 18px;
+                    spacing: 10px;
+                    VerticalLayout {
+                        spacing: 4px;
+                        Title { text: @tr("Watch with a code"); horizontal-alignment: left; }
+                        Words { text: @tr("Your friend sends you five words"); color: Theme.quiet; }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        field := Field {
+                            horizontal-stretch: 1;
+                            mono: true;
+                            name: @tr("Code from your friend");
+                            placeholder: @tr("Paste the five words");
+                            text <=> root.code;
+                            wrong: root.code-wrong;
+                            edited => { root.code-edited(self.text); }
+                            accepted => { if root.code-ready { root.join(); } }
+                        }
+                        Button {
+                            text: @tr("Watch");
+                            said: @tr("Watch with this code");
+                            min-height: 40px;
+                            enabled: root.code-ready;
+                            kind: root.code-ready ? Kind.main : Kind.plain;
+                            clicked => { root.join(); }
+                        }
+                    }
+                    Small {
+                        height: 18px;
+                        text: root.code-note;
+                        color: root.code-wrong ? Theme.wrong : Theme.quiet;
+                        accessible-role: text;
+                        accessible-live-region: AccessibleLiveness.polite;
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 12px;
+            HorizontalLayout {
+                height: 36px;
+                Words { text: @tr("Friends"); font-weight: 600; }
+                Rectangle { horizontal-stretch: 1; }
+                if root.friends.length > 0: Button {
+                    text: @tr("Pair a friend");
+                    icon: Icons.plus;
+                    kind: Kind.bare;
+                    clicked => { root.pair(); }
+                }
+            }
+            if root.friends.length == 0: HorizontalLayout {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    alignment: start;
+                    horizontal-stretch: 1;
+                    spacing: 16px;
+                    Words {
+                        text: @tr("Pair once with a friend, and neither of you needs a code again.");
+                        color: Theme.quiet;
+                        horizontal-alignment: left;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Button { text: @tr("Pair a friend"); icon: Icons.plus; clicked => { root.pair(); } }
+                    }
+                }
+            }
+            if root.friends.length > 0: list := Flickable {
+                vertical-stretch: 1;
+                content-height: ceil(root.friends.length / 2) * 84px + 20px;
+                for friend[i] in root.friends: FriendCard {
+                    x: mod(i, 2) * (self.width + 16px);
+                    y: floor(i / 2) * 84px;
+                    width: (parent.width - 16px) / 2;
+                    friend: friend;
+                    watch => { root.watch(friend.name); }
+                    reached => { list.content-y = Theme.seen(list.content-y, list.height, self.y, self.height); }
+                }
+            }
+        }
+    }
+}

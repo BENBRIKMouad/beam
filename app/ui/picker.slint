@@ -1,0 +1,204 @@
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Words, Silent, Small, Title, Button, IconButton, Kind, Field, Press, Choice, Switch } from "widgets.slint";
+
+export struct Source { name: string, program: string, size: string, picture: image, monitor: bool }
+
+component Card inherits Press {
+    in property <Source> source;
+    in property <bool> chosen;
+    name: source.name;
+    about: source.monitor ? @tr("Monitor, {}", source.size) : source.program;
+    accessible-role: radio-button;
+    accessible-checkable: true;
+    accessible-checked: chosen;
+    VerticalLayout {
+        spacing: 8px;
+        Rectangle {
+            height: root.width * 9 / 16;
+            border-radius: Theme.round;
+            background: Theme.raised;
+            clip: true;
+            Image { source: root.source.picture; width: 100%; height: 100%; image-fit: cover; accessible-role: none; }
+            Rectangle {
+                border-radius: Theme.round;
+                border-width: root.chosen ? 3px : root.hover ? 1px : 0px;
+                border-color: Theme.text;
+            }
+            if root.chosen: Rectangle {
+                x: parent.width - 34px;
+                y: 10px;
+                width: 24px;
+                height: 24px;
+                border-radius: 12px;
+                background: Theme.text;
+                Icon { shape: Icons.check; ink: Theme.ground; size: 16px; }
+            }
+        }
+        VerticalLayout {
+            spacing: 1px;
+            Silent { text: root.source.name; font-size: Theme.small; font-weight: 600; overflow: elide; accessible-role: none; }
+            Silent { font-size: Theme.small; color: Theme.quiet; text: root.source.monitor ? root.source.size : root.source.program; overflow: elide; accessible-role: none; }
+        }
+    }
+}
+
+component Section inherits VerticalLayout {
+    in property <string> name;
+    spacing: 8px;
+    alignment: start;
+    Words { text: root.name; font-weight: 600; }
+    @children
+}
+
+export component Picker inherits Rectangle {
+    in property <[Source]> windows;
+    in property <[Source]> monitors;
+    // Over all of them, windows first.
+    in-out property <int> chosen: 0;
+    in-out property <bool> friends-only: true;
+    in-out property <int> people: 4;
+    in-out property <bool> sound: true;
+    in-out property <int> quality: 0;
+    in property <int> rate: 35;
+    in property <int> friend-count: 3;
+    callback back;
+    callback go;
+    property <bool> monitor: chosen >= windows.length;
+    property <string> what: monitor ? monitors[chosen - windows.length].name : windows[chosen].name;
+    property <int> viewers: friends-only ? friend-count : people;
+    property <length> card: (list.width - 32px) / 3;
+    property <length> step: card * 9 / 16 + 62px;
+
+    HorizontalLayout {
+        VerticalLayout {
+            padding: 32px;
+            padding-top: 24px;
+            padding-right: 24px;
+            padding-bottom: 0px;
+            spacing: 20px;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                height: 40px;
+                spacing: 8px;
+                IconButton { icon: Icons.back; name: @tr("Back"); clicked => { root.back(); } }
+                Title { text: @tr("Share what?"); horizontal-stretch: 1; }
+                Field { width: 200px; icon: Icons.search; name: @tr("Search"); placeholder: @tr("Search"); }
+            }
+            list := Flickable {
+                vertical-stretch: 1;
+                content-height: body.preferred-height + 16px;
+                body := VerticalLayout {
+                    alignment: start;
+                    spacing: 12px;
+                    Words { text: @tr("Windows"); font-weight: 600; height: 20px; }
+                    Rectangle {
+                        height: ceil(root.windows.length / 3) * root.step;
+                        for source[i] in root.windows: Card {
+                            x: mod(i, 3) * (root.card + 16px);
+                            y: floor(i / 3) * root.step;
+                            width: root.card;
+                            height: root.step - 16px;
+                            source: source;
+                            chosen: root.chosen == i;
+                            clicked => { root.chosen = i; }
+                            reached => { list.content-y = Theme.seen(list.content-y, list.height, self.absolute-position.y - body.absolute-position.y, self.height); }
+                            double-clicked => { root.go(); }
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 2px;
+                        Words { text: @tr("Whole monitor"); font-weight: 600; }
+                        Small { text: @tr("Everyone sees everything on it, also messages that pop up."); }
+                    }
+                    Rectangle {
+                        height: ceil(root.monitors.length / 3) * root.step;
+                        for source[i] in root.monitors: Card {
+                            x: mod(i, 3) * (root.card + 16px);
+                            y: floor(i / 3) * root.step;
+                            width: root.card;
+                            height: root.step - 16px;
+                            source: source;
+                            chosen: root.chosen == root.windows.length + i;
+                            clicked => { root.chosen = root.windows.length + i; }
+                            reached => { list.content-y = Theme.seen(list.content-y, list.height, self.absolute-position.y - body.absolute-position.y, self.height); }
+                            double-clicked => { root.go(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            width: 296px;
+            background: Theme.raised;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 22px;
+                Section {
+                    name: @tr("Who can watch");
+                    VerticalLayout {
+                        Choice {
+                            name: @tr("My paired friends");
+                            note: @tr("They join without a code.");
+                            on: root.friends-only;
+                            clicked => { root.friends-only = true; }
+                        }
+                        Choice {
+                            name: @tr("Anyone I let in, with a code");
+                            note: @tr("You are asked about each of them.");
+                            on: !root.friends-only;
+                            clicked => { root.friends-only = false; }
+                        }
+                        if !root.friends-only: HorizontalLayout {
+                            padding-left: 26px;
+                            height: 44px;
+                            Small { text: @tr("People you expect"); horizontal-stretch: 1; }
+                            VerticalLayout {
+                                alignment: center;
+                                HorizontalLayout {
+                                    IconButton { width: 32px; height: 32px; icon: Icons.minus; name: @tr("Fewer"); said: @tr("Fewer people, now {}", root.people); clicked => { root.people = max(1, root.people - 1); } }
+                                    Words { width: 24px; horizontal-alignment: center; text: root.people; }
+                                    IconButton { width: 32px; height: 32px; icon: Icons.plus; name: @tr("More"); said: @tr("More people, now {}", root.people); clicked => { root.people = min(16, root.people + 1); } }
+                                }
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        Words { text: @tr("Sound"); font-weight: 600; }
+                        Small {
+                            text: !root.sound ? @tr("Nobody hears anything.")
+                                : root.monitor ? @tr("Everything you hear, except Discord.") : @tr("Only this program.");
+                            wrap: word-wrap;
+                        }
+                    }
+                    VerticalLayout { alignment: start; Switch { name: @tr("Sound"); on <=> root.sound; } }
+                }
+                Section {
+                    name: @tr("Quality");
+                    VerticalLayout {
+                        for name[i] in [@tr("Automatic"), @tr("Save upload"), @tr("Best motion"), @tr("Sharpest text")]: Choice {
+                            name: name;
+                            on: root.quality == i;
+                            clicked => { root.quality = i; }
+                        }
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+                VerticalLayout {
+                    spacing: 12px;
+                    Small {
+                        text: @tr("Up to {} Mbps of your upload, or {} with {} watching.", root.rate, root.rate * root.viewers, root.viewers);
+                        wrap: word-wrap;
+                    }
+                    Button { text: @tr("Share"); about: root.what; kind: Kind.main; large: true; clicked => { root.go(); } }
+                }
+            }
+        }
+    }
+}
