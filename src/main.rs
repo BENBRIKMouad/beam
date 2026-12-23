@@ -20,7 +20,7 @@ use std::time::Duration;
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
-    /// Code of the share to watch, like maple-orbit-tundra-fig-quill
+    /// Code of the share to watch, like copper-otter-lantern-walnut-quill
     #[arg(num_args = 1.., conflicts_with_all = ["monitor", "window", "list", "size", "fps", "bitrate", "no_audio", "max_viewers", "no_ask"])]
     code: Vec<String>,
     /// Monitor to share, as numbered by --list

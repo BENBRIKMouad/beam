@@ -126,6 +126,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_example_is_a_code() {
+        let example = Failure::NotACode.to_string();
+        assert!(parse(example.split(' ').next_back().unwrap()).is_ok(), "{example}");
+    }
+
+    #[test]
     fn codes_survive_sloppy_typing() {
         let code = generate();
         assert_eq!(code.split('-').count(), LENGTH);

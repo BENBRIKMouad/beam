@@ -250,7 +250,7 @@ impl std::error::Error for Failure {}
 impl Display for Failure {
     fn fmt(&self, f: &mut Formatter) -> Result {
         match self {
-            Self::NotACode => write!(f, "a code is {LENGTH} words, like maple-orbit-tundra-fig-quill"),
+            Self::NotACode => write!(f, "a code is {LENGTH} words, like copper-otter-lantern-walnut-quill"),
             Self::NotAWord(word) => write!(f, "\"{word}\" is not a word that codes use; check the spelling"),
             Self::CannotEncode { gpu } => write!(f, "{gpu} cannot encode video, so this PC cannot share. It can still watch."),
             Self::NoSuchWindow(title) => write!(f, "no open window has \"{title}\" in its title; try `beam --list`"),

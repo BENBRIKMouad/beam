@@ -9,13 +9,13 @@ straight between their PCs. It is made for high frame rates and wide screens, up
 
 ```
 > beam                          share the primary monitor
-  Code: maple-orbit-tundra-fig-quill  (copied to clipboard)
+  Code: copper-otter-lantern-walnut-quill  (copied to clipboard)
   ? Someone with the code wants to watch, from 203.0.113.7. Their number is 482 913.
     Let them in? Type y or n, then Enter.
 y
   + viewer 1 joined, direct, 18 ms, 3440x1440@120, up to 35 Mbps
 
-> beam maple-orbit-tundra-fig-quill   watch (F11 fullscreen, M mute, S stats, Esc quit)
+> beam copper-otter-lantern-walnut-quill   watch (F11 fullscreen, M mute, S stats, Esc quit)
 ```
 
 ## Using it
@@ -34,7 +34,7 @@ empty folder if you use `--sandbox`.
 | let everyone with the code in, without being asked | `beam --no-ask` |
 | use no public server at all | `beam --private` |
 | share and watch without codes from now on | `beam --pair` once, then `beam --paired` and `beam --watch anna` |
-| watch someone you do not fully trust | `beam maple-orbit-tundra-fig-quill --sandbox` |
+| watch someone you do not fully trust | `beam copper-otter-lantern-walnut-quill --sandbox` |
 
 - **Sound.** Sharing a monitor sends everything you hear except Discord, so friends do not hear themselves. Sharing a
   window sends only that program's sound. Apps from the Microsoft Store may stay silent when shared as a window.
@@ -60,7 +60,7 @@ empty folder if you use `--sandbox`.
   Friends who join more than a day after you started may not find the share. Then start it again.
 - **Private mode.** With `beam --private`, `beam` only uses Tailscale and the local network you are on. It contacts no lookup or relay
   server, and accepts no connections from elsewhere. It never falls back to the internet: if there is no way, it says so. Your
-  friend needs the whole command that you see, such as `beam maple-orbit-tundra-fig-quill --private=100.101.102.103:51234`. It
+  friend needs the whole command that you see, such as `beam copper-otter-lantern-walnut-quill --private=100.101.102.103:51234`. It
   takes one address, over Tailscale or in the local network. Local means any network you are on, also in a café. People there
   could try to connect, but still need the code and your yes. The Windows firewall has to let `beam` in on that network. Tailscale itself still uses servers of its own to connect your PCs, and sometimes its
   relays. Those learn that your PCs are connected, but cannot read anything.
