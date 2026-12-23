@@ -123,17 +123,14 @@ impl Drop for Codec {
     }
 }
 
-/// A new FFmpeg reference to our device. The caller owns it.
-fn hw_device(gpu: &Gpu) -> Result<*mut AVBufferRef> {
+/// Our device, as FFmpeg knows it.
+fn hw_device(gpu: &Gpu) -> Result<Shared> {
     unsafe {
-        let mut device = av_hwdevice_ctx_alloc(AVHWDeviceType::AV_HWDEVICE_TYPE_D3D11VA);
-        ensure!(!device.is_null(), "out of memory");
-        let hw = (*((*device).data as *mut AVHWDeviceContext)).hwctx as *mut AVD3D11VADeviceContext;
+        let device = Shared(av_hwdevice_ctx_alloc(AVHWDeviceType::AV_HWDEVICE_TYPE_D3D11VA));
+        ensure!(!device.0.is_null(), "out of memory");
+        let hw = (*((*device.0).data as *mut AVHWDeviceContext)).hwctx as *mut AVD3D11VADeviceContext;
         (*hw).device = gpu.device.clone().into_raw() as *mut _;
-        if let Err(e) = check(av_hwdevice_ctx_init(device), "share GPU with FFmpeg") {
-            av_buffer_unref(&mut device);
-            return Err(e);
-        }
+        check(av_hwdevice_ctx_init(device.0), "share GPU with FFmpeg")?;
         Ok(device)
     }
 }
@@ -189,7 +186,7 @@ const NVIDIA: Make = Make {
 const AMD: Make = Make {
     hevc: c"hevc_amf",
     av1: c"av1_amf",
-    gop: c_int::MAX,
+    gop: 0, // none by itself
     options: &[
         ("usage", "ultralowlatency"),
         ("quality", "speed"),
@@ -209,7 +206,8 @@ const INTEL: Make = Make {
     av1: c"av1_qsv",
     gop: u16::MAX as c_int,
     options: &[("preset", "veryfast"), ("async_depth", "1"), ("low_delay_brc", "1"), ("forced_idr", "1")],
-    live_rate: true,
+    // It can, but FFmpeg's buffer for the result would stay too small for a higher rate.
+    live_rate: false,
     intel: true,
 };
 
@@ -273,7 +271,12 @@ impl Encoder {
             c.hw_frames_ctx = if make.intel { for_intel(&pool)? } else { pool.another() };
             // Keyframes have to start with the headers, for viewers who join later. And AMD's first
             // AV1 encoders only do sizes that are multiples of 64x16 without a border.
-            let more: &[_] = match (std::ptr::eq(make, &AMD), coding) {
+            let amd = std::ptr::eq(make, &AMD);
+            if amd {
+                // Otherwise FFmpeg only looks for a result once it has the next picture.
+                c.flags |= AV_CODEC_FLAG_LOW_DELAY as c_int;
+            }
+            let more: &[_] = match (amd, coding) {
                 (true, Coding::Hevc) => &[("header_insertion_mode", "idr")],
                 (true, Coding::Av1) => &[("header_insertion_mode", "gop"), ("align", "64x16")],
                 _ => &[],
@@ -316,6 +319,7 @@ impl Encoder {
                 (*same.0).format = AVPixelFormat::AV_PIX_FMT_QSV as c_int;
                 (*same.0).hw_frames_ctx = av_buffer_ref((*ctx).hw_frames_ctx);
                 check(av_hwframe_map(same.0, frame.0, AV_HWFRAME_MAP_READ as c_int), "hand the picture to Intel's encoder")?;
+                ((*same.0).width, (*same.0).height) = ((*ctx).width, (*ctx).height);
                 frame = same;
             }
             (*frame.0).pts = number as i64;
@@ -360,19 +364,18 @@ fn set_rate(ctx: &mut AVCodecContext, bitrate: u64, fps: u64) {
     ctx.rc_buffer_size = (bitrate * 3 / 2 / fps) as c_int;
 }
 
-fn frame_pool(gpu: &Gpu, format: Format, fixed: bool) -> Result<Shared> {
+fn frame_pool(gpu: &Gpu, format: Format, intel: bool) -> Result<Shared> {
     unsafe {
-        let mut device = hw_device(gpu)?;
-        let pool = Shared(av_hwframe_ctx_alloc(device));
-        av_buffer_unref(&mut device);
+        let pool = Shared(av_hwframe_ctx_alloc(hw_device(gpu)?.0));
         ensure!(!pool.0.is_null(), "out of memory");
         let frames = &mut *((*pool.0).data as *mut AVHWFramesContext);
-        frames.initial_pool_size = if fixed { 8 } else { 0 };
+
         frames.format = AVPixelFormat::AV_PIX_FMT_D3D11;
         frames.sw_format = AVPixelFormat::AV_PIX_FMT_NV12;
-        frames.width = format.width as c_int;
-        frames.height = format.height as c_int;
-        // Render-target pools are separate textures rather than one array.
+        // FFmpeg tells Intel's encoder that textures are this much larger than the picture.
+        let round = |length: u32| if intel { length.next_multiple_of(16) } else { length } as c_int;
+        (frames.width, frames.height) = (round(format.width), round(format.height));
+        // Without a fixed size, a render-target pool has separate textures rather than one array.
         (*(frames.hwctx as *mut AVD3D11VAFramesContext)).BindFlags = D3D11_BIND_RENDER_TARGET.0 as u32;
         check(av_hwframe_ctx_init(pool.0), "encoder textures")?;
         Ok(pool)
@@ -423,7 +426,7 @@ impl Decoder {
             ensure!(!found.is_null(), "this FFmpeg build has no {coding} decoder");
             let codec = Codec::new(found)?;
             let c = &mut *codec.ctx;
-            c.hw_device_ctx = hw_device(gpu)?;
+            c.hw_device_ctx = hw_device(gpu)?.another();
             c.get_format = Some(pick_d3d11);
             c.thread_count = 1; // frame threads would add a frame of delay each
             c.flags |= AV_CODEC_FLAG_LOW_DELAY as c_int;

@@ -359,6 +359,16 @@ fn a_window_is_captured_with_the_cursor_until_it_closes() {
     assert!(pointer_seen || !pointer_expected, "the mouse pointer is missing");
     println!("mouse pointer: expected {pointer_expected}, seen {pointer_seen}");
 
+    // A new size arrives even if nothing moves afterwards.
+    unsafe { SetWindowPos(window.0, None, 0, 0, 500, 200, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE).unwrap() };
+    for _ in 0..50 {
+        window.pump();
+        capture.next(&gpu, 0).unwrap();
+    }
+    let picture = capture.next(&gpu, 0).unwrap().unwrap();
+    assert_eq!((picture.size, picture.used), ((500, 200), [1.0; 2]));
+    assert_eq!(read_back(&gpu, &texture_of(&picture), 500, 200)[5 * 500 + 495], [0, 255, 0, 255]);
+
     unsafe { DestroyWindow(window.0).unwrap() };
     let deadline = Instant::now() + Duration::from_secs(2);
     while capture.next(&gpu, 0).is_ok() {

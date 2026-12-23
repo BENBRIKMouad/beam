@@ -1,4 +1,5 @@
 //! Real pictures, from a monitor or a window, through Windows.Graphics.Capture.
+use crate::audio::Event;
 use crate::gpu::Gpu;
 use crate::hdr::White;
 use crate::host::{Clock, Picture, Source};
@@ -10,15 +11,15 @@ use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::*;
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
-use windows::Graphics::SizeInt32;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, RECT};
+
+use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Direct3D11::{D3D11_TEXTURE2D_DESC, ID3D11ShaderResourceView, ID3D11Texture2D};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R16G16B16A16_FLOAT;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::CoIncrementMTAUsage;
-use windows::Win32::System::Threading::{CreateEventW, SetEvent};
+use windows::Win32::System::Threading::SetEvent;
 use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -134,6 +135,7 @@ impl Target {
 
 /// Enough that Windows always has a free one while we hold the newest and look for the next.
 const BUFFERS: i32 = 4;
+
 fn format(hdr: bool) -> DirectXPixelFormat {
     // Anything less would cut off bright parts, and guess what plain white is.
     if hdr { DirectXPixelFormat::R16G16B16A16Float } else { DirectXPixelFormat::B8G8R8A8UIntNormalized }
@@ -142,45 +144,63 @@ fn format(hdr: bool) -> DirectXPixelFormat {
 pub struct Capture {
     target: Target,
     device: IDirect3DDevice,
-    pool: Direct3D11CaptureFramePool,
-    session: GraphicsCaptureSession,
+    feed: Feed,
+    /// Set by Windows from its own thread when a picture arrives.
     arrived: Arc<Event>,
     clock: Clock,
     /// How long to wait for a new picture before repeating the last one.
     patience: Duration,
-    pool_size: SizeInt32,
     white: White,
-    hdr: bool,
+    /// Since when pictures do not fit their textures, because the size or HDR changed.
+    misfit: Option<Instant>,
     /// Windows writes into this texture again once the frame is dropped.
     held: Option<(Direct3D11CaptureFrame, Picture)>,
 }
 
-impl Capture {
-    pub fn new(gpu: &Gpu, target: &Target, fps: u32) -> Result<Self> {
+/// Pictures of one target, as Windows delivers them.
+struct Feed {
+    pool: Direct3D11CaptureFramePool,
+    session: GraphicsCaptureSession,
+}
+
+impl Feed {
+    fn open(target: &Target, device: &IDirect3DDevice, hdr: bool, arrived: &Arc<Event>) -> Result<Self> {
         let item = target.item()?;
-        let device: IDirect3DDevice =
-            unsafe { CreateDirect3D11DeviceFromDXGIDevice(&gpu.device.cast::<IDXGIDevice>()?)?.cast()? };
-        let pool_size = item.Size()?;
-        let white = White::watch({
-            let target = target.clone();
-            move || target.monitor()
-        });
-        let hdr = white.level() > 0.0;
-        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&device, format(hdr), BUFFERS, pool_size)?;
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, format(hdr), BUFFERS, item.Size()?)?;
         let session = pool.CreateCaptureSession(&item)?;
         session.SetIsCursorCaptureEnabled(true)?;
         // Both are missing on older Windows, which then shows a border or picks its own rate.
         _ = session.SetIsBorderRequired(false);
         _ = session.SetMinUpdateInterval(Duration::from_millis(1).try_into()?);
-        let arrived = Arc::new(Event(unsafe { CreateEventW(None, false, false, None)? }));
         let event = arrived.clone();
         pool.FrameArrived(&TypedEventHandler::new(move |_, _| unsafe { SetEvent(event.0) }))?;
         session.StartCapture()?;
+        Ok(Self { pool, session })
+    }
+}
+
+impl Drop for Feed {
+    fn drop(&mut self) {
+        _ = self.session.Close();
+        _ = self.pool.Close();
+    }
+}
+
+impl Capture {
+    pub fn new(gpu: &Gpu, target: &Target, fps: u32) -> Result<Self> {
+        let device: IDirect3DDevice =
+            unsafe { CreateDirect3D11DeviceFromDXGIDevice(&gpu.device.cast::<IDXGIDevice>()?)?.cast()? };
+        let white = White::watch({
+            let target = target.clone();
+            move || target.monitor()
+        });
+        let arrived = Arc::new(Event::new()?);
+        let feed = Feed::open(target, &device, white.level() > 0.0, &arrived)?;
         // Nearly a whole frame. With the GPU full, half of one gave 116 new pictures per second
         // instead of 119.
         let patience = Duration::from_secs(1) * 9 / fps / 10;
         let (target, clock) = (target.clone(), Clock::new()?);
-        Ok(Self { target, device, pool, session, arrived, clock, patience, pool_size, white, hdr, held: None })
+        Ok(Self { target, device, feed, arrived, clock, patience, white, misfit: None, held: None })
     }
 
     /// The newest picture since last time, waiting briefly if there is none. A game that runs near
@@ -189,7 +209,7 @@ impl Capture {
         let deadline = Instant::now() + self.patience;
         loop {
             let mut newest = None;
-            while let Ok(frame) = self.pool.TryGetNextFrame() {
+            while let Ok(frame) = self.feed.pool.TryGetNextFrame() {
                 newest = Some(frame);
             }
             let left = deadline.saturating_duration_since(Instant::now());
@@ -201,21 +221,18 @@ impl Capture {
     }
 }
 
-/// Set by Windows from its own thread when a picture arrives.
-struct Event(HANDLE);
-unsafe impl Send for Event {}
-unsafe impl Sync for Event {}
-
-impl Drop for Event {
-    fn drop(&mut self) {
-        unsafe { _ = CloseHandle(self.0) };
-    }
-}
-
 impl Source for Capture {
     fn next(&mut self, gpu: &Gpu, _: u32) -> Result<Option<Picture>> {
         if !self.target.exists() {
             bail!("the shared window or monitor is gone");
+        }
+        let white = self.white.level();
+        let hdr = white > 0.0;
+        // Once the size has changed, nothing more may come until something moves. But a new feed always
+        // starts with a picture.
+        if self.misfit.is_some_and(|t| t.elapsed() > Duration::from_millis(150)) {
+            self.feed = Feed::open(&self.target, &self.device, hdr, &self.arrived)?;
+            self.misfit = None;
         }
         if let Some(frame) = self.newest() {
             let size = frame.ContentSize()?;
@@ -227,12 +244,11 @@ impl Source for Capture {
                 gpu.device.CreateShaderResourceView(&texture, None, Some(&mut view))?;
             }
             let linear = desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
-            let white = self.white.level();
-            let used = |content: i32, pool: i32| content.min(pool).max(1) as f32 / pool as f32;
+            let used = |content: i32, whole: u32| (content.max(1) as u32).min(whole) as f32 / whole as f32;
             let picture = Picture {
                 view: view.context("capture view")?,
                 size: (size.Width.max(1) as u32, size.Height.max(1) as u32),
-                used: [used(size.Width, self.pool_size.Width), used(size.Height, self.pool_size.Height)],
+                used: [used(size.Width, desc.Width), used(size.Height, desc.Height)],
                 // Windows reports when it composed the frame in units of 100 ns.
                 at: (frame.SystemRelativeTime()?.duration as f64 / 10_000.0 * ticks_per_ms()) as i64,
                 fresh: true,
@@ -245,22 +261,16 @@ impl Source for Capture {
                 },
             };
             self.held = Some((frame, picture));
-            let hdr = white > 0.0;
-            if (size, hdr) != (self.pool_size, self.hdr) && size.Width > 0 && size.Height > 0 {
-                self.pool.Recreate(&self.device, format(hdr), BUFFERS, size)?;
-                (self.pool_size, self.hdr) = (size, hdr);
+            let fits = (size.Width as u32, size.Height as u32, hdr) == (desc.Width, desc.Height, linear);
+            if fits || size.Width <= 0 || size.Height <= 0 {
+                self.misfit = None;
+            } else {
+                self.misfit.get_or_insert(Instant::now());
+                self.feed.pool.Recreate(&self.device, format(hdr), BUFFERS, size)?;
             }
             return Ok(self.held.as_ref().map(|(_, p)| p.clone()));
         }
         // Nothing moved: repeat the last picture.
         Ok(self.held.as_ref().map(|(_, p)| Picture { fresh: false, ..p.clone() }))
-    }
-}
-
-impl Drop for Capture {
-    fn drop(&mut self) {
-        self.held = None;
-        _ = self.session.Close();
-        _ = self.pool.Close();
     }
 }

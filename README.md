@@ -18,7 +18,7 @@ straight between their PCs. It is made for high frame rates and wide screens, up
 ## Using it
 
 Everyone needs Windows 11 and a GPU that decodes HEVC video, which nearly all from the last eight years do. Sharing also needs
-one that encodes it: NVIDIA, AMD or Intel. **Only NVIDIA has been tested so far.** Unpack the zip anywhere and run `beam`
+one that encodes it. **That works on NVIDIA. AMD and Intel are supported in theory, but have never been tried.** Unpack the zip anywhere and run `beam`
 in a terminal. Nothing is installed.
 
 | To | Run |
@@ -29,7 +29,9 @@ in a terminal. Nothing is installed.
 | let more than 4 people watch | `beam --max-viewers 6` |
 
 - **Sound.** Sharing a monitor sends everything you hear except Discord, so friends do not hear themselves. Sharing a
-  window sends only that program's sound.
+  window sends only that program's sound. Apps from the Microsoft Store may stay silent when shared as a window.
+- **Sharing both ways** at once makes an echo, because each side also records what it hears from the other. One of you
+  should press M in the viewer, or share with `--no-audio`.
 - **Upload.** Every viewer gets their own copy, so three viewers at 35 Mbps need 105 Mbps. The stream adapts by itself,
   and everyone gets what the slowest link can take.
 - **Direct or relayed.** `beam` says which. When no direct connection is possible, a public relay carries the stream

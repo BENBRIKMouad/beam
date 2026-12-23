@@ -32,10 +32,12 @@ fn format() -> WAVEFORMATEX {
     }
 }
 
-struct Event(HANDLE);
+pub struct Event(pub HANDLE);
+unsafe impl Send for Event {}
+unsafe impl Sync for Event {}
 
 impl Event {
-    fn new() -> Result<Self> {
+    pub fn new() -> Result<Self> {
         Ok(Self(unsafe { CreateEventW(None, false, false, None)? }))
     }
 

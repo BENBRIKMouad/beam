@@ -158,7 +158,8 @@ pub fn play(packets: Receiver<Bytes>, playout: Arc<Mutex<Playout>>, muted: Arc<A
                 Err(_) => return,
             };
             let Some(packet) = read(&data) else { continue };
-            if packet.number <= last && last - packet.number < 1000 {
+            // Far behind means that the host started counting anew.
+            if packet.number <= last && last - packet.number < 50 {
                 continue;
             }
             if packet.number == last.wrapping_add(2)

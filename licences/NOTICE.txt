@@ -1,0 +1,25 @@
+beam uses the software below. The licences of the Rust packages are in LICENSES-Rust.txt.
+
+FFmpeg
+  This software uses libraries from the FFmpeg project under the LGPLv3: avcodec-63.dll, avutil-61.dll and
+  swresample-7.dll. They are unmodified and separate files, so you can replace them with your own build.
+  Licence      LGPL-3.0.txt, which builds on GPL-3.0.txt
+  Version      n9.1-55-g7b14643730
+  Source       https://github.com/FFmpeg/FFmpeg/tree/7b14643730
+  Built by     https://github.com/BtbN/FFmpeg-Builds, variant win64-lgpl-shared-9.1, which has the build scripts and the
+               addresses of everything built in
+
+  That build contains more libraries, each under its own licence. Those that beam makes use of:
+  Opus         BSD 3-clause   https://opus-codec.org/license/
+  oneVPL       MIT            https://github.com/intel/libvpl
+  AMF headers  MIT            https://github.com/GPUOpen-LibrariesAndSDKs/AMF
+  NVENC headers MIT           https://github.com/FFmpeg/nv-codec-headers
+  Those that come along unused include dav1d, libaom, SVT-AV1, rav1e, libvpx, libwebp, libjxl, OpenJPEG, OpenH264,
+  VVenC, Kvazaar, LAME, Vorbis, Theora, TwoLAME, OpenCORE AMR, libvmaf, libplacebo, libass, FreeType, FriBidi,
+  HarfBuzz, Fontconfig, librsvg, libxml2, zlib, xz, GMP, Snappy, soxr, SRT, RIST, libssh, ZeroMQ, curl, Chromaprint,
+  OpenMPT, Game Music Emu and Little CMS.
+
+EFF large word list
+  The words in share codes, without four hyphenated ones. By the Electronic Frontier Foundation, under CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/).
+  https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases

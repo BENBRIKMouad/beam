@@ -10,15 +10,15 @@ $out = "target\beam-$version"
 if (Test-Path $out) { Remove-Item -Recurse $out }
 New-Item -ItemType Directory $out | Out-Null
 Copy-Item target\release\beam.exe, target\release\avcodec-*.dll, target\release\avutil-*.dll, target\release\swresample-*.dll $out
-Copy-Item README.md $out
-Copy-Item third_party\ffmpeg\LICENSE.txt "$out\LICENSE-FFmpeg.txt"
+Copy-Item README.md, licences\* $out
+Copy-Item third_party\ffmpeg\LICENSE.txt "$out\LGPL-3.0.txt"
 
 # The text of every licence, once, with the crates it covers.
 $texts = [ordered]@{}
 foreach ($package in $meta.packages | Where-Object name -NE 'beam' | Sort-Object name) {
     $name = "$($package.name) $($package.version) ($($package.license))"
     $files = Get-ChildItem (Split-Path $package.manifest_path) -File | Where-Object Name -Match '^(licen[sc]e|copying|notice|unlicense)'
-    $found = if ($files) { $files | ForEach-Object { (Get-Content -Raw $_).Trim() } } else { "No licence file. See $($package.repository)" }
+    $found = if ($files) { $files | ForEach-Object { (Get-Content -Raw $_).Trim() } } else { "The package has no licence file of its own. Used under Apache-2.0 where offered, whose text is in this file.`nSource: https://crates.io/crates/$($package.name)/$($package.version)" }
     foreach ($text in $found) { $texts[$text] = @($texts[$text]) + $name | Where-Object { $_ } }
 }
 $texts.GetEnumerator() | ForEach-Object { "$($_.Value -join "`n")`n`n$($_.Key)`n`n$('-' * 80)`n" } |

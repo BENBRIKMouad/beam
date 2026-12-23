@@ -112,13 +112,15 @@ it was heard. "Behind" is how much longer the sound took than the picture made a
 | range | ≤ 50 ms | 32.6 to 50.0 ms | 15.5 to 49.1 ms | 39.0 to 149.4 ms |
 | first tenth / last tenth of the run | no drift | 41.5 / 35.7 ms | | |
 
-- Of the 600 clicks in ten minutes, one was over the limit, by less than 0.1 ms, 1.4 s after the start.
+- Of the 600 clicks in ten minutes, one was over the limit, by less than 0.1 ms, 1.4 s after the start. In shorter runs the first
+  seconds reached 51 ms on a clean link and 65 ms on a lossy one, while the player still learns the link.
 - When the capacity suddenly drops to a third, sound trails by up to 150 ms for about two seconds.
 - Sound takes about 58 ms from host to viewer, and nearly all of that is Windows, which records and plays in blocks of
   10 ms. The picture is much quicker, so it waits up to 20 ms when sound would otherwise be more than 40 ms behind.
   That costs about 5 ms on a clean link, and nothing when muted or with `--no-audio`.
 - Both sides ran on one PC, so they shared a clock. Clocks that disagree are covered by a simulation in
-  `src/sound.rs`: ten minutes at ±200 ppm, never more than 6 ms from the intended moment.
+  `src/sound.rs`: ten minutes at ±200 ppm. Sound stays within 6 ms of the moment the player aims for,
+  not counting the 3 seconds after it changes that aim, which it does for a quarter of the time in that simulation.
 - The test `an_excluded_program_stays_out_of_the_stream` plays two real tones and records like a share does: the
   excluded one is 100,000 times weaker, the other comes through. It uses a stand-in, not Discord itself.
 
@@ -143,7 +145,8 @@ The network gates again, now that two PCs with a GPU that can do AV1 use it. 512
 | Back in time after the capacity drops | | | **0.50 s** |
 | CPU, both processes | **0.19 cores** | 0.27 cores | 0.30 cores |
 
-AV1 takes about 6 ms longer to decode than HEVC at this size. Capture under full GPU load, 20 s at `--load 8`:
+AV1 takes about 6 ms longer to decode than HEVC at this size. Waiting for sound adds little here, because that already
+leaves more time for it. Capture under full GPU load, 20 s at `--load 8`:
 119.7 different pictures per second.
 
 | Item | How it was exercised | Result |
@@ -151,6 +154,7 @@ AV1 takes about 6 ms longer to decode than HEVC at this size. Capture under full
 | Reconnecting | `--link outage`, 3440×1440 | after 2 s without network: picture back in 0.2 s; after 8 s: in 1.2 s |
 | | real program, host frozen for 10 s | "Connection lost. Reconnecting...", then watching again by itself |
 | Window resized | real program, 801×601 to 1500×900 | sharp at the new size |
+| Window resized, then still | test with a real window | the whole new picture arrives; before, it stayed cut off |
 | Monitor mode changed | real program, 3440×1440 to 1920×1080 and back | followed both times |
 | HDR desktop | real program, HDR switched on and off, plain white at 480 nits | six test colours identical in the viewer, before, during and after |
 | Sound in the real program | a humming window shared by title | as loud for the viewer as at the source, silent after M |
@@ -159,7 +163,8 @@ AV1 takes about 6 ms longer to decode than HEVC at this size. Capture under full
 
 ### Not tested
 
-- **AMD and Intel encoders.** The code is written from FFmpeg's documentation and has never run, for want of the hardware.
+- **AMD and Intel encoders.** The code has never run, for want of the hardware. A review compared it with
+  FFmpeg's source and found mistakes that would have stopped both at the first frame. Those are fixed, so expect more.
   Watching uses the same Direct3D decoder on every GPU, but has only been tried on NVIDIA.
 - **Two PCs, two homes.** Everything ran on one PC. That includes relayed connections, `--relay`, and sound on two
   clocks. Real connections did start on a public relay for a moment before they became direct.

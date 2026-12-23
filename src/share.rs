@@ -69,9 +69,9 @@ impl Room {
         }
     }
 
-    /// Sends a piece of sound to every viewer. If it gets lost, it is not missed.
+    /// Sends a piece of sound to every viewer who gets frames. If it gets lost, it is not missed.
     pub fn send_sound(&self, piece: Bytes) {
-        for member in self.members.lock().unwrap().iter() {
+        for member in self.members.lock().unwrap().iter().filter(|m| m.want.is_some()) {
             _ = member.connection.send_datagram(piece.clone());
         }
     }
@@ -467,10 +467,6 @@ mod tests {
         }
     }
 
-    fn shared() -> Shared {
-        Shared::new()
-    }
-
     /// Fails if the host sent a single stream or datagram before hanging up.
     async fn got_nothing(connection: &Connection) {
         tokio::select! {
@@ -500,7 +496,7 @@ mod tests {
         let mut watching = Vec::new();
         for mut session in sessions {
             let (frames, received) = std::sync::mpsc::channel();
-            watching.push((tokio::spawn(async move { watch::receive(&mut session, &frames, &shared()).await }), received));
+            watching.push((tokio::spawn(async move { watch::receive(&mut session, &frames, &Shared::new()).await }), received));
         }
         for number in 0..60 {
             rig.room.send(&packet(number, number == 0));

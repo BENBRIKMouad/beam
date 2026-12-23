@@ -151,7 +151,14 @@ pub fn run(
             let wanted = orders.av1.load(Relaxed);
             if resized || wanted != av1 || (bitrate != encoder.bitrate() && !encoder.set_bitrate(bitrate)) {
                 av1 = wanted;
-                encoder = open(format, av1)?;
+                encoder = match open(format, av1) {
+                    Ok(new) => new,
+                    // Perhaps there was no room for two at a time.
+                    Err(_) => {
+                        drop(encoder);
+                        open(format, av1)?
+                    }
+                };
                 last_key = None;
             }
             let frame = encoder.frame()?;
