@@ -2,6 +2,7 @@
 use crate::code::Secrets;
 use crate::event::Failure;
 use anyhow::{Context, Result, bail, ensure};
+use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::PathBuf;
@@ -26,6 +27,16 @@ impl Friend {
     /// Changes every day, so that the public servers cannot recognise a PC by it.
     pub fn secrets(&self, we_share: bool, day: u64) -> Secrets {
         Secrets::pair(&self.secret, self.first == we_share, day)
+    }
+
+    /// For telling the other one that we share, or for hearing that they do.
+    pub fn bell(&self, we_ring: bool, day: u64) -> Secrets {
+        Secrets::bell(&self.secret, self.first == we_ring, day)
+    }
+
+    /// Stands for this friend where their name should not be written down. It stays when they are renamed.
+    pub fn tag(&self) -> String {
+        to_hex(&Sha256::new_with_prefix(b"beam friend tag").chain_update(self.secret).finalize()[..8])
     }
 }
 

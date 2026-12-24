@@ -61,7 +61,16 @@ impl Secrets {
 
     /// For two PCs that are paired. They share nothing with those of a code, or of another day.
     pub fn pair(secret: &[u8; 32], first_shares: bool, day: u64) -> Self {
-        let keys = Hkdf::<Sha256>::new(Some(b"beam pair 1"), secret);
+        Self::of_a_pair(b"beam pair 1", secret, first_shares, day)
+    }
+
+    /// The same for telling a friend that we share. They share nothing with those above.
+    pub fn bell(secret: &[u8; 32], first_rings: bool, day: u64) -> Self {
+        Self::of_a_pair(b"beam bell 1", secret, first_rings, day)
+    }
+
+    fn of_a_pair(what: &[u8], secret: &[u8; 32], first_shares: bool, day: u64) -> Self {
+        let keys = Hkdf::<Sha256>::new(Some(what), secret);
         let expand = |label: &[u8]| {
             let mut key = [0; 32];
             keys.expand(&[label, &[first_shares as u8], &day.to_be_bytes()].concat(), &mut key).expect("valid length");

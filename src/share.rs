@@ -220,6 +220,10 @@ impl Room {
         }
     }
 
+    pub fn is_removed(&self, friend: PublicKey) -> bool {
+        self.removed.lock().unwrap().contains(&friend)
+    }
+
     fn close(&self) {
         for member in self.members.lock().unwrap().drain(..) {
             Bye::Ended.say(&member.connection);

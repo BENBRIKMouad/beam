@@ -237,6 +237,7 @@ fn run(cli: Cli) -> Result<()> {
                 pause_key: pause::Key::USUAL,
                 leave_out: DISCORD,
                 upload: None,
+                tell_friends: false,
             };
             share(net, options)
         }

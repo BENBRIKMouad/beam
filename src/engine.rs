@@ -1,5 +1,7 @@
 //! Sharing, watching and pairing from beginning to end, for the command line and the app alike.
 pub use crate::audio::{App, DISCORD};
+pub use crate::bell::Bell;
+use crate::bell::Ringing;
 use crate::cage;
 use crate::capture::{Capture, Target};
 use crate::code::Secrets;
@@ -16,8 +18,8 @@ use crate::peek::Small;
 use crate::private::Near;
 use crate::share::{self, Entry, Room};
 use crate::sound::{self, Audience};
-pub use crate::viewer::Led;
 use crate::viewer::{self, Feed};
+pub use crate::viewer::{Led, TOGGLE_MINI};
 use crate::watch::{Door, Session, Shared};
 use anyhow::{Result, bail, ensure};
 use iroh::{Endpoint, EndpointAddr, PublicKey, SecretKey, TransportAddr};
@@ -47,6 +49,8 @@ pub struct Options {
     pub leave_out: App,
     /// Bits per second for everyone together. None for as much as the others allow.
     pub upload: Option<u64>,
+    /// Paired friends hear of it, if they want to.
+    pub tell_friends: bool,
 }
 
 /// These can change during a share.
@@ -96,6 +100,7 @@ pub struct Share {
     gpu: Gpu,
     source: Switchable,
     fps: u32,
+    ringing: Option<Ringing>,
     runtime: Runtime,
     _alone: Option<Alone>,
 }
@@ -223,7 +228,8 @@ fn audience(target: &Target, leave_out: App) -> Audience {
 
 impl Share {
     pub fn open(net: Net, options: Options, tell: Tell) -> Result<Self> {
-        let Options { target, limits, fps, sound, people, who, without_key, pause_key, leave_out, upload } = options;
+        let Options { target, limits, fps, sound, people, who, without_key, pause_key, leave_out, upload, tell_friends } =
+            options;
         let mut alone = None;
         if let Who::Paired(friends) = &who {
             ensure!(!friends.is_empty(), Failure::NoFriends);
@@ -254,6 +260,7 @@ impl Share {
                 room.tell(Event::NoRelay);
             }
         };
+        let mut ringing = None;
         match who {
             Who::Code { code, .. } => {
                 let endpoint = runtime.block_on(share::open(&net, &room, Entry::code(Secrets::derive(&code))))?;
@@ -263,15 +270,23 @@ impl Share {
             Who::Paired(friends) => {
                 // Each friend has a way in of their own. So one who was removed does not even learn that we share.
                 let mut entries = Vec::new();
+                let mut known = Vec::new();
                 for friend in friends {
                     let entry = Entry::friend(&friend, friends::today());
                     let guest = entry.guest();
+                    known.extend(guest.as_ref().map(|(id, _)| (friend.clone(), *id)));
                     entries.push((friend, guest, runtime.block_on(share::open(&net, &room, entry))?));
                 }
                 opened(&entries[0].2);
                 let invited = entries.iter().map(|(f, _, e)| (f.name.clone(), places(&net, e).unwrap_or_default())).collect();
                 room.tell(Event::Invitation(Invitation::Friends(invited)));
                 runtime.spawn(watch_book(Book::open()?, room.clone(), entries));
+                // In private mode there is no way to find anybody.
+                if tell_friends && matches!(net, Net::Internet { .. }) {
+                    let (called, room) = (known.iter().map(|(f, _)| f.clone()).collect(), room.clone());
+                    let left = move |f: &Friend| known.iter().any(|(k, id)| k.secret == f.secret && room.is_removed(*id));
+                    ringing = Some(Ringing::begin(&runtime, &net, called, left));
+                }
             }
         }
         let control = Control(Arc::new(Steering {
@@ -284,7 +299,7 @@ impl Share {
             room,
         }));
         let source = Switchable { capture, control: control.clone(), fps };
-        Ok(Self { control, gpu, source, fps, runtime, _alone: alone })
+        Ok(Self { control, gpu, source, fps, ringing, runtime, _alone: alone })
     }
 
     pub fn control(&self) -> Control {
@@ -293,7 +308,7 @@ impl Share {
 
     /// Shares until `Control::stop`, or until what is shared is gone. This thread captures and encodes.
     pub fn run(mut self) -> Result<()> {
-        let Self { control, gpu, source, fps, runtime, .. } = &mut self;
+        let Self { control, gpu, source, fps, ringing, runtime, .. } = &mut self;
         let room = &control.0.room;
         // So that the PC does not fall asleep on those who watch. Lasts as long as this thread.
         unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
@@ -319,7 +334,14 @@ impl Share {
         );
         // Also ends the sound, if it was not `stop`.
         control.stop();
-        runtime.block_on(room.end());
+        let ringing = ringing.take();
+        runtime.block_on(async {
+            tokio::join!(room.end(), async {
+                if let Some(ringing) = ringing {
+                    ringing.end().await;
+                }
+            })
+        });
         ended
     }
 }
@@ -708,6 +730,20 @@ impl Pairing {
     }
 }
 
+/// What this PC's graphics card can do for beam.
+pub struct Able {
+    pub gpu: String,
+    pub share: bool,
+    pub watch: bool,
+}
+
+/// Tries it for an ordinary size, which takes a moment.
+pub fn able() -> Result<Able> {
+    let gpu = Gpu::new()?;
+    let share = Encoder::new(&gpu, format((1920, 1080), 60, None), Coding::Hevc).is_ok();
+    Ok(Able { gpu: gpu.maker()?.1, share, watch: can_decode(&gpu, Coding::Hevc, (1920, 1080)) })
+}
+
 /// Copies a share code. It is a key, so Windows should neither remember it nor send it to other devices.
 pub fn copy(text: &str) -> Result<()> {
     use windows::Win32::System::DataExchange::*;
@@ -939,6 +975,7 @@ mod tests {
             pause_key: Key::USUAL,
             leave_out: &[],
             upload: None,
+            tell_friends: false,
         };
         let (hand, over) = channel();
         let sharing = std::thread::spawn(move || {

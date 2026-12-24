@@ -24,7 +24,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F11, VK_M, VK_S, VK_TAB};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F11, VK_M, VK_P, VK_S, VK_TAB};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, s, w};
 
@@ -280,7 +280,21 @@ thread_local! {
     static STATS: Cell<bool> = const { Cell::new(false) };
     // Hears what is done with the window, if it is `Led`.
     static LED: RefCell<Option<Tell>> = const { RefCell::new(None) };
+    /// How the window was before it filled the screen.
+    static FULL: Cell<Option<WINDOWPLACEMENT>> = const { Cell::new(None) };
+    /// The same before it became a mini player.
+    static MINI: RefCell<Option<Mini>> = const { RefCell::new(None) };
+    /// The size of the newest picture.
+    static VIDEO: Cell<(u32, u32)> = const { Cell::new((16, 9)) };
     static MOUSE: Cell<(isize, Option<Instant>)> = const { Cell::new((0, None)) };
+}
+
+/// Posted to the window of a video that is `Led`, makes it a mini player or a window again.
+pub const TOGGLE_MINI: u32 = WM_APP + 1;
+
+struct Mini {
+    place: WINDOWPLACEMENT,
+    on_top: bool,
 }
 
 struct Window {
@@ -364,6 +378,9 @@ impl Window {
             swap.SetMaximumFrameLatency(1)?;
             let ready = swap.GetFrameLatencyWaitableObject();
             OPEN.set(true);
+            FULL.set(None);
+            MINI.set(None);
+            VIDEO.set((video_w, video_h));
             RESIZED.set(true);
             _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             Ok(Self {
@@ -410,6 +427,7 @@ impl Window {
                 self.presented.push_back((count, frame.number()));
             }
         }
+        VIDEO.set(frame.size());
         self.showing = Some(frame);
         Ok(())
     }
@@ -505,15 +523,22 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize && led(Act::Escape) => {}
         WM_KEYDOWN if wparam.0 == VK_TAB.0 as usize && led(Act::Tab) => {}
         WM_KEYDOWN if wparam.0 == VK_S.0 as usize && led(Act::Figures) => {}
-        WM_LBUTTONDBLCLK if LED.with_borrow(Option::is_some) => toggle_fullscreen(hwnd),
-        WM_MOUSEMOVE => {
-            // Windows also says so when only the window has changed.
-            let (place, last) = MOUSE.get();
-            if place != lparam.0 && last.is_none_or(|t| t.elapsed() > Duration::from_millis(100)) {
-                MOUSE.set((lparam.0, Some(Instant::now())));
-                led(Act::Stirred);
-            }
+        WM_KEYDOWN if wparam.0 == VK_P.0 as usize && LED.with_borrow(Option::is_some) => toggle_mini(hwnd),
+        TOGGLE_MINI => toggle_mini(hwnd),
+        // A mini player has no frame to see, but edges to pull, and can be moved by all of the picture.
+        WM_NCCALCSIZE if MINI.with_borrow(Option::is_some) && wparam.0 != 0 => {}
+        WM_NCHITTEST if MINI.with_borrow(Option::is_some) => return LRESULT(edge(hwnd, lparam) as isize),
+        WM_SIZING if MINI.with_borrow(Option::is_some) => {
+            unsafe { keep_shape(wparam.0 as u32, &mut *(lparam.0 as *mut RECT)) };
+            return LRESULT(1);
         }
+        WM_NCLBUTTONDBLCLK if MINI.with_borrow(Option::is_some) => toggle_mini(hwnd),
+        WM_NCMOUSEMOVE => {
+            stirred(lparam);
+            return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+        }
+        WM_LBUTTONDBLCLK if LED.with_borrow(Option::is_some) => toggle_fullscreen(hwnd),
+        WM_MOUSEMOVE => stirred(lparam),
         WM_WINDOWPOSCHANGED | WM_ACTIVATE => {
             led(Act::Placed);
             return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
@@ -529,10 +554,100 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
     LRESULT(0)
 }
 
-fn toggle_fullscreen(hwnd: HWND) {
-    thread_local!(static BEFORE: Cell<Option<WINDOWPLACEMENT>> = const { Cell::new(None) });
+/// The mouse was moved to this place.
+fn stirred(place: LPARAM) {
+    // Windows also says so when only the window has changed.
+    let (before, last) = MOUSE.get();
+    if before != place.0 && last.is_none_or(|t| t.elapsed() > Duration::from_millis(100)) {
+        MOUSE.set((place.0, Some(Instant::now())));
+        led(Act::Stirred);
+    }
+}
+
+/// Small, without a frame and on top of everything, or as it was before.
+fn toggle_mini(hwnd: HWND) {
     unsafe {
-        if let Some(before) = BEFORE.take() {
+        if let Some(before) = MINI.take() {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_OVERLAPPEDWINDOW | WS_VISIBLE).0 as isize);
+            let level = if before.on_top { HWND_TOPMOST } else { HWND_NOTOPMOST };
+            _ = SetWindowPos(hwnd, Some(level), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            _ = SetWindowPlacement(hwnd, &before.place);
+            return;
+        }
+        if FULL.with(|f| f.get().is_some()) {
+            toggle_fullscreen(hwnd);
+        }
+        let mut place = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mut now = RECT::default();
+        if GetWindowPlacement(hwnd, &mut place).is_err()
+            || GetClientRect(hwnd, &mut now).is_err()
+            || !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut monitor).as_bool()
+        {
+            return;
+        }
+        let shape = VIDEO.get();
+        let on_top = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
+        MINI.set(Some(Mini { place, on_top }));
+        let dots = |length: i32| length * GetDpiForWindow(hwnd) as i32 / 96;
+        let (width, height) = within(shape, (dots(480), dots(480)));
+        let (area, gap) = (monitor.rcWork, dots(16));
+        // The thick frame is never drawn. It lets the edges be pulled.
+        SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_POPUP | WS_THICKFRAME | WS_VISIBLE).0 as isize);
+        let (x, y) = (area.right - width - gap, area.bottom - height - gap);
+        _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, width, height, SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+}
+
+/// The largest size of this shape that fits.
+fn within((width, height): (u32, u32), (most_w, most_h): (i32, i32)) -> (i32, i32) {
+    let scale = (most_w as f64 / width.max(1) as f64).min(most_h as f64 / height.max(1) as f64);
+    ((width as f64 * scale) as i32, (height as f64 * scale) as i32)
+}
+
+/// Which part of a mini player this place on the screen is.
+fn edge(hwnd: HWND, place: LPARAM) -> u32 {
+    let (mut area, near) = (RECT::default(), 8 * unsafe { GetDpiForWindow(hwnd) } as i32 / 96);
+    unsafe { _ = GetWindowRect(hwnd, &mut area) };
+    let (x, y) = ((place.0 & 0xffff) as i16 as i32, (place.0 >> 16 & 0xffff) as i16 as i32);
+    let (left, right) = (x < area.left + near, x >= area.right - near);
+    match (y < area.top + near, y >= area.bottom - near) {
+        (true, _) if left => HTTOPLEFT,
+        (true, _) if right => HTTOPRIGHT,
+        (_, true) if left => HTBOTTOMLEFT,
+        (_, true) if right => HTBOTTOMRIGHT,
+        (true, _) => HTTOP,
+        (_, true) => HTBOTTOM,
+        _ if left => HTLEFT,
+        _ if right => HTRIGHT,
+        _ => HTCAPTION,
+    }
+}
+
+/// While somebody pulls at this edge, the other side follows, so that there are no black bars.
+fn keep_shape(edge: u32, area: &mut RECT) {
+    let shape = VIDEO.get();
+    let (width, height) = ((area.right - area.left).max(200), (area.bottom - area.top).max(80));
+    let by_height = matches!(edge, WMSZ_TOP | WMSZ_BOTTOM);
+    let (width, height) = within(shape, if by_height { (i32::MAX, height) } else { (width, i32::MAX) });
+    if matches!(edge, WMSZ_LEFT | WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT) {
+        area.left = area.right - width;
+    } else {
+        area.right = area.left + width;
+    }
+    if matches!(edge, WMSZ_TOP | WMSZ_TOPLEFT | WMSZ_TOPRIGHT) {
+        area.top = area.bottom - height;
+    } else {
+        area.bottom = area.top + height;
+    }
+}
+
+fn toggle_fullscreen(hwnd: HWND) {
+    if MINI.with_borrow(Option::is_some) {
+        toggle_mini(hwnd);
+    }
+    unsafe {
+        if let Some(before) = FULL.take() {
             SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_OVERLAPPEDWINDOW | WS_VISIBLE).0 as isize);
             _ = SetWindowPlacement(hwnd, &before);
             return;
@@ -542,7 +657,7 @@ fn toggle_fullscreen(hwnd: HWND) {
         if GetWindowPlacement(hwnd, &mut before).is_ok()
             && GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut monitor).as_bool()
         {
-            BEFORE.set(Some(before));
+            FULL.set(Some(before));
             let r = monitor.rcMonitor;
             SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_POPUP | WS_VISIBLE).0 as isize);
             _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_FRAMECHANGED);
