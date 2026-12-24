@@ -14,6 +14,13 @@ WATCH
   1. Paste the code and click "Watch".
   2. F11 is fullscreen, M mutes, Esc twice stops.
 
+PAIR (once for each friend, then neither of you needs a code again)
+  1. Both open beam and click "Pair a friend".
+  2. One clicks "Make a code" and sends it, privately. The other pastes it and clicks "Pair".
+  3. Both compare the number, best by voice, and click "It is the same" if it is.
+  4. Both type a name for the other one.
+  To watch: click your friend's name. They have to be sharing with "My paired friends" at that moment.
+
 If it says "Detour", there was no direct way between your PCs, and the picture will be small and choppy.
 Being on the same network, or both using Tailscale, helps.
 

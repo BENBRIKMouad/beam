@@ -23,13 +23,13 @@ export global Wish {
     callback listen;
 }
 
-component Card inherits Rectangle {
+export component Card inherits Rectangle {
     border-radius: Theme.round;
     background: Theme.raised;
 }
 
 // What it is and what it does.
-component Told inherits VerticalLayout {
+export component Told inherits VerticalLayout {
     in property <string> name;
     in property <string> about;
     in property <string> warning;
@@ -40,7 +40,7 @@ component Told inherits VerticalLayout {
     if root.warning != "": Small { text: root.warning; color: Theme.text; wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
 }
 
-component OnOff inherits Card {
+export component OnOff inherits Card {
     in property <string> name;
     in property <string> about;
     in property <string> warning;

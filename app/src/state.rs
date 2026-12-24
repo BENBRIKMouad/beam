@@ -1,7 +1,7 @@
 //! What a share and what watching look like, worked out from what the engine tells. There is no window in here, so
 //! that all of it can be tested.
 use crate::{Notice, Trouble};
-use beam::event::{Event, Failure, Figures, Invitation, Place, Question, Unasked, Watcher};
+use beam::event::{Event, Failure, Figures, Invitation, Place, Question, Unasked, Unpaired, Watcher};
 use beam::net::Bye;
 use std::time::{Duration, Instant};
 
@@ -20,8 +20,8 @@ pub struct Sharing {
     pub shut: bool,
     pub paused: bool,
     pub question: Option<Question>,
-    /// Only in private mode. One of these addresses has to go with the code.
-    pub places: Vec<Place>,
+    /// Only in private mode. One of these addresses has to go with the code, or is for the friend with this name.
+    pub places: Vec<(String, Place)>,
     /// The highest rate anyone gets.
     pub most: u64,
     /// What stays true.
@@ -57,9 +57,13 @@ impl Sharing {
     pub fn hear(&mut self, event: Event) -> Todo {
         match event {
             Event::Invitation(Invitation::Code { places, .. }) => {
-                (self.open, self.places) = (true, places.unwrap_or_default());
+                self.open = true;
+                self.places = places.into_iter().flatten().map(|p| (String::new(), p)).collect();
             }
-            Event::Invitation(Invitation::Friends(_)) => self.open = true,
+            Event::Invitation(Invitation::Friends(all)) => {
+                self.open = true;
+                self.places = all.into_iter().flat_map(|(name, own)| own.into_iter().map(move |p| (name.clone(), p))).collect();
+            }
             Event::NoRelay => self.fact = Notice::NoRelay,
             Event::Asked(question) => {
                 (self.question, self.news) = (Some(question), None);
@@ -205,7 +209,8 @@ pub fn trouble(error: &anyhow::Error, monitor: bool) -> (Trouble, String) {
         Failure::NoSuchWindow(_) | Failure::SourceGone => plain(if monitor { Trouble::MonitorGone } else { Trouble::WindowGone }),
         Failure::CannotDecode { gpu, size: None } => (Trouble::CannotWatch, gpu.clone()),
         Failure::CannotDecode { size: Some((w, h)), .. } => (Trouble::CannotWatchSize, format!("{w} x {h}")),
-        Failure::Unreachable | Failure::FriendUnreachable(_) => plain(Trouble::Unreachable),
+        Failure::Unreachable => plain(Trouble::Unreachable),
+        Failure::FriendUnreachable(name) => (Trouble::NotSharing, self::plain(name)),
         Failure::NothingAt { address, .. } | Failure::NotAnAddress(address) => (Trouble::NothingThere, address.clone()),
         Failure::OtherVersion { older: Some(true) } => plain(Trouble::TheyAreOlder),
         Failure::OtherVersion { older: Some(false) } => plain(Trouble::TheyAreNewer),
@@ -220,16 +225,17 @@ pub fn trouble(error: &anyhow::Error, monitor: bool) -> (Trouble, String) {
         Failure::NoOwnNetwork => plain(Trouble::NoNetwork),
         Failure::TailscaleOff(_) => plain(Trouble::TailscaleOff),
         Failure::OtherNetwork(ip) => (Trouble::OtherNetwork, ip.to_string()),
-        // The app does not ask the engine for any of these yet.
-        Failure::AlreadyShared
-        | Failure::NobodyExpected
-        | Failure::NoFriends
-        | Failure::NoSuchFriend { .. }
-        | Failure::BadName
-        | Failure::NameTaken(_)
-        | Failure::NobodyCame
-        | Failure::NotPaired(_)
-        | Failure::NoPartner => plain(Trouble::Other),
+        Failure::AlreadyShared => plain(Trouble::AlreadyShared),
+        Failure::NoFriends | Failure::NoSuchFriend { .. } => plain(Trouble::NotPaired),
+        Failure::NobodyCame => plain(Trouble::NobodyCame),
+        Failure::NotPaired(Unpaired::TooLong) => plain(Trouble::PairLate),
+        Failure::NotPaired(Unpaired::TheyStopped) => plain(Trouble::PairTheyStopped),
+        Failure::NotPaired(Unpaired::Refused) => plain(Trouble::PairDifferent),
+        Failure::NoPartner => plain(Trouble::NoPartner),
+        // The app has looked at the name before, but somebody may have been quicker in a terminal.
+        Failure::BadName | Failure::NameTaken(_) => (Trouble::Other, sentence(&failure.to_string())),
+        // It always expects somebody.
+        Failure::NobodyExpected => plain(Trouble::Other),
     }
 }
 
@@ -261,7 +267,7 @@ mod tests {
     use slint::ComponentHandle;
 
     fn question(id: u64) -> Question {
-        Question { id, from: None, number: "123 456".into(), patience: Duration::from_secs(60) }
+        Question { id, friend: None, from: None, number: "123 456".into(), patience: Duration::from_secs(60) }
     }
 
     fn invited() -> Event {
@@ -282,6 +288,18 @@ mod tests {
         assert!(!share.open);
         share.hear(invited());
         assert!(share.open && share.notice() == Notice::NoRelay);
+    }
+
+    #[test]
+    fn each_friend_gets_the_address_that_is_theirs() {
+        let mut share = Sharing::new("Glider".into(), 2, 10_000_000);
+        let place = |port| Place { address: ([100, 101, 102, 103], port).into(), tailscale: true, network: "x".into() };
+        let all = vec![("anna".into(), vec![place(1)]), ("ben".into(), vec![place(2), place(3)])];
+        share.hear(Event::Invitation(Invitation::Friends(all)));
+        let ports: Vec<_> = share.places.iter().map(|(name, p)| (&name[..], p.address.port())).collect();
+        assert!(share.open);
+        assert_eq!(ports, [("anna", 1), ("ben", 2), ("ben", 3)]);
+        assert_eq!(trouble(&Failure::FriendUnreachable("anna".into()).into(), false), (Trouble::NotSharing, "anna".into()));
     }
 
     #[test]
@@ -392,7 +410,9 @@ mod tests {
             BadName,
             NameTaken("x".into()),
             NobodyCame,
-            NotPaired(beam::event::Unpaired::Refused),
+            NotPaired(Unpaired::Refused),
+            NotPaired(Unpaired::TooLong),
+            NotPaired(Unpaired::TheyStopped),
             NoPartner,
         ]
         .into_iter()

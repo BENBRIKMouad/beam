@@ -1,0 +1,368 @@
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Words, Small, Title, Button, IconButton, Kind, Field } from "widgets.slint";
+import { Card, Told, OnOff } from "settings.slint";
+import { Answer, Digits } from "question.slint";
+import { Way, Ways } from "sharing.slint";
+
+// Where a pairing is. Both PCs go through it side by side.
+export enum Step { start, opening, inviting, joining, number, name, agreeing, done }
+
+// Friends, and how two PCs become some.
+export global Pals {
+    // Why they cannot be shown, if the list is there and cannot be read.
+    in property <string> unreadable;
+
+    // Pairing.
+    in-out property <Step> step;
+    in property <[string]> lines;
+    in property <[Way]> ways;
+    in property <bool> copied;
+    in property <int> copied-way: -1;
+    // The code of the other side, as it is typed.
+    in-out property <string> code;
+    in property <string> code-note;
+    in property <bool> code-wrong;
+    in property <bool> code-ready;
+    in property <string> number;
+    // What to call them, in both of these pages, and what is wrong with that.
+    in-out property <string> name;
+    in property <string> name-note;
+    callback invite;
+    callback join;
+    callback code-edited(string);
+    callback copy;
+    callback copy-way(int);
+    callback same(bool);
+    callback call-them;
+    callback cancel;
+
+    // One friend.
+    in property <string> friend;
+    in-out property <bool> ask;
+    in-out property <bool> forgetting;
+    // Where they are, in private mode.
+    in-out property <string> address;
+    in property <bool> address-ready;
+    in property <bool> private;
+    callback open(string);
+    callback rename;
+    callback ask-changed;
+    callback forget;
+    callback address-edited(string);
+}
+
+component Center inherits VerticalLayout {
+    in property <string> title;
+    in property <string> about;
+    alignment: center;
+    spacing: 20px;
+    Title { text: root.title; horizontal-alignment: center; accessible-live-region: AccessibleLiveness.polite; }
+    if root.about != "": HorizontalLayout {
+        alignment: center;
+        Words { width: 520px; text: root.about; color: Theme.quiet; wrap: word-wrap; horizontal-alignment: center; }
+    }
+    @children
+}
+
+component Note inherits Small {
+    in property <bool> wrong;
+    height: 18px;
+    color: root.wrong ? Theme.wrong : Theme.quiet;
+    accessible-role: text;
+    accessible-live-region: AccessibleLiveness.polite;
+}
+
+component Numbers inherits Center {
+    // Too soon to have been read.
+    property <bool> ready;
+    title: @tr("Compare this number");
+    about: @tr("Ask your friend for the number on their screen, best by voice. If it is another one, someone may be sitting in between.");
+    Timer { interval: 600ms; running: !root.ready; triggered => { root.ready = true; } }
+    Digits { text: Pals.number; height: 72px; accessible-label: @tr("Your number is {}", Pals.number); }
+    HorizontalLayout {
+        alignment: center;
+        HorizontalLayout {
+            width: 400px;
+            spacing: 12px;
+            Answer { name: @tr("It is different"); icon: Icons.cross; enabled: root.ready; clicked => { Pals.same(false); } }
+            Answer { name: @tr("It is the same"); icon: Icons.check; enabled: root.ready; clicked => { Pals.same(true); } }
+        }
+    }
+}
+
+component Naming inherits Center {
+    title: @tr("What do you call this friend?");
+    about: @tr("Only you see this name. One word, like Anna.");
+    HorizontalLayout {
+        alignment: center;
+        VerticalLayout {
+            width: 320px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                field := Field {
+                    horizontal-stretch: 1;
+                    name: @tr("Name of your friend");
+                    text <=> Pals.name;
+                    wrong: Pals.name-note != "";
+                    accepted => { Pals.call-them(); }
+                    init => { self.focus(); }
+                }
+                Button { text: @tr("Pair"); said: @tr("Pair with this friend"); min-height: 40px; kind: Kind.main; clicked => { Pals.call-them(); } }
+            }
+            Note { text: Pals.name-note; wrong: true; }
+        }
+    }
+}
+
+component Start inherits VerticalLayout {
+    alignment: start;
+    spacing: 16px;
+    Words {
+        text: @tr("You do this once for each friend. From then on, neither of you needs a code. Both of you need beam open now.");
+        color: Theme.quiet;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: 16px;
+        Card {
+            width: (root.width - 16px) / 2;
+            VerticalLayout {
+                alignment: start;
+                padding: 24px;
+                spacing: 16px;
+                Told { name: @tr("One of you makes a code"); about: @tr("It is only for pairing. Send it to your friend, privately."); }
+                HorizontalLayout { alignment: start; Button { text: @tr("Make a code"); min-height: 40px; kind: Kind.main; clicked => { Pals.invite(); } } }
+            }
+        }
+        Card {
+            width: (root.width - 16px) / 2;
+            VerticalLayout {
+                alignment: start;
+                padding: 24px;
+                padding-bottom: 14px;
+                spacing: 16px;
+                Told { name: @tr("The other one pastes it here"); about: @tr("What your friend has sent you."); }
+                VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Field {
+                            horizontal-stretch: 1;
+                            mono: true;
+                            name: @tr("Pairing code from your friend");
+                            placeholder: @tr("Paste the code");
+                            text <=> Pals.code;
+                            wrong: Pals.code-wrong;
+                            edited => { Pals.code-edited(self.text); }
+                            accepted => { if Pals.code-ready { Pals.join(); } }
+                        }
+                        Button { text: @tr("Pair"); said: @tr("Pair with this code"); min-height: 40px; enabled: Pals.code-ready; clicked => { Pals.join(); } }
+                    }
+                    Note { text: Pals.code-note; wrong: Pals.code-wrong; }
+                }
+            }
+        }
+    }
+}
+
+component Inviting inherits VerticalLayout {
+    // Windows does not keep this window out of a share, or somebody chose that.
+    in property <bool> exposed;
+    in property <bool> seen;
+    alignment: start;
+    spacing: 8px;
+    Words {
+        text: Pals.ways.length == 0 ? @tr("Send this code to your friend, and to nobody else. In beam, they choose Pair a friend and paste it.")
+            : @tr("Private mode: your friend needs this code and an address. Copy takes both. In beam, they choose Pair a friend and paste it.");
+        wrap: word-wrap;
+    }
+    if root.exposed: Words {
+        text: @tr("The code is not shown here, because this version of Windows would let viewers see it. You can still copy it.");
+        wrap: word-wrap;
+        color: Theme.quiet;
+    }
+    if root.seen: Words {
+        text: @tr("People who watch can see it here too, as you chose in the settings.");
+        wrap: word-wrap;
+        color: Theme.quiet;
+    }
+    for line in root.exposed ? [] : Pals.lines: Text {
+        text: line;
+        font-family: Theme.mono;
+        font-size: Theme.huge;
+        font-weight: 700;
+        color: Theme.text;
+        height: 48px;
+        vertical-alignment: center;
+    }
+    if Pals.ways.length > 0: Ways { ways: Pals.ways; copied: Pals.copied-way; with-code: true; copy(i) => { Pals.copy-way(i); } }
+    if Pals.ways.length == 0: HorizontalLayout {
+        alignment: start;
+        padding-top: 14px;
+        Button {
+            text: Pals.copied ? @tr("Copied") : @tr("Copy code");
+            icon: Pals.copied ? Icons.check : Icons.copy;
+            clicked => { Pals.copy(); }
+        }
+    }
+    Words {
+        text: @tr("Waiting for your friend. The code works once, and for ten minutes.");
+        color: Theme.quiet;
+        height: 48px;
+        accessible-live-region: AccessibleLiveness.polite;
+    }
+}
+
+export component PairPage inherits Rectangle {
+    in property <bool> exposed;
+    in property <bool> seen;
+    // A share is running.
+    in property <bool> live;
+    callback back;
+    property <int> part: Pals.step == Step.number ? 2 : Pals.step == Step.name || Pals.step == Step.agreeing ? 3 : 1;
+    FocusScope {
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.back();
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            padding: 32px;
+            padding-top: 24px;
+            spacing: 20px;
+            HorizontalLayout {
+                height: 40px;
+                spacing: 8px;
+                IconButton { icon: Icons.back; name: Pals.step == Step.start || Pals.step == Step.done ? @tr("Back") : @tr("Stop pairing"); clicked => { root.back(); } }
+                Title { text: @tr("Pair a friend"); horizontal-stretch: 1; }
+                if Pals.step != Step.done: Small { text: @tr("Step {} of 3", root.part); }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                if Pals.step == Step.start: Start { width: 100%; height: 100%; }
+                if Pals.step == Step.opening: Center { width: 100%; height: 100%; title: @tr("Making a code"); }
+                if Pals.step == Step.inviting: Inviting { width: 100%; height: 100%; exposed: root.exposed; seen: root.seen; }
+                if Pals.step == Step.joining: Center { width: 100%; height: 100%; title: @tr("Looking for your friend"); about: @tr("This can take up to half a minute."); }
+                if Pals.step == Step.number: Numbers { width: 100%; height: 100%; }
+                if Pals.step == Step.name: Naming { width: 100%; height: 100%; }
+                if Pals.step == Step.agreeing: Center {
+                    width: 100%;
+                    height: 100%;
+                    title: @tr("Waiting for your friend");
+                    about: @tr("You are paired as soon as they have compared the number and given you a name, too.");
+                }
+                if Pals.step == Step.done: Center {
+                    width: 100%;
+                    height: 100%;
+                    title: @tr("You are paired with {}", Pals.name);
+                    about: @tr("That was needed only once. To let them watch, share with My paired friends. To watch them, click their name on the first page. Neither takes a code.")
+                        + (root.live ? " " + @tr("They can watch from your next share on, not the one that runs now.") : "");
+                    HorizontalLayout { alignment: center; Button { text: @tr("Done"); kind: Kind.main; clicked => { root.back(); } } }
+                }
+            }
+        }
+    }
+}
+
+// Everything about one friend.
+export component FriendPage inherits Rectangle {
+    callback back;
+    callback watch;
+    FocusScope {
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.back();
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            padding: 32px;
+            padding-top: 24px;
+            spacing: 20px;
+            alignment: start;
+            HorizontalLayout {
+                height: 40px;
+                spacing: 8px;
+                IconButton { icon: Icons.back; name: @tr("Back"); clicked => { root.back(); } }
+                Title { text: Pals.friend; horizontal-stretch: 1; overflow: elide; }
+            }
+            VerticalLayout {
+                spacing: 12px;
+                if Pals.private: Card {
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 12px;
+                        Told { name: @tr("Watch"); about: @tr("In private mode beam cannot look for {}. Ask them for the address that their beam shows during the share. It is a new one each time.", Pals.friend); }
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: 8px;
+                            Field {
+                                width: 280px;
+                                mono: true;
+                                name: @tr("Address from your friend");
+                                placeholder: "100.101.102.103:51234";
+                                text <=> Pals.address;
+                                edited => { Pals.address-edited(self.text); }
+                                accepted => { if Pals.address-ready { root.watch(); } }
+                            }
+                            Button { text: @tr("Watch"); said: @tr("Watch {}", Pals.friend); min-height: 40px; kind: self.enabled ? Kind.main : Kind.plain; enabled: Pals.address-ready; clicked => { root.watch(); } }
+                        }
+                    }
+                }
+                Card {
+                    HorizontalLayout {
+                        padding: 20px;
+                        spacing: 32px;
+                        Told { name: @tr("Name"); about: @tr("Only you see it. One word."); warning: Pals.name-note; }
+                        VerticalLayout {
+                            alignment: center;
+                            HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                Field { width: 240px; name: @tr("New name"); text <=> Pals.name; wrong: Pals.name-note != ""; accepted => { Pals.rename(); } }
+                                Button { text: @tr("Rename"); min-height: 40px; enabled: Pals.name != Pals.friend && Pals.name != ""; clicked => { Pals.rename(); } }
+                            }
+                        }
+                    }
+                }
+                OnOff {
+                    name: @tr("Ask me each time");
+                    about: Pals.ask ? @tr("When you share with your paired friends, beam asks you before {} gets in.", Pals.friend)
+                        : @tr("When you share with your paired friends, {} gets in without a question.", Pals.friend);
+                    on <=> Pals.ask;
+                    changed on => { Pals.ask-changed(); }
+                }
+                Card {
+                    HorizontalLayout {
+                        padding: 20px;
+                        spacing: 32px;
+                        Told {
+                            name: Pals.forgetting ? @tr("Really forget {}?", Pals.friend) : @tr("Forget");
+                            about: @tr("They cannot watch you any more, not even a share that runs now, and you cannot watch them. To undo that, you have to pair again.");
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                if Pals.forgetting: Button { text: @tr("Keep"); clicked => { Pals.forgetting = false; } }
+                                if Pals.forgetting: Button { text: @tr("Forget"); said: @tr("Really forget {}", Pals.friend); kind: Kind.main; clicked => { Pals.forget(); } }
+                                if !Pals.forgetting: Button { text: @tr("Forget"); said: @tr("Forget {}", Pals.friend); clicked => { Pals.forgetting = true; } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

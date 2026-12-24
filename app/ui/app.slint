@@ -6,11 +6,12 @@ import { Question, Waiting } from "question.slint";
 import { Watching, Controls } from "watching.slint";
 import { Say, Notice, Trouble, Help, TroublePage } from "trouble.slint";
 import { Settings, Wish } from "settings.slint";
+import { PairPage, FriendPage, Pals, Step } from "friends.slint";
 import { Words, Small, Title, Arrive } from "widgets.slint";
 
-export { Theme, Say, Notice, Trouble, Help, Way, Wish }
+export { Theme, Say, Notice, Trouble, Help, Way, Wish, Pals, Step }
 
-export enum Page { home, picker, sharing, waiting, trouble, settings }
+export enum Page { home, picker, sharing, waiting, trouble, settings, pair, friend }
 
 export component MainWindow inherits Window {
     title: "beam";
@@ -38,6 +39,7 @@ export component MainWindow inherits Window {
     in property <bool> code-wrong;
     in property <bool> code-ready;
     in property <bool> offer;
+    in property <bool> pairs;
     callback code-reached;
     callback use-offer;
     in property <[Source]> windows;
@@ -60,7 +62,7 @@ export component MainWindow inherits Window {
     changed chosen => { root.weigh(); }
     changed quality => { root.weigh(); }
     changed tune => { root.weigh(); }
-    in-out property <bool> friends-only: true;
+    in-out property <bool> friends-only;
     in-out property <bool> sound: true;
     in property <bool> live;
     in property <string> what;
@@ -72,6 +74,8 @@ export component MainWindow inherits Window {
     in property <int> watching;
     in property <image> preview;
     in property <string> number;
+    // Who is looked for, if it is a paired friend.
+    in property <string> who;
     in-out property <bool> copied;
     in property <bool> open: true;
     in property <Notice> notice;
@@ -107,7 +111,7 @@ export component MainWindow inherits Window {
             code-wrong: root.code-wrong;
             code-ready: root.code-ready;
             offer: root.offer;
-            later: root.later;
+            pairs: root.pairs;
             live: root.live;
             what: root.what;
             code-reached => { root.code-reached(); }
@@ -119,6 +123,11 @@ export component MainWindow inherits Window {
             settings => { root.page = Page.settings; }
             join => { root.join(); }
             watch(name) => { root.watch(name); }
+            change(name) => {
+                Pals.open(name);
+                root.page = Page.friend;
+            }
+            pair => { root.page = Page.pair; }
             code-edited(text) => { root.code-edited(text); }
         }
     }
@@ -131,7 +140,6 @@ export component MainWindow inherits Window {
             friends-only <=> root.friends-only;
             sound <=> root.sound;
             friend-count: root.friends.length;
-            later: root.later;
             instead: root.instead;
             search <=> root.search;
             searched(text) => { root.searched(text); }
@@ -186,6 +194,7 @@ export component MainWindow inherits Window {
         from-x: 24px;
         Waiting {
             number: root.number;
+            who: root.who;
             cancel => { root.cancel(); }
         }
     }
@@ -193,6 +202,22 @@ export component MainWindow inherits Window {
         from-x: 24px;
         Settings {
             back => { root.page = Page.home; }
+        }
+    }
+    if page == Page.pair: Arrive {
+        from-x: 24px;
+        PairPage {
+            exposed: root.exposed;
+            seen: root.seen;
+            live: root.live;
+            back => { root.page = Page.home; }
+        }
+    }
+    if page == Page.friend: Arrive {
+        from-x: 24px;
+        FriendPage {
+            back => { root.page = Page.home; }
+            watch => { root.watch(Pals.friend); }
         }
     }
     if page == Page.trouble: Arrive {
@@ -233,6 +258,7 @@ export component QuestionWindow inherits Window {
     default-font-family: Theme.face;
     width: 400px;
     height: 372px;
+    in property <string> friend <=> question.friend;
     in property <string> address <=> question.address;
     in property <string> number <=> question.number;
     in property <int> left <=> question.left;

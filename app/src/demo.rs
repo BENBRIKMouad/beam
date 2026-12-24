@@ -1,6 +1,6 @@
 //! Every screen in every state, with made-up people, programs and pictures.
 use crate::code;
-use crate::live::{explain, show_settings};
+use crate::live::{explain, show_friends, show_settings};
 use crate::motion::{self, Motion};
 use crate::settings::Settings;
 use crate::*;
@@ -10,7 +10,7 @@ use slint::{ComponentHandle, Image, LogicalPosition, Model, ModelRc, SharedStrin
 use std::path::PathBuf;
 use std::rc::Rc;
 
-pub const SCREENS: [&str; 46] = [
+pub const SCREENS: [&str; 59] = [
     "home",
     "home-empty",
     "home-code",
@@ -27,7 +27,20 @@ pub const SCREENS: [&str; 46] = [
     "paused",
     "bar",
     "bar-paused",
+    "pair",
+    "pair-code",
+    "pair-private",
+    "pair-looking",
+    "pair-number",
+    "pair-name",
+    "pair-waiting",
+    "pair-done",
+    "friend",
+    "friend-forget",
+    "now-friends-private",
+    "now-not-sharing",
     "question",
+    "question-friend",
     "waiting",
     "watching",
     "watching-plain",
@@ -66,14 +79,9 @@ fn list<T: Clone + 'static>(items: impl IntoIterator<Item = T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from_iter(items))
 }
 
-fn friends(many: bool) -> ModelRc<Friend> {
-    let few = [("Anna", true), ("Ben", false), ("Mika", false)];
-    let more = [("Oliver-Alexander from the climbing club", true), ("Jo", false), ("Sana", true), ("Theo", false), ("Lu", false)];
-    list(few.iter().chain(more.iter().take(if many { 5 } else { 0 })).map(|(name, sharing)| Friend {
-        name: (*name).into(),
-        letter: name[..1].into(),
-        sharing: *sharing,
-    }))
+fn friends(many: bool) -> Vec<String> {
+    let all = ["Anna", "Ben", "Mika", "Oliver-Alexander-from-climbing", "Jo", "Sana", "Theo", "Lu"];
+    all.iter().take(if many { 8 } else { 3 }).map(|name| name.to_string()).collect()
 }
 
 fn set_viewers(window: &MainWindow, count: usize) {
@@ -151,6 +159,16 @@ fn draw_sources() -> (ModelRc<Source>, ModelRc<Source>, Image) {
     (list(windows), list(monitors), game)
 }
 
+/// The addresses of a private share, for everyone or for one friend.
+fn ways(window: &MainWindow, friend: &str) -> ModelRc<Way> {
+    let say = window.global::<Say>();
+    let way = |name, address: &str| Way {
+        name: if friend.is_empty() { name } else { say.invoke_way_of(friend.into(), name) },
+        address: address.into(),
+    };
+    list([way(say.invoke_tailscale(), "100.101.102.103:51234"), way(say.invoke_network("Wi-Fi".into()), "192.168.1.23:51234")])
+}
+
 fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
     let window = MainWindow::new()?;
     let (windows, monitors, game) = sources();
@@ -162,13 +180,14 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
     window.set_since("12:41".into());
     window.set_code_lines(list(code::lines(CODE).into_iter().map(SharedString::from)));
     window.set_number("442 490".into());
-    window.set_friends(friends(screen == "home-many"));
+    show_friends(&window, friends(screen == "home-many"));
     set_viewers(&window, 2);
     window.set_later(!screen.starts_with("now"));
     window.set_friends_only(!screen.starts_with("now"));
     window.on_types(|text| code::types(&text));
+    let pals = window.global::<Pals>();
     match screen {
-        "home-empty" => window.set_friends(list([])),
+        "home-empty" => show_friends(&window, Vec::new()),
         "home-code" => window.set_code(CODE.into()),
         "home-wrong" => window.set_code("copper-ottre-lantern".into()),
         "picker" | "picker-keys" => window.set_page(Page::Picker),
@@ -196,7 +215,10 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
             wish.set_voice(2);
             wish.set_pause_note(window.global::<Say>().invoke_keys_taken("Ctrl+Shift+F9".into()));
         }
-        "now-picker" => window.set_page(Page::Picker),
+        "now-picker" => {
+            window.set_page(Page::Picker);
+            show_friends(&window, Vec::new());
+        }
         "now-picker-none" => {
             window.set_page(Page::Picker);
             window.set_windows(list([]));
@@ -211,6 +233,39 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
             window.set_page(Page::Picker);
             window.set_instead(true);
         }
+        "now-not-sharing" => {
+            window.set_page(Page::Trouble);
+            window.set_trouble(Trouble::NotSharing);
+            window.set_trouble_detail("Anna".into());
+        }
+        s if s.starts_with("friend") => {
+            window.set_page(Page::Friend);
+            pals.set_friend("Anna".into());
+            pals.set_name("Anna".into());
+            pals.set_ask(s == "friend-forget");
+            pals.set_private(s == "friend-forget");
+            pals.set_forgetting(s == "friend-forget");
+        }
+        s if s.starts_with("pair") => {
+            window.set_page(Page::Pair);
+            pals.set_lines(list(code::lines(CODE).into_iter().map(SharedString::from)));
+            pals.set_number("442 490".into());
+            pals.set_step(match s {
+                "pair-code" | "pair-private" => Step::Inviting,
+                "pair-looking" => Step::Joining,
+                "pair-number" => Step::Number,
+                "pair-name" => Step::Name,
+                "pair-waiting" => Step::Agreeing,
+                "pair-done" => Step::Done,
+                _ => Step::Start,
+            });
+            match s {
+                "pair-private" => pals.set_ways(ways(&window, "")),
+                "pair-name" => pals.set_name_note(window.global::<Say>().invoke_name_taken()),
+                "pair-done" => pals.set_name("Anna".into()),
+                _ => {}
+            }
+        }
         "now-no-route" | "now-window-gone" | "now-other" => {
             window.set_page(Page::Trouble);
             window.set_trouble(match screen {
@@ -222,19 +277,19 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         }
         _ => {}
     }
-    if ["now-getting-ready", "now-sharing", "now-exposed", "now-seen", "now-private", "now-notice"].contains(&screen) {
+    let shares =
+        ["now-getting-ready", "now-sharing", "now-exposed", "now-seen", "now-private", "now-friends-private", "now-notice"];
+    if shares.contains(&screen) {
         window.set_page(Page::Sharing);
         window.set_live(true);
         window.set_open(screen != "now-getting-ready");
         window.set_exposed(screen == "now-exposed");
         window.set_seen(screen == "now-seen");
-        if screen == "now-private" {
-            let say = window.global::<Say>();
-            let way = |name, address: &str| Way { name, address: address.into() };
-            window.set_ways(list([
-                way(say.invoke_tailscale(), "100.101.102.103:51234"),
-                way(say.invoke_network("Wi-Fi".into()), "192.168.1.23:51234"),
-            ]));
+        window.set_friends_only(screen == "now-friends-private");
+        match screen {
+            "now-private" => window.set_ways(ways(&window, "")),
+            "now-friends-private" => window.set_ways(ways(&window, "Anna")),
+            _ => {}
         }
         window.set_notice(if screen == "now-notice" { Notice::SlowRoute } else { Notice::None });
         set_viewers(&window, if screen == "now-notice" { 3 } else { 0 });
@@ -382,8 +437,9 @@ pub fn run(screen: &str, dark: bool, motion: Motion, picture: Option<PathBuf>) -
             window.set_viewers(3);
             show!(window, |_| true)
         }
-        "question" => {
+        "question" | "question-friend" => {
             let window = QuestionWindow::new()?;
+            window.set_friend(if screen == "question" { "" } else { "Anna" }.into());
             window.set_address("203.0.113.24".into());
             window.set_number("442 490".into());
             window.set_left(41);
@@ -520,6 +576,12 @@ mod tests {
                 *chosen.borrow_mut() = format!("{all:?}");
             });
             note_listening(&window, &said);
+            note_friends(&window, &said);
+            // Some answers wait until they can have been meant.
+            for _ in 0..8 {
+                targets(&window);
+                i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(100));
+            }
             let watched = said.clone();
             window.on_watch(move |name| *watched.borrow_mut() = format!("watch {name}"));
             let before =
@@ -552,6 +614,26 @@ mod tests {
         window.global::<Wish>().on_listen(move || *said.borrow_mut() = "listen".into());
     }
 
+    fn note_friends(window: &MainWindow, said: &Rc<RefCell<String>>) {
+        let pals = window.global::<Pals>();
+        macro_rules! note {
+            ($($on:ident($($arg:ident)?) => $what:expr;)*) => {
+                $({ let said = said.clone(); pals.$on(move |$($arg)?| *said.borrow_mut() = $what.to_string()); })*
+            };
+        }
+        note! {
+            on_invite() => "invite";
+            on_join() => "pair";
+            on_copy() => "copy";
+            on_copy_way(row) => format!("copy way {row}");
+            on_same(same) => format!("same {same}");
+            on_call_them() => "call";
+            on_rename() => "rename";
+            on_ask_changed() => "ask";
+            on_forget() => "forget";
+        }
+    }
+
     fn has(all: &[String], wanted: &[&str]) {
         for what in wanted {
             assert!(all.iter().any(|x| x == what), "{what} cannot be reached, only {all:?}");
@@ -566,13 +648,48 @@ mod tests {
     }
 
     #[test]
+    fn enter_never_says_that_numbers_are_the_same() {
+        init_no_event_loop();
+        let said = reach("pair-number", Key::Return, 8);
+        assert!(said.iter().all(|s| !s.starts_with("same")), "{said:?}");
+        // Nor does anything that was clicked before the number could be read.
+        let window = main_window("pair-number", Motion::Never).unwrap();
+        started(window.window(), 920.0, 660.0);
+        let said = Rc::new(RefCell::new(String::new()));
+        note_friends(&window, &said);
+        targets(&window).into_iter().filter(|(name, _)| name.starts_with("It is")).for_each(|(_, at)| click(window.window(), at));
+        assert_eq!(said.take(), "");
+    }
+
+    #[test]
+    fn a_friend_is_neither_there_nor_away_before_a_click() {
+        init_no_event_loop();
+        let window = main_window("home", Motion::Never).unwrap();
+        started(window.window(), 920.0, 660.0);
+        let names = window.root_element().query_descendants().find_all().into_iter().filter_map(|e| e.accessible_label());
+        for name in names {
+            let name = name.to_lowercase();
+            assert!(!["sharing now", "online", "offline"].iter().any(|word| name.contains(word)), "{name}");
+        }
+    }
+
+    #[test]
     fn everything_works_with_the_mouse() {
         init_no_event_loop();
         works(&|screen, _| clicks(screen), &|screen, _| clicks(screen));
     }
 
     fn works(enter: &dyn Fn(&str, usize) -> Vec<String>, space: &dyn Fn(&str, usize) -> Vec<String>) {
-        has(&enter("home-code", 8), &["page Picker", "join", "watch Anna"]);
+        has(&enter("home-code", 12), &["page Picker", "join", "watch Anna", "watch Mika", "page Friend", "page Pair"]);
+        has(&enter("home-empty", 8), &["page Pair"]);
+        has(&enter("pair", 8), &["page Home", "invite"]);
+        has(&enter("pair-code", 8), &["page Home", "copy"]);
+        has(&enter("pair-private", 8), &["copy way 0", "copy way 1"]);
+        has(&space("pair-number", 8), &["page Home", "same false", "same true"]);
+        has(&enter("pair-name", 8), &["call"]);
+        has(&enter("pair-done", 8), &["page Home"]);
+        has(&space("friend", 12), &["page Home", "ask"]);
+        has(&enter("friend-forget", 12), &["forget"]);
         let picker =
             ["page Home", "chosen 1", "chosen 2", "chosen 3", "chosen 4", "chosen 5", "friends only false", "sound false", "go"];
         has(&enter("picker", 20), &picker);
@@ -733,7 +850,7 @@ mod tests {
         for screen in SCREENS {
             match screen {
                 "bar" | "bar-paused" => check_controls(screen, &BarWindow::new().unwrap()),
-                "question" => check_controls(screen, &QuestionWindow::new().unwrap()),
+                "question" | "question-friend" => check_controls(screen, &QuestionWindow::new().unwrap()),
                 "watching-plain" | "watching-trouble" => continue,
                 s if s.starts_with("controls") => check_controls(s, &controls_window(s).unwrap()),
                 s if s.starts_with("watching") => check_controls(s, &watch_window(s).unwrap()),

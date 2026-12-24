@@ -137,6 +137,7 @@ try {
     Click 'Share something else'; $null = Wait 'Search'; Check 'picker during that' 2 hidden; Click 'Back'
     Click 'Pause'; Check 'paused' 2 hidden; Click 'Resume'
     Click 'Watch a friend too'; Check 'home during that' 2 hidden
+    Click 'Pair a friend'; Click 'Make a code'; $null = Wait 'Copy code'; Check 'a code for pairing' 2 hidden; Click 'Stop pairing'
     Click 'Settings'; Check 'settings during that' 2 hidden
     Click 'Keep beam visible*'; Check 'settings, now visible' 2 seen
     Click 'Back'; Click 'Back to your share'; $null = Wait '*as you chose in the settings.'; Check 'sharing a monitor, now visible' 2 seen

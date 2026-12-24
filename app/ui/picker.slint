@@ -105,7 +105,7 @@ export component Picker inherits Rectangle {
     in property <[Source]> monitors;
     // Over all of them, windows first.
     in-out property <int> chosen: 0;
-    in-out property <bool> friends-only: true;
+    in-out property <bool> friends-only;
     in-out property <int> people: 4;
     in-out property <bool> sound: true;
     in-out property <int> quality: 0;
@@ -115,10 +115,9 @@ export component Picker inherits Rectangle {
     in property <string> tune-size;
     in property <int> tune-fps;
     callback step(int, int);
-    in property <int> friend-count: 3;
+    in property <int> friend-count;
     // Something else during a share, for the same people and with the same code.
     in property <bool> instead;
-    in property <bool> later;
     in-out property <string> search;
     callback searched(string);
     // Whether a key makes a letter or a digit.
@@ -228,21 +227,21 @@ export component Picker inherits Rectangle {
                 if !root.instead: Section {
                     name: @tr("Who can watch");
                     VerticalLayout {
-                        if root.later: Choice {
+                        if root.friend-count > 0: Choice {
                             name: @tr("My paired friends");
                             note: @tr("They join without a code.");
                             on: root.friends-only;
                             clicked => { root.friends-only = true; }
                         }
-                        if !root.later: Small { text: @tr("Anyone you let in, with a code. You are asked about each of them."); wrap: word-wrap; }
-                        if root.later: Choice {
+                        if root.friend-count == 0: Small { text: @tr("Anyone you let in, with a code. You are asked about each of them."); wrap: word-wrap; }
+                        if root.friend-count > 0: Choice {
                             name: @tr("Anyone I let in, with a code");
                             note: @tr("You are asked about each of them.");
                             on: !root.friends-only;
                             clicked => { root.friends-only = false; }
                         }
                         if !root.friends-only: HorizontalLayout {
-                            padding-left: root.later ? 26px : 0px;
+                            padding-left: root.friend-count > 0 ? 26px : 0px;
                             property <float> there: 0;
                             init => { there = 1; }
                             animate there { duration: Theme.quick; easing: ease-out; }

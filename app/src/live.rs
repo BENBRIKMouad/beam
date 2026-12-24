@@ -11,7 +11,8 @@ use crate::state::{self, Line, Sharing, Todo, Watching};
 use crate::*;
 use anyhow::Result;
 use beam::engine::{self, Control, Host, Led, Options, Remote, Share, Watch, Who};
-use beam::event::{Act, Event, Tell};
+use beam::event::{Act, Event, Place, Tell};
+use beam::friends::Book;
 use beam::net::Net;
 use beam::pause::Pause;
 use beam::peek::Small;
@@ -26,6 +27,9 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+mod friends;
+pub use friends::show_friends;
 
 thread_local!(static APP: RefCell<Weak<App>> = RefCell::default());
 
@@ -53,8 +57,21 @@ pub fn show_settings(window: &MainWindow, settings: &Settings) {
 /// Says below the field what is there so far. `own` is the code of one's own share. In `private` mode, a code needs an
 /// address.
 pub fn explain(window: &MainWindow, text: &str, own: Option<&str>, private: bool) {
+    let (note, wrong, ready) = judge(window, text, own, private);
+    let pairs = ready && code::pairs(text);
+    window.set_code_note(if pairs { window.global::<Say>().invoke_for_pairing() } else { note });
+    window.set_code_wrong(wrong);
+    window.set_code_ready(ready);
+    window.set_pairs(pairs);
+    if !text.is_empty() {
+        window.set_offer(false);
+    }
+}
+
+/// What to say about a code, whether something is wrong with it, and whether it can be used.
+fn judge(window: &MainWindow, text: &str, own: Option<&str>, private: bool) -> (SharedString, bool, bool) {
     let say = window.global::<Say>();
-    let (note, wrong, ready) = match code::read(text) {
+    match code::read(text) {
         Typed::Nothing => (SharedString::default(), false, false),
         Typed::Partly(n, next) => (say.invoke_words_so_far(n as i32, next.unwrap_or_default().into()), false, false),
         Typed::Wrong(word, meant) => {
@@ -65,13 +82,24 @@ pub fn explain(window: &MainWindow, text: &str, own: Option<&str>, private: bool
         Typed::Whole(code) if Some(&code[..]) == own => (say.invoke_own_code(), true, false),
         Typed::Whole(_) if private && code::address(text).is_none() => (say.invoke_no_address(), true, false),
         Typed::Whole(_) => (say.invoke_looks_right(), false, true),
-    };
-    window.set_code_note(note);
-    window.set_code_wrong(wrong);
-    window.set_code_ready(ready);
-    if !text.is_empty() {
-        window.set_offer(false);
     }
+}
+
+/// An address in private mode, and whom it is for, if not for everyone.
+fn way(window: &MainWindow, friend: &str, place: &Place) -> Way {
+    let say = window.global::<Say>();
+    let name = if place.tailscale { say.invoke_tailscale() } else { say.invoke_network(state::plain(&place.network).into()) };
+    let name = if friend.is_empty() { name } else { say.invoke_way_of(friend.into(), name) };
+    Way { name, address: place.address.to_string().into() }
+}
+
+/// What can be tried again.
+#[derive(Clone)]
+enum Goal {
+    /// A code, or the name of a friend, and where they are in private mode.
+    Code(String, Option<SocketAddr>),
+    Friend(String, Option<SocketAddr>),
+    Pair,
 }
 
 struct App {
@@ -88,8 +116,9 @@ struct App {
     /// Shares in which a monitor could be seen, until their threads are done. They keep a monitor for good, because the
     /// engine may still have it for a moment after something else was chosen.
     monitors: RefCell<HashSet<u64>>,
-    /// Code and address of what was watched last, for another try.
-    last: RefCell<Option<(String, Option<SocketAddr>)>>,
+    pairing: RefCell<Option<friends::Paired>>,
+    /// What was watched last, for another try.
+    last: RefCell<Option<Goal>>,
     /// Something in the clipboard that is offered.
     copied: RefCell<Option<String>>,
     /// The same volume as last time.
@@ -107,6 +136,7 @@ struct App {
 struct Shared {
     id: u64,
     state: Sharing,
+    /// Empty if it is for the paired friends.
     code: String,
     sound: bool,
     monitor: bool,
@@ -148,6 +178,8 @@ impl Drop for Asking {
 
 struct Watched {
     id: u64,
+    /// The name, if it is a paired friend.
+    friend: Option<String>,
     state: Watching,
     remote: Remote,
     thread: JoinHandle<()>,
@@ -169,6 +201,7 @@ pub fn run(motion: Motion, light: Option<bool>) -> Result<()> {
         watch: Default::default(),
         leaving: Default::default(),
         monitors: Default::default(),
+        pairing: Default::default(),
         last: Default::default(),
         copied: Default::default(),
         volume: 1.0.into(),
@@ -233,6 +266,7 @@ impl App {
                 app.join();
             };
             on_join() => |app| app.join();
+            on_watch(name) => |app, name: SharedString| app.watch_friend(&name);
             on_cancel() => |app| app.stop_watching();
             on_searched(text) => |app, text: SharedString| {
                 app.picks.borrow_mut().search(&text);
@@ -260,13 +294,13 @@ impl App {
             later(|app| {
                 app.stop_sharing();
                 app.stop_watching();
+                app.stop_pairing();
                 _ = app.window.hide();
                 _ = slint::quit_event_loop();
             });
             slint::CloseRequestResponse::KeepWindowShown
         });
         let choices = self.choices.borrow();
-        w.set_friends_only(false);
         w.set_people(choices.people as i32);
         w.set_expected(choices.people as i32);
         w.set_sound(choices.sound);
@@ -276,6 +310,8 @@ impl App {
         w.set_windows(ModelRc::new(VecModel::<Source>::default()));
         w.set_monitors(ModelRc::new(VecModel::<Source>::default()));
         w.set_viewers(ModelRc::new(VecModel::<Viewer>::default()));
+        drop(choices);
+        self.connect_friends();
         self.typed("");
     }
 
@@ -304,7 +340,9 @@ impl App {
         if self.window.global::<Wish>().get_listening() {
             self.listen();
         }
+        self.pair_page(page == Page::Pair);
         if page == Page::Home {
+            self.list_friends();
             self.typed(&self.window.get_code());
             self.copied.take();
             self.window.set_offer(false);
@@ -334,6 +372,7 @@ impl App {
         };
         let found = native::clipboard().filter(fits);
         self.window.set_offer(found.is_some());
+        self.window.set_pairs(found.as_deref().is_some_and(code::pairs));
         let note = if found.is_some() { self.window.global::<Say>().invoke_copied_one() } else { Default::default() };
         self.window.set_code_note(note);
         self.copied.replace(found);
@@ -341,10 +380,14 @@ impl App {
 
     fn join(&self) {
         let text = self.window.get_code();
+        if code::pairs(&text) {
+            self.window.set_code("".into());
+            return self.pair(Some(text.into()));
+        }
         if let Typed::Whole(code) = code::read(&text) {
             self.window.set_code("".into());
             self.typed("");
-            self.watch(code, code::address(&text));
+            self.watch(Goal::Code(code, code::address(&text)));
         }
     }
 
@@ -419,6 +462,10 @@ impl App {
         let choices = {
             let mut choices = self.choices.borrow_mut();
             (choices.people, choices.sound) = (w.get_people().clamp(1, 16) as usize, w.get_sound());
+            // Without friends there was no choice.
+            if w.get_friends().row_count() > 0 {
+                choices.friends = w.get_friends_only();
+            }
             _ = choices.save();
             choices.clone()
         };
@@ -439,20 +486,28 @@ impl App {
                 share.monitor = monitor;
             }
         } else {
-            let code = beam::code::generate();
+            let (code, people, who) = if w.get_friends_only() {
+                match Book::open().and_then(|b| b.friends()) {
+                    Ok(friends) => (String::new(), friends.len(), Who::Paired(friends)),
+                    Err(error) => return self.complain(state::trouble(&error, false)),
+                }
+            } else {
+                let code = beam::code::generate();
+                (code.clone(), choices.people, Who::Code { code, ask: true })
+            };
             let options = Options {
                 target: found.target,
                 limits,
                 fps: format.fps,
                 sound: choices.sound,
-                people: Some(choices.people),
-                who: Who::Code { code: code.clone(), ask: true },
+                people: Some(people),
+                who,
                 without_key: "Go on in the beam window",
                 pause_key: choices.settings.pause,
                 leave_out: choices.settings.leave_out(),
                 upload: choices.settings.most(),
             };
-            self.share(options, Sharing::new(what, choices.people, format.bitrate), code, monitor);
+            self.share(options, Sharing::new(what, people, format.bitrate), code, monitor);
         }
         self.show_share();
         w.set_page(Page::Sharing);
@@ -549,6 +604,7 @@ impl App {
         let window = QuestionWindow::new()?;
         let id = question.id;
         let keys = native::Keys::new(move |yes| later(move |app| app.answer(id, yes)));
+        window.set_friend(state::plain(&question.friend.unwrap_or_default()).into());
         window.set_address(question.from.map(|ip| ip.to_string()).unwrap_or_default().into());
         window.set_number(question.number.into());
         window.set_most(question.patience.as_secs() as i32);
@@ -596,9 +652,12 @@ impl App {
         Timer::single_shot(Duration::from_secs(3), || later(|app| app.window.set_copied(false)));
     }
 
-    /// The code along with one of the addresses.
+    /// The code along with one of the addresses. Friends need only the address.
     fn copy_way(&self, row: usize) {
-        let text = self.share.borrow().as_ref().and_then(|s| Some(code::with_address(&s.code, s.state.places.get(row)?.address)));
+        let text = self.share.borrow().as_ref().and_then(|s| {
+            let address = s.state.places.get(row)?.1.address;
+            Some(if s.code.is_empty() { address.to_string() } else { code::with_address(&s.code, address) })
+        });
         if text.is_some_and(|t| engine::copy(&t).is_ok()) {
             self.window.set_copied_way(row as i32);
             Timer::single_shot(Duration::from_secs(3), || later(|app| app.window.set_copied_way(-1)));
@@ -662,15 +721,7 @@ impl App {
             w.set_code_lines(ModelRc::new(VecModel::from_iter(lines.into_iter().map(SharedString::from))));
         }
         if w.get_ways().row_count() != state.places.len() {
-            let say = w.global::<Say>();
-            let way = |place: &beam::event::Place| Way {
-                name: if place.tailscale {
-                    say.invoke_tailscale()
-                } else {
-                    say.invoke_network(state::plain(&place.network).into())
-                },
-                address: place.address.to_string().into(),
-            };
+            let way = |(friend, place): &(String, Place)| way(w, &state::plain(friend), place);
             w.set_ways(ModelRc::new(VecModel::from_iter(state.places.iter().map(way))));
         }
         if let Some(asking) = &share.asking {
@@ -711,29 +762,60 @@ impl App {
 
     // Watching.
 
-    fn watch(&self, code: String, address: Option<SocketAddr>) {
+    /// One click on a friend. In private mode it takes their address as well.
+    fn watch_friend(&self, name: &str) {
+        // Typed on the page of this friend, and not of another one before.
+        let here = self.is_private() && self.window.get_page() == Page::Friend;
+        let address = code::address(&self.window.global::<Pals>().get_address()).filter(|_| here);
+        if self.is_private() && address.is_none() {
+            self.open_friend(name);
+            return self.window.set_page(Page::Friend);
+        }
+        self.watch(Goal::Friend(name.into(), address));
+    }
+
+    fn watch(&self, goal: Goal) {
+        let (code, friend, address) = match goal.clone() {
+            Goal::Pair => return self.window.set_page(Page::Pair),
+            Goal::Friend(name, address) => (String::new(), Some(name), address),
+            Goal::Code(code, address) => (code, None, address),
+        };
         self.stop_watching();
         if self.is_private() && address.is_none() {
             return self.window.set_page(Page::Home);
         }
         let id = self.next();
-        self.last.replace(Some((code.clone(), address)));
+        self.last.replace(Some(goal));
         let remote = Remote::default();
+        self.window.set_who(friend.as_deref().map(state::plain).unwrap_or_default().into());
+        // Without a name, because the taskbar shows it, and viewers of a monitor can see that.
         let title = self.window.global::<Say>().invoke_screen().to_string();
         let tell: Tell = Arc::new(move |event| later(move |app| app.watch_told(id, event)));
         let thread = std::thread::spawn({
-            let remote = remote.clone();
+            let (remote, friend) = (remote.clone(), friend.clone());
             move || {
                 let result = catch_unwind(AssertUnwindSafe(|| {
+                    let host = match friend {
+                        Some(name) => Host::friend(&Book::open()?.find(&name)?),
+                        None => Host::code(&code),
+                    };
                     let net = address.map_or(Ok(Net::Internet { relay: None }), private::viewer)?;
                     // Always locked down: whatever a friend's PC sends is decoded where it can do no harm.
-                    Watch::join(net, address, Host::code(&code), true, &remote, tell)?.run(Some(Led { title }))
+                    Watch::join(net, address, host, true, &remote, tell)?.run(Some(Led { title }))
                 }));
                 let result = result.unwrap_or_else(|_| Err(anyhow::anyhow!("beam made a mistake")));
                 later(move |app| app.watch_ended(id, result));
             }
         });
-        self.watch.replace(Some(Watched { id, state: Watching::default(), remote, thread, overlay: None, figures: false }));
+        self.watch.replace(Some(Watched {
+            id,
+            friend,
+            state: Watching::default(),
+            remote,
+            thread,
+            overlay: None,
+            figures: false,
+        }));
         self.window.set_number("".into());
         self.window.set_page(Page::Waiting);
         self.start_clock();
@@ -748,7 +830,7 @@ impl App {
             Event::Announced { number } => self.window.set_number(number.into()),
             Event::Window(Act::Opened(video)) => {
                 watch.remote.volume((self.volume.get() * 100.0) as u32);
-                watch.overlay = self.overlay(video).ok();
+                watch.overlay = self.overlay(video, watch.friend.as_deref()).ok();
                 if native::in_front() {
                     native::to_front(video);
                 }
@@ -772,10 +854,11 @@ impl App {
         watch.write(&self.window);
     }
 
-    fn overlay(&self, video: isize) -> Result<Rc<Overlay>> {
+    fn overlay(&self, video: isize, friend: Option<&str>) -> Result<Rc<Overlay>> {
         crate::quiet_window();
         let window = ControlsWindow::new()?;
-        window.set_who(window.global::<Say>().invoke_screen());
+        let say = window.global::<Say>();
+        window.set_who(friend.map_or_else(|| say.invoke_screen(), |name| say.invoke_screen_of(state::plain(name).into())));
         window.set_volume(self.volume.get());
         window.on_used(|| later(|app| app.with_overlay(Overlay::stir)));
         window.on_escape(|| later(App::escape));
@@ -872,13 +955,17 @@ impl App {
     }
 
     fn help(&self, way: Help) {
-        let sharing = matches!(self.window.get_trouble(), Trouble::CannotShare | Trouble::WindowGone | Trouble::MonitorGone);
+        let sharing = matches!(
+            self.window.get_trouble(),
+            Trouble::CannotShare | Trouble::WindowGone | Trouble::MonitorGone | Trouble::AlreadyShared
+        );
         match way {
             Help::Tailscale => native::open_tailscale(),
             Help::Home => self.window.set_page(Page::Home),
+            Help::Pair => self.window.set_page(Page::Pair),
             Help::Again if !sharing && self.last.borrow().is_some() => {
-                let (code, address) = self.last.borrow().clone().expect("just seen");
-                self.watch(code, address);
+                let goal = self.last.borrow().clone().expect("just seen");
+                self.watch(goal);
             }
             Help::Again | Help::Other => {
                 self.window.set_instead(false);

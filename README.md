@@ -57,6 +57,7 @@ empty folder if you use `--sandbox`.
   screens, and give each other a name. From then on, `beam --paired` shares with everyone you are paired with, without a code or
   a question, and they run `beam --watch` with your name. Nobody else can join such a share. It works in both directions.
   `beam --friends` lists them. `beam --forget anna` removes one, who is thrown out at once if you are sharing.
+  The app shows the same friends. If you choose there to be asked about one each time, `beam --paired` asks too.
   Friends who join more than a day after you started may not find the share. Then start it again.
 - **Private mode.** With `beam --private`, `beam` only uses Tailscale and the local network you are on. It contacts no lookup or relay
   server, and accepts no connections from elsewhere. It never falls back to the internet: if there is no way, it says so. Your

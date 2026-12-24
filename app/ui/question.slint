@@ -2,7 +2,7 @@ import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Words, Silent, Small, Title, Button, Press } from "widgets.slint";
 
-component Digits inherits Text {
+export component Digits inherits Text {
     font-family: Theme.mono;
     font-size: Theme.huge;
     font-weight: 700;
@@ -13,7 +13,7 @@ component Digits inherits Text {
 }
 
 // Both answers look the same, none is chosen beforehand, and Enter does nothing.
-component Answer inherits Press {
+export component Answer inherits Press {
     in property <string> icon;
     in property <string> keys;
     only-space: true;
@@ -41,6 +41,8 @@ component Answer inherits Press {
 }
 
 export component Question inherits Rectangle {
+    // A paired friend, who came without a code.
+    in property <string> friend;
     in property <string> address;
     in property <string> number;
     in property <int> left;
@@ -60,10 +62,14 @@ export component Question inherits Rectangle {
         VerticalLayout {
             spacing: 4px;
             HorizontalLayout {
-                Title { text: @tr("Let them watch?"); horizontal-stretch: 1; }
+                Title { text: root.friend == "" ? @tr("Let them watch?") : @tr("Let {} watch?", root.friend); horizontal-stretch: 1; overflow: elide; }
                 Small { text: @tr("{} s left", root.left); }
             }
-            Small { text: root.address == "" ? @tr("Someone has your code. beam cannot see from where.") : @tr("Someone at {} has your code.", root.address); wrap: word-wrap; }
+            Small {
+                text: root.friend != "" ? @tr("Your paired friend. You chose to be asked each time.")
+                    : root.address == "" ? @tr("Someone has your code. beam cannot see from where.") : @tr("Someone at {} has your code.", root.address);
+                wrap: word-wrap;
+            }
         }
         Rectangle {
             height: 84px;
@@ -85,6 +91,8 @@ export component Question inherits Rectangle {
 // The same moment on the other side.
 export component Waiting inherits Rectangle {
     in property <string> number;
+    // If it is a paired friend.
+    in property <string> who;
     callback cancel;
     keys := FocusScope {
         focus-on-tab-navigation: false;
@@ -100,9 +108,9 @@ export component Waiting inherits Rectangle {
     VerticalLayout {
         alignment: center;
         spacing: 20px;
-        if root.number == "": Title { text: @tr("Looking for your friend"); horizontal-alignment: center; }
+        if root.number == "": Title { text: root.who == "" ? @tr("Looking for your friend") : @tr("Looking for {}", root.who); horizontal-alignment: center; }
         if root.number == "": Words {
-            text: @tr("This can take up to 20 seconds.");
+            text: @tr("This can take up to half a minute.");
             color: Theme.quiet;
             horizontal-alignment: center;
         }

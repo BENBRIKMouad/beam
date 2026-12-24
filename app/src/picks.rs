@@ -166,6 +166,8 @@ impl Picks {
 /// How to share. Kept for the next time, but never what was shared.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choices {
+    /// With the paired friends, and not with a code.
+    pub friends: bool,
     pub people: usize,
     pub sound: bool,
     /// Automatic, save upload, best motion, sharpest text.
@@ -188,7 +190,7 @@ const MBPS: [u32; 12] = [4, 8, 12, 16, 24, 35, 50, 70, 100, 140, 200, 300];
 
 impl Default for Choices {
     fn default() -> Self {
-        Self { people: 4, sound: true, quality: 0, tune: None, settings: Settings::default() }
+        Self { friends: false, people: 4, sound: true, quality: 0, tune: None, settings: Settings::default() }
     }
 }
 
@@ -259,8 +261,8 @@ impl Choices {
     }
 
     fn write(&self) -> String {
-        let Self { people, sound, quality, tune, settings } = self;
-        let mut text = format!("people {people}\nsound {sound}\nquality {quality}\n");
+        let Self { friends, people, sound, quality, tune, settings } = self;
+        let mut text = format!("friends {friends}\npeople {people}\nsound {sound}\nquality {quality}\n");
         if let Some(Tune { fps, longest, mbps }) = tune {
             text += &format!("tune {fps} {} {}\n", longest.unwrap_or(0), mbps.unwrap_or(0));
         }
@@ -274,6 +276,7 @@ impl Choices {
             let words: Vec<&str> = line.split(' ').collect();
             let number = |n: usize| words.get(n).and_then(|w| w.parse::<u32>().ok());
             match (words[0], number(1)) {
+                ("friends", _) => all.friends = words.get(1) == Some(&"true"),
                 ("people", Some(n @ 1..=16)) => all.people = n as usize,
                 ("sound", _) => all.sound = words.get(1) != Some(&"false"),
                 ("quality", Some(n @ 0..=3)) => all.quality = n as usize,
@@ -337,6 +340,7 @@ mod tests {
     #[test]
     fn choices_are_kept_and_nonsense_is_not() {
         let mut choices = Choices {
+            friends: true,
             people: 7,
             sound: false,
             quality: 2,
@@ -347,7 +351,16 @@ mod tests {
         choices.fine_tune(true, WIDE);
         choices.step(2, true, WIDE);
         assert_eq!(Choices::read(&choices.write()), choices);
-        for text in ["", "people 0\nquality 9", "tune 1000 5 5", "people\ntune\n\n \u{0}", "people -4", "visible\nvisible 1"] {
+        for text in [
+            "",
+            "people 0\nquality 9",
+            "tune 1000 5 5",
+            "people\ntune\n\n \u{0}",
+            "people -4",
+            "visible\nvisible 1",
+            "friends",
+            "friends 1",
+        ] {
             assert_eq!(Choices::read(text), Choices::default(), "{text:?}");
         }
     }

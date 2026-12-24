@@ -1,0 +1,292 @@
+//! Pairing and the friends that come of it. Their list belongs to the engine, and the command line has the same one.
+use super::*;
+use beam::engine::{Pairing, Partner};
+use beam::event::{Failure, Invitation, Place};
+use beam::friends::Book;
+
+/// A pairing that goes on. There is none without its page.
+pub(super) struct Paired {
+    id: u64,
+    code: String,
+    places: Vec<Place>,
+    partner: Partner,
+    thread: JoinHandle<()>,
+}
+
+/// Puts the friends onto the first page.
+pub fn show_friends(window: &MainWindow, names: Vec<String>) {
+    let friend =
+        |name: String| Friend { letter: name.chars().take(1).collect::<String>().to_uppercase().into(), name: name.into() };
+    window.set_friends(ModelRc::new(VecModel::from_iter(names.into_iter().map(friend))));
+}
+
+impl App {
+    pub(super) fn connect_friends(&self) {
+        let pals = self.window.global::<Pals>();
+        pals.on_invite(|| later(|app| app.pair(None)));
+        pals.on_join(|| later(|app| app.pair(Some(app.pals().get_code().to_string()))));
+        pals.on_code_edited(|text| later(move |app| app.pair_typed(&text)));
+        pals.on_copy(|| later(|app| app.copy_pair_code(None)));
+        pals.on_copy_way(|row| later(move |app| app.copy_pair_code(Some(row as usize))));
+        pals.on_same(|same| later(move |app| app.compared(same)));
+        pals.on_call_them(|| later(App::call_them));
+        // At once, because the page comes up in the same moment.
+        pals.on_open(|name| {
+            if let Some(app) = APP.with_borrow(Weak::upgrade) {
+                app.open_friend(&name)
+            }
+        });
+        pals.on_rename(|| later(App::rename));
+        pals.on_ask_changed(|| later(App::ask_changed));
+        pals.on_forget(|| later(App::forget));
+        pals.on_address_edited(|text| later(move |app| app.pals().set_address_ready(code::address(&text).is_some())));
+        self.list_friends();
+    }
+
+    fn pals(&self) -> Pals<'_> {
+        self.window.global::<Pals>()
+    }
+
+    /// Reads the list anew. Somebody may have paired or forgotten in a terminal.
+    pub(super) fn list_friends(&self) {
+        let friends = Book::open().and_then(|b| b.friends());
+        let say = self.window.global::<Say>();
+        let trouble = friends.as_ref().err().map(|e| say.invoke_unreadable(state::plain(&format!("{e:#}")).into()));
+        self.pals().set_unreadable(trouble.unwrap_or_default());
+        let names: Vec<String> = friends.unwrap_or_default().into_iter().map(|f| f.name).collect();
+        // The page of a share still has to know whom that one is for.
+        if self.share.borrow().is_none() {
+            self.window.set_friends_only(!names.is_empty() && self.choices.borrow().friends);
+        }
+        if !self.window.get_friends().iter().map(|f| f.name).eq(names.iter().map(SharedString::from)) {
+            show_friends(&self.window, names);
+        }
+    }
+
+    // Pairing.
+
+    /// With the code of the other side, or with a new one of our own.
+    pub(super) fn pair(&self, theirs: Option<String>) {
+        self.stop_pairing();
+        let pals = self.pals();
+        let (code, address) = match &theirs {
+            None => (beam::code::generate(), None),
+            Some(text) => match code::read(text) {
+                Typed::Whole(code) => (code, code::address(text)),
+                _ => return,
+            },
+        };
+        let visiting = theirs.is_some();
+        pals.set_step(if visiting { Step::Joining } else { Step::Opening });
+        // It works only once, so nobody needs to see it again.
+        pals.set_code("".into());
+        self.pair_typed("");
+        self.window.set_page(Page::Pair);
+        self.last.replace(Some(Goal::Pair));
+
+        let (id, private) = (self.next(), self.is_private());
+        let partner = Partner::default();
+        let tell: Tell = Arc::new(move |event| {
+            if let Event::Invitation(Invitation::Code { places, .. }) = event {
+                later(move |app| app.invited(id, places.unwrap_or_default()));
+            }
+        });
+        let thread = std::thread::spawn({
+            let (partner, code) = (partner.clone(), code.clone());
+            move || {
+                let result = catch_unwind(AssertUnwindSafe(|| {
+                    let net = match (visiting, address) {
+                        (true, Some(address)) => private::viewer(address)?,
+                        (false, _) if private => private::host()?,
+                        _ => Net::Internet { relay: None },
+                    };
+                    let show = move |number: String| later(move |app| app.compare(id, number));
+                    Pairing::open(net, &code, visiting, address, tell)?.follow(&partner, show)
+                }));
+                let result = result.unwrap_or_else(|_| Err(anyhow::anyhow!("beam made a mistake")));
+                later(move |app| app.pair_ended(id, result));
+            }
+        });
+        self.pairing.replace(Some(Paired { id, code, places: Vec::new(), partner, thread }));
+    }
+
+    /// Leaves the page as it is.
+    pub(super) fn stop_pairing(&self) {
+        if let Some(pairing) = self.pairing.take() {
+            pairing.partner.stop();
+            self.leaving.borrow_mut().push(pairing.thread);
+        }
+    }
+
+    /// The page was left, or comes up.
+    pub(super) fn pair_page(&self, there: bool) {
+        if there && self.pairing.borrow().is_none() {
+            let pals = self.pals();
+            pals.set_step(Step::Start);
+            self.pair_typed(&pals.get_code());
+        } else if !there {
+            self.stop_pairing();
+            self.pals().set_lines(ModelRc::default());
+        }
+    }
+
+    fn pair_typed(&self, text: &str) {
+        let (note, wrong, ready) = judge(&self.window, text, None, self.is_private());
+        let pals = self.pals();
+        pals.set_code_note(note);
+        pals.set_code_wrong(wrong);
+        pals.set_code_ready(ready);
+    }
+
+    /// Whether this is still about the pairing that goes on.
+    fn pairs(&self, id: u64) -> bool {
+        self.pairing.borrow().as_ref().is_some_and(|p| p.id == id)
+    }
+
+    fn invited(&self, id: u64, places: Vec<Place>) {
+        let mut pairing = self.pairing.borrow_mut();
+        let Some(pairing) = pairing.as_mut().filter(|p| p.id == id) else { return };
+        let pals = self.pals();
+        pals.set_lines(ModelRc::new(VecModel::from_iter(code::lines(&pairing.code).into_iter().map(SharedString::from))));
+        pals.set_ways(ModelRc::new(VecModel::from_iter(places.iter().map(|p| way(&self.window, "", p)))));
+        pals.set_copied(false);
+        pals.set_step(Step::Inviting);
+        pairing.places = places;
+    }
+
+    fn copy_pair_code(&self, row: Option<usize>) {
+        let text = self.pairing.borrow().as_ref().and_then(|p| {
+            let address = row.map(|row| p.places.get(row).map(|p| p.address));
+            // Gone, if there is a row without an address.
+            (address != Some(None)).then(|| code::for_pairing(&p.code, address.flatten()))
+        });
+        if text.is_some_and(|t| engine::copy(&t).is_ok()) {
+            self.pals().set_copied(row.is_none());
+            self.pals().set_copied_way(row.map_or(-1, |r| r as i32));
+            Timer::single_shot(Duration::from_secs(3), || {
+                later(|app| {
+                    app.pals().set_copied(false);
+                    app.pals().set_copied_way(-1);
+                })
+            });
+        }
+    }
+
+    fn compare(&self, id: u64, number: String) {
+        if self.pairs(id) {
+            // The code is used up.
+            self.pals().set_lines(ModelRc::default());
+            self.pals().set_number(number.into());
+            self.pals().set_step(Step::Number);
+            native::ring();
+        }
+    }
+
+    fn compared(&self, same: bool) {
+        let pals = self.pals();
+        if pals.get_step() != Step::Number {
+            return;
+        }
+        if same {
+            pals.set_name("".into());
+            pals.set_name_note("".into());
+            pals.set_step(Step::Name);
+        } else if let Some(pairing) = self.pairing.borrow().as_ref() {
+            pairing.partner.answer(None);
+        }
+    }
+
+    fn call_them(&self) {
+        let pals = self.pals();
+        let name = pals.get_name().trim().to_string();
+        if pals.get_step() != Step::Name {
+            return;
+        }
+        if let Err(error) = Pairing::check_name(&name) {
+            return pals.set_name_note(self.name_trouble(&error));
+        }
+        pals.set_name_note("".into());
+        pals.set_name(name.as_str().into());
+        pals.set_step(Step::Agreeing);
+        self.pairing.borrow().as_ref().inspect(|p| p.partner.answer(Some(name)));
+    }
+
+    fn name_trouble(&self, error: &anyhow::Error) -> SharedString {
+        let say = self.window.global::<Say>();
+        match error.downcast_ref() {
+            Some(Failure::BadName) => say.invoke_name_bad(),
+            Some(Failure::NameTaken(_)) => say.invoke_name_taken(),
+            _ => say.invoke_not_saved(state::plain(&format!("{error:#}")).into()),
+        }
+    }
+
+    fn pair_ended(&self, id: u64, result: Result<String>) {
+        // It may have worked in the moment in which somebody gave up.
+        self.list_friends();
+        if !self.pairs(id) {
+            return;
+        }
+        self.stop_pairing();
+        match result {
+            Ok(name) => {
+                self.pals().set_name(name.into());
+                self.pals().set_step(Step::Done);
+            }
+            Err(error) => self.complain(state::trouble(&error, false)),
+        }
+    }
+
+    // One friend.
+
+    pub(super) fn open_friend(&self, name: &str) {
+        let pals = self.pals();
+        pals.set_friend(name.into());
+        pals.set_name(name.into());
+        pals.set_name_note("".into());
+        pals.set_forgetting(false);
+        pals.set_private(self.is_private());
+        pals.set_address("".into());
+        pals.set_address_ready(false);
+        pals.set_ask(Book::open().and_then(|b| b.find(name)).is_ok_and(|f| f.ask));
+    }
+
+    fn rename(&self) {
+        let pals = self.pals();
+        let (old, new) = (pals.get_friend(), pals.get_name().trim().to_string());
+        match Book::open().and_then(|b| b.rename(&old, &new)) {
+            Ok(()) => {
+                pals.set_name(new.as_str().into());
+                pals.set_friend(new.into());
+                pals.set_name_note("".into());
+                self.list_friends();
+            }
+            Err(error) => pals.set_name_note(self.name_trouble(&error)),
+        }
+    }
+
+    fn ask_changed(&self) {
+        let pals = self.pals();
+        let (name, ask) = (pals.get_friend(), pals.get_ask());
+        // It also says so when a page comes up.
+        let set = Book::open().and_then(|b| if b.find(&name)?.ask == ask { Ok(()) } else { b.ask_about(&name, ask) });
+        if let Err(error) = set {
+            pals.set_name_note(self.name_trouble(&error));
+            pals.set_ask(!ask);
+        }
+    }
+
+    /// The engine throws them out of a share that runs. What they show us ends here.
+    fn forget(&self) {
+        let pals = self.pals();
+        let name = pals.get_friend();
+        if let Err(error) = Book::open().and_then(|b| b.forget(&name)) {
+            pals.set_forgetting(false);
+            return pals.set_name_note(self.name_trouble(&error));
+        }
+        if self.watch.borrow().as_ref().is_some_and(|w| w.friend.as_deref() == Some(&name)) {
+            self.stop_watching();
+        }
+        self.list_friends();
+        self.window.set_page(Page::Home);
+    }
+}

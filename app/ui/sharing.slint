@@ -69,6 +69,33 @@ component Person inherits Rectangle {
 // An address that belongs to the code in private mode, and how it is reached.
 export struct Way { name: string, address: string }
 
+export component Ways inherits VerticalLayout {
+    in property <[Way]> ways;
+    in property <int> copied: -1;
+    in property <bool> with-code;
+    callback copy(int);
+    spacing: 8px;
+    for way[i] in root.ways: HorizontalLayout {
+        padding-top: i == 0 ? 10px : 0px;
+        spacing: 16px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Words { text: way.name; overflow: elide; }
+            Text { text: way.address; font-family: Theme.mono; font-size: Theme.small; color: Theme.quiet; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: root.copied == i ? @tr("Copied") : @tr("Copy");
+                said: root.with-code ? @tr("Copy the code and the address, {}", way.name) : @tr("Copy the address, {}", way.name);
+                icon: root.copied == i ? Icons.check : Icons.copy;
+                clicked => { root.copy(i); }
+            }
+        }
+    }
+}
+
 export component Sharing inherits Rectangle {
     in property <string> what;
     in property <string> since;
@@ -157,7 +184,7 @@ export component Sharing inherits Rectangle {
             VerticalLayout {
                 horizontal-stretch: 1;
                 spacing: 28px;
-                if !root.open: Words { text: @tr("Your code will be here in a moment."); color: Theme.quiet; height: 40px; }
+                if !root.open: Words { text: root.with-code ? @tr("Your code will be here in a moment.") : @tr("Your friends can join in a moment."); color: Theme.quiet; height: 40px; }
                 if root.open && root.with-code && !root.code-hidden: VerticalLayout {
                     vertical-stretch: 0;
                     spacing: 8px;
@@ -185,25 +212,7 @@ export component Sharing inherits Rectangle {
                         height: 48px;
                         vertical-alignment: center;
                     }
-                    for way[i] in root.ways: HorizontalLayout {
-                        padding-top: i == 0 ? 10px : 0px;
-                        spacing: 16px;
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            alignment: center;
-                            Words { text: way.name; overflow: elide; }
-                            Text { text: way.address; font-family: Theme.mono; font-size: Theme.small; color: Theme.quiet; }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            Button {
-                                text: root.copied-way == i ? @tr("Copied") : @tr("Copy");
-                                said: @tr("Copy the code and the address, {}", way.name);
-                                icon: root.copied-way == i ? Icons.check : Icons.copy;
-                                clicked => { root.copy-way(i); }
-                            }
-                        }
-                    }
+                    if root.ways.length > 0: Ways { ways: root.ways; copied: root.copied-way; with-code: true; copy(i) => { root.copy-way(i); } }
                     if root.ways.length == 0: HorizontalLayout {
                         alignment: start;
                         padding-top: 14px;
@@ -228,10 +237,20 @@ export component Sharing inherits Rectangle {
                         Button { text: @tr("Open tailscale.com"); clicked => { root.tailscale(); } }
                     }
                 }
-                if root.open && !root.with-code: Words {
-                    text: @tr("Your paired friends can join now, without a code.");
-                    color: Theme.quiet;
-                    height: 40px;
+                if root.open && !root.with-code: VerticalLayout {
+                    vertical-stretch: 0;
+                    spacing: 8px;
+                    Words {
+                        text: root.ways.length == 0 ? @tr("Your paired friends can join now, without a code. They click your name.")
+                            : @tr("Private mode: your paired friends need no code, but each needs an address of their own. Send it to them.");
+                        color: Theme.quiet;
+                        wrap: word-wrap;
+                    }
+                    if root.ways.length > 0: around := Flickable {
+                        height: min(ways.preferred-height, 220px);
+                        content-height: ways.preferred-height;
+                        ways := Ways { width: parent.width; ways: root.ways; copied: root.copied-way; copy(i) => { root.copy-way(i); } }
+                    }
                 }
                 VerticalLayout {
                     vertical-stretch: 1;
