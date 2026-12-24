@@ -1,5 +1,9 @@
 # What is new
 
+## 0.2.1
+
+Nothing new to see. It is there to show that the update button works between two versions that are out.
+
 ## 0.2.0
 
 The first public version.
