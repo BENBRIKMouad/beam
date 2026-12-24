@@ -26,6 +26,7 @@ use std::cell::Cell;
 use std::panic::catch_unwind;
 
 #[derive(Parser)]
+#[command(version)]
 struct Args {
     /// Shows a screen with made-up data. One of those that --demo list prints
     #[arg(long, hide = true, num_args = 0..=1, default_missing_value = "home")]
@@ -45,6 +46,15 @@ struct Args {
     /// Starts beside the clock, without a window. This is how Windows starts it
     #[arg(long, hide = true)]
     tray: bool,
+    /// Puts a downloaded version into place once that process has ended, see updates.rs
+    #[arg(long, hide = true)]
+    swap: Option<u32>,
+    /// The first start after that
+    #[arg(long, hide = true)]
+    updated: bool,
+    /// The first start after it did not work
+    #[arg(long, hide = true)]
+    not_updated: bool,
     /// Whether things move. As Windows is set, but always in the demo
     #[arg(long, hide = true, value_enum)]
     motion: Option<motion::Motion>,
@@ -79,6 +89,10 @@ fn start(args: Args) -> Result<()> {
         println!("{}", demo::SCREENS.join("\n"));
         return Ok(());
     }
+    if let Some(before) = args.swap {
+        updates::swap(before);
+        return Ok(());
+    }
     let real = args.demo.is_none() && !args.frames;
     if real && !native::is_first(live::come_forward) {
         return Ok(());
@@ -106,6 +120,9 @@ fn start(args: Args) -> Result<()> {
         Some(screen) => {
             demo::run(&args.language, &screen, !args.light, args.motion.unwrap_or(motion::Motion::Always), args.picture)
         }
-        None => live::run(args.motion.unwrap_or(motion::Motion::Windows), args.light.then_some(true), args.tray),
+        None => {
+            let updated = (args.updated || args.not_updated).then_some(args.updated);
+            live::run(args.motion.unwrap_or(motion::Motion::Windows), args.light.then_some(true), args.tray, updated)
+        }
     }
 }

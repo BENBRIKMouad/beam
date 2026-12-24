@@ -1,0 +1,95 @@
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Words, Title, Button, Kind } from "widgets.slint";
+import { Wish, Version, Stage, Broke, Site } from "settings.slint";
+
+// From this version to a newer one. Everything that begins an update leads here, so there is one place that says how it goes.
+export component UpdatePage inherits Rectangle {
+    callback back;
+    property <bool> newer: Wish.version == Version.newer;
+    property <bool> under-way: Wish.stage == Stage.getting || Wish.stage == Stage.going;
+
+    pure function title() -> string {
+        if Wish.stage == Stage.done { return @tr("beam is now version {}", Wish.here); }
+        if Wish.stage == Stage.getting { return @tr("Getting version {}", Wish.newer); }
+        if Wish.stage == Stage.ready { return @tr("Version {} is ready", Wish.newer); }
+        if Wish.stage == Stage.going { return @tr("beam starts again"); }
+        if Wish.stage == Stage.failed { return Wish.broke == Broke.back ? @tr("The old version is back") : @tr("The update did not work"); }
+        if Wish.private { return @tr("Private mode is on"); }
+        if Wish.version == Version.asking { return @tr("Looking for a newer version"); }
+        if Wish.version == Version.newest { return @tr("This is the newest version"); }
+        if newer { return @tr("Version {} is out", Wish.newer); }
+        return @tr("beam could not find out");
+    }
+
+    pure function about() -> string {
+        if Wish.stage == Stage.done { return @tr("Your friends and settings are as they were. Friends need the same version to share with you."); }
+        if Wish.stage == Stage.getting { return @tr("{} percent of {} MB", Wish.got, Wish.megabytes); }
+        if Wish.stage == Stage.ready { return @tr("It takes a restart of beam. Stop sharing, watching and pairing first."); }
+        if Wish.stage == Stage.going { return @tr("This takes a few seconds."); }
+        if Wish.stage == Stage.failed { return why(); }
+        if Wish.private { return @tr("beam asks no public server then, so it cannot get an update either. Switch it off in the settings for a moment."); }
+        if Wish.version == Version.asking { return @tr("beam asks GitHub."); }
+        if Wish.version == Version.newest { return @tr("You have version {}.", Wish.here); }
+        if newer {
+            return @tr("You have {}. beam downloads {} MB from GitHub, checks that they come from its maker, and starts again. Your friends and settings stay.", Wish.here, Wish.megabytes);
+        }
+        return @tr("GitHub did not answer. Check your connection, then try again.");
+    }
+
+    pure function why() -> string {
+        if Wish.broke == Broke.offline { return @tr("The download broke off. Nothing was changed."); }
+        if Wish.broke == Broke.wrong { return @tr("What came is not what the maker of beam has signed, so it was thrown away. Nothing was changed. If this happens again, do not get beam from anywhere until you know why."); }
+        if Wish.broke == Broke.folder { return @tr("beam cannot write into its own folder. Move the folder to a place of yours, such as your documents, then try again. Nothing was changed."); }
+        if Wish.broke == Broke.full { return @tr("There is not enough room on the disk. Nothing was changed."); }
+        if Wish.broke == Broke.in-use { return @tr("beam.exe runs in a terminal. Close it, then try again. Nothing was changed."); }
+        if Wish.broke == Broke.back { return @tr("The new version did not start, or something held on to a file. You can try again."); }
+        return @tr("Something went wrong. Nothing was changed.");
+    }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 16px;
+        HorizontalLayout {
+            alignment: center;
+            Icon { shape: Wish.stage == Stage.failed ? Icons.cross : Wish.stage == Stage.done || Wish.version == Version.newest ? Icons.check : Icons.down; ink: Theme.quiet; size: 36px; }
+        }
+        Title { text: root.title(); horizontal-alignment: center; accessible-live-region: AccessibleLiveness.polite; }
+        HorizontalLayout {
+            alignment: center;
+            Words { width: min(560px, root.width - 64px); text: root.about(); color: Theme.quiet; wrap: word-wrap; horizontal-alignment: center; }
+        }
+        if Wish.stage == Stage.getting: HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 320px;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.high;
+                accessible-role: progress-indicator;
+                accessible-label: @tr("Download");
+                accessible-value: Wish.got;
+                Rectangle { x: 0; width: parent.width * Wish.got / 100; border-radius: 3px; background: Theme.text; }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            padding-top: 12px;
+            spacing: 12px;
+            if Wish.stage == Stage.ready: Button { text: @tr("Restart now"); kind: Kind.main; enabled: !Wish.busy; clicked => { Wish.update(); } }
+            if root.newer && !Wish.private && (Wish.stage == Stage.none || Wish.stage == Stage.failed): Button {
+                text: Wish.stage == Stage.failed ? @tr("Try again") : @tr("Update now");
+                kind: Kind.main;
+                clicked => { Wish.update(); }
+            }
+            if !root.newer && !Wish.private && Wish.stage != Stage.done && Wish.version != Version.asking && Wish.version != Version.newest: Button {
+                text: @tr("Try again");
+                kind: Kind.main;
+                clicked => { Wish.look(); }
+            }
+            if root.newer && Wish.stage == Stage.none: Button { text: @tr("What is new"); clicked => { Wish.visit(Site.releases); } }
+            if Wish.stage == Stage.getting: Button { text: @tr("Cancel"); clicked => { Wish.stop-update(); } }
+            if !root.under-way: Button { text: @tr("Back to the start"); clicked => { root.back(); } }
+        }
+    }
+}

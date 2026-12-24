@@ -1,5 +1,5 @@
-//! What there is of the app besides its window: the icon beside the clock, the small bar, shortcuts, friends who tell that
-//! they share, and the look for newer versions.
+//! What there is of the app besides its window: the icon beside the clock, the small bar, shortcuts, and friends who tell that
+//! they share.
 use super::*;
 use crate::tray::{Dot, Pick, Shown};
 use slint::winit_030::WinitWindowAccessor;
@@ -27,9 +27,8 @@ impl App {
         self.daily.start(TimerMode::Repeated, DAY, || later(App::look_for_versions));
     }
 
-    /// The first page that anybody sees, and only once.
+    /// The first page that anybody sees, until they have chosen something there.
     pub(super) fn welcome(&self) {
-        _ = self.choices.borrow().save();
         self.window.set_page(Page::Welcome);
         std::thread::spawn(|| {
             let able = catch_unwind(engine::able).ok().and_then(Result::ok);
@@ -41,6 +40,11 @@ impl App {
                 });
             });
         });
+    }
+
+    pub(super) fn welcomed(&self, look: bool) {
+        self.window.global::<Wish>().set_updates(look);
+        self.settle();
     }
 
     // The window, and what is there without it.
@@ -87,7 +91,7 @@ impl App {
         }
     }
 
-    fn quit(&self) {
+    pub(super) fn quit(&self) {
         self.stop_sharing();
         self.stop_watching();
         self.stop_pairing();
@@ -155,6 +159,7 @@ impl App {
 
     /// The icon and the small bar say how it is.
     pub(super) fn show_around(&self) {
+        self.show_busy();
         self.tray.borrow().as_ref().inspect(|t| t.show(self.shown()));
         let share = self.share.borrow();
         if let Some(share) = share.as_ref() {
@@ -336,27 +341,5 @@ impl App {
         show_settings(&self.window, &self.choices.borrow().settings);
         self.steer();
         self.set_shortcuts();
-    }
-
-    // Newer versions.
-
-    pub(super) fn look_for_versions(&self) {
-        let wish = self.window.global::<Wish>();
-        let settings = &self.choices.borrow().settings;
-        if !settings.updates || settings.private {
-            return wish.set_version(Version::Unasked);
-        }
-        wish.set_version(Version::Asking);
-        std::thread::spawn(|| {
-            let (version, newer) = updates::look();
-            later(move |app| {
-                let wish = app.window.global::<Wish>();
-                // Somebody may have switched it off meanwhile.
-                if wish.get_version() == Version::Asking {
-                    wish.set_newer(newer.into());
-                    wish.set_version(version);
-                }
-            });
-        });
     }
 }

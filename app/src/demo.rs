@@ -10,7 +10,7 @@ use slint::{ComponentHandle, Image, LogicalPosition, Model, ModelRc, SharedStrin
 use std::path::PathBuf;
 use std::rc::Rc;
 
-pub const SCREENS: [&str; 70] = [
+pub const SCREENS: [&str; 76] = [
     "home",
     "home-empty",
     "home-code",
@@ -20,6 +20,12 @@ pub const SCREENS: [&str; 70] = [
     "home-newer",
     "welcome",
     "welcome-looking",
+    "update",
+    "update-getting",
+    "update-ready",
+    "update-failed",
+    "update-done",
+    "update-needed",
     "picker",
     "picker-code",
     "picker-monitor",
@@ -229,6 +235,27 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         "home-newer" => {
             window.global::<Wish>().set_newer("0.9.0".into());
             window.global::<Wish>().set_version(Version::Newer);
+        }
+        "update-needed" => {
+            window.set_page(Page::Trouble);
+            window.set_trouble(Trouble::TheyAreNewer);
+        }
+        s if s.starts_with("update") => {
+            window.set_page(Page::Update);
+            let wish = window.global::<Wish>();
+            wish.set_newer("0.9.0".into());
+            wish.set_version(Version::Newer);
+            wish.set_megabytes(66);
+            wish.set_got(40);
+            wish.set_busy(s == "update-ready");
+            wish.set_broke(Broke::Wrong);
+            wish.set_stage(match s {
+                "update-getting" => Stage::Getting,
+                "update-ready" => Stage::Ready,
+                "update-failed" => Stage::Failed,
+                "update-done" => Stage::Done,
+                _ => Stage::None,
+            });
         }
         "welcome" | "welcome-looking" => {
             window.set_page(Page::Welcome);
@@ -623,6 +650,8 @@ mod tests {
             note!(on_pause, "pause");
             note!(on_stop, "stop");
             note!(on_shrink, "shrink");
+            let helped = said.clone();
+            window.on_help(move |way| *helped.borrow_mut() = format!("help {way:?}"));
             let chosen = said.clone();
             let weak = window.as_weak();
             window.global::<Wish>().on_chosen(move || {
@@ -691,6 +720,10 @@ mod tests {
         let (without, visit) = (said.clone(), said.clone());
         window.global::<Wish>().on_without(move |which| *without.borrow_mut() = format!("without {which:?}"));
         window.global::<Wish>().on_visit(move |site| *visit.borrow_mut() = format!("visit {site:?}"));
+        let (update, stop, look) = (said.clone(), said.clone(), said.clone());
+        window.global::<Wish>().on_update(move || *update.borrow_mut() = "update".into());
+        window.global::<Wish>().on_stop_update(move || *stop.borrow_mut() = "stop update".into());
+        window.global::<Wish>().on_look(move || *look.borrow_mut() = "look".into());
         let said = said.clone();
         window.global::<Wish>().on_listen(move |which| *said.borrow_mut() = format!("listen {which:?}"));
     }
@@ -794,8 +827,14 @@ mod tests {
             "visit Beam",
         ];
         has(&space("now-settings", 40), &settings);
-        has(&space("now-settings-4", 42), &["without Open", "visit Releases", "visit Beam"]);
-        has(&enter("home-newer", 8), &["visit Releases"]);
+        has(&space("now-settings-4", 42), &["without Open", "page Update", "visit Beam"]);
+        has(&enter("home-newer", 8), &["page Update"]);
+        has(&enter("update", 4), &["update", "visit Releases", "page Home"]);
+        has(&enter("update-getting", 4), &["stop update"]);
+        has(&enter("update-failed", 4), &["update", "page Home"]);
+        has(&enter("update-needed", 4), &["help Update", "help Home"]);
+        // While somebody shares or watches, nothing restarts.
+        assert!(!enter("update-ready", 4).contains(&"update".to_string()));
         has(&enter("welcome", 3), &["page Home"]);
         has(&space("now-door", 26), &["asks true", "sure true"]);
         has(&space("now-sure", 20), &["go", "sure false, asks true"]);

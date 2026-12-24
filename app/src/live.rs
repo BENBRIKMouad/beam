@@ -17,6 +17,7 @@ use beam::friends::Book;
 use beam::pause::Pause;
 use beam::peek::Small;
 use beam::private;
+use beam::release::Release;
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -30,6 +31,7 @@ use std::time::{Duration, Instant};
 
 mod around;
 mod friends;
+mod updating;
 pub use around::speak;
 pub use friends::show_friends;
 
@@ -67,7 +69,7 @@ pub fn show_settings(window: &MainWindow, settings: &Settings) {
     wish.set_language(settings.language.map_or(0, |n| n as i32 + 1));
     wish.set_relay(settings.relay.as_str().into());
     wish.set_relay_used(settings.relay.as_str().into());
-    wish.set_updates(settings.updates);
+    wish.set_updates(settings.updates == Some(true));
     wish.set_silent(!native::notifies());
     wish.set_here(updates::HERE.into());
 }
@@ -162,6 +164,9 @@ struct App {
     note: RefCell<Option<String>>,
     shortcuts: RefCell<Option<native::Shortcuts>>,
     daily: Timer,
+    /// The newer version there is, and a way to stop its download.
+    found: RefCell<Option<Release>>,
+    getting: RefCell<Option<Arc<AtomicBool>>>,
 }
 
 struct Shared {
@@ -220,10 +225,11 @@ struct Watched {
     figures: bool,
 }
 
-/// Runs the app until somebody ends it. With `aside` it starts beside the clock, without its window.
-pub fn run(motion: Motion, light: Option<bool>, aside: bool) -> Result<()> {
-    let first = !Choices::exist() && !aside;
+/// Runs the app until somebody ends it. With `aside` it starts beside the clock, without its window. `updated` says how an
+/// update went that has just been made.
+pub fn run(motion: Motion, light: Option<bool>, aside: bool, updated: Option<bool>) -> Result<()> {
     let choices = Choices::load();
+    let first = choices.settings.updates.is_none() && !aside && updated.is_none();
     let app = Rc::new(App {
         window: MainWindow::new()?,
         motion,
@@ -253,6 +259,8 @@ pub fn run(motion: Motion, light: Option<bool>, aside: bool) -> Result<()> {
         note: Default::default(),
         shortcuts: Default::default(),
         daily: Default::default(),
+        found: Default::default(),
+        getting: Default::default(),
     });
     APP.set(Rc::downgrade(&app));
     // Slint knows of the languages once there is a window.
@@ -275,6 +283,10 @@ pub fn run(motion: Motion, light: Option<bool>, aside: bool) -> Result<()> {
             if !aside || app.tray.borrow().is_none() {
                 app.show_window();
             }
+            if let Some(worked) = updated {
+                app.updated(worked);
+            }
+            updates::tidy();
         });
     })?;
     slint::run_event_loop_until_quit()?;
@@ -336,6 +348,7 @@ impl App {
             on_tailscale() => |_| native::open(Site::Tailscale);
             on_shrink() => |app| app.shrink();
             on_help(way) => |app, way: Help| app.help(way);
+            on_welcomed(look) => |app, look: bool| app.welcomed(look);
             on_copy_way(row) => |app, row: i32| app.copy_way(row as usize);
         }
         let wish = w.global::<Wish>();
@@ -344,6 +357,9 @@ impl App {
         wish.on_without(|which| later(move |app| app.set_keys(which, None)));
         wish.on_use_relay(|| later(App::use_relay));
         wish.on_visit(native::open);
+        wish.on_look(|| later(App::look));
+        wish.on_update(|| later(App::update));
+        wish.on_stop_update(|| later(App::stop_update));
         w.on_types(|text| code::types(&text));
         w.window().on_close_requested(|| {
             later(App::close);
@@ -396,6 +412,9 @@ impl App {
             self.window.set_sure(false);
         }
         self.pair_page(page == Page::Pair);
+        if page == Page::Update {
+            self.update_page();
+        }
         if page == Page::Home {
             self.list_friends();
             self.typed(&self.window.get_code());
@@ -1030,6 +1049,7 @@ impl App {
             watch.remote.stop();
             self.leaving.borrow_mut().push(watch.thread);
         }
+        self.show_busy();
         if self.window.get_page() == Page::Waiting {
             self.window.set_page(Page::Home);
         }
@@ -1073,6 +1093,7 @@ impl App {
             Help::Tailscale => native::open(Site::Tailscale),
             Help::Home => self.window.set_page(Page::Home),
             Help::Pair => self.window.set_page(Page::Pair),
+            Help::Update => self.window.set_page(Page::Update),
             Help::Again if !sharing && self.last.borrow().is_some() => {
                 let goal = self.last.borrow().clone().expect("just seen");
                 self.watch(goal);
@@ -1096,7 +1117,8 @@ impl App {
             (now.visible, now.private, now.light) = (wish.get_visible(), wish.get_private(), light);
             now.upload = UPLOADS.get(wish.get_upload() as usize).copied().unwrap_or(0);
             now.voice = (wish.get_voice() as usize).min(VOICES.len() - 1);
-            (now.tell, now.hear, now.tray, now.updates) = (wish.get_tell(), wish.get_hear(), wish.get_tray(), wish.get_updates());
+            (now.tell, now.hear, now.tray) = (wish.get_tell(), wish.get_hear(), wish.get_tray());
+            now.updates = Some(wish.get_updates());
             now.language = usize::try_from(wish.get_language() - 1).ok().filter(|n| *n < LANGUAGES.len());
             now.start = wish.get_start();
             if now.start != before.start && !native::start_with_windows(now.start) {

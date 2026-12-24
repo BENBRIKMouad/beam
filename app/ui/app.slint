@@ -5,14 +5,15 @@ import { Sharing, SmallBar, Viewer, Way } from "sharing.slint";
 import { Question, Waiting } from "question.slint";
 import { Watching, Controls } from "watching.slint";
 import { Say, Notice, Trouble, Help, TroublePage } from "trouble.slint";
-import { Settings, Wish, Keys, Site, Version } from "settings.slint";
+import { Settings, Wish, Keys, Site, Version, Stage, Broke } from "settings.slint";
+import { UpdatePage } from "update.slint";
 import { Welcome } from "welcome.slint";
 import { PairPage, FriendPage, Pals, Step } from "friends.slint";
 import { Words, Small, Title, Arrive } from "widgets.slint";
 
-export { Theme, Say, Notice, Trouble, Help, Way, Wish, Keys, Site, Version, Pals, Step }
+export { Theme, Say, Notice, Trouble, Help, Way, Wish, Keys, Site, Version, Stage, Broke, Pals, Step }
 
-export enum Page { home, picker, sharing, waiting, trouble, settings, pair, friend, welcome }
+export enum Page { home, picker, sharing, waiting, trouble, settings, pair, friend, welcome, update }
 
 export component MainWindow inherits Window {
     title: "beam";
@@ -33,6 +34,8 @@ export component MainWindow inherits Window {
     callback went(Page);
     // What the graphics card can do, once that is known.
     in property <string> able;
+    // They have seen the first page, and want to hear of newer versions or not.
+    callback welcomed(bool);
 
     in property <[Friend]> friends;
     in-out property <string> code;
@@ -127,7 +130,7 @@ export component MainWindow inherits Window {
             }
             settings => { root.page = Page.settings; }
             newer: Wish.version == Version.newer ? Wish.newer : "";
-            get-newer => { Wish.visit(Site.releases); }
+            get-newer => { root.page = Page.update; }
             join => { root.join(); }
             watch(name) => { root.watch(name); }
             change(name) => {
@@ -211,6 +214,7 @@ export component MainWindow inherits Window {
         from-x: 24px;
         Settings {
             back => { root.page = Page.home; }
+            update => { root.page = Page.update; }
         }
     }
     if page == Page.pair: Arrive {
@@ -233,7 +237,16 @@ export component MainWindow inherits Window {
         from-y: 16px;
         Welcome {
             able: root.able;
-            go => { root.page = Page.home; }
+            go(look) => {
+                root.welcomed(look);
+                root.page = Page.home;
+            }
+        }
+    }
+    if page == Page.update: Arrive {
+        from-y: 16px;
+        UpdatePage {
+            back => { root.page = Page.home; }
         }
     }
     if page == Page.trouble: Arrive {

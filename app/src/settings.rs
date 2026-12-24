@@ -67,8 +67,8 @@ pub struct Settings {
     pub hear: bool,
     /// Empty for n0's.
     pub relay: String,
-    /// Asks now and then whether there is a newer version.
-    pub updates: bool,
+    /// Asks now and then whether there is a newer version. None is before the first page has asked about it.
+    pub updates: Option<bool>,
     /// One of `LANGUAGES`. None is as Windows.
     pub language: Option<usize>,
     /// Keys that open the window, and that mute what we watch.
@@ -93,7 +93,7 @@ impl Default for Settings {
             tell: false,
             hear: false,
             relay: String::new(),
-            updates: false,
+            updates: None,
             language: None,
             open_key: None,
             mute_key: None,
@@ -113,18 +113,19 @@ impl Settings {
     }
 
     pub fn write(&self) -> String {
-        let Self { visible, private, upload, voice, pause, light, tray, explained, start, tell, hear, relay, updates, .. } = self;
+        let Self { visible, private, upload, voice, pause, light, tray, explained, start, tell, hear, relay, .. } = self;
         let theme = light.map_or("windows", |l| if l { "light" } else { "dark" });
         let voice = VOICES[*voice].0;
         let mut text =
             format!("visible {visible}\nprivate {private}\nupload {upload}\nvoice {voice}\npause {pause}\ntheme {theme}\n");
-        text += &format!("tray {tray}\nexplained {explained}\nstart {start}\ntell {tell}\nhear {hear}\nupdates {updates}\n");
+        text += &format!("tray {tray}\nexplained {explained}\nstart {start}\ntell {tell}\nhear {hear}\n");
+        let updates = self.updates.map(|on| format!("updates {on}\n"));
         let language = self.language.map(|n| format!("language {}\n", LANGUAGES[n].0));
         let relay = (!relay.is_empty()).then(|| format!("relay {relay}\n"));
         let keys = [("open", self.open_key), ("mute", self.mute_key)];
         let keys = keys.into_iter().filter_map(|(name, key)| Some(format!("{name} {}\n", key?)));
         let volumes = self.volumes.iter().map(|(tag, percent)| format!("volume {tag} {percent}\n"));
-        text.extend(language.into_iter().chain(relay).chain(keys).chain(volumes));
+        text.extend(updates.into_iter().chain(language).chain(relay).chain(keys).chain(volumes));
         text
     }
 
@@ -142,7 +143,7 @@ impl Settings {
             "start" => self.start = value == "true",
             "tell" => self.tell = value == "true",
             "hear" => self.hear = value == "true",
-            "updates" => self.updates = value == "true",
+            "updates" => self.updates = Some(value == "true"),
             "language" => self.language = LANGUAGES.iter().position(|l| l.0 == value),
             "relay" if is_relay(value) => self.relay = value.into(),
             "open" => self.open_key = value.parse().ok().filter(|k| !is_answer(*k)),
@@ -188,7 +189,7 @@ mod tests {
                 tell: true,
                 hear: true,
                 relay: "https://relay.example.org/".into(),
-                updates: true,
+                updates: Some(voice % 2 == 0),
                 language: Some(voice % LANGUAGES.len()),
                 open_key: "Ctrl+Alt+B".parse().ok(),
                 mute_key: "Ctrl+Shift+M".parse().ok(),

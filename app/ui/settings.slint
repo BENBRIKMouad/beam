@@ -7,6 +7,9 @@ export enum Keys { none, pause, open, mute }
 export enum Site { tailscale, beam, releases }
 // What is known about newer versions.
 export enum Version { unasked, asking, newest, newer, unknown }
+// How an update goes, and why it did not. `back` is one that did not start, so that the old version is there again.
+export enum Stage { none, getting, ready, going, failed, done }
+export enum Broke { none, offline, wrong, folder, full, in-use, back, stopped, other }
 
 // What is set. Whoever shows something of it finds it here.
 export global Wish {
@@ -52,6 +55,15 @@ export global Wish {
     callback without(Keys);
     callback use-relay;
     callback visit(Site);
+    // An update. `busy` is while somebody shares, watches or pairs, which a restart would end.
+    in property <Stage> stage;
+    in property <Broke> broke;
+    in property <int> got;
+    in property <int> megabytes;
+    in property <bool> busy;
+    callback look;
+    callback update;
+    callback stop-update;
 }
 
 export component Card inherits Rectangle {
@@ -172,6 +184,7 @@ component Shortcut inherits Card {
 // One page, and nothing on it has to be touched.
 export component Settings inherits Rectangle {
     callback back;
+    callback update;
     property <string> unheard: Wish.private ? @tr("Not while private mode is on, because it takes public servers to find each other.") : "";
     property <[string]> limits: [@tr("No limit"), @tr("3 Mbps"), @tr("5 Mbps"), @tr("10 Mbps"), @tr("20 Mbps"), @tr("40 Mbps"), @tr("80 Mbps")];
     function show(y: length, height: length) { list.content-y = Theme.seen(list.content-y, list.height, y, height); }
@@ -351,7 +364,7 @@ export component Settings inherits Rectangle {
                     Heading { text: @tr("About beam"); }
                     OnOff {
                         name: @tr("Look for new versions");
-                        about: @tr("Once a day, beam asks GitHub for the number of the newest version. GitHub sees the address of this PC then. Nothing is downloaded or changed.");
+                        about: @tr("Once a day, beam asks GitHub for the number of the newest version. GitHub sees the address of this PC then. Nothing is downloaded before you click.");
                         warning: !Wish.updates ? ""
                             : Wish.private ? @tr("Not while private mode is on.")
                             : Wish.version == Version.asking ? @tr("Looking")
@@ -374,11 +387,10 @@ export component Settings inherits Rectangle {
                                 alignment: center;
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    if Wish.version == Version.newer: Button {
-                                        text: @tr("Get it");
-                                        said: @tr("Open the page with version {}", Wish.newer);
-                                        kind: Kind.main;
-                                        clicked => { Wish.visit(Site.releases); }
+                                    Button {
+                                        text: Wish.version == Version.newer ? @tr("Update to {}", Wish.newer) : @tr("Look for an update");
+                                        kind: Wish.version == Version.newer ? Kind.main : Kind.plain;
+                                        clicked => { root.update(); }
                                         reached => { root.show(about.y, about.height); }
                                     }
                                     Button {

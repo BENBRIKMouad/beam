@@ -604,8 +604,8 @@ msgstr "Acerca de beam"
 msgid "Look for new versions"
 msgstr "Buscar versiones nuevas"
 
-msgid "Once a day, beam asks GitHub for the number of the newest version. GitHub sees the address of this PC then. Nothing is downloaded or changed."
-msgstr "Una vez al día, beam pregunta a GitHub el número de la versión más reciente. GitHub ve entonces la dirección de este PC. No se descarga ni se cambia nada."
+msgid "Once a day, beam asks GitHub for the number of the newest version. GitHub sees the address of this PC then. Nothing is downloaded before you click."
+msgstr "Una vez al día, beam pregunta a GitHub el número de la versión más nueva. GitHub ve entonces la dirección de este PC. No se descarga nada sin que hagas clic."
 
 msgid "Not while private mode is on."
 msgstr "No en modo privado."
@@ -627,12 +627,6 @@ msgstr "beam {}"
 
 msgid "No account, no ads, and nothing is counted. Made with Rust, Slint, iroh and FFmpeg. Their licences lie next to beam-app.exe."
 msgstr "Sin cuenta, sin anuncios y sin contar nada. Hecho con Rust, Slint, iroh y FFmpeg. Sus licencias están junto a beam-app.exe."
-
-msgid "Get it"
-msgstr "Conseguirla"
-
-msgid "Open the page with version {}"
-msgstr "Abrir la página con la versión {}"
 
 msgid "Open on GitHub"
 msgstr "Abrir en GitHub"
@@ -856,11 +850,11 @@ msgstr "Algo ha ido mal"
 msgid "Either they are not sharing any more, or the code belongs to another share. Ask them for the code they see now. If they use private mode, you need the address as well."
 msgstr "O ya no comparte, o el código es de otra vez. Pídele el código que ve ahora. Si usa el modo privado, también necesitas la dirección."
 
-msgid "Their beam is older than yours, and the two do not understand each other."
-msgstr "Su beam es más antiguo que el tuyo, y no se entienden."
+msgid "Their beam is older than yours, and the two do not understand each other. They find the update under Settings, About beam."
+msgstr "Su beam es más antiguo que el tuyo, y los dos no se entienden. Encontrarán la actualización en Ajustes, Acerca de beam."
 
-msgid "Your beam is older than theirs, and the two do not understand each other."
-msgstr "Tu beam es más antiguo que el suyo, y no se entienden."
+msgid "Your beam is older than theirs, and the two do not understand each other. The update takes a minute."
+msgstr "Tu beam es más antiguo que el suyo, y los dos no se entienden. La actualización tarda un minuto."
 
 msgid "The two do not understand each other. Both of you should get the newest one."
 msgstr "Los dos no se entienden. Conseguid ambos el más reciente."
@@ -1191,3 +1185,105 @@ msgstr "Probando tu tarjeta gráfica"
 
 msgid "Start"
 msgstr "Empezar"
+
+msgid "Download"
+msgstr "Descarga"
+
+msgid "Friends need the same version. Once a day, beam asks GitHub, which sees the address of this PC then. Nothing is downloaded before you click."
+msgstr "Tus amigos necesitan la misma versión. Una vez al día, beam pregunta a GitHub, que ve entonces la dirección de este PC. No se descarga nada sin que hagas clic."
+
+msgid "Getting version {}"
+msgstr "Descargando la versión {}"
+
+msgid "GitHub did not answer. Check your connection, then try again."
+msgstr "GitHub no ha respondido. Revisa tu conexión y vuelve a intentarlo."
+
+msgid "It takes a restart of beam. Stop sharing, watching and pairing first."
+msgstr "Hace falta reiniciar beam. Antes deja de compartir, de ver y de emparejar."
+
+msgid "Look for an update"
+msgstr "Buscar actualización"
+
+msgid "Looking for a newer version"
+msgstr "Buscando una versión más nueva"
+
+msgid "Private mode is on"
+msgstr "El modo privado está activado"
+
+msgid "Restart now"
+msgstr "Reiniciar ahora"
+
+msgid "Something went wrong. Nothing was changed."
+msgstr "Algo ha salido mal. No se ha cambiado nada."
+
+msgid "The download broke off. Nothing was changed."
+msgstr "La descarga se ha interrumpido. No se ha cambiado nada."
+
+msgid "The new version did not start, or something held on to a file. You can try again."
+msgstr "La nueva versión no ha arrancado, o algo tenía ocupado un archivo. Puedes volver a intentarlo."
+
+msgid "The old version is back"
+msgstr "Ha vuelto la versión anterior"
+
+msgid "The update did not work"
+msgstr "La actualización no ha funcionado"
+
+msgid "There is not enough room on the disk. Nothing was changed."
+msgstr "No hay bastante espacio en el disco. No se ha cambiado nada."
+
+msgid "This is the newest version"
+msgstr "Esta es la versión más nueva"
+
+msgid "This takes a few seconds."
+msgstr "Tarda unos segundos."
+
+msgid "Update beam"
+msgstr "Actualizar beam"
+
+msgid "Update now"
+msgstr "Actualizar ahora"
+
+msgid "Update to {}"
+msgstr "Actualizar a {}"
+
+msgid "Version {} is ready"
+msgstr "La versión {} está lista"
+
+msgid "What came is not what the maker of beam has signed, so it was thrown away. Nothing was changed. If this happens again, do not get beam from anywhere until you know why."
+msgstr "Lo que ha llegado no es lo que firmó el autor de beam, así que se ha descartado. No se ha cambiado nada. Si vuelve a pasar, no descargues beam de ningún sitio hasta saber por qué."
+
+msgid "What is new"
+msgstr "Novedades"
+
+msgid "You have version {}."
+msgstr "Tienes la versión {}."
+
+msgid "You have {}. beam downloads {} MB from GitHub, checks that they come from its maker, and starts again. Your friends and settings stay."
+msgstr "Tienes la {}. beam descarga {} MB de GitHub, comprueba que vienen de su autor y se reinicia. Tus amigos y ajustes se conservan."
+
+msgid "Your friends and settings are as they were. Friends need the same version to share with you."
+msgstr "Tus amigos y ajustes están como antes. Tus amigos necesitan la misma versión para compartir contigo."
+
+msgid "beam asks GitHub."
+msgstr "beam pregunta a GitHub."
+
+msgid "beam asks no public server then, so it cannot get an update either. Switch it off in the settings for a moment."
+msgstr "beam no pregunta entonces a ningún servidor público, así que tampoco puede actualizarse. Desactívalo un momento en los ajustes."
+
+msgid "beam cannot write into its own folder. Move the folder to a place of yours, such as your documents, then try again. Nothing was changed."
+msgstr "beam no puede escribir en su propia carpeta. Muévela a un lugar tuyo, como tus documentos, y vuelve a intentarlo. No se ha cambiado nada."
+
+msgid "beam could not find out"
+msgstr "beam no ha podido averiguarlo"
+
+msgid "beam is now version {}"
+msgstr "beam es ahora la versión {}"
+
+msgid "beam starts again"
+msgstr "beam se reinicia"
+
+msgid "beam.exe runs in a terminal. Close it, then try again. Nothing was changed."
+msgstr "beam.exe se está ejecutando en un terminal. Ciérralo y vuelve a intentarlo. No se ha cambiado nada."
+
+msgid "{} percent of {} MB"
+msgstr "{} por ciento de {} MB"

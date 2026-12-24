@@ -20,7 +20,7 @@ export enum Trouble {
 }
 
 // What the one button does.
-export enum Help { again, other, home, tailscale, pair }
+export enum Help { again, other, home, tailscale, pair, update }
 
 // Something to know during a share that goes on.
 export enum Notice { none, no-relay, missed, gave-up, shut, complete, no-sound, not-switched, slow-route }
@@ -66,8 +66,8 @@ export global Say {
 
     pure public function why(t: Trouble, detail: string) -> string {
         if t == Trouble.unreachable { return @tr("Either they are not sharing any more, or the code belongs to another share. Ask them for the code they see now. If they use private mode, you need the address as well."); }
-        if t == Trouble.they-are-older { return @tr("Their beam is older than yours, and the two do not understand each other."); }
-        if t == Trouble.they-are-newer { return @tr("Your beam is older than theirs, and the two do not understand each other."); }
+        if t == Trouble.they-are-older { return @tr("Their beam is older than yours, and the two do not understand each other. They find the update under Settings, About beam."); }
+        if t == Trouble.they-are-newer { return @tr("Your beam is older than theirs, and the two do not understand each other. The update takes a minute."); }
         if t == Trouble.other-version { return @tr("The two do not understand each other. Both of you should get the newest one."); }
         if t == Trouble.wrong-code { return @tr("Ask your friend for the code they see now."); }
         if t == Trouble.used { return @tr("Everyone your friend expected has joined. They have to share again to get a new code."); }
@@ -105,6 +105,7 @@ export global Say {
     pure public function help(t: Trouble) -> Help {
         if t == Trouble.no-route || t == Trouble.no-network { return Help.tailscale; }
         if t == Trouble.window-gone || t == Trouble.monitor-gone { return Help.other; }
+        if t == Trouble.they-are-newer || t == Trouble.other-version { return Help.update; }
         if t == Trouble.not-paired || t == Trouble.nobody-came || t == Trouble.pair-late || t == Trouble.pair-they-stopped
             || t == Trouble.pair-different || t == Trouble.no-partner {
             return Help.pair;
@@ -121,6 +122,7 @@ export global Say {
         if help == Help.other { return @tr("Share something else"); }
         if help == Help.tailscale { return @tr("Open tailscale.com"); }
         if help == Help.pair { return @tr("Pair a friend"); }
+        if help == Help.update { return @tr("Update beam"); }
         return @tr("Back to the start");
     }
 

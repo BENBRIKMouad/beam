@@ -1,7 +1,7 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Mark } from "home.slint";
-import { Words, Small, Title, Button, Kind } from "widgets.slint";
+import { Words, Small, Title, Button, Kind, Switch } from "widgets.slint";
 
 component Point inherits HorizontalLayout {
     in property <string> icon;
@@ -33,7 +33,8 @@ component Point inherits HorizontalLayout {
 export component Welcome inherits Rectangle {
     // What the graphics card can do. Empty while that is tried.
     in property <string> able;
-    callback go;
+    // Whether to look for newer versions from now on.
+    callback go(bool);
     VerticalLayout {
         alignment: center;
         HorizontalLayout {
@@ -67,9 +68,25 @@ export component Welcome inherits Rectangle {
                     about: root.able == "" ? @tr("Trying your graphics card") : root.able;
                 }
                 HorizontalLayout {
+                    spacing: 24px;
+                    Point {
+                        icon: Icons.down;
+                        name: look.name;
+                        about: look.about;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        look := Switch {
+                            name: @tr("Look for new versions");
+                            about: @tr("Friends need the same version. Once a day, beam asks GitHub, which sees the address of this PC then. Nothing is downloaded before you click.");
+                            on: true;
+                        }
+                    }
+                }
+                HorizontalLayout {
                     alignment: start;
                     padding-left: 60px;
-                    Button { text: @tr("Start"); kind: Kind.main; large: true; min-width: 160px; clicked => { root.go(); } }
+                    Button { text: @tr("Start"); kind: Kind.main; large: true; min-width: 160px; clicked => { root.go(look.on); } }
                 }
             }
         }
