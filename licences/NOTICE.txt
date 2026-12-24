@@ -8,6 +8,8 @@ FFmpeg
   Source       https://github.com/FFmpeg/FFmpeg/tree/7b14643730
   Built by     https://github.com/BtbN/FFmpeg-Builds, variant win64-lgpl-shared-9.1, which has the build scripts and the
                addresses of everything built in
+  Copies       of the build, the source of FFmpeg and those scripts:
+               https://github.com/BENBRIKMouad/beam/releases/tag/ffmpeg-n9.1-55-g7b14643730
 
   That build contains more libraries, each under its own licence. Those that beam makes use of,
   with their texts at the end:

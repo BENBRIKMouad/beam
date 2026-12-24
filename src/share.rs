@@ -257,7 +257,18 @@ impl Room {
         let (connection, flow) = (connection.clone(), flow.clone());
         let friend = guest.name.clone();
         let viewer = Viewer { id, friend: friend.clone() };
-        members.push(Member { id, guest: guest.id, friend, packets, connection, flow, av1, want: None, full: None, held_back: false });
+        members.push(Member {
+            id,
+            guest: guest.id,
+            friend,
+            packets,
+            connection,
+            flow,
+            av1,
+            want: None,
+            full: None,
+            held_back: false,
+        });
         Some((Seat { room: self, viewer }, receiver))
     }
 

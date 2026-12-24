@@ -7,11 +7,11 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue' # the progress bar slows the download down
 
-# To change the build, change all of this. BtbN deletes daily builds after about two weeks, but keeps
-# the last one of each month, so take one of those. This one is a daily build all the same: the last
-# of November lacks a fix in the HEVC decoder (d51bb70aed) for a hole that a video could use. Replace
-# it with the last build of December 2026, before it is gone. GitHub shows the SHA-256 of the zip next to it.
-$release = 'autobuild-2026-12-22-12-44'
+# To change the build, change all of this. BtbN deletes daily builds after about two weeks, so a copy lies in a
+# release of beam's own, with the source of FFmpeg and the scripts that built it. The LGPL asks for the source, so
+# give a new build a release like that one too. The build of BtbN was autobuild-2026-12-22-12-44: the last one of
+# November lacks a fix in the HEVC decoder (d51bb70aed) for a hole that a video could use.
+$release = 'ffmpeg-n9.1-55-g7b14643730'
 $name = 'ffmpeg-n9.1-55-g7b14643730-win64-lgpl-shared-9.1'
 $zipHash = '05e6a1318a8074f6e37cb4b83d0d45e09e4d21ee8156691c471da3a4f5cb7743'
 # The DLLs that go along with beam.exe.
@@ -44,7 +44,7 @@ $new = "$Folder.new-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory $new | Out-Null
 try {
     "Downloading $name (about 80 MB)"
-    Invoke-WebRequest "https://github.com/BtbN/FFmpeg-Builds/releases/download/$release/$name.zip" -OutFile "$new\ffmpeg.zip" -UserAgent 'curl/8'
+    Invoke-WebRequest "https://github.com/BENBRIKMouad/beam/releases/download/$release/$name.zip" -OutFile "$new\ffmpeg.zip" -UserAgent 'curl/8'
     $hash = (Get-FileHash "$new\ffmpeg.zip").Hash
     if ($hash -ne $zipHash) { throw "the download has the wrong checksum, so nothing was unpacked. Expected $zipHash, got $($hash.ToLower())" }
     Expand-Archive "$new\ffmpeg.zip" "$new\unpacked"

@@ -1,0 +1,54 @@
+# Looks at every change: format, warnings, tests, and known security holes in the libraries.
+name: check
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: pwsh
+env:
+  RUST: "1.100.1"
+  LIBCLANG_PATH: C:\Program Files\LLVM\bin
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  libraries:
+    name: known security holes
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: .\check-libraries.ps1
+
+  code:
+    name: format, warnings, tests
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: |
+          rustup toolchain install $env:RUST --profile minimal --component rustfmt,clippy
+          if (-not $LASTEXITCODE) { rustup default $env:RUST }
+          exit $LASTEXITCODE
+      - run: cargo fmt --all --check
+      - run: .\get-ffmpeg.ps1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~\.cargo\registry\cache
+            ~\.cargo\registry\index
+            target
+          key: check-${{ env.RUST }}-${{ hashFiles('Cargo.lock') }}
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked --no-fail-fast
