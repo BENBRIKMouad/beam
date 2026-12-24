@@ -418,3 +418,16 @@ So this graphics card cannot send 120 fps at that size. The laptop and the deskt
 
 The desktop called a direct connection of 16 ms "Weak" then, because the picture was too calm to need the full rate. Now only a link that fell short
 counts against it.
+
+### The update button
+
+From the public 0.2.0 to the public 0.2.1, with one click on the desktop (24 December 2026).
+
+| | |
+|---|---|
+| Click to the download being checked and unpacked, 66 MB | 5.7 s |
+| Click to the new version on the screen | 8.6 s |
+| Files that differ from those in the zip of 0.2.1 | none |
+| Settings, and a file of somebody's own in the folder | as before |
+
+A new version that does not start was tried with a broken program: the old one was back by itself. A full disk and a power cut were not tried.
