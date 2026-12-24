@@ -1,11 +1,42 @@
 <img src="assets/night.svg" width="64" height="64" alt="">
 
-# screen-share
-
-Created in [T3 Code](https://t3.codes).
+# beam
 
 `beam` is croc, but for screen sharing: one person gets a code, the others type it, and the picture and sound go
-straight between their PCs. It is made for high frame rates and wide screens, up to 5120x2160 at 120 fps.
+straight between their PCs. It is made for high frame rates and wide screens, up to 5120x2160 at 120 fps. There is no account,
+and no server that could look. It comes as an app and as a command for the terminal, with the same engine in both.
+
+![The first page: share my screen, watch with a code, and three paired friends](assets/app-home.png)
+
+## The app
+
+Unpack the zip and open `beam-app.exe`. [START HERE.txt](app/START%20HERE.txt) says the rest in a minute.
+
+| | |
+|---|---|
+| ![Choosing what to share, and who can watch](assets/app-picker.png) | ![The page of a running share, with the code and the viewers](assets/app-sharing.png) |
+| Pick a window or a monitor, and who may watch | You see what viewers get, and who they are |
+| ![A question with a number of six digits](assets/app-question.png) | ![A friend's screen with controls over it](assets/app-watching.png) |
+| Nobody gets in before you compared the number | Volume, statistics, a mini player and full screen |
+
+- **Friends.** Pair once with a friend, and neither of you needs a code again. If both of you want it, beam tells them when you share,
+  and a green dot shows it. Each friend keeps a volume of their own.
+- **Beside a game.** Close the window while you share, and a small bar stays on top, with pause and stop. Otherwise beam waits beside the clock.
+  Press P over a video for a mini player that you can drag and resize. Shortcuts that work in every program pause the share, open beam, or mute
+  the friend you watch.
+- **Your upload.** Set a limit for everyone together, or choose between motion and sharp text. The picture adapts by itself.
+- **Privacy.** While you share a monitor, viewers do not see beam's own windows, so no codes, numbers or names. Private mode works
+  without any public server. You can also use a relay of your own.
+- **Languages.** English, German, Spanish and French. A machine translated the last three, and no speaker has checked them yet. Corrections are
+  welcome: they are in `app/lang`.
+
+Over a borderless game, the bar and the question show, and the game keeps the keyboard. Over a game in *exclusive* full screen, Windows shows
+nothing else. The shortcuts work there. When somebody wants to watch, beam rings, and rings again every ten seconds, but shows the question
+only once you leave the game, so that it does not throw you out of it. So let your friends in before you play, or pair with them.
+
+The pictures show made-up data.
+
+## The command
 
 ```
 > beam                          share the primary monitor
@@ -18,10 +49,11 @@ y
 > beam copper-otter-lantern-walnut-quill   watch (F11 fullscreen, M mute, S stats, Esc quit)
 ```
 
-## Using it
+### Using it
 
 Everyone needs Windows 11 and a GPU that decodes HEVC video, which nearly all from the last eight years do. Sharing also needs
-one that encodes it. **That works on NVIDIA. AMD and Intel are supported in theory, but have never been tried.** Unpack the zip anywhere and run `beam`
+one that encodes it. **That works on NVIDIA, and on the one AMD laptop that was tried, up to
+2560x1440 at 60 fps. Intel is supported in theory, but has never been tried.** Unpack the zip anywhere and run `beam`
 in a terminal. Nothing is installed. The only files it keeps are small ones in `%LOCALAPPDATA%\beam`, and an
 empty folder if you use `--sandbox`.
 
@@ -110,6 +142,12 @@ The first run may bring up the Windows firewall. Allowing it makes a direct conn
 
   For this, `beam` gives the decoder the right to read `beam.exe` and the FFmpeg files next to it, and Windows makes a folder without files,
   `%LOCALAPPDATA%\Packages\beam.decoder`.
+- **Telling friends that you share** is off until you switch it on in the app, and so is hearing of it. Whoever wants to hear of
+  shares can be reached by their paired friends, and by nobody else, as long as the app runs. All that goes over that connection is who calls, and
+  that they share now. The public servers see the address of that PC, but not who it belongs to or who its friends are. In private mode nobody is told
+  anything.
+- **Looking for new versions** is off as well. Switched on, the app asks GitHub once a day for the newest number, and GitHub sees your IP address.
+  It never downloads anything.
 - **What watchers can do** is watch and listen. They cannot control your PC or reach your files.
 
 ## How well it does
@@ -132,3 +170,10 @@ cargo run --release -- bench
 `release.ps1` stops when FFmpeg is not that exact build, or when a Rust library has a known security hole. It fetches the
 [RustSec](https://rustsec.org) list and compares it on your PC. Without a connection, `-AllowOffline` goes on without
 a new list. After changing FFmpeg, touch `build.rs`, because Cargo does not notice by itself.
+
+## Made with
+
+[<img src="https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-light.svg" alt="Made with Slint" height="60">](https://slint.dev)
+
+The app's interface is made with [Slint](https://slint.dev), the connections with [iroh](https://www.iroh.computer), sound and picture with
+[FFmpeg](https://ffmpeg.org). Their licences are in the zip. Created in [T3 Code](https://t3.codes).

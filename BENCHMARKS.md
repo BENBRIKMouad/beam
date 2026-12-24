@@ -163,7 +163,7 @@ leaves more time for it. Capture under full GPU load, 20 s at `--load 8`:
 
 ### Not tested
 
-- **AMD and Intel encoders.** The code has never run, for want of the hardware. A review compared it with
+- **AMD and Intel encoders.** AMD has been measured since, see version 0.2 at the end. The code for Intel has never run, for want of the hardware. A review compared it with
   FFmpeg's source and found mistakes that would have stopped both at the first frame. Those are fixed, so expect more.
   Watching uses the same Direct3D decoder on every GPU, but has only been tried on NVIDIA.
 - **`--relay`** with a relay of one's own, and how well sound keeps up between two PCs with their own clocks.
@@ -376,3 +376,45 @@ two PCs, only the host's part of it counts (see phase 2).
 
 Not measured: Intel graphics, sharing from AMD graphics for longer than a short test, exclusive full screen, sleep and wake-up, and a change
 of network during a share. The laptop ran everything here except the change for minimized terminals.
+
+## Version 0.2 beside the clock (2026-12-24)
+
+The app stays when its window is closed. Two copies ran on one PC, for 20 s each, with "Tell me when a friend shares" switched on in one of them.
+
+| | Budget | Measured |
+|---|---|---|
+| CPU beside the clock | 0.1% of one core | 0% to 0.08%; 0.11% once, shortly after the start |
+| Private memory, never opened | 100 MB | 81 MB |
+| after sharing or watching | | 141 and 135 MB, so above it |
+| First start to the first page | 1 s | 0.4 s |
+| A friend shares, until it says so | | 4.1 s |
+| Click on the friend to the video | | 1.4 s |
+
+With a monitor shared, 0% of the app's windows could be seen in a capture, now with the small bar among them (`app\hidden.ps1`).
+
+### Over a game
+
+A Direct3D program that fills the monitor stood in for the game (RTX 4080 SUPER, Windows 11). Real games were not tried.
+
+| | Borderless | Exclusive full screen |
+|---|---|---|
+| The small bar | shows | cannot be seen |
+| Pause shortcut | works | works |
+| Somebody wants to watch | the question shows, the game keeps the keyboard | beam rings, and shows the question once the game is left |
+
+Before this test, the question threw the game out of exclusive full screen.
+
+### AMD graphics
+
+`beam bench` on a laptop with AMD Radeon graphics built into the processor, on battery, 60 s each. It encodes, decodes and shows on the same PC.
+
+| | Pictures per second | Convert and encode, p50 / p95 | Made to decoded, p50 / p95 | Wrong pictures |
+|---|---|---|---|---|
+| 1920x1080@60 | 59.5 | 8.9 / 13.0 ms | 14.3 / 22.6 ms | 0 of 3599 |
+| 2560x1440@60 | 59.0 | 13.3 / 17.3 ms | 23.5 / 29.1 ms | 0 of 3589 |
+| 3440x1440@120 | 54.2 | 17.9 / 21.1 ms | 28.9 / 33.6 ms | 0 of 3277 |
+
+So this graphics card cannot send 120 fps at that size. The laptop and the desktop also shared with each other in the app, in both directions.
+
+The desktop called a direct connection of 16 ms "Weak" then, because the picture was too calm to need the full rate. Now only a link that fell short
+counts against it.
