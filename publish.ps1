@@ -64,7 +64,7 @@ if (-not $run) { throw 'GitHub has not begun to build it' }
 gh run watch $run -R $repo --exit-status --interval 15 | Out-Null
 if ($LASTEXITCODE) { throw "the build failed: gh run view $run --log-failed" }
 
-$out = "target\publish-$version"
+$out = "$PSScriptRoot\target\publish-$version"
 if (Test-Path $out) { Remove-Item -Recurse $out }
 $name = "beam-app-$version.zip"
 # From the run itself, and not from the draft, which more people could have changed.
@@ -78,7 +78,8 @@ $there = "$(Get-Content -Raw "$out\version.txt")".Trim()
 if ($asked.ExitCode -or $there -ne "beam-app $version") { throw "the zip holds '$there'" }
 # Starts, finds its libraries, and draws a page.
 $look = Start-Process "$out\look\beam-app.exe" '--demo', 'home', '--picture', "$out\home.png" -PassThru -WorkingDirectory $out
-if (-not $look.WaitForExit(30000) -or -not (Test-Path "$out\home.png")) { throw 'the app in the zip does not start' }
+if (-not $look.WaitForExit(30000)) { Stop-Process -Id $look.Id }
+if (-not (Test-Path "$out\home.png")) { throw 'the app in the zip does not start' }
 
 Get-Content "$keys\key.txt" | ConvertTo-SecureString | ConvertFrom-SecureString -AsPlainText |
     Invoke-Sign $version "$out\$name" | Set-Content "$out\beam-update.txt"

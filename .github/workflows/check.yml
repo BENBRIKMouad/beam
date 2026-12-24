@@ -28,8 +28,13 @@ jobs:
           persist-credentials: false
       - run: .\check-libraries.ps1
 
+  # Two at the same time, because each builds everything in its own way.
   code:
-    name: format, warnings, tests
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [format and warnings, tests]
+    name: ${{ matrix.what }}
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -41,7 +46,8 @@ jobs:
           rustup toolchain install $env:RUST --profile minimal --component rustfmt,clippy
           if (-not $LASTEXITCODE) { rustup default $env:RUST }
           exit $LASTEXITCODE
-      - run: cargo fmt --all --check
+      - if: matrix.what != 'tests'
+        run: cargo fmt --all --check
       - run: .\get-ffmpeg.ps1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -49,11 +55,13 @@ jobs:
             ~\.cargo\registry\cache
             ~\.cargo\registry\index
             target
-          key: check-${{ env.RUST }}-${{ hashFiles('Cargo.lock') }}
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+          key: check-${{ matrix.what }}-${{ env.RUST }}-${{ hashFiles('Cargo.lock') }}
+      - if: matrix.what != 'tests'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # The PCs of GitHub have no graphics card and no sound. What needs one is left out by name, and said so.
       # publish.ps1 runs these on the maker's PC before every release.
       - name: Tests, without those that need a graphics card or sound
+        if: matrix.what == 'tests'
         run: |
           $left = Get-Content .github\not-on-github.txt
           $all = cargo test --workspace --locked -- --list
