@@ -24,6 +24,7 @@ mod pair;
 pub mod pause;
 pub mod peek;
 pub mod private;
+pub mod release;
 mod share;
 mod sound;
 mod telemetry;
