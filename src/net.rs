@@ -1,5 +1,6 @@
 //! What the two sides agree on: how to connect, and how things look on the wire.
 use crate::codec::{Coding, Packet};
+use crate::nudge;
 use crate::pace::Flow;
 use crate::private::Near;
 use crate::telemetry::{micros, now};
@@ -95,8 +96,25 @@ pub fn transport(flow: Arc<Flow>, host: bool) -> QuicTransportConfig {
         .build()
 }
 
-/// Viewers send next to nothing, so the default speed suits them.
+/// For the side that comes to a share. In a private one it comes from where the host's firewall expects it, unless
+/// others on this PC do so already.
+pub async fn visitor(net: &Net, identity: SecretKey) -> Result<Endpoint> {
+    if matches!(net, Net::Private(_)) {
+        for port in nudge::PORTS {
+            if let Ok(endpoint) = endpoint_at(net, identity.clone(), port).await {
+                return Ok(endpoint);
+            }
+        }
+    }
+    endpoint(net, identity).await
+}
+
 pub async fn endpoint(net: &Net, identity: SecretKey) -> Result<Endpoint> {
+    endpoint_at(net, identity, 0).await
+}
+
+/// `port` only counts for private ones. Viewers send next to nothing, so the default speed suits them.
+async fn endpoint_at(net: &Net, identity: SecretKey, port: u16) -> Result<Endpoint> {
     let builder = match net {
         Net::Internet { relay: None } => Endpoint::builder(presets::N0),
         Net::Internet { relay: Some(url) } => Endpoint::builder(presets::N0).relay_mode(RelayMode::custom([url.clone()])),
@@ -115,7 +133,7 @@ pub async fn endpoint(net: &Net, identity: SecretKey) -> Result<Endpoint> {
                 // Not a default route, so nobody in other networks is ever called. Whoever calls from there is
                 // ignored later. But a guest who is in can move to another address, and iroh follows.
                 let only = BindOpts::default().set_prefix_len(near.address.prefix_len()).set_is_default_route(false);
-                builder = builder.bind_addr_with_opts((near.address.addr(), 0), only)?;
+                builder = builder.bind_addr_with_opts((near.address.addr(), port), only)?;
             }
             builder
         }

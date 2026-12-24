@@ -10,7 +10,7 @@ use slint::{ComponentHandle, Image, LogicalPosition, Model, ModelRc, SharedStrin
 use std::path::PathBuf;
 use std::rc::Rc;
 
-pub const SCREENS: [&str; 81] = [
+pub const SCREENS: [&str; 86] = [
     "home",
     "home-empty",
     "home-code",
@@ -86,9 +86,14 @@ pub const SCREENS: [&str; 81] = [
     "now-settings-narrow",
     "now-taken",
     "now-private",
+    "now-shut",
+    "now-let-in",
+    "now-public",
+    "now-friends-shut",
     "now-looking",
     "now-waiting",
     "now-no-route",
+    "now-apart",
     "now-window-gone",
     "now-other",
     "controls",
@@ -183,13 +188,17 @@ fn draw_sources() -> (ModelRc<Source>, ModelRc<Source>, Image) {
 }
 
 /// The addresses of a private share, for everyone or for one friend.
-fn ways(window: &MainWindow, friend: &str) -> ModelRc<Way> {
+fn ways(window: &MainWindow, friend: &str, doors: [Doorway; 2]) -> ModelRc<Way> {
     let say = window.global::<Say>();
-    let way = |name, address: &str| Way {
+    let way = |name, address: &str, door| Way {
         name: if friend.is_empty() { name } else { say.invoke_way_of(friend.into(), name) },
         address: address.into(),
+        door,
     };
-    list([way(say.invoke_tailscale(), "100.101.102.103:51234"), way(say.invoke_network("Wi-Fi".into()), "192.168.1.23:51234")])
+    list([
+        way(say.invoke_tailscale(), "100.101.102.103:51234", doors[0]),
+        way(say.invoke_network("Wi-Fi".into()), "192.168.1.23:51234", doors[1]),
+    ])
 }
 
 fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
@@ -347,11 +356,15 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
                 _ => Step::Start,
             });
             match s {
-                "pair-private" => pals.set_ways(ways(&window, "")),
+                "pair-private" => pals.set_ways(ways(&window, "", [Doorway::Open, Doorway::Shut])),
                 "pair-name" => pals.set_name_note(window.global::<Say>().invoke_name_taken()),
                 "pair-done" => pals.set_name("Anna".into()),
                 _ => {}
             }
+        }
+        "now-apart" => {
+            window.set_page(Page::Trouble);
+            window.set_trouble(Trouble::TailscaleApart);
         }
         "now-no-route" | "now-window-gone" | "now-other" => {
             window.set_page(Page::Trouble);
@@ -371,7 +384,11 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         "now-exposed",
         "now-seen",
         "now-private",
+        "now-shut",
+        "now-let-in",
+        "now-public",
         "now-friends-private",
+        "now-friends-shut",
         "now-notice",
     ];
     if shares.contains(&screen) {
@@ -381,10 +398,17 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         window.set_unasked(screen == "now-unasked");
         window.set_exposed(screen == "now-exposed");
         window.set_seen(screen == "now-seen");
-        window.set_friends_only(screen == "now-friends-private");
+        window.set_friends_only(screen.starts_with("now-friends"));
         match screen {
-            "now-private" => window.set_ways(ways(&window, "")),
-            "now-friends-private" => window.set_ways(ways(&window, "Anna")),
+            "now-private" => window.set_ways(ways(&window, "", [Doorway::Open; 2])),
+            "now-shut" => window.set_ways(ways(&window, "", [Doorway::HalfShut, Doorway::Shut])),
+            "now-let-in" => {
+                window.global::<Gate>().set_asked(Asked::Done);
+                window.set_ways(ways(&window, "", [Doorway::Open; 2]));
+            }
+            "now-public" => window.set_ways(ways(&window, "", [Doorway::Open, Doorway::Public])),
+            "now-friends-private" => window.set_ways(ways(&window, "Anna", [Doorway::Open; 2])),
+            "now-friends-shut" => window.set_ways(ways(&window, "Anna", [Doorway::HalfShut, Doorway::Shut])),
             _ => {}
         }
         window.set_notice(if screen == "now-notice" { Notice::SlowRoute } else { Notice::None });

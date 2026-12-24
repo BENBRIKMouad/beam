@@ -12,6 +12,7 @@ use crate::gpu::Gpu;
 use crate::guest::Guests;
 use crate::host::{self, Picture, Source};
 use crate::net::{self, Net};
+use crate::nudge;
 use crate::pair;
 use crate::pause::{Key, Pause};
 use crate::peek::Small;
@@ -265,6 +266,7 @@ impl Share {
             Who::Code { code, .. } => {
                 let endpoint = runtime.block_on(share::open(&net, &room, Entry::code(Secrets::derive(&code))))?;
                 opened(&endpoint);
+                runtime.spawn(nudge::keep_on(net.clone(), vec![endpoint.clone()]));
                 room.tell(Event::Invitation(Invitation::Code { code, places: places(&net, &endpoint) }));
             }
             Who::Paired(friends) => {
@@ -278,6 +280,7 @@ impl Share {
                     entries.push((friend, guest, runtime.block_on(share::open(&net, &room, entry))?));
                 }
                 opened(&entries[0].2);
+                runtime.spawn(nudge::keep_on(net.clone(), entries.iter().map(|(.., e)| e.clone()).collect()));
                 let invited = entries.iter().map(|(f, _, e)| (f.name.clone(), places(&net, e).unwrap_or_default())).collect();
                 room.tell(Event::Invitation(Invitation::Friends(invited)));
                 runtime.spawn(watch_book(Book::open()?, room.clone(), entries));
@@ -676,6 +679,7 @@ impl Pairing {
         } else {
             let endpoint = runtime.block_on(pair::open(&net, &secrets))?;
             runtime.block_on(online(&net, &endpoint));
+            runtime.spawn(nudge::keep_on(net.clone(), vec![endpoint.clone()]));
             tell(Event::Invitation(Invitation::Code { code: code.into(), places: places(&net, &endpoint) }));
             (endpoint, None)
         };

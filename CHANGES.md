@@ -4,6 +4,11 @@
 
 - **Settings have tabs and a search.** Just type, or press Ctrl+F. It knows other words for the same thing, such as "hotkey" or "dark mode", forgives a typo, and what it finds can be changed right there.
 - The theme is chosen by a picture of it, and a click on the name of a switch switches it too.
+- **Private shares get through the firewall by themselves.** Over Tailscale, beam sends a small packet to your friend's PC first, so that the firewall of
+  Windows takes your friend for an answer. Both of you need this version.
+- **Let friends connect.** When the firewall would still keep friends out, beam says so beside the address, before you send it. One click, one question from
+  Windows, and it is fixed.
+- When a private share does not answer, beam finds out whether it is Tailscale that does not reach the other PC, and says so.
 - Arrow keys go through the tabs and through every choice, and Ctrl+Tab to the next tab.
 
 ## 0.2.1

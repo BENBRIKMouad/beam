@@ -52,7 +52,13 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 - beam uses only Tailscale and the local network you are on. It asks no lookup or relay server, and never falls back to the internet.
 - Your friend needs the whole command that you see, such as `beam copper-otter-lantern-walnut-quill --private=100.101.102.103:51234`.
 - Local means any network you are on, also in a café. People there could try to connect, but still need the code and your yes.
-- The Windows firewall has to let beam in on that network.
+- You do not need it for Tailscale. Without private mode, beam takes the fastest way it finds, through Tailscale or not.
+- The Windows firewall can keep friends out. Over Tailscale, beam gets around that: while you share, it sends a small packet every ten seconds to the PCs that
+  your Tailscale shows as switched on, from the port that friends come to. The firewall then takes a friend for an answer. Those PCs can tell that beam runs
+  here, and nothing else. Phones, servers and exit nodes are left out. Your friend needs version 0.3 or newer.
+- If the firewall is still in the way, the app says so beside the address and offers **Let friends connect**. Windows asks you once. Its own tool `netsh` then
+  adds one rule, or changes the ones that Windows made for beam: incoming UDP, for this beam only, from Tailscale and your own network, and only in networks
+  that Windows takes for private ones. beam itself never gets administrator rights. If you move its folder, you have to do it again.
 - Tailscale itself uses servers of its own, and sometimes its relays. Those learn that your PCs are connected, but cannot read anything.
 
 ## Command line

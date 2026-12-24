@@ -3,6 +3,8 @@
 use crate::{Notice, Trouble};
 use beam::event::{Event, Failure, Figures, Invitation, Place, Question, Unasked, Unpaired, Watcher};
 use beam::net::Bye;
+use beam::tailscale;
+use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 /// How long to show what only matters for a moment.
@@ -184,6 +186,25 @@ impl Watching {
     }
 }
 
+/// Tailscale itself cannot reach the other PC. That is not beam's fault, nor that of their firewall.
+#[derive(Debug)]
+struct Apart;
+
+impl std::fmt::Display for Apart {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Tailscale does not reach the other PC")
+    }
+}
+
+impl std::error::Error for Apart {}
+
+/// Finds out more about a private share that does not answer. Takes a few seconds.
+pub fn look_closer(error: anyhow::Error) -> anyhow::Error {
+    let Some(Failure::NothingAt { address, tailscale: true, .. }) = error.downcast_ref() else { return error };
+    let ip = address.parse().map(|a: SocketAddr| a.ip());
+    if ip.is_ok_and(|ip| tailscale::reaches(ip) == Some(false)) { Apart.into() } else { error }
+}
+
 /// What people have to know about an error, and a name or an address to go with it.
 pub fn trouble(error: &anyhow::Error, monitor: bool) -> (Trouble, String) {
     if let Some(bye) = error.downcast_ref::<Bye>() {
@@ -202,6 +223,9 @@ pub fn trouble(error: &anyhow::Error, monitor: bool) -> (Trouble, String) {
         return (trouble, String::new());
     }
     let plain = |trouble| (trouble, String::new());
+    if error.is::<Apart>() {
+        return plain(Trouble::TailscaleApart);
+    }
     let Some(failure) = error.downcast_ref::<Failure>() else { return (Trouble::Other, sentence(&format!("{error:#}"))) };
     match failure {
         Failure::NotACode | Failure::NotAWord(_) => plain(Trouble::WrongCode),

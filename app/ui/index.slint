@@ -79,7 +79,7 @@ export global Index {
 
     out property <Entry> private: { n: 12, tab: 4,
         name: @tr("Private mode"),
-        about: @tr("Only through Tailscale or your local network, without any public server, for sharing and for watching. A code alone is not enough then: beam also gives your friend an address, and you need theirs. Counts from the next share on."),
+        about: @tr("Asks no public server at all, not even to find your friend. You do not need this for Tailscale: without private mode, beam takes the fastest way it finds, Tailscale or another. In private mode a code alone is not enough: beam also gives your friend an address, and you need theirs. Counts from the next share on."),
         words: @tr("Tailscale VPN LAN local network privacy direct") };
     out property <Entry> relay: { n: 13, tab: 4,
         name: @tr("Relay of your own"),

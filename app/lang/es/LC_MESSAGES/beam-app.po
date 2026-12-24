@@ -571,9 +571,6 @@ msgstr "Conexión"
 msgid "Private mode"
 msgstr "Modo privado"
 
-msgid "Only through Tailscale or your local network, without any public server, for sharing and for watching. A code alone is not enough then: beam also gives your friend an address, and you need theirs. Counts from the next share on."
-msgstr "Solo por Tailscale o tu red local, sin ningún servidor público, para compartir y para ver. Un código solo no basta entonces: beam también da a tu amigo una dirección, y tú necesitas la suya. Vale desde la próxima vez que compartas."
-
 msgid "Relay of your own"
 msgstr "Relé propio"
 
@@ -873,9 +870,6 @@ msgstr "Ya miran tantos como permite tu amigo. Inténtalo cuando alguien se haya
 
 msgid "Each time it was just before your friend was asked. They may be busy, or someone may be sitting in between. Ask them before you try again."
 msgstr "Cada vez fue justo antes de que se preguntara a tu amigo. Puede que esté ocupado, o que haya alguien en medio. Pregúntale antes de intentarlo otra vez."
-
-msgid "Check that they are still sharing and that {} is right. The firewall on their PC may also block beam."
-msgstr "Comprueba que sigue compartiendo y que {} es correcta. El cortafuegos de su PC también puede bloquear beam."
 
 msgid "Your friend shares through Tailscale, a private network between your PCs. Switch it on here, then try again. It is free, from tailscale.com."
 msgstr "Tu amigo comparte por Tailscale, una red privada entre vuestros PC. Actívala aquí e inténtalo de nuevo. Es gratis, en tailscale.com."
@@ -1356,3 +1350,42 @@ msgstr "actualizar actualización nueva versión automático update"
 
 msgid "licence license GitHub about credits"
 msgstr "licencia licencias GitHub acerca créditos"
+
+msgid "Windows asks you now whether it may."
+msgstr "Windows te pregunta ahora si se permite."
+
+msgid "Friends can connect now."
+msgstr "Ahora los amigos pueden conectarse."
+
+msgid "Nothing was changed."
+msgstr "No se ha cambiado nada."
+
+msgid "That did not help. On a PC from work or school, others may decide about the firewall."
+msgstr "No ha servido. En un PC del trabajo o de la escuela, quizá otros decidan sobre el cortafuegos."
+
+msgid "Windows asks you once. Then your friends on Tailscale and in your own network can come to beam, and nobody else."
+msgstr "Windows te pregunta una vez. Después tus amigos en Tailscale y en tu propia red pueden llegar a beam, y nadie más."
+
+msgid "The firewall of Windows blocks beam here. Friends with the newest beam usually get in anyway."
+msgstr "El cortafuegos de Windows bloquea beam aquí. Los amigos con el beam más nuevo suelen entrar igualmente."
+
+msgid "The firewall of Windows keeps friends out here."
+msgstr "El cortafuegos de Windows no deja entrar a los amigos aquí."
+
+msgid "Windows takes this network for a public one, so its firewall keeps friends out here. At home, you can make it a private one in the network settings of Windows."
+msgstr "Windows toma esta red por una pública, así que su cortafuegos no deja entrar a los amigos aquí. En casa puedes convertirla en privada en los ajustes de red de Windows."
+
+msgid "Let friends connect"
+msgstr "Dejar conectar a los amigos"
+
+msgid "Tailscale does not reach their PC"
+msgstr "Tailscale no llega a su PC"
+
+msgid "Their PC may be off or asleep, or Tailscale is not connected there yet. Ask them to look at its icon beside the clock, and then try again."
+msgstr "Puede que su PC esté apagado o en reposo, o que Tailscale aún no esté conectado allí. Pídeles que miren su icono junto al reloj y vuelve a intentarlo."
+
+msgid "Check that they are still sharing and that {} is right. The firewall of Windows on their PC may also block beam. If their beam shows \"Let friends connect\", they should click it."
+msgstr "Comprueba que siguen compartiendo y que {} es correcta. También puede que el cortafuegos de Windows en su PC bloquee beam. Si su beam muestra \"Dejar conectar a los amigos\", deberían hacer clic ahí."
+
+msgid "Asks no public server at all, not even to find your friend. You do not need this for Tailscale: without private mode, beam takes the fastest way it finds, Tailscale or another. In private mode a code alone is not enough: beam also gives your friend an address, and you need theirs. Counts from the next share on."
+msgstr "No pregunta a ningún servidor público, ni siquiera para encontrar a tu amigo. No lo necesitas para Tailscale: sin el modo privado, beam toma el camino más rápido que encuentra, Tailscale u otro. En el modo privado no basta con un código: beam también le da a tu amigo una dirección, y tú necesitas la suya. Vale desde la próxima vez que compartas."

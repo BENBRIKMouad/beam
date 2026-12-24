@@ -1,7 +1,8 @@
 beam: share your screen with a friend
 
 Both of you need Windows 11 and this same version, 0.2 or newer. Unpack the whole zip first, then open beam-app.exe.
-If Windows warns about an unknown app: More info, then Run anyway. If the firewall asks: Allow.
+If Windows warns about an unknown app: More info, then Run anyway. If the firewall asks: tick private and public
+networks, then Allow.
 
 SHARE
   1. Click "Share my screen", pick a monitor or a window, then click "Share".

@@ -66,8 +66,32 @@ component Person inherits Rectangle {
     Cover { there: root.open * root.stays; }
 }
 
+// What the firewall of Windows does with friends who come there. Behind the one that is half shut, those with this
+// version still get in.
+export enum Doorway { open, half-shut, shut, public }
 // An address that belongs to the code in private mode, and how it is reached.
-export struct Way { name: string, address: string }
+export struct Way { name: string, address: string, door: Doorway }
+
+// Whether Windows was asked to let them in, and what came of it.
+export enum Asked { no, now, done, refused, failed }
+
+export global Gate {
+    in-out property <Asked> asked;
+    callback open();
+    pure public function about(door: Doorway) -> string {
+        if door == Doorway.half-shut { return @tr("The firewall of Windows blocks beam here. Friends with the newest beam usually get in anyway."); }
+        if door == Doorway.shut { return @tr("The firewall of Windows keeps friends out here."); }
+        if door == Doorway.public { return @tr("Windows takes this network for a public one, so its firewall keeps friends out here. At home, you can make it a private one in the network settings of Windows."); }
+        return "";
+    }
+    pure public function answer() -> string {
+        if root.asked == Asked.now { return @tr("Windows asks you now whether it may."); }
+        if root.asked == Asked.done { return @tr("Friends can connect now."); }
+        if root.asked == Asked.refused { return @tr("Nothing was changed."); }
+        if root.asked == Asked.failed { return @tr("That did not help. On a PC from work or school, others may decide about the firewall."); }
+        return @tr("Windows asks you once. Then your friends on Tailscale and in your own network can come to beam, and nobody else.");
+    }
+}
 
 export component Ways inherits VerticalLayout {
     in property <[Way]> ways;
@@ -75,6 +99,9 @@ export component Ways inherits VerticalLayout {
     in property <bool> with-code;
     callback copy(int);
     spacing: 8px;
+    property <bool> shut: any-shut(0) || any-shut(1) || any-shut(2) || any-shut(3);
+    // The first ones are enough, because every friend has the same.
+    pure function any-shut(i: int) -> bool { root.ways.length > i && (root.ways[i].door == Doorway.shut || root.ways[i].door == Doorway.half-shut) }
     for way[i] in root.ways: HorizontalLayout {
         padding-top: i == 0 ? 10px : 0px;
         spacing: 16px;
@@ -83,6 +110,7 @@ export component Ways inherits VerticalLayout {
             alignment: center;
             Words { text: way.name; overflow: elide; }
             Text { text: way.address; font-family: Theme.mono; font-size: Theme.small; color: Theme.quiet; }
+            if way.door != Doorway.open: Text { text: Gate.about(way.door); font-size: Theme.small; color: Theme.text; wrap: word-wrap; }
         }
         VerticalLayout {
             alignment: center;
@@ -92,6 +120,19 @@ export component Ways inherits VerticalLayout {
                 icon: root.copied == i ? Icons.check : Icons.copy;
                 clicked => { root.copy(i); }
             }
+        }
+    }
+    if root.shut || Gate.asked == Asked.done: HorizontalLayout {
+        padding-top: 6px;
+        spacing: 16px;
+        if root.shut: VerticalLayout {
+            alignment: center;
+            Button { text: @tr("Let friends connect"); enabled: Gate.asked != Asked.now; clicked => { Gate.open(); } }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Small { text: Gate.answer(); wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
         }
     }
 }

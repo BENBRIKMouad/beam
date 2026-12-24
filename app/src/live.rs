@@ -14,6 +14,7 @@ use crate::*;
 use anyhow::Result;
 use beam::engine::{self, Bell, Control, Host, Led, Options, Remote, Share, Watch, Who};
 use beam::event::{Act, Event, Place, Tell};
+use beam::firewall::Door;
 use beam::friends::Book;
 use beam::pause::Pause;
 use beam::peek::Small;
@@ -22,7 +23,7 @@ use beam::release::Release;
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -32,6 +33,7 @@ use std::time::{Duration, Instant};
 
 mod around;
 mod friends;
+mod gate;
 mod updating;
 pub use around::speak;
 pub use friends::show_friends;
@@ -114,14 +116,6 @@ fn judge(window: &MainWindow, text: &str, own: Option<&str>, private: bool) -> (
     }
 }
 
-/// An address in private mode, and whom it is for, if not for everyone.
-fn way(window: &MainWindow, friend: &str, place: &Place) -> Way {
-    let say = window.global::<Say>();
-    let name = if place.tailscale { say.invoke_tailscale() } else { say.invoke_network(state::plain(&place.network).into()) };
-    let name = if friend.is_empty() { name } else { say.invoke_way_of(friend.into(), name) };
-    Way { name, address: place.address.to_string().into() }
-}
-
 /// What can be tried again.
 #[derive(Clone)]
 enum Goal {
@@ -146,6 +140,8 @@ struct App {
     /// engine may still have it for a moment after something else was chosen.
     monitors: RefCell<HashSet<u64>>,
     pairing: RefCell<Option<friends::Paired>>,
+    /// What the firewall does at the addresses of a private share.
+    doors: RefCell<HashMap<IpAddr, Door>>,
     /// What was watched last, for another try.
     last: RefCell<Option<Goal>>,
     /// Something in the clipboard that is offered.
@@ -251,6 +247,7 @@ pub fn run(motion: Motion, light: Option<bool>, aside: bool, updated: Option<boo
         leaving: Default::default(),
         monitors: Default::default(),
         pairing: Default::default(),
+        doors: Default::default(),
         last: Default::default(),
         copied: Default::default(),
         volume: 1.0.into(),
@@ -360,6 +357,7 @@ impl App {
             on_welcomed(look) => |app, look: bool| app.welcomed(look);
             on_copy_way(row) => |app, row: i32| app.copy_way(row as usize);
         }
+        w.global::<Gate>().on_open(|| later(App::let_friends_in));
         let wish = w.global::<Wish>();
         wish.on_chosen(|| later(App::settle));
         wish.on_listen(|which| later(move |app| app.listen(which)));
@@ -833,14 +831,18 @@ impl App {
             w.set_code_lines(ModelRc::new(VecModel::from_iter(lines.into_iter().map(SharedString::from))));
         }
         if w.get_ways().row_count() != state.places.len() {
-            let way = |(friend, place): &(String, Place)| way(w, &state::plain(friend), place);
-            w.set_ways(ModelRc::new(VecModel::from_iter(state.places.iter().map(way))));
+            self.show_ways(state);
+            self.look_at_doors(state.places.iter().map(|(_, place)| place));
         }
         if let Some(asking) = &share.asking {
             let spent = asking.since.elapsed();
             asking.window.set_left(asking.patience.saturating_sub(spent).as_secs_f32().ceil() as i32);
             asking.window.set_ready(asking.seen.as_ref().is_some_and(|(since, _)| since.elapsed() > READING));
         }
+    }
+
+    fn show_ways(&self, state: &Sharing) {
+        self.window.set_ways(self.ways(state.places.iter().map(|(friend, place)| (&friend[..], place))));
     }
 
     fn show_viewers(&self) {
@@ -917,6 +919,7 @@ impl App {
                     Watch::join(net, address, host, true, &remote, tell)?.run(Some(Led { title }))
                 }));
                 let result = result.unwrap_or_else(|_| Err(anyhow::anyhow!("beam made a mistake")));
+                let result = result.map_err(state::look_closer);
                 later(move |app| app.watch_ended(id, result));
             }
         });

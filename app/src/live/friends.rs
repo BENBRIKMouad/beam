@@ -154,10 +154,17 @@ impl App {
         let Some(pairing) = pairing.as_mut().filter(|p| p.id == id) else { return };
         let pals = self.pals();
         pals.set_lines(ModelRc::new(VecModel::from_iter(code::lines(&pairing.code).into_iter().map(SharedString::from))));
-        pals.set_ways(ModelRc::new(VecModel::from_iter(places.iter().map(|p| way(&self.window, "", p)))));
         pals.set_copied(false);
         pals.set_step(Step::Inviting);
         pairing.places = places;
+        self.look_at_doors(pairing.places.iter());
+        pals.set_ways(self.ways(pairing.places.iter().map(|p| ("", p))));
+    }
+
+    pub(super) fn show_pair_ways(&self) {
+        let pairing = self.pairing.borrow();
+        let Some(pairing) = pairing.as_ref() else { return };
+        self.pals().set_ways(self.ways(pairing.places.iter().map(|p| ("", p))));
     }
 
     fn copy_pair_code(&self, row: Option<usize>) {

@@ -49,7 +49,7 @@ pub struct Door {
 impl Door {
     /// `identity` is how the host recognises someone who was let in before.
     pub async fn new(net: Net, host: EndpointAddr, secrets: Secrets, av1: bool, identity: SecretKey) -> Result<Self> {
-        let endpoint = net::endpoint(&net, identity).await?;
+        let endpoint = net::visitor(&net, identity).await?;
         tokio::spawn(net::refuse(endpoint.clone()));
         Ok(Self { endpoint, host, secrets, av1, net, cheated: Default::default(), back: Mutex::new(None), tell: silent() })
     }

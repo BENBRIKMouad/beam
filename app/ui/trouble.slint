@@ -8,7 +8,7 @@ export enum Trouble {
     // Getting in.
     unreachable, they-are-older, they-are-newer, other-version, wrong-code, used, refused, unanswered, busy, full, suspicious,
     // The private mode.
-    nothing-there, tailscale-off, other-network, no-network,
+    nothing-there, tailscale-apart, tailscale-off, other-network, no-network,
     // While watching.
     ended, lost, too-slow, no-route, again, overwhelmed, cannot-watch, cannot-watch-size,
     // Sharing.
@@ -39,6 +39,7 @@ export global Say {
         if t == Trouble.full { return @tr("There is no room left"); }
         if t == Trouble.suspicious { return @tr("The connection broke off three times"); }
         if t == Trouble.nothing-there { return @tr("Nobody answers at that address"); }
+        if t == Trouble.tailscale-apart { return @tr("Tailscale does not reach their PC"); }
         if t == Trouble.tailscale-off { return @tr("Tailscale is not switched on"); }
         if t == Trouble.other-network { return @tr("That address is in another network"); }
         if t == Trouble.no-network { return @tr("There is no private network"); }
@@ -76,7 +77,8 @@ export global Say {
         if t == Trouble.busy { return @tr("Your friend is being asked about several others. Try again in a minute."); }
         if t == Trouble.full { return @tr("As many are watching as your friend allows. Try again when somebody has left."); }
         if t == Trouble.suspicious { return @tr("Each time it was just before your friend was asked. They may be busy, or someone may be sitting in between. Ask them before you try again."); }
-        if t == Trouble.nothing-there { return @tr("Check that they are still sharing and that {} is right. The firewall on their PC may also block beam.", detail); }
+        if t == Trouble.nothing-there { return @tr("Check that they are still sharing and that {} is right. The firewall of Windows on their PC may also block beam. If their beam shows \"Let friends connect\", they should click it.", detail); }
+        if t == Trouble.tailscale-apart { return @tr("Their PC may be off or asleep, or Tailscale is not connected there yet. Ask them to look at its icon beside the clock, and then try again."); }
         if t == Trouble.tailscale-off { return @tr("Your friend shares through Tailscale, a private network between your PCs. Switch it on here, then try again. It is free, from tailscale.com."); }
         if t == Trouble.other-network { return @tr("You can reach {} only from the same local network. If your friend has Tailscale, ask them for that address.", detail); }
         if t == Trouble.no-network { return @tr("Private mode needs Tailscale or a local network, and this PC is in neither. You can also switch it off in the settings."); }
@@ -110,7 +112,7 @@ export global Say {
             || t == Trouble.pair-different || t == Trouble.no-partner {
             return Help.pair;
         }
-        if t == Trouble.not-sharing || t == Trouble.already-shared || t == Trouble.unanswered || t == Trouble.busy || t == Trouble.full || t == Trouble.suspicious || t == Trouble.nothing-there || t == Trouble.tailscale-off
+        if t == Trouble.not-sharing || t == Trouble.already-shared || t == Trouble.unanswered || t == Trouble.busy || t == Trouble.full || t == Trouble.suspicious || t == Trouble.nothing-there || t == Trouble.tailscale-apart || t == Trouble.tailscale-off
             || t == Trouble.lost || t == Trouble.too-slow || t == Trouble.again || t == Trouble.overwhelmed || t == Trouble.other {
             return Help.again;
         }

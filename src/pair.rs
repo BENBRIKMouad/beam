@@ -199,7 +199,7 @@ pub async fn run<A: Future<Output = Result<Option<String>>>>(
 
 /// An identity that is used only once, for the side that types the code.
 pub async fn visitor(net: &Net) -> Result<Endpoint> {
-    net::endpoint(net, SecretKey::generate()).await
+    net::visitor(net, SecretKey::generate()).await
 }
 
 #[cfg(test)]
