@@ -1,14 +1,14 @@
 import { Theme, Turn } from "theme.slint";
 import { Home, Friend } from "home.slint";
 import { Picker, Source } from "picker.slint";
-import { Sharing, SmallBar, Viewer } from "sharing.slint";
+import { Sharing, SmallBar, Viewer, Way } from "sharing.slint";
 import { Question, Waiting } from "question.slint";
 import { Watching, Controls } from "watching.slint";
 import { Say, Notice, Trouble, Help, TroublePage } from "trouble.slint";
-import { Settings } from "settings.slint";
+import { Settings, Wish } from "settings.slint";
 import { Words, Small, Title, Arrive } from "widgets.slint";
 
-export { Theme, Say, Notice, Trouble, Help }
+export { Theme, Say, Notice, Trouble, Help, Way, Wish }
 
 export enum Page { home, picker, sharing, waiting, trouble, settings }
 
@@ -77,8 +77,9 @@ export component MainWindow inherits Window {
     in property <Notice> notice;
     in property <bool> exposed;
     in property <bool> seen;
-    in-out property <bool> visible-to-all;
-    callback stay-visible(bool);
+    in property <[Way]> ways;
+    in-out property <int> copied-way: -1;
+    callback copy-way(int);
     in property <string> pause-key: "Ctrl+Alt+P";
     in property <Trouble> trouble;
     in property <string> trouble-detail;
@@ -164,6 +165,9 @@ export component MainWindow inherits Window {
             notice: root.notice;
             exposed: root.exposed;
             seen: root.seen;
+            ways: root.ways;
+            copied-way: root.copied-way;
+            copy-way(n) => { root.copy-way(n); }
             key: root.pause-key;
             later: root.later;
             tailscale => { root.tailscale(); }
@@ -188,8 +192,6 @@ export component MainWindow inherits Window {
     if page == Page.settings: Arrive {
         from-x: 24px;
         Settings {
-            visible-to-all <=> root.visible-to-all;
-            stay-visible(on) => { root.stay-visible(on); }
             back => { root.page = Page.home; }
         }
     }

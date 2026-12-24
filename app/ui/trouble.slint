@@ -55,7 +55,7 @@ export global Say {
     }
 
     pure public function why(t: Trouble, detail: string) -> string {
-        if t == Trouble.unreachable { return @tr("Either they are not sharing any more, or the code belongs to another share. Ask them for the code they see now."); }
+        if t == Trouble.unreachable { return @tr("Either they are not sharing any more, or the code belongs to another share. Ask them for the code they see now. If they use private mode, you need the address as well."); }
         if t == Trouble.they-are-older { return @tr("Their beam is older than yours, and the two do not understand each other."); }
         if t == Trouble.they-are-newer { return @tr("Your beam is older than theirs, and the two do not understand each other."); }
         if t == Trouble.other-version { return @tr("The two do not understand each other. Both of you should get the newest one."); }
@@ -69,7 +69,7 @@ export global Say {
         if t == Trouble.nothing-there { return @tr("Check that they are still sharing and that {} is right. The firewall on their PC may also block beam.", detail); }
         if t == Trouble.tailscale-off { return @tr("Your friend shares through Tailscale, a private network between your PCs. Switch it on here, then try again. It is free, from tailscale.com."); }
         if t == Trouble.other-network { return @tr("You can reach {} only from the same local network. If your friend has Tailscale, ask them for that address.", detail); }
-        if t == Trouble.no-network { return @tr("Private sharing needs Tailscale or a local network, and this PC is in neither."); }
+        if t == Trouble.no-network { return @tr("Private mode needs Tailscale or a local network, and this PC is in neither. You can also switch it off in the settings."); }
         if t == Trouble.ended { return @tr("When they share again, they get a new code."); }
         if t == Trouble.lost { return @tr("beam tried to get back for a minute. Your friend may be offline, or may have stopped sharing."); }
         if t == Trouble.too-slow { return @tr("Even the smallest picture did not get through in time. A cable instead of Wi-Fi often helps."); }
@@ -139,6 +139,12 @@ export global Say {
     pure public function too-many() -> string { @tr("A code has only 5 words.") }
     pure public function looks-right() -> string { @tr("Looks right.") }
     pure public function copied-one() -> string { @tr("You have copied a code.") }
+    pure public function no-address() -> string { @tr("Private mode is on, so this needs the address too.") }
+    pure public function tailscale() -> string { @tr("Over Tailscale") }
+    pure public function network(name: string) -> string { @tr("In the same network ({})", name) }
+    pure public function keys-taken(keys: string) -> string { @tr("Another program uses {} already, so nothing was changed.", keys) }
+    pure public function keys-answer(keys: string) -> string { @tr("beam uses {} to answer who may watch. Try others.", keys) }
+    pure public function keys-few() -> string { @tr("Hold two of Ctrl, Alt and Shift, and then press a letter, a digit or an F key.") }
     pure public function own-code() -> string { @tr("This is your own code. Send it to a friend.") }
 }
 

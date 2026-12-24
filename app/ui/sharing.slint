@@ -66,6 +66,9 @@ component Person inherits Rectangle {
     Cover { there: root.open * root.stays; }
 }
 
+// An address that belongs to the code in private mode, and how it is reached.
+export struct Way { name: string, address: string }
+
 export component Sharing inherits Rectangle {
     in property <string> what;
     in property <string> since;
@@ -79,6 +82,10 @@ export component Sharing inherits Rectangle {
     in property <int> watching;
     in property <image> preview;
     in property <bool> copied;
+    // Only in private mode. One of them has to go with the code.
+    in property <[Way]> ways;
+    in property <int> copied-way: -1;
+    callback copy-way(int);
     // Viewers can come in from now on. Not before.
     in property <bool> open: true;
     in property <Notice> notice;
@@ -154,7 +161,11 @@ export component Sharing inherits Rectangle {
                 if root.open && root.with-code && !root.code-hidden: VerticalLayout {
                     vertical-stretch: 0;
                     spacing: 8px;
-                    Words { text: @tr("Send this code to your friend, and to nobody else"); }
+                    Words {
+                        text: root.ways.length == 0 ? @tr("Send this code to your friend, and to nobody else")
+                            : @tr("Private mode: your friend needs this code and an address. Copy takes both. Send them to nobody else.");
+                        wrap: word-wrap;
+                    }
                     if root.exposed: Words {
                         text: @tr("The code is not shown here, because this version of Windows would let viewers see it. You can still copy it.");
                         wrap: word-wrap;
@@ -174,7 +185,26 @@ export component Sharing inherits Rectangle {
                         height: 48px;
                         vertical-alignment: center;
                     }
-                    HorizontalLayout {
+                    for way[i] in root.ways: HorizontalLayout {
+                        padding-top: i == 0 ? 10px : 0px;
+                        spacing: 16px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            Words { text: way.name; overflow: elide; }
+                            Text { text: way.address; font-family: Theme.mono; font-size: Theme.small; color: Theme.quiet; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: root.copied-way == i ? @tr("Copied") : @tr("Copy");
+                                said: @tr("Copy the code and the address, {}", way.name);
+                                icon: root.copied-way == i ? Icons.check : Icons.copy;
+                                clicked => { root.copy-way(i); }
+                            }
+                        }
+                    }
+                    if root.ways.length == 0: HorizontalLayout {
                         alignment: start;
                         padding-top: 14px;
                         Button {

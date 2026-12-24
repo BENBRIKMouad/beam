@@ -1,14 +1,16 @@
 //! Every screen in every state, with made-up people, programs and pictures.
 use crate::code;
-use crate::live::explain;
+use crate::live::{explain, show_settings};
 use crate::motion::{self, Motion};
+use crate::settings::Settings;
 use crate::*;
 use anyhow::{Context, bail};
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, Image, LogicalPosition, Model, ModelRc, SharedString, VecModel, Window};
 use std::path::PathBuf;
+use std::rc::Rc;
 
-pub const SCREENS: [&str; 44] = [
+pub const SCREENS: [&str; 46] = [
     "home",
     "home-empty",
     "home-code",
@@ -47,6 +49,8 @@ pub const SCREENS: [&str; 44] = [
     "now-seen",
     "now-notice",
     "now-settings",
+    "now-taken",
+    "now-private",
     "now-looking",
     "now-waiting",
     "now-no-route",
@@ -150,6 +154,7 @@ fn draw_sources() -> (ModelRc<Source>, ModelRc<Source>, Image) {
 fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
     let window = MainWindow::new()?;
     let (windows, monitors, game) = sources();
+    show_settings(&window, &Settings::default());
     window.set_windows(windows);
     window.set_monitors(monitors);
     window.set_preview(game);
@@ -183,6 +188,14 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         "now-offer" => window.set_offer(true),
         "now-live" => window.set_live(true),
         "now-settings" => window.set_page(Page::Settings),
+        "now-taken" => {
+            window.set_page(Page::Settings);
+            let wish = window.global::<Wish>();
+            wish.set_visible(true);
+            wish.set_upload(4);
+            wish.set_voice(2);
+            wish.set_pause_note(window.global::<Say>().invoke_keys_taken("Ctrl+Shift+F9".into()));
+        }
         "now-picker" => window.set_page(Page::Picker),
         "now-picker-none" => {
             window.set_page(Page::Picker);
@@ -209,12 +222,20 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         }
         _ => {}
     }
-    if ["now-getting-ready", "now-sharing", "now-exposed", "now-seen", "now-notice"].contains(&screen) {
+    if ["now-getting-ready", "now-sharing", "now-exposed", "now-seen", "now-private", "now-notice"].contains(&screen) {
         window.set_page(Page::Sharing);
         window.set_live(true);
         window.set_open(screen != "now-getting-ready");
         window.set_exposed(screen == "now-exposed");
         window.set_seen(screen == "now-seen");
+        if screen == "now-private" {
+            let say = window.global::<Say>();
+            let way = |name, address: &str| Way { name, address: address.into() };
+            window.set_ways(list([
+                way(say.invoke_tailscale(), "100.101.102.103:51234"),
+                way(say.invoke_network("Wi-Fi".into()), "192.168.1.23:51234"),
+            ]));
+        }
         window.set_notice(if screen == "now-notice" { Notice::SlowRoute } else { Notice::None });
         set_viewers(&window, if screen == "now-notice" { 3 } else { 0 });
     }
@@ -236,7 +257,7 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
             _ => {}
         }
     }
-    explain(&window, &window.get_code(), None);
+    explain(&window, &window.get_code(), None, false);
 
     // Enough behind the buttons to walk through it.
     let on = |act: fn(&MainWindow)| {
@@ -274,13 +295,13 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
     let weak = window.as_weak();
     window.on_remove(move |row| remove(&weak.unwrap(), row as usize));
     let weak = window.as_weak();
-    window.on_code_edited(move |text| explain(&weak.unwrap(), &text, None));
+    window.on_code_edited(move |text| explain(&weak.unwrap(), &text, None, false));
     let open: std::rc::Rc<std::cell::RefCell<Option<WatchWindow>>> = Default::default();
     window.on_watch(move |name| {
         if let Ok(watch) = watch_window("watching") {
             watch.set_who(name);
             watch.set_hides(true);
-            motion.allow(&watch, Some(false), |_| false);
+            motion.allow(&watch, &Rc::new(Some(false).into()), |_| false);
             _ = watch.show();
             *open.borrow_mut() = Some(watch);
         }
@@ -348,7 +369,7 @@ pub fn run(screen: &str, dark: bool, motion: Motion, picture: Option<PathBuf>) -
             let window = $window;
             // Pictures show how things look once they have come to rest.
             if picture.is_none() {
-                motion.allow(&window, Some(!dark), $calm);
+                motion.allow(&window, &Rc::new(Some(!dark).into()), $calm);
             }
             window.global::<Theme>().set_dark(dark);
             window.global::<Theme>().set_paused(screen == "paused" || screen == "bar-paused");
@@ -422,7 +443,6 @@ mod tests {
     use super::*;
     use i_slint_backend_testing::{AccessibleRole, ElementRoot, init_no_event_loop};
     use std::cell::RefCell;
-    use std::rc::Rc;
 
     fn press(window: &Window, key: impl Into<SharedString>) {
         let text = key.into();
@@ -454,7 +474,14 @@ mod tests {
             note!(on_stop, "stop");
             note!(on_shrink, "shrink");
             let chosen = said.clone();
-            window.on_stay_visible(move |on| *chosen.borrow_mut() = format!("stays visible {on}"));
+            let weak = window.as_weak();
+            window.global::<Wish>().on_chosen(move || {
+                let window = weak.unwrap();
+                let wish = window.global::<Wish>();
+                let all = (wish.get_visible(), wish.get_private(), wish.get_upload(), wish.get_voice(), wish.get_theme());
+                *chosen.borrow_mut() = format!("{all:?}");
+            });
+            note_listening(&window, &said);
             let watched = said.clone();
             window.on_watch(move |name| *watched.borrow_mut() = format!("watch {name}"));
             let before =
@@ -485,6 +512,11 @@ mod tests {
         done
     }
 
+    fn note_listening(window: &MainWindow, said: &Rc<RefCell<String>>) {
+        let said = said.clone();
+        window.global::<Wish>().on_listen(move || *said.borrow_mut() = "listen".into());
+    }
+
     fn has(all: &[String], wanted: &[&str]) {
         for what in wanted {
             assert!(all.iter().any(|x| x == what), "{what} cannot be reached, only {all:?}");
@@ -501,8 +533,26 @@ mod tests {
         has(&reach("picker", Key::Return, 20), &picker);
         has(&reach("sharing", Key::Return, 10), &["copied", "shrink", "pause", "page Picker", "stop"]);
         has(&reach("now-home", Key::Return, 6), &["page Settings"]);
-        has(&reach("now-settings", Key::Space, 3), &["page Home", "stays visible true"]);
+        let settings = [
+            "page Home",
+            "listen",
+            "(true, false, 0, 0, 0)",
+            "(false, true, 0, 0, 0)",
+            "(false, false, 6, 0, 0)",
+            "(false, false, 0, 8, 0)",
+            "(false, false, 0, 0, 2)",
+        ];
+        has(&reach("now-settings", Key::Space, 25), &settings);
         has(&reach("waiting", Key::Return, 3), &["page Home"]);
+    }
+
+    #[test]
+    fn both_sides_know_the_same_settings() {
+        init_no_event_loop();
+        let wish = main_window("now-settings", Motion::Never).unwrap();
+        let wish = wish.global::<Wish>();
+        assert!(wish.get_uploads().iter().eq(crate::settings::UPLOADS.map(|u| u as i32)));
+        assert_eq!(wish.get_voices().row_count(), crate::settings::VOICES.len());
     }
 
     #[test]

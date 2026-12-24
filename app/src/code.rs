@@ -48,9 +48,14 @@ pub fn read(text: &str) -> Typed {
     }
 }
 
-/// The address of a private share, if a whole command was pasted.
+/// The address of a private share, if there is one. It can also be the end of a whole command.
 pub fn address(text: &str) -> Option<SocketAddr> {
-    text.split_whitespace().find_map(|word| beam::private::address(word.strip_prefix("--private=")?).ok())
+    text.split_whitespace().find_map(|word| beam::private::address(word.strip_prefix("--private=").unwrap_or(word)).ok())
+}
+
+/// What someone needs to join a private share. The app reads it, and it is a whole command for a terminal.
+pub fn with_address(code: &str, address: SocketAddr) -> String {
+    format!("beam {code} --private={address}")
 }
 
 /// Broken after a hyphen, so that even the longest words fit at the size in which a code is shown.
@@ -116,9 +121,11 @@ mod tests {
 
     #[test]
     fn a_whole_command_leads_to_a_private_share() {
-        let command = format!("beam {CODE} --private=100.101.102.103:51234");
-        assert_eq!(read(&command), Typed::Whole(CODE.into()));
-        assert_eq!(address(&command), Some("100.101.102.103:51234".parse().unwrap()));
+        let place = "100.101.102.103:51234".parse().unwrap();
+        for text in [with_address(CODE, place), format!("{CODE} {place}"), format!("{place}\r\n{CODE}")] {
+            assert_eq!(read(&text), Typed::Whole(CODE.into()));
+            assert_eq!(address(&text), Some(place), "{text}");
+        }
         assert_eq!(address(CODE), None);
         assert_eq!(address("--private=nonsense"), None);
     }

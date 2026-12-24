@@ -1,5 +1,6 @@
 //! What there is to share, and how it was chosen.
 use crate::native::{self, Program};
+use crate::settings::Settings;
 use anyhow::Result;
 use beam::capture::{self, Target};
 use beam::codec::Format;
@@ -171,8 +172,7 @@ pub struct Choices {
     pub quality: usize,
     /// Numbers of one's own, in place of the quality.
     pub tune: Option<Tune>,
-    /// Our windows stay visible to whatever captures the screen, also while a monitor is shared.
-    pub visible: bool,
+    pub settings: Settings,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -188,7 +188,7 @@ const MBPS: [u32; 12] = [4, 8, 12, 16, 24, 35, 50, 70, 100, 140, 200, 300];
 
 impl Default for Choices {
     fn default() -> Self {
-        Self { people: 4, sound: true, quality: 0, tune: None, visible: false }
+        Self { people: 4, sound: true, quality: 0, tune: None, settings: Settings::default() }
     }
 }
 
@@ -259,12 +259,12 @@ impl Choices {
     }
 
     fn write(&self) -> String {
-        let Self { people, sound, quality, tune, visible } = self;
-        let mut text = format!("people {people}\nsound {sound}\nquality {quality}\nvisible {visible}\n");
+        let Self { people, sound, quality, tune, settings } = self;
+        let mut text = format!("people {people}\nsound {sound}\nquality {quality}\n");
         if let Some(Tune { fps, longest, mbps }) = tune {
             text += &format!("tune {fps} {} {}\n", longest.unwrap_or(0), mbps.unwrap_or(0));
         }
-        text
+        text + &settings.write()
     }
 
     /// Whatever makes no sense is left as it usually is.
@@ -276,13 +276,12 @@ impl Choices {
             match (words[0], number(1)) {
                 ("people", Some(n @ 1..=16)) => all.people = n as usize,
                 ("sound", _) => all.sound = words.get(1) != Some(&"false"),
-                ("visible", _) => all.visible = words.get(1) == Some(&"true"),
                 ("quality", Some(n @ 0..=3)) => all.quality = n as usize,
                 ("tune", Some(fps)) if RATES.contains(&fps) => {
                     let longest = number(2).filter(|l| SIDES.contains(l));
                     all.tune = Some(Tune { fps, longest, mbps: number(3).filter(|m| (1..=300).contains(m)) });
                 }
-                _ => {}
+                _ => all.settings.read(line),
             }
         }
         all
@@ -337,7 +336,13 @@ mod tests {
 
     #[test]
     fn choices_are_kept_and_nonsense_is_not() {
-        let mut choices = Choices { people: 7, sound: false, quality: 2, tune: None, visible: true };
+        let mut choices = Choices {
+            people: 7,
+            sound: false,
+            quality: 2,
+            tune: None,
+            settings: Settings { visible: true, ..Default::default() },
+        };
         assert_eq!(Choices::read(&choices.write()), choices);
         choices.fine_tune(true, WIDE);
         choices.step(2, true, WIDE);

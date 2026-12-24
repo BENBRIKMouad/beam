@@ -1,15 +1,31 @@
 //! When things may move, and a measurement of how evenly they do.
 use crate::Theme;
 use i_slint_core::{MotionPreference, window::WindowInner};
-use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
+use slint::winit_030::{
+    EventResult, WinitWindowAccessor,
+    winit::{self, event::WindowEvent},
+};
 use slint::{ComponentHandle, Global, RenderingState, Timer, TimerMode};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ptr::null_mut;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
 use windows_sys::core::w;
+
+/// None is as Windows. It can change while there are windows.
+pub type Light = Rc<Cell<Option<bool>>>;
+
+/// Makes a window dark or light, with its frame once it has one.
+pub fn dress<T: ComponentHandle>(window: &T, light: Option<bool>)
+where
+    for<'a> Theme<'a>: Global<'a, T>,
+{
+    window.global::<Theme>().set_dark(!light.unwrap_or_else(windows_is_light));
+    let frame = light.map(|l| if l { winit::window::Theme::Light } else { winit::window::Theme::Dark });
+    window.window().with_winit_window(|w| w.set_theme(frame));
+}
 
 /// Whether things may move at all.
 #[derive(Clone, Copy, PartialEq, clap::ValueEnum)]
@@ -40,16 +56,17 @@ impl Motion {
     }
 
     /// Lets a window move, unless `calm` says no while another window is used: then somebody shares, and all of
-    /// the graphics card belongs to what they do there. It is as `light` as this says, or as Windows is.
-    pub fn allow<T: ComponentHandle + 'static>(self, window: &T, light: Option<bool>, calm: impl Fn(&T) -> bool + 'static)
+    /// the graphics card belongs to what they do there. It is as `light` as this says.
+    pub fn allow<T: ComponentHandle + 'static>(self, window: &T, light: &Light, calm: impl Fn(&T) -> bool + 'static)
     where
         for<'a> Theme<'a>: Global<'a, T>,
     {
         let calm = Rc::new(calm);
         let weak = window.as_weak();
-        window.global::<Theme>().set_dark(!light.unwrap_or_else(windows_is_light));
+        dress(window, light.get());
+        let light = light.clone();
         window.window().on_winit_window_event(move |_, event| {
-            if let (WindowEvent::ThemeChanged(_), None, Some(window)) = (event, light, weak.upgrade()) {
+            if let (WindowEvent::ThemeChanged(_), None, Some(window)) = (event, light.get(), weak.upgrade()) {
                 window.global::<Theme>().set_dark(!windows_is_light());
             }
             if let WindowEvent::Focused(used) = *event {

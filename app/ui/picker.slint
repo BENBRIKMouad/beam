@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
+import { Wish } from "settings.slint";
 import { Cover, Words, Silent, Small, Title, Button, IconButton, Kind, Field, Press, Choice, Switch } from "widgets.slint";
 
 export struct Source { id: string, name: string, program: string, size: string, picture: image, icon: image, monitor: bool }
@@ -128,6 +129,7 @@ export component Picker inherits Rectangle {
     property <bool> monitor: chosen >= windows.length;
     property <string> what: monitor ? monitors[chosen - windows.length].name : windows[chosen].name;
     property <int> viewers: friends-only ? friend-count : people;
+    property <int> limit: Wish.uploads[Wish.upload];
     property <length> card: (list.width - 32px) / 3;
     property <length> pitch: card * 9 / 16 + 62px;
 
@@ -266,7 +268,7 @@ export component Picker inherits Rectangle {
                         Words { text: @tr("Sound"); font-weight: 600; }
                         Small {
                             text: !root.sound ? @tr("Nobody hears anything.")
-                                : root.monitor ? @tr("Everything you hear, except Discord.") : @tr("Only this program.");
+                                : root.monitor ? @tr("Everything you hear, except {}.", Wish.voices[Wish.voice]) : @tr("Only this program.");
                             wrap: word-wrap;
                         }
                     }
@@ -293,7 +295,8 @@ export component Picker inherits Rectangle {
                 VerticalLayout {
                     spacing: 12px;
                     if !root.instead: Small {
-                        text: @tr("Up to {} Mbps of your upload, or {} with {} watching.", root.rate, root.rate * root.viewers, root.viewers);
+                        text: root.limit > 0 && root.rate * root.viewers > root.limit ? @tr("Up to {} Mbps of your upload, however many watch. That is the limit in the settings.", root.limit)
+                            : @tr("Up to {} Mbps of your upload, or {} with {} watching.", root.rate, root.rate * root.viewers, root.viewers);
                         wrap: word-wrap;
                     }
                     Button { text: root.instead ? @tr("Share this instead") : @tr("Share"); about: root.what; enabled: root.any; kind: Kind.main; large: true; clicked => { root.go(); } }

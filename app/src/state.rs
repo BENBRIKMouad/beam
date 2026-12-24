@@ -1,7 +1,7 @@
 //! What a share and what watching look like, worked out from what the engine tells. There is no window in here, so
 //! that all of it can be tested.
 use crate::{Notice, Trouble};
-use beam::event::{Event, Failure, Figures, Invitation, Question, Unasked, Watcher};
+use beam::event::{Event, Failure, Figures, Invitation, Place, Question, Unasked, Watcher};
 use beam::net::Bye;
 use std::time::{Duration, Instant};
 
@@ -20,6 +20,8 @@ pub struct Sharing {
     pub shut: bool,
     pub paused: bool,
     pub question: Option<Question>,
+    /// Only in private mode. One of these addresses has to go with the code.
+    pub places: Vec<Place>,
     /// The highest rate anyone gets.
     pub most: u64,
     /// What stays true.
@@ -45,6 +47,7 @@ impl Sharing {
             shut: false,
             paused: false,
             question: None,
+            places: Vec::new(),
             most,
             fact: Notice::None,
             news: None,
@@ -53,7 +56,10 @@ impl Sharing {
 
     pub fn hear(&mut self, event: Event) -> Todo {
         match event {
-            Event::Invitation(Invitation::Code { .. } | Invitation::Friends(_)) => self.open = true,
+            Event::Invitation(Invitation::Code { places, .. }) => {
+                (self.open, self.places) = (true, places.unwrap_or_default());
+            }
+            Event::Invitation(Invitation::Friends(_)) => self.open = true,
             Event::NoRelay => self.fact = Notice::NoRelay,
             Event::Asked(question) => {
                 (self.question, self.news) = (Some(question), None);

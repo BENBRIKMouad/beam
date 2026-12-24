@@ -1,55 +1,193 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Words, Small, Title, IconButton, Switch } from "widgets.slint";
+import { Words, Small, Title, IconButton, Button, Switch, Choice } from "widgets.slint";
 
-// What stays as it is until somebody changes it. Each with one line on what it does.
+// What is set. Whoever shows something of it finds it here.
+export global Wish {
+    in-out property <bool> visible;
+    in-out property <bool> private;
+    // Which of these, in Mbps. 0 is no limit.
+    in-out property <int> upload;
+    in property <[int]> uploads: [0, 3, 5, 10, 20, 40, 80];
+    // Which of these.
+    in-out property <int> voice;
+    in property <[string]> voices: ["Discord"];
+    // As Windows, dark or light.
+    in-out property <int> theme;
+    // The keys that pause, and whether new ones are waited for.
+    in property <string> pause: "Ctrl+Alt+P";
+    in property <bool> listening;
+    // What was wrong with those that were pressed.
+    in property <string> pause-note;
+    callback chosen;
+    callback listen;
+}
+
+component Card inherits Rectangle {
+    border-radius: Theme.round;
+    background: Theme.raised;
+}
+
+// What it is and what it does.
+component Told inherits VerticalLayout {
+    in property <string> name;
+    in property <string> about;
+    in property <string> warning;
+    horizontal-stretch: 1;
+    spacing: 4px;
+    Words { text: root.name; font-weight: 600; }
+    Small { text: root.about; wrap: word-wrap; }
+    if root.warning != "": Small { text: root.warning; color: Theme.text; wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
+}
+
+component OnOff inherits Card {
+    in property <string> name;
+    in property <string> about;
+    in property <string> warning;
+    in-out property <bool> on <=> switch.on;
+    callback reached <=> switch.reached;
+    HorizontalLayout {
+        padding: 20px;
+        spacing: 32px;
+        Told { name: root.name; about: root.about; warning: root.warning; }
+        VerticalLayout {
+            alignment: center;
+            switch := Switch { name: root.name; about: root.about; }
+        }
+    }
+}
+
+component OneOf inherits Card {
+    in property <string> name;
+    in property <string> about;
+    in property <[string]> all;
+    in-out property <int> chosen;
+    in property <int> across: 3;
+    callback picked;
+    callback reached;
+    VerticalLayout {
+        padding: 20px;
+        padding-bottom: 14px;
+        spacing: 8px;
+        Told { name: root.name; about: root.about; }
+        area := Rectangle {
+            height: ceil(root.all.length / root.across) * 36px;
+            for name[i] in root.all: Choice {
+                x: mod(i, root.across) * area.width / root.across;
+                y: floor(i / root.across) * 36px;
+                width: area.width / root.across - 12px;
+                height: 32px;
+                name: name;
+                said: root.name + ": " + name;
+                on: root.chosen == i;
+                reached => { root.reached(); }
+                clicked => {
+                    root.chosen = i;
+                    root.picked();
+                }
+            }
+        }
+    }
+}
+
+// One page, and nothing on it has to be touched.
 export component Settings inherits Rectangle {
-    in-out property <bool> visible-to-all;
-    callback stay-visible(bool);
-    changed visible-to-all => { root.stay-visible(root.visible-to-all); }
     callback back;
+    property <[string]> limits: [@tr("No limit"), @tr("3 Mbps"), @tr("5 Mbps"), @tr("10 Mbps"), @tr("20 Mbps"), @tr("40 Mbps"), @tr("80 Mbps")];
+    function show(y: length, height: length) { list.content-y = Theme.seen(list.content-y, list.height, y, height); }
     FocusScope {
         focus-on-tab-navigation: false;
         focus-on-click: false;
         init => { self.focus(); }
         key-pressed(event) => {
             if event.text == Key.Escape {
-                root.back();
+                if Wish.listening { Wish.listen(); } else { root.back(); }
                 return accept;
             }
             reject
         }
-    }
-    VerticalLayout {
-        padding: 32px;
-        padding-top: 24px;
-        spacing: 28px;
-        alignment: start;
-        HorizontalLayout {
-            height: 40px;
-            spacing: 8px;
-            IconButton { icon: Icons.back; name: @tr("Back"); clicked => { root.back(); } }
-            Title { text: @tr("Settings"); horizontal-stretch: 1; }
-        }
-        Rectangle {
-            border-radius: Theme.round;
-            background: Theme.raised;
+        VerticalLayout {
+            padding: 32px;
+            padding-top: 24px;
+            padding-bottom: 0px;
+            spacing: 20px;
             HorizontalLayout {
-                padding: 24px;
-                spacing: 32px;
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 6px;
-                    Words { text: switch.name; font-weight: 600; }
-                    Small { text: switch.about; wrap: word-wrap; }
-                    Small { text: @tr("People who watch can then see beam too, with your code."); color: Theme.text; wrap: word-wrap; }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    switch := Switch {
+                height: 40px;
+                spacing: 8px;
+                IconButton { icon: Icons.back; name: @tr("Back"); clicked => { root.back(); } }
+                Title { text: @tr("Settings"); horizontal-stretch: 1; }
+            }
+            list := Flickable {
+                vertical-stretch: 1;
+                content-height: body.preferred-height;
+                body := VerticalLayout {
+                    width: list.width;
+                    alignment: start;
+                    spacing: 12px;
+                    padding-bottom: 32px;
+                    OnOff {
                         name: @tr("Keep beam visible while I share a monitor");
                         about: @tr("For using this PC from afar, through Parsec for example. Without it, beam cannot be seen there during such a share.");
-                        on <=> root.visible-to-all;
+                        warning: @tr("People who watch can then see beam too, with your code.");
+                        on <=> Wish.visible;
+                        changed on => { Wish.chosen(); }
+                        reached => { root.show(self.y, self.height); }
+                    }
+                    pause := Card {
+                        HorizontalLayout {
+                            padding: 20px;
+                            spacing: 32px;
+                            Told {
+                                name: @tr("Pause shortcut");
+                                about: @tr("Works in every program while you share. Viewers see black and hear nothing until you press it again.");
+                                warning: Wish.listening && Wish.pause-note == "" ? @tr("Press the new keys now: two of Ctrl, Alt and Shift with a letter, a digit or an F key.") : Wish.pause-note;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                HorizontalLayout {
+                                    spacing: 16px;
+                                    Words { text: Wish.pause; }
+                                    Button {
+                                        text: Wish.listening ? @tr("Cancel") : @tr("Change");
+                                        said: Wish.listening ? @tr("Keep the pause shortcut") : @tr("Change the pause shortcut");
+                                        clicked => { Wish.listen(); }
+                                        reached => { root.show(pause.y, pause.height); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    OneOf {
+                        name: @tr("Upload limit");
+                        about: @tr("For everyone who watches together, so that your game or call has enough left. The picture gets simpler rather than going over it.");
+                        all: root.limits;
+                        across: 7;
+                        chosen <=> Wish.upload;
+                        picked => { Wish.chosen(); }
+                        reached => { root.show(self.y, self.height); }
+                    }
+                    OneOf {
+                        name: @tr("Voice app to leave out");
+                        about: @tr("Where you talk with your friends. When you share a monitor, its sound is not sent, so that they do not hear themselves. Windows can leave out only one program at a time.");
+                        all: Wish.voices;
+                        chosen <=> Wish.voice;
+                        picked => { Wish.chosen(); }
+                        reached => { root.show(self.y, self.height); }
+                    }
+                    OnOff {
+                        name: @tr("Private mode");
+                        about: @tr("Only through Tailscale or your local network, without any public server, for sharing and for watching. A code alone is not enough then: beam also gives your friend an address, and you need theirs. Counts from the next share on.");
+                        on <=> Wish.private;
+                        changed on => { Wish.chosen(); }
+                        reached => { root.show(self.y, self.height); }
+                    }
+                    OneOf {
+                        name: @tr("Theme");
+                        about: @tr("What lies over a video is always dark.");
+                        all: [@tr("As Windows"), @tr("Dark"), @tr("Light")];
+                        chosen <=> Wish.theme;
+                        picked => { Wish.chosen(); }
+                        reached => { root.show(self.y, self.height); }
                     }
                 }
             }

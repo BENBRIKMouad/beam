@@ -3,16 +3,17 @@
 //! All of this runs on the one thread that has the windows. The engine shares and watches on threads of its own, which
 //! never wait for this one.
 use crate::code::{self, Typed};
-use crate::motion::Motion;
+use crate::motion::{self, Light, Motion};
 use crate::overlay::Overlay;
 use crate::picks::{self, Choices, Found, Looker, Picks, Seen};
+use crate::settings::{self, Settings, UPLOADS, VOICES};
 use crate::state::{self, Line, Sharing, Todo, Watching};
 use crate::*;
 use anyhow::Result;
 use beam::engine::{self, Control, Host, Led, Options, Remote, Share, Watch, Who};
 use beam::event::{Act, Event, Tell};
 use beam::net::Net;
-use beam::pause::{self, Pause};
+use beam::pause::Pause;
 use beam::peek::Small;
 use beam::private;
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
@@ -37,8 +38,21 @@ fn later(act: impl FnOnce(&App) + Send + 'static) {
     });
 }
 
-/// Says below the field what is there so far. `own` is the code of one's own share.
-pub fn explain(window: &MainWindow, text: &str, own: Option<&str>) {
+/// Puts the settings onto their page.
+pub fn show_settings(window: &MainWindow, settings: &Settings) {
+    let wish = window.global::<Wish>();
+    wish.set_voices(ModelRc::new(VecModel::from_iter(VOICES.map(|v| v.0.into()))));
+    wish.set_visible(settings.visible);
+    wish.set_private(settings.private);
+    wish.set_upload(UPLOADS.iter().position(|u| *u == settings.upload).unwrap_or(0) as i32);
+    wish.set_voice(settings.voice as i32);
+    wish.set_theme(settings.light.map_or(0, |light| 1 + light as i32));
+    wish.set_pause(settings.pause.to_string().into());
+}
+
+/// Says below the field what is there so far. `own` is the code of one's own share. In `private` mode, a code needs an
+/// address.
+pub fn explain(window: &MainWindow, text: &str, own: Option<&str>, private: bool) {
     let say = window.global::<Say>();
     let (note, wrong, ready) = match code::read(text) {
         Typed::Nothing => (SharedString::default(), false, false),
@@ -49,6 +63,7 @@ pub fn explain(window: &MainWindow, text: &str, own: Option<&str>) {
         }
         Typed::TooMany => (say.invoke_too_many(), true, false),
         Typed::Whole(code) if Some(&code[..]) == own => (say.invoke_own_code(), true, false),
+        Typed::Whole(_) if private && code::address(text).is_none() => (say.invoke_no_address(), true, false),
         Typed::Whole(_) => (say.invoke_looks_right(), false, true),
     };
     window.set_code_note(note);
@@ -62,7 +77,7 @@ pub fn explain(window: &MainWindow, text: &str, own: Option<&str>) {
 struct App {
     window: MainWindow,
     motion: Motion,
-    light: Option<bool>,
+    light: Light,
     picks: RefCell<Picks>,
     looker: RefCell<Option<Looker>>,
     choices: RefCell<Choices>,
@@ -84,6 +99,8 @@ struct App {
     /// Tells apart what is over from what came after it.
     count: Cell<u64>,
     clock: Timer,
+    /// Runs while new keys for a pause are waited for.
+    ear: Timer,
     ticks: Cell<u32>,
 }
 
@@ -140,13 +157,14 @@ struct Watched {
 
 /// Runs the app until its window is closed.
 pub fn run(motion: Motion, light: Option<bool>) -> Result<()> {
+    let choices = Choices::load();
     let app = Rc::new(App {
         window: MainWindow::new()?,
         motion,
-        light,
+        light: Rc::new(light.or(choices.settings.light).into()),
         picks: Default::default(),
         looker: Default::default(),
-        choices: Choices::load().into(),
+        choices: choices.into(),
         share: Default::default(),
         watch: Default::default(),
         leaving: Default::default(),
@@ -157,12 +175,21 @@ pub fn run(motion: Motion, light: Option<bool>) -> Result<()> {
         echo_said: Default::default(),
         count: Default::default(),
         clock: Default::default(),
+        ear: Default::default(),
         ticks: Default::default(),
     });
     APP.set(Rc::downgrade(&app));
     app.connect();
-    motion.allow(&app.window, light, |w| w.get_live());
-    app.window.show()?;
+    motion.allow(&app.window, &app.light, |w| w.get_live());
+    let window = app.window.as_weak();
+    let light = app.light.clone();
+    slint::spawn_local(async move {
+        let Some(window) = window.upgrade() else { return };
+        // Its frame has the right colour from the beginning.
+        native::made(window.window()).await;
+        motion::dress(&window, light.get());
+        _ = window.show();
+    })?;
     slint::run_event_loop_until_quit()?;
     // Whoever is still connected should hear that it is over. But a thread that hangs must not keep the app.
     let begun = Instant::now();
@@ -223,12 +250,11 @@ impl App {
             on_remove(row) => |app, row: i32| app.remove(row as usize);
             on_tailscale() => |_| native::open_tailscale();
             on_help(way) => |app, way: Help| app.help(way);
-            on_stay_visible(on) => |app, on: bool| {
-                app.choices.borrow_mut().visible = on;
-                _ = app.choices.borrow().save();
-                app.cover();
-            };
+            on_copy_way(row) => |app, row: i32| app.copy_way(row as usize);
         }
+        let wish = w.global::<Wish>();
+        wish.on_chosen(|| later(App::settle));
+        wish.on_listen(|| later(App::listen));
         w.on_types(|text| code::types(&text));
         w.window().on_close_requested(|| {
             later(|app| {
@@ -246,7 +272,7 @@ impl App {
         w.set_sound(choices.sound);
         w.set_quality(choices.quality as i32);
         w.set_tune(choices.tune.is_some());
-        w.set_visible_to_all(choices.visible);
+        show_settings(w, &choices.settings);
         w.set_windows(ModelRc::new(VecModel::<Source>::default()));
         w.set_monitors(ModelRc::new(VecModel::<Source>::default()));
         w.set_viewers(ModelRc::new(VecModel::<Viewer>::default()));
@@ -275,7 +301,11 @@ impl App {
             self.window.set_search("".into());
             self.show_picks();
         }
+        if self.window.global::<Wish>().get_listening() {
+            self.listen();
+        }
         if page == Page::Home {
+            self.typed(&self.window.get_code());
             self.copied.take();
             self.window.set_offer(false);
         }
@@ -285,7 +315,11 @@ impl App {
     // The code of a friend.
 
     fn typed(&self, text: &str) {
-        explain(&self.window, text, self.share.borrow().as_ref().map(|s| s.code.as_str()));
+        explain(&self.window, text, self.share.borrow().as_ref().map(|s| s.code.as_str()), self.is_private());
+    }
+
+    fn is_private(&self) -> bool {
+        self.choices.borrow().settings.private
     }
 
     /// Only when the field for the code is reached, and only to see whether there is a code.
@@ -294,8 +328,11 @@ impl App {
             return;
         }
         let own = self.share.borrow().as_ref().map(|s| s.code.clone());
-        let found =
-            native::clipboard().filter(|text| matches!(code::read(text), Typed::Whole(code) if Some(&code) != own.as_ref()));
+        let fits = |text: &String| {
+            let whole = matches!(code::read(text), Typed::Whole(code) if Some(&code) != own.as_ref());
+            whole && (!self.is_private() || code::address(text).is_some())
+        };
+        let found = native::clipboard().filter(fits);
         self.window.set_offer(found.is_some());
         let note = if found.is_some() { self.window.global::<Say>().invoke_copied_one() } else { Default::default() };
         self.window.set_code_note(note);
@@ -411,6 +448,9 @@ impl App {
                 people: Some(choices.people),
                 who: Who::Code { code: code.clone(), ask: true },
                 without_key: "Go on in the beam window",
+                pause_key: choices.settings.pause,
+                leave_out: choices.settings.leave_out(),
+                upload: choices.settings.most(),
             };
             self.share(options, Sharing::new(what, choices.people, format.bitrate), code, monitor);
         }
@@ -429,7 +469,7 @@ impl App {
 
     /// Whether our windows have to be hidden from everything that captures the screen.
     fn covers(&self) -> bool {
-        !self.monitors.borrow().is_empty() && !self.choices.borrow().visible
+        !self.monitors.borrow().is_empty() && !self.choices.borrow().settings.visible
     }
 
     /// Viewers of a monitor must not see codes and questions. The rest of the time our windows are like any others, so
@@ -457,6 +497,7 @@ impl App {
         let before = std::mem::take(&mut *self.leaving.borrow_mut());
         let running = Arc::new(Running::default());
         let sound = options.sound;
+        let private = self.is_private();
         let tell: Tell = Arc::new(move |event| later(move |app| app.share_told(id, event)));
         let thread = std::thread::spawn({
             let running = running.clone();
@@ -467,7 +508,8 @@ impl App {
                     if running.stopped.load(SeqCst) {
                         return Ok(());
                     }
-                    let share = Share::open(Net::Internet { relay: None }, options, tell)?;
+                    let net = if private { private::host()? } else { Net::Internet { relay: None } };
+                    let share = Share::open(net, options, tell)?;
                     _ = running.control.set(share.control());
                     if running.stopped.load(SeqCst) {
                         running.stop();
@@ -517,7 +559,7 @@ impl App {
         // Only an answer takes the question away.
         window.window().on_close_requested(|| slint::CloseRequestResponse::KeepWindowShown);
         Timer::single_shot(READING + Duration::from_millis(10), || later(App::tick));
-        self.motion.allow(&window, self.light, |_| true);
+        self.motion.allow(&window, &self.light, |_| true);
         let weak = window.as_weak();
         slint::spawn_local(async move {
             let Some(window) = weak.upgrade() else { return };
@@ -552,6 +594,15 @@ impl App {
         let Some(code) = self.share.borrow().as_ref().map(|s| s.code.clone()) else { return };
         self.window.set_copied(engine::copy(&code).is_ok());
         Timer::single_shot(Duration::from_secs(3), || later(|app| app.window.set_copied(false)));
+    }
+
+    /// The code along with one of the addresses.
+    fn copy_way(&self, row: usize) {
+        let text = self.share.borrow().as_ref().and_then(|s| Some(code::with_address(&s.code, s.state.places.get(row)?.address)));
+        if text.is_some_and(|t| engine::copy(&t).is_ok()) {
+            self.window.set_copied_way(row as i32);
+            Timer::single_shot(Duration::from_secs(3), || later(|app| app.window.set_copied_way(-1)));
+        }
     }
 
     fn remove(&self, row: usize) {
@@ -605,10 +656,22 @@ impl App {
         w.set_expected(state.people as i32);
         w.set_code_hidden(state.shut);
         w.set_notice(state.notice());
-        w.set_pause_key(if state.open && Pause::has_key() { pause::KEY.into() } else { "".into() });
+        w.set_pause_key(if state.open && Pause::has_key() { w.global::<Wish>().get_pause() } else { "".into() });
         let lines = if state.open && !state.shut { code::lines(&share.code) } else { Vec::new() };
         if w.get_code_lines().row_count() != lines.len() {
             w.set_code_lines(ModelRc::new(VecModel::from_iter(lines.into_iter().map(SharedString::from))));
+        }
+        if w.get_ways().row_count() != state.places.len() {
+            let say = w.global::<Say>();
+            let way = |place: &beam::event::Place| Way {
+                name: if place.tailscale {
+                    say.invoke_tailscale()
+                } else {
+                    say.invoke_network(state::plain(&place.network).into())
+                },
+                address: place.address.to_string().into(),
+            };
+            w.set_ways(ModelRc::new(VecModel::from_iter(state.places.iter().map(way))));
         }
         if let Some(asking) = &share.asking {
             let spent = asking.since.elapsed();
@@ -624,12 +687,15 @@ impl App {
         let say = self.window.global::<Say>();
         let all = self.window.get_viewers();
         let watchers = control.watchers();
+        // Nobody can get more than their part of the upload, so that is good.
+        let part = self.choices.borrow().settings.most().map_or(u64::MAX, |all| all * 8 / 10 / watchers.len().max(1) as u64);
+        let most = share.state.most.min(part);
         let row = |w: &beam::event::Watcher| Viewer {
             id: w.viewer.id.to_string().into(),
             name: w.viewer.friend.as_deref().map_or_else(|| say.invoke_viewer(w.viewer.id as i32), |n| state::plain(n).into()),
             route: w.route.as_ref().map_or_else(Default::default, |r| say.invoke_route(r.relayed)),
             delay: w.route.as_ref().map_or_else(Default::default, |r| format!("{} ms", r.rtt.as_millis()).into()),
-            mark: state::mark(w, share.state.most),
+            mark: state::mark(w, most),
             leaving: false,
         };
         let mut rows: Vec<Viewer> = watchers.iter().map(row).collect();
@@ -647,6 +713,9 @@ impl App {
 
     fn watch(&self, code: String, address: Option<SocketAddr>) {
         self.stop_watching();
+        if self.is_private() && address.is_none() {
+            return self.window.set_page(Page::Home);
+        }
         let id = self.next();
         self.last.replace(Some((code.clone(), address)));
         let remote = Remote::default();
@@ -728,7 +797,7 @@ impl App {
                 app.with_remote(|r| r.volume((volume * 100.0) as u32));
             })
         });
-        self.motion.allow(&window, Some(false), |_| false);
+        self.motion.allow(&window, &Rc::new(Some(false).into()), |_| false);
         window.global::<Theme>().set_still(!self.motion.wanted());
         let overlay = Overlay::new(window, video);
         let weak = Rc::downgrade(&overlay);
@@ -818,6 +887,75 @@ impl App {
         }
     }
 
+    // Settings.
+
+    /// Takes over what is chosen on their page. It counts at once, but for private mode.
+    fn settle(&self) {
+        let wish = self.window.global::<Wish>();
+        let light = [None, Some(false), Some(true)][wish.get_theme().clamp(0, 2) as usize];
+        {
+            let now = &mut self.choices.borrow_mut().settings;
+            (now.visible, now.private, now.light) = (wish.get_visible(), wish.get_private(), light);
+            now.upload = UPLOADS.get(wish.get_upload() as usize).copied().unwrap_or(0);
+            now.voice = (wish.get_voice() as usize).min(VOICES.len() - 1);
+        }
+        _ = self.choices.borrow().save();
+        if self.light.replace(light) != light {
+            motion::dress(&self.window, light);
+            self.share.borrow().as_ref().and_then(|s| s.asking.as_ref()).inspect(|a| motion::dress(&a.window, light));
+        }
+        self.cover();
+        self.steer();
+    }
+
+    /// Tells the share about them. It may not have been open yet the last time.
+    fn steer(&self) {
+        let settings = &self.choices.borrow().settings;
+        self.control(|c| {
+            c.upload(settings.most());
+            c.leave_out(settings.leave_out());
+            c.set_pause_key(settings.pause);
+        });
+    }
+
+    /// Waits for new keys, or not any more.
+    fn listen(&self) {
+        let wish = self.window.global::<Wish>();
+        let on = !wish.get_listening();
+        wish.set_listening(on);
+        wish.set_pause_note("".into());
+        if on {
+            // Whatever was pressed before does not count.
+            native::pressed();
+            self.ear.start(TimerMode::Repeated, Duration::from_millis(30), || later(App::hear_keys));
+        } else {
+            self.ear.stop();
+        }
+    }
+
+    fn hear_keys(&self) {
+        let (wish, say) = (self.window.global::<Wish>(), self.window.global::<Say>());
+        let Some(key) = native::pressed().filter(|_| wish.get_listening() && native::in_front()) else { return };
+        let name = SharedString::from(key.to_string());
+        if key == self.choices.borrow().settings.pause {
+            return self.listen();
+        }
+        if !key.is_fine() {
+            return wish.set_pause_note(say.invoke_keys_few());
+        }
+        if settings::is_answer(key) {
+            return wish.set_pause_note(say.invoke_keys_answer(name));
+        }
+        self.listen();
+        if !key.is_free() {
+            return wish.set_pause_note(say.invoke_keys_taken(name));
+        }
+        self.choices.borrow_mut().settings.pause = key;
+        _ = self.choices.borrow().save();
+        wish.set_pause(name);
+        self.steer();
+    }
+
     // What changes all the time.
 
     fn next(&self) -> u64 {
@@ -836,6 +974,7 @@ impl App {
         if self.share.borrow().is_none() && self.watch.borrow().is_none() {
             return self.clock.stop();
         }
+        self.steer();
         self.show_share();
         self.show_viewers();
         let w = &self.window;

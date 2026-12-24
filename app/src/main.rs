@@ -8,6 +8,7 @@ mod motion;
 mod native;
 mod overlay;
 mod picks;
+mod settings;
 mod state;
 
 slint::include_modules!();

@@ -1,4 +1,5 @@
 //! What the app needs from Windows itself.
+use beam::pause;
 use slint::winit_030::{
     WinitWindowAccessor, winit::raw_window_handle::HasWindowHandle, winit::raw_window_handle::RawWindowHandle,
 };
@@ -278,6 +279,16 @@ fn for_a_second(key: u16, over: &AtomicBool) -> bool {
         std::thread::sleep(Duration::from_millis(20));
     }
     true
+}
+
+/// The letter, digit or F key that is or was down since the last time, with what is held along with it.
+pub fn pressed() -> Option<pause::Key> {
+    let down = |key: u16| unsafe { GetAsyncKeyState(key as i32) };
+    // All of them, so that none is left for the next time.
+    let codes: Vec<u16> = (0x30..=0x39).chain(0x41..=0x5a).chain(0x70..=0x87).filter(|code| down(*code) != 0).collect();
+    let held = |key| down(key) < 0;
+    let key = |code| pause::Key { ctrl: held(VK_CONTROL), alt: held(VK_MENU), shift: held(VK_SHIFT), code };
+    codes.first().copied().map(key)
 }
 
 /// What people know a program by.
