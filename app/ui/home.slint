@@ -14,22 +14,13 @@ export component Mark inherits Image {
     accessible-role: none;
 }
 
-// One screen thrown onto a larger one, which goes on past the edge.
-component Throw inherits Rectangle {
-    width: 190px;
-    height: 104px;
-    Rectangle { x: 0px; y: 36px; width: 46px; height: 32px; border-radius: 4px; background: Theme.on-rose; }
-    Path {
-        x: 46px;
-        y: 0px;
-        width: 54px;
-        height: 104px;
-        viewbox-width: 54;
-        viewbox-height: 104;
-        commands: "M0 39 L54 3 V101 L0 65 Z";
-        fill: #ffffff.with-alpha(0.22);
-    }
-    Rectangle { x: 100px; y: 0px; width: 185px; height: 104px; border-radius: 6px; border-width: 3px; border-color: Theme.on-rose; }
+// The scene of the mark, widened: a lit screen, and its light on the floor. It fades out to the left, and goes on for 8 px past the
+// edge at the right. Drawn in assets/share.svg.
+component Scene inherits Image {
+    source: @image-url("share.png");
+    width: 408px;
+    height: 208px;
+    accessible-role: none;
 }
 
 // One click watches. Whether they share is only known from friends who tell.
@@ -162,7 +153,7 @@ export component Home inherits Rectangle {
                     background: main.hover ? Theme.rose-deep : Theme.rose;
                     clip: true;
                     animate background { duration: Theme.quick; }
-                    Throw { x: parent.width - 190px - (main.hover ? 8px : 0px); y: 20px; animate x { duration: Theme.travel; easing: ease-out; } }
+                    Scene { x: parent.width - 400px - (main.hover ? 8px : 0px); animate x { duration: Theme.travel; easing: ease-out; } }
                     VerticalLayout {
                         padding: 24px;
                         spacing: 4px;

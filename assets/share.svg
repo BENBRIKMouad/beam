@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="408" height="208" viewBox="-20 0 408 208">
+<defs>
+<linearGradient id="night" gradientUnits="userSpaceOnUse" x1="0" x2="380" y1="0" y2="0"><stop offset="0" stop-color="#2c0613" stop-opacity="0"/><stop offset=".3" stop-color="#2c0613" stop-opacity=".05"/><stop offset=".48" stop-color="#2c0613" stop-opacity=".2"/><stop offset=".68" stop-color="#2c0613" stop-opacity=".42"/><stop offset=".85" stop-color="#2c0613" stop-opacity=".7"/><stop offset="1" stop-color="#2c0613" stop-opacity=".94"/></linearGradient>
+<linearGradient id="dk" gradientUnits="userSpaceOnUse" x1="34" x2="292" y1="146" y2="50"><stop offset="0" stop-color="#33081a" stop-opacity="0"/><stop offset=".15" stop-color="#33081a" stop-opacity=".07"/><stop offset=".3" stop-color="#30071a" stop-opacity=".21"/><stop offset=".5" stop-color="#2c0615" stop-opacity=".5"/><stop offset=".68" stop-color="#280512" stop-opacity=".74"/><stop offset=".85" stop-color="#280512" stop-opacity=".88"/><stop offset="1" stop-color="#2c0613" stop-opacity=".9"/></linearGradient>
+<linearGradient id="flr" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="110" y2="208"><stop offset="0" stop-color="#16040b" stop-opacity="0"/><stop offset="1" stop-color="#16040b" stop-opacity=".68"/></linearGradient>
+<radialGradient id="halo" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(262 60) scale(190 128)"><stop offset="0" stop-color="#ff2e5f" stop-opacity=".8"/><stop offset=".35" stop-color="#ff2e5f" stop-opacity=".52"/><stop offset=".6" stop-color="#ff2e5f" stop-opacity=".25"/><stop offset=".8" stop-color="#ff2e5f" stop-opacity=".08"/><stop offset="1" stop-color="#ff2e5f" stop-opacity="0"/></radialGradient>
+<linearGradient id="fl" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="88" y2="208"><stop offset="0" stop-color="#fff0f3"/><stop offset=".08" stop-color="#ffa3b7"/><stop offset=".15" stop-color="#ff7d9b"/><stop offset=".22" stop-color="#fa5a7d"/><stop offset=".29" stop-color="#ee395f"/><stop offset=".37" stop-color="#e0214b"/><stop offset=".5" stop-color="#d51a43"/><stop offset=".72" stop-color="#c2143d" stop-opacity=".95"/><stop offset="1" stop-color="#a80e35" stop-opacity=".6"/></linearGradient>
+<radialGradient id="sc" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(264 58) scale(118 66)"><stop offset="0" stop-color="#fff"/><stop offset=".55" stop-color="#fff4f6"/><stop offset="1" stop-color="#ffb3c4"/></radialGradient>
+<linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="-20" x2="380" y1="0" y2="0"><stop offset="0" stop-color="#000"/><stop offset=".07" stop-color="#0d0d0d"/><stop offset=".16" stop-color="#474747"/><stop offset=".25" stop-color="#a0a0a0"/><stop offset=".33" stop-color="#e6e6e6"/><stop offset=".4" stop-color="#fff"/></linearGradient>
+<mask id="m" maskUnits="userSpaceOnUse" x="-20" y="0" width="408" height="208"><rect x="-20" width="408" height="208" fill="url(#edge)"/></mask>
+<linearGradient id="e2" gradientUnits="userSpaceOnUse" x1="50" x2="380" y1="0" y2="0"><stop offset="0" stop-color="#000"/><stop offset=".1" stop-color="#2a2a2a"/><stop offset=".25" stop-color="#b0b0b0"/><stop offset=".4" stop-color="#fff"/></linearGradient>
+<mask id="m2" maskUnits="userSpaceOnUse" x="50" y="110" width="338" height="98"><rect x="50" y="110" width="338" height="98" fill="url(#e2)"/></mask>
+<filter id="b1" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="4.5"/></filter>
+<filter id="b2" x="-60%" y="-90%" width="220%" height="280%"><feGaussianBlur stdDeviation="15"/></filter>
+<path id="scr" d="M183 20Q264 31 345 20Q357 19 357 31V86Q357 98 345 97Q264 86 183 97Q171 98 171 86V31Q171 19 183 20Z"/>
+<g id="bl"><path d="M192 88H226L92 212H-110Z"/><path d="M243 88H277L262 212H136Z"/><path d="M294 88H328L366 212H296Z"/></g>
+</defs>
+<g mask="url(#m)">
+<rect x="-20" width="408" height="208" fill="url(#night)"/>
+<rect x="-20" width="408" height="208" fill="url(#dk)"/>
+<rect x="-20" width="408" height="208" fill="url(#halo)"/>
+<rect x="50" y="110" width="338" height="98" fill="url(#flr)" mask="url(#m2)"/>
+<use href="#bl" fill="url(#fl)" filter="url(#b2)" opacity=".6"/>
+<use href="#bl" fill="url(#fl)"/>
+<use href="#scr" fill="#ff3f6c" filter="url(#b2)"/>
+<use href="#scr" fill="#ff8fa8" filter="url(#b1)"/>
+<use href="#scr" fill="url(#sc)"/>
+</g>
+</svg>
