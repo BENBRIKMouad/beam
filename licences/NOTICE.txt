@@ -1,4 +1,5 @@
-beam uses the software below. The licences of the Rust packages are in LICENSES-Rust.txt.
+beam itself is under the MIT licence, see LICENSE. It uses the software below, which keeps its own licences. Those of the
+Rust packages are in LICENSES-Rust.txt.
 
 FFmpeg
   This software uses libraries from the FFmpeg project under the LGPLv3: avcodec-63.dll, avutil-61.dll and

@@ -51,4 +51,17 @@ jobs:
             target
           key: check-${{ env.RUST }}-${{ hashFiles('Cargo.lock') }}
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked --no-fail-fast
+      # The PCs of GitHub have no graphics card and no sound. What needs one is left out by name, and said so.
+      # publish.ps1 runs these on the maker's PC before every release.
+      - name: Tests, without those that need a graphics card or sound
+        run: |
+          $left = Get-Content .github\not-on-github.txt
+          $all = cargo test --workspace --locked -- --list
+          if ($LASTEXITCODE) { exit 1 }
+          $gone = $left | Where-Object { "${_}: test" -notin $all }
+          if ($gone) { throw "not a test any more: $gone" }
+          "::warning::$($left.Count) tests were NOT run here, because they need a graphics card or sound"
+          "### $($left.Count) tests were not run here`n`nThey need a graphics card or sound, and run on the maker's PC before a release:`n" >> $env:GITHUB_STEP_SUMMARY
+          $left | ForEach-Object { "- ``$_``" } >> $env:GITHUB_STEP_SUMMARY
+          cargo test --workspace --locked --no-fail-fast -- --exact @($left | ForEach-Object { '--skip', $_ })
+          exit $LASTEXITCODE

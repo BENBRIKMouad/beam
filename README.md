@@ -10,7 +10,7 @@ and no server that could look. It comes as an app and as a command for the termi
 
 ## The app
 
-Unpack the zip and open `beam-app.exe`. [START HERE.txt](app/START%20HERE.txt) says the rest in a minute.
+Get the zip from [the newest release](https://github.com/BENBRIKMouad/beam/releases/latest), unpack all of it, and open `beam-app.exe`. [START HERE.txt](app/START%20HERE.txt) says the rest in a minute.
 
 | | |
 |---|---|
@@ -27,6 +27,8 @@ Unpack the zip and open `beam-app.exe`. [START HERE.txt](app/START%20HERE.txt) s
 - **Your upload.** Set a limit for everyone together, or choose between motion and sharp text. The picture adapts by itself.
 - **Privacy.** While you share a monitor, viewers do not see beam's own windows, so no codes, numbers or names. Private mode works
   without any public server. You can also use a relay of your own.
+- **Updates.** Friends need the same version. When there is a newer one, one click gets it, checks who made it, and starts beam again.
+  Friends and settings stay, and the old version comes back if the new one does not start.
 - **Languages.** English, German, Spanish and French. A machine translated the last three, and no speaker has checked them yet. Corrections are
   welcome: they are in `app/lang`.
 
@@ -146,8 +148,11 @@ The first run may bring up the Windows firewall. Allowing it makes a direct conn
   shares can be reached by their paired friends, and by nobody else, as long as the app runs. All that goes over that connection is who calls, and
   that they share now. The public servers see the address of that PC, but not who it belongs to or who its friends are. In private mode nobody is told
   anything.
-- **Looking for new versions** is off as well. Switched on, the app asks GitHub once a day for the newest number, and GitHub sees your IP address.
-  It never downloads anything.
+- **Looking for new versions** happens only if you agree on the first page. The app then asks GitHub once a day for the newest number, and GitHub sees
+  your IP address. Nothing is downloaded before you click, and nothing in private mode.
+- **Updates are signed** with a key that is not on GitHub. The app takes only what is signed with it and newer than itself. So whoever takes over the
+  GitHub account can hold an update back, but cannot put a program of theirs on your PC with it. The zip that you download by hand is not
+  protected like that: you trust GitHub for it.
 - **What watchers can do** is watch and listen. They cannot control your PC or reach your files.
 
 ## How well it does
@@ -171,9 +176,18 @@ cargo run --release -- bench
 [RustSec](https://rustsec.org) list and compares it on your PC. Without a connection, `-AllowOffline` goes on without
 a new list. After changing FFmpeg, touch `build.rs`, because Cargo does not notice by itself.
 
+Every push is checked on GitHub: format, warnings, tests, and known security holes. Its PCs have no graphics card, so the tests that need one are left
+out there, by name, and `publish.ps1` runs them before a release. To release a version, raise it in `app/Cargo.toml`, say what is new in
+[CHANGES.md](CHANGES.md), push, and run `.\publish.ps1`. GitHub builds it, and the PC with the key signs it and makes it public.
+
+## Licence
+
+beam is under the [MIT licence](LICENSE). What it is built on keeps its own: FFmpeg the LGPLv3, Slint its royalty-free licence, the word list
+CC BY 4.0, and each Rust library its own. They are listed in [NOTICE.txt](licences/NOTICE.txt), and their texts are in the zip.
+
 ## Made with
 
-[<img src="https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-light.svg" alt="Made with Slint" height="60">](https://slint.dev)
+[<img src="https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png" alt="Made with Slint" height="60">](https://slint.dev)
 
 The app's interface is made with [Slint](https://slint.dev), the connections with [iroh](https://www.iroh.computer), sound and picture with
-[FFmpeg](https://ffmpeg.org). Their licences are in the zip. Created in [T3 Code](https://t3.codes).
+[FFmpeg](https://ffmpeg.org). Created in [T3 Code](https://t3.codes).
