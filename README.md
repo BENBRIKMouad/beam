@@ -125,7 +125,7 @@ PowerShell 7. Then:
 ```
 .\get-ffmpeg.ps1                  downloads FFmpeg to third_party/ffmpeg and checks it
 cargo run --release -- bench
-.\release.ps1                     builds the zip and its SHA-256
+.\release.ps1                     builds the zip with both programs, and its SHA-256
 ```
 
 `release.ps1` stops when FFmpeg is not that exact build, or when a Rust library has a known security hole. It fetches the

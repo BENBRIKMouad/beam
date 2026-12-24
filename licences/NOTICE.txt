@@ -20,6 +20,9 @@ FFmpeg
   HarfBuzz, Fontconfig, librsvg, libxml2, zlib, xz, GMP, Snappy, soxr, SRT, RIST, libssh, ZeroMQ, curl, Chromaprint,
   OpenMPT, Game Music Emu and Little CMS.
 
+Slint
+  The window of beam-app.exe is made with Slint (https://slint.dev), used under the Slint Royalty-free License 2.0.
+
 EFF large word list
   The words in share codes, without four hyphenated ones. By the Electronic Frontier Foundation, under CC BY 4.0
   (https://creativecommons.org/licenses/by/4.0/).
