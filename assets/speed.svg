@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 536" role="img" aria-labelledby="t d" font-family="'Segoe UI Variable','Segoe UI',system-ui,-apple-system,Helvetica,Arial,sans-serif">
+<title id="t">beam keeps going on bad connections</title>
+<desc id="d">Frames per second out of 120. Good connection: 118; 8% of packets lost: 117; 250 ms round trip, 1% lost: 115; Stalling Wi-Fi, 2% lost: 109; 10 Mbps, congested router: 58; 3 to 40 Mbps, always changing: 42; 4 Mbps: 28; 1 Mbps: 25. Good connection: 95% of frames within 19 ms. At 5120x2160: 99.5% of frames shown, 0.19 CPU cores.</desc>
+<rect width="1000" height="536" rx="16" fill="#0d0d0f"/>
+<rect x="32" y="32" width="300" height="100" rx="12" fill="#18181b"/><text x="52" y="63" fill="#a9a9b2" font-size="16">Delay, good connection</text><text x="52" y="108" fill="#f4f4f5" font-size="32" font-weight="600">19 ms</text><rect x="350" y="32" width="300" height="100" rx="12" fill="#18181b"/><text x="370" y="63" fill="#a9a9b2" font-size="16">Frames shown at 5120x2160</text><text x="370" y="108" fill="#f4f4f5" font-size="32" font-weight="600">99.5%</text><rect x="668" y="32" width="300" height="100" rx="12" fill="#18181b"/><text x="688" y="63" fill="#a9a9b2" font-size="16">CPU, both sides together</text><text x="688" y="108" fill="#f4f4f5" font-size="32" font-weight="600">0.19 cores</text>
+<text x="32" y="176" fill="#f4f4f5" font-size="20" font-weight="600">Frames per second your friend sees, out of 120</text>
+<text x="32" y="200" fill="#a9a9b2" font-size="16">3440x1440, over simulated connections</text>
+<path d="M330 216V474" stroke="#34343b"/>
+<text x="32" y="238" fill="#f4f4f5" font-size="17">Good connection</text><path d="M330 222H870.6a4 4 0 0 1 4 4V238a4 4 0 0 1-4 4H330Z" fill="#e11d48"/><text x="884.6" y="238" fill="#f4f4f5" font-size="17" font-weight="600">118</text>
+<text x="32" y="270" fill="#f4f4f5" font-size="17">8% of packets lost</text><path d="M330 254H863.3a4 4 0 0 1 4 4V270a4 4 0 0 1-4 4H330Z" fill="#e11d48"/><text x="877.3" y="270" fill="#f4f4f5" font-size="17" font-weight="600">117</text>
+<text x="32" y="302" fill="#f4f4f5" font-size="17">250 ms round trip, 1% lost</text><path d="M330 286H854.1a4 4 0 0 1 4 4V302a4 4 0 0 1-4 4H330Z" fill="#e11d48"/><text x="868.1" y="302" fill="#f4f4f5" font-size="17" font-weight="600">115</text>
+<text x="32" y="334" fill="#f4f4f5" font-size="17">Stalling Wi-Fi, 2% lost</text><path d="M330 318H828.3a4 4 0 0 1 4 4V334a4 4 0 0 1-4 4H330Z" fill="#e11d48"/><text x="842.3" y="334" fill="#f4f4f5" font-size="17" font-weight="600">109</text>
+<text x="32" y="366" fill="#f4f4f5" font-size="17">10 Mbps, congested router</text><path d="M330 350H592.8a4 4 0 0 1 4 4V366a4 4 0 0 1-4 4H330Z" fill="#e11d48"/><text x="606.8" y="366" fill="#f4f4f5" font-size="17" font-weight="600">58</text>
+<text x="32" y="398" fill="#f4f4f5" font-size="17">3 to 40 Mbps, always changing</text><path d="M330 382H518.3a4 4 0 0 1 4 4V398a4 4 0 0 1-4 4H330Z" fill="#e11d48"/><text x="532.3" y="398" fill="#f4f4f5" font-size="17" font-weight="600">42</text>
+<text x="32" y="430" fill="#f4f4f5" font-size="17">4 Mbps</text><path d="M330 414H456.6a4 4 0 0 1 4 4V430a4 4 0 0 1-4 4H330Z" fill="#e11d48"/><text x="470.6" y="430" fill="#f4f4f5" font-size="17" font-weight="600">28</text>
+<text x="32" y="462" fill="#f4f4f5" font-size="17">1 Mbps</text><path d="M330 446H442.8a4 4 0 0 1 4 4V462a4 4 0 0 1-4 4H330Z" fill="#e11d48"/><text x="456.8" y="462" fill="#f4f4f5" font-size="17" font-weight="600">25</text>
+<text x="32" y="500" fill="#a9a9b2" font-size="14">Generated video on one PC with an RTX 4080 SUPER, without screen capture. Delay: from drawing a frame to showing it, for 95% of frames.</text>
+<text x="32" y="520" fill="#a9a9b2" font-size="14">On bad connections the delay is longer, up to 0.7 s at a 250 ms round trip.</text>
+</svg>

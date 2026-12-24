@@ -43,4 +43,4 @@ Deutsch, Español, Français: Settings > Language.
 A game in exclusive full screen covers the bar, and the question whether to let someone in waits until you leave the game.
 beam rings meanwhile. Choose borderless full screen in the game, and both show over it.
 
-beam.exe is the same thing for a terminal. README.md is about that one.
+beam.exe is the same thing for a terminal. GUIDE.md has a chapter about it.
