@@ -397,8 +397,8 @@ msgstr "¿Dejar ver a {}?"
 msgid "{} s left"
 msgstr "quedan {} s"
 
-msgid "Your paired friend. You chose to be asked each time."
-msgstr "Tu amigo emparejado. Quieres que se te pregunte."
+msgid "Your paired friend. beam asks until you switch that off on their page."
+msgstr "Tu amigo emparejado. beam pregunta hasta que lo desactives en su página."
 
 msgid "Someone has your code. beam cannot see from where."
 msgstr "Alguien tiene tu código. beam no puede ver desde dónde."
@@ -1255,8 +1255,8 @@ msgstr "Tus amigos y ajustes están como antes. Tus amigos necesitan la misma ve
 msgid "beam asks GitHub."
 msgstr "beam pregunta a GitHub."
 
-msgid "beam asks no public server then, so it cannot get an update either. Switch it off in the settings for a moment."
-msgstr "beam no pregunta entonces a ningún servidor público, así que tampoco puede actualizarse. Desactívalo un momento en los ajustes."
+msgid "beam asks no public server by itself then, so it does not hear of newer versions. You can let it ask GitHub this once."
+msgstr "beam no pregunta entonces por sí mismo a ningún servidor público, así que no se entera de versiones nuevas. Puedes dejar que pregunte a GitHub solo esta vez."
 
 msgid "beam cannot write into its own folder. Move the folder to a place of yours, such as your documents, then try again. Nothing was changed."
 msgstr "beam no puede escribir en su propia carpeta. Muévela a un lugar tuyo, como tus documentos, y vuelve a intentarlo. No se ha cambiado nada."
@@ -1389,3 +1389,63 @@ msgstr "Comprueba que siguen compartiendo y que {} es correcta. También puede q
 
 msgid "Asks no public server at all, not even to find your friend. You do not need this for Tailscale: without private mode, beam takes the fastest way it finds, Tailscale or another. In private mode a code alone is not enough: beam also gives your friend an address, and you need theirs. Counts from the next share on."
 msgstr "No pregunta a ningún servidor público, ni siquiera para encontrar a tu amigo. No lo necesitas para Tailscale: sin el modo privado, beam toma el camino más rápido que encuentra, Tailscale u otro. En el modo privado no basta con un código: beam también le da a tu amigo una dirección, y tú necesitas la suya. Vale desde la próxima vez que compartas."
+
+msgid "Only the friends you are paired with can tell that you are sharing."
+msgstr "Solo los amigos con los que estás emparejado pueden notar que compartes."
+
+msgid "beam does not know yet who all of your paired friends are in Tailscale. Until they have joined once, it says hello to:"
+msgstr "beam aún no sabe quiénes son en Tailscale todos tus amigos emparejados. Hasta que hayan entrado una vez, saluda a:"
+
+msgid "So that your firewall lets them in, beam says hello to:"
+msgstr "Para que tu cortafuegos los deje entrar, beam saluda a:"
+
+msgid "All friends"
+msgstr "Todos los amigos"
+
+msgid "Your other PCs"
+msgstr "Tus otros PC"
+
+msgid "Everyone in your Tailscale can tell that beam is open here. To pair, they still need the code."
+msgstr "Todos en tu Tailscale pueden notar que beam está abierto aquí. Para emparejarse siguen necesitando el código."
+
+msgid "Everyone in your Tailscale can tell that you are sharing. This lets nobody in."
+msgstr "Todos en tu Tailscale pueden notar que compartes. Esto no deja entrar a nadie."
+
+msgid "Can tell that beam is open here: {}. To pair, they still need the code."
+msgstr "Pueden notar que beam está abierto aquí: {}. Para emparejarse siguen necesitando el código."
+
+msgid "Can tell that you are sharing: {}. This lets nobody in."
+msgstr "Pueden notar que compartes: {}. Esto no deja entrar a nadie."
+
+msgid "Nobody can tell, but your firewall may keep your friend out."
+msgstr "Nadie puede notarlo, pero tu cortafuegos puede dejar fuera a tu amigo."
+
+msgid "You have version {}, which is {} days old."
+msgstr "Tienes la versión {}, de hace {} días."
+
+msgid "beam asks no public server while you share, watch or pair. Stop that first."
+msgstr "beam no pregunta a ningún servidor público mientras compartes, miras o te emparejas. Termina eso primero."
+
+msgid "Ask GitHub this once"
+msgstr "Preguntar a GitHub esta vez"
+
+msgid "This version is {} days old."
+msgstr "Esta versión tiene {} días."
+
+msgid "This beam is {} days old"
+msgstr "Este beam tiene {} días"
+
+msgid "Has your friend not let you in yet? Then this is not their screen, so close it"
+msgstr "¿Tu amigo aún no te ha dejado entrar? Entonces esta no es su pantalla, así que ciérrala"
+
+msgid "Someone is watching"
+msgstr "Alguien está mirando"
+
+msgid "{} is watching"
+msgstr "{} está mirando"
+
+msgid "If they already see a picture, refuse: it is not yours."
+msgstr "Si ya ve una imagen, recházalo: no es la tuya."
+
+msgid "beam asks you before they get in, until you switch that off on their page."
+msgstr "beam te pregunta antes de dejarle entrar, hasta que lo desactives en su página."

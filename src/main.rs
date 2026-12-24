@@ -5,6 +5,7 @@ use beam::engine::{self, Control, DISCORD, Host, Limits, Options, Pairing, Remot
 use beam::event::{Event, Failure, Invitation, NoAnswer, Place, Tell, Unasked, Viewer};
 use beam::friends::Book;
 use beam::net::{Net, Route};
+use beam::nudge::Hello;
 use beam::pause::{self, Pause};
 use beam::{bench, capture, code, moving, private};
 use clap::{Args, Parser, Subcommand};
@@ -53,9 +54,9 @@ struct Cli {
     /// host sees, which adds an address
     #[arg(long, value_name = "ADDRESS", num_args = 0..=1, require_equals = true, conflicts_with = "relay")]
     private: Option<Option<String>>,
-    /// Watch with the video decoded in a locked-down process that cannot reach your files or the network
-    #[arg(long)]
-    sandbox: bool,
+    /// What it asked for is always so now: the video is decoded in a locked-down process
+    #[arg(long = "sandbox", hide = true)]
+    _sandbox: bool,
     /// Pair with a friend's PC, once and with a code. Afterwards no codes are needed
     #[arg(long, conflicts_with_all = ["paired", "watch", "friends", "forget"])]
     pair: bool,
@@ -199,12 +200,12 @@ fn run(cli: Cli) -> Result<()> {
         None if cli.watch.is_some() => {
             let friend = Book::open()?.find(&cli.watch.unwrap_or_default())?;
             let (net, address) = network(cli.relay, cli.private, true)?;
-            watch(net, address, Host::friend(&friend), cli.sandbox)
+            watch(net, address, Host::friend(&friend))
         }
         None if !cli.code.is_empty() => {
             let code = typed(&cli.code)?;
             let (net, address) = network(cli.relay, cli.private, true)?;
-            watch(net, address, Host::code(&code), cli.sandbox)
+            watch(net, address, Host::code(&code))
         }
         None => {
             let target = match &cli.window {
@@ -238,6 +239,7 @@ fn run(cli: Cli) -> Result<()> {
                 leave_out: DISCORD,
                 upload: None,
                 tell_friends: false,
+                hello: Hello::Everyone,
             };
             share(net, options)
         }
@@ -357,9 +359,9 @@ fn yes_or_no(line: &str) -> Option<bool> {
     }
 }
 
-fn watch(net: Net, address: Option<SocketAddr>, host: Host, caged: bool) -> Result<()> {
+fn watch(net: Net, address: Option<SocketAddr>, host: Host) -> Result<()> {
     let remote = Remote::default();
-    let watch = Watch::join(net, address, host, caged, &remote, Arc::new(say))?;
+    let watch = Watch::join(net, address, host, true, &remote, Arc::new(say))?;
     on_ctrl_c(move || remote.stop());
     watch.run(None)
 }
@@ -386,10 +388,11 @@ fn pair(net: Net, code: &str, visiting: bool, address: Option<SocketAddr>) -> Re
         }
         event => say(event),
     });
-    let name = Pairing::open(net, code, visiting, address, tell)?.run(ask_for_name)?;
+    let name = Pairing::open(net, code, visiting, address, Hello::Everyone, tell)?.run(ask_for_name)?;
     println!("You are paired with {name}. No codes are needed any more:");
     println!("  beam --paired          shares with all friends you are paired with");
     println!("  {:<21}  watches when {name} does that", format!("beam --watch {name}"));
+    println!("beam asks you before {name} gets in, until you switch that off on their page in the app.");
     Ok(())
 }
 
@@ -467,9 +470,13 @@ fn say(event: Event) {
         Event::NoRelay => println!("  No relay answered, so only viewers who can reach this PC directly will get in."),
         Event::Asked(question) => {
             let from = question.from.map_or("an unknown address".into(), |ip| ip.to_string());
+            let stranger = question.friend.is_none();
             let who = question.friend.unwrap_or("Someone with the code".into());
             // With the bell, because a game may cover the terminal.
             println!("\x07  ? {who} wants to watch, from {from}. Their number is {}.", question.number);
+            if stranger {
+                println!("    If your friend already sees a picture, say no: then it is not yours, and somebody is in between.");
+            }
             println!("    Let them in? Type y or n, then Enter.");
         }
         Event::Unasked(Unasked::Late) => println!("    No answer, so they were turned away."),

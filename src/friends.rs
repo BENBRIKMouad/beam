@@ -3,6 +3,7 @@ use crate::code::Secrets;
 use crate::event::Failure;
 use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::PathBuf;
@@ -57,6 +58,7 @@ fn same(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
+#[derive(Clone)]
 pub struct Book {
     folder: PathBuf,
 }
@@ -121,7 +123,9 @@ impl Book {
         let gone = self.find(name)?;
         let mut friends = self.friends()?;
         friends.retain(|f| f.secret != gone.secret);
-        self.write(&friends)
+        self.write(&friends)?;
+        let owners = self.owners()?;
+        if owners.is_empty() { Ok(()) } else { self.keep(owners) }
     }
 
     pub fn rename(&self, name: &str, new: &str) -> Result<()> {
@@ -149,6 +153,30 @@ impl Book {
         let one = friends.iter().position(|f| f.secret == secret).context("they were just removed")?;
         how(&mut friends, one)?;
         self.write(&friends)
+    }
+
+    /// Whom Tailscale knows these friends as, by their tags. So a private share can say hello to them and to nobody else.
+    pub fn owners(&self) -> Result<HashMap<String, String>> {
+        let text = self.read("owners")?.and_then(|data| String::from_utf8(data).ok()).unwrap_or_default();
+        Ok(text.lines().filter_map(|l| l.split_once(' ')).map(|(tag, id)| (tag.into(), id.into())).collect())
+    }
+
+    /// This friend has come from a PC of that person, or shared from it.
+    pub fn met(&self, friend: &Friend, owner: &str) -> Result<()> {
+        ensure!(!owner.is_empty() && owner.bytes().all(|b| b.is_ascii_digit()), "that is not how Tailscale calls somebody");
+        let _lock = self.lock()?;
+        let mut owners = self.owners()?;
+        if owners.insert(friend.tag(), owner.into()).as_deref() == Some(owner) {
+            return Ok(());
+        }
+        self.keep(owners)
+    }
+
+    /// Without those who are not friends any more.
+    fn keep(&self, owners: HashMap<String, String>) -> Result<()> {
+        let tags: Vec<_> = self.friends()?.iter().map(Friend::tag).collect();
+        let lines = owners.iter().filter(|(tag, _)| tags.contains(tag)).map(|(tag, id)| format!("{tag} {id}\n"));
+        self.save("owners", lines.collect::<String>().as_bytes())
     }
 
     /// A secret that stands for this PC, for hosts to recognise it when it comes back with the same code.
@@ -296,6 +324,23 @@ pub mod tests {
         scratch.book().rename("Ben", "ben").unwrap();
         scratch.book().ask_about("ben", false).unwrap();
         assert_eq!(scratch.book().find("BEN").unwrap(), Friend { name: "ben".into(), ..ben });
+    }
+
+    #[test]
+    fn who_they_are_in_tailscale_goes_with_them() {
+        let (scratch, anna, ben) = (Scratch::new(), friend("Anna"), friend("Ben"));
+        scratch.book().add(anna.clone()).unwrap();
+        scratch.book().add(ben.clone()).unwrap();
+        scratch.book().met(&anna, "17").unwrap();
+        scratch.book().met(&ben, "4132091516275892").unwrap();
+        scratch.book().met(&anna, "18").unwrap();
+        assert!(scratch.book().met(&anna, "1 2").is_err() && scratch.book().met(&anna, "").is_err());
+        // Somebody who is no friend, or not any more, is not kept.
+        scratch.book().met(&friend("Cleo"), "5").unwrap();
+        let both = [(anna.tag(), "18".to_string()), (ben.tag(), "4132091516275892".to_string())];
+        assert_eq!(scratch.book().owners().unwrap(), both.clone().into());
+        scratch.book().forget("Anna").unwrap();
+        assert_eq!(scratch.book().owners().unwrap(), both[1..].iter().cloned().collect());
     }
 
     #[test]

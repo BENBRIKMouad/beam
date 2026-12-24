@@ -19,7 +19,8 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 
 - In the app, both click **Pair a friend**. In the terminal, run `beam --pair` and send your friend the command it shows. Compare the
   number, and give each other a name.
-- A share for paired friends needs no code, and nobody else can join it. You can choose in the app to be asked about a friend each time.
+- A share for paired friends needs no code, and nobody else can join it. beam asks you about a new friend
+  each time, until you switch that off in the app, on the page of that friend. Whom you paired with before version 0.3 gets in as you had chosen.
 - Removing a friend throws them out at once if you are sharing.
 - Friends who join more than a day after you started may not find the share. Then start it again.
 
@@ -53,9 +54,11 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 - Your friend needs the whole command that you see, such as `beam copper-otter-lantern-walnut-quill --private=100.101.102.103:51234`.
 - Local means any network you are on, also in a café. People there could try to connect, but still need the code and your yes.
 - You do not need it for Tailscale. Without private mode, beam takes the fastest way it finds, through Tailscale or not.
-- The Windows firewall can keep friends out. Over Tailscale, beam gets around that: while you share, it sends a small packet every ten seconds to the PCs that
-  your Tailscale shows as switched on, from the port that friends come to. The firewall then takes a friend for an answer. Those PCs can tell that beam runs
-  here, and nothing else. Phones, servers and exit nodes are left out. Your friend needs version 0.3 or newer.
+- The Windows firewall can keep friends out. Over Tailscale, beam gets around that: while you share, it sends a small packet every ten seconds to the PCs of
+  your friends that are switched on, from the port that friends come to. The firewall then takes a friend for an answer. Those PCs can tell that beam runs
+  here, and nothing else. Phones and servers get none. It stops while everyone you expect is watching. Your friend needs version 0.3 or newer.
+- The app lets you choose who gets that packet: all friends in your Tailscale, or one or more. Nobody else gets any. This lets nobody in. A share for paired friends
+  sends it only to them. The first time, beam may not know yet who they are in Tailscale, and takes your choice instead. The command always takes all friends.
 - If the firewall is still in the way, the app says so beside the address and offers **Let friends connect**. Windows asks you once. Its own tool `netsh` then
   adds one rule, or changes the ones that Windows made for beam: incoming UDP, for this beam only, from Tailscale and your own network, and only in networks
   that Windows takes for private ones. beam itself never gets administrator rights. If you move its folder, you have to do it again.
@@ -88,22 +91,21 @@ y
 | pair with a friend, once | `beam --pair` |
 | share with paired friends, and watch one | `beam --paired` and `beam --watch anna` |
 | list or remove friends | `beam --friends` and `beam --forget anna` |
-| decode in a locked-down process, as the app always does | `beam copper-otter-lantern-walnut-quill --sandbox` |
 
 `beam --help` lists everything.
 
 ## Security and privacy
 
 - **Encrypted between the PCs.** Relays pass on what they cannot read.
-- **You decide who watches.** By default it takes the code and your yes. Comparing the number shows whether somebody sits in between. With `--no-ask`, or
+- **You decide who watches.** By default it takes the code and your yes. Comparing the number shows whether somebody sits in between. If your friend already
+  sees a picture while you are still asked, refuse: somebody else shows them that picture. With `--no-ask`, or
   "Share without asking" in the app, the code alone is enough.
 - **Watchers can only watch and listen.** They cannot control your PC or reach your files.
 - **Mind what is on the monitor.** Sharing one shows everything on it, including messages and passwords that pop up. Share a window instead when that matters. The app
   hides its own windows from viewers while you share a monitor.
 - **People you connect with see your IP address**, as in most calls between two PCs. The public servers of [iroh](https://www.iroh.computer/) see it too, and when
   you are connected. In private mode those servers are not asked.
-- **Only watch people you trust.** Video decoders have had security holes. The app decodes in a locked-down process, and the command does with `--sandbox`. That
-  helps, but is not a guarantee.
+- **Only watch people you trust.** Video decoders have had security holes. beam decodes in a locked-down process. That helps, but is not a guarantee.
 
 ### The locked-down decoder, and what it does not stop
 
@@ -126,7 +128,7 @@ For this, beam gives the decoder the right to read `beam.exe` and the FFmpeg fil
 - **Telling friends that you share** is off until you switch it on, and so is hearing of it. Only paired friends can reach you for it. The public servers see the address of that PC,
   but not whose it is.
 - **Looking for new versions** happens only if you agree. The app then asks GitHub when it starts and once a day, and GitHub sees your IP address. Nothing is
-  downloaded before you click.
+  downloaded before you click. In private mode it never asks by itself, but says how old this version is, and asks once if you click for it.
 - **Updates** are accepted only if they are newer and signed with the maker's key, which is not kept on GitHub. The first zip, which you download by hand, is not checked like that: you
   trust GitHub for it.
 
@@ -151,6 +153,6 @@ After changing FFmpeg, touch `build.rs`, because Cargo does not notice by itself
 - `release.ps1` stops when FFmpeg is not the expected build, or when a Rust library has a known hole in the [RustSec](https://rustsec.org) list.
   Without a connection, `-AllowOffline` goes on without a new list.
 - To release, raise the version in `app/Cargo.toml`, say what is new in [CHANGES.md](CHANGES.md), push, and run `.\publish.ps1`. GitHub builds it, and
-  the PC with the key signs it and makes it public.
+  the PC with the key signs it and makes it public. It stops while a backup of the key lies next to the key.
 
 What beam was first built to do is in [PROMPT.md](PROMPT.md).

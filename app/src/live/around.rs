@@ -178,6 +178,23 @@ impl App {
         }
     }
 
+    /// Somebody watches, and nobody was asked about it just now. That should not go unseen.
+    pub(super) fn came(&self, viewer: beam::event::Viewer) {
+        let say = self.window.global::<Say>();
+        let name = viewer.friend.map_or_else(|| say.invoke_viewer(viewer.id as i32).to_string(), |n| state::plain(&n));
+        native::ring();
+        if let Some(bar) = self.bar.borrow().as_ref() {
+            let short = if name.chars().count() > 8 { name.chars().take(7).chain(['…']).collect() } else { name };
+            bar.set_news(say.invoke_came(short.into()));
+            let weak = bar.as_weak();
+            Timer::single_shot(Duration::from_secs(8), move || _ = weak.upgrade().inspect(|b| b.set_news("".into())));
+        } else if !native::in_front() {
+            // Whoever sees our monitor also sees what pops up on it.
+            let name = if self.monitors.borrow().is_empty() { name } else { String::new() };
+            self.pop_up(say.invoke_came(name.into()), say.invoke_shares_more("".into()), None);
+        }
+    }
+
     fn picked(&self, pick: Pick) {
         match pick {
             Pick::Open => self.show_window(),

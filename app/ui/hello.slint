@@ -1,0 +1,58 @@
+import { Theme } from "theme.slint";
+import { Small, Row } from "widgets.slint";
+
+export struct Someone { name: string, on: bool }
+
+// Who hears of a private share, so that the firewall lets them in. See nudge.rs.
+export global Hello {
+    // Empty if there is no Tailscale, or no private mode.
+    in property <[Someone]> people;
+    in property <bool> everyone: true;
+    // The names of those who are chosen.
+    in property <string> chosen;
+    // Paired friends of whom beam does not know yet who they are in Tailscale.
+    in property <int> unknown;
+    callback turn(int);
+    callback turn-everyone;
+}
+
+export component Hearers inherits VerticalLayout {
+    // For a pairing, and not for a share.
+    in property <bool> pairing;
+    // Those who are paired. Others count only for those who are not known yet.
+    in property <bool> paired;
+    callback reached(length, length);
+    property <bool> choice: !paired || Hello.unknown > 0;
+    if !root.choice: Small { text: @tr("Only the friends you are paired with can tell that you are sharing."); wrap: word-wrap; }
+    if root.choice: Small {
+        text: root.paired ? @tr("beam does not know yet who all of your paired friends are in Tailscale. Until they have joined once, it says hello to:")
+            : @tr("So that your firewall lets them in, beam says hello to:");
+        wrap: word-wrap;
+    }
+    if root.choice: VerticalLayout {
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 4px;
+        Row {
+            name: @tr("All friends");
+            on: Hello.everyone;
+            clicked => { Hello.turn-everyone(); }
+            reached => { root.reached(self.absolute-position.y, self.height); }
+        }
+        for one[i] in Hello.people: Row {
+            name: one.name;
+            on: one.on;
+            clicked => { Hello.turn(i); }
+            reached => { root.reached(self.absolute-position.y, self.height); }
+        }
+    }
+    if root.choice: Small {
+        text: Hello.everyone ? (root.pairing ? @tr("Everyone in your Tailscale can tell that beam is open here. To pair, they still need the code.")
+                : @tr("Everyone in your Tailscale can tell that you are sharing. This lets nobody in."))
+            : Hello.chosen != "" ? (root.pairing ? @tr("Can tell that beam is open here: {}. To pair, they still need the code.", Hello.chosen)
+                : @tr("Can tell that you are sharing: {}. This lets nobody in.", Hello.chosen))
+            : @tr("Nobody can tell, but your firewall may keep your friend out.");
+        wrap: word-wrap;
+        accessible-live-region: AccessibleLiveness.polite;
+    }
+}

@@ -91,7 +91,7 @@ impl App {
         self.last.replace(Some(Goal::Pair));
 
         let (id, private, relay) = (self.next(), self.is_private(), self.relay());
-        let partner = Partner::default();
+        let (partner, whom) = (Partner::default(), self.whom());
         let tell: Tell = Arc::new(move |event| {
             if let Event::Invitation(Invitation::Code { places, .. }) = event {
                 later(move |app| app.invited(id, places.unwrap_or_default()));
@@ -107,7 +107,7 @@ impl App {
                         _ => settings::through(&relay),
                     };
                     let show = move |number: String| later(move |app| app.compare(id, number));
-                    Pairing::open(net, &code, visiting, address, tell)?.follow(&partner, show)
+                    Pairing::open(net, &code, visiting, address, whom, tell)?.follow(&partner, show)
                 }));
                 let result = result.unwrap_or_else(|_| Err(anyhow::anyhow!("beam made a mistake")));
                 later(move |app| app.pair_ended(id, result));

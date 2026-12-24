@@ -24,6 +24,15 @@ use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, OpenProcess, PROCE
 use windows_sys::core::w;
 
 pub const HERE: &str = env!("CARGO_PKG_VERSION");
+
+/// How many days ago this version was made. Less than 0 if nobody knows.
+pub fn age() -> i32 {
+    let made = env!("BEAM_MADE").parse().ok().map(Duration::from_secs);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok();
+    // A clock that is behind says nothing either.
+    made.zip(now).and_then(|(made, now)| now.checked_sub(made)).map_or(-1, |old| (old.as_secs() / 86_400) as i32)
+}
+
 const RELEASES: &str = "https://github.com/BENBRIKMouad/beam/releases";
 /// Where all of it happens, next to the program. Files can be moved from there at once, because it is the same disk.
 const WORK: &str = ".beam-update";

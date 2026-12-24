@@ -20,7 +20,7 @@ mod ladder;
 mod link;
 pub mod moving;
 pub mod net;
-mod nudge;
+pub mod nudge;
 mod pace;
 mod pair;
 pub mod pause;
@@ -29,6 +29,7 @@ pub mod private;
 pub mod release;
 mod share;
 mod sound;
+mod strangers;
 pub mod tailscale;
 mod telemetry;
 #[cfg(test)]

@@ -1,12 +1,11 @@
 //! What the Tailscale on this PC knows. It answers through its own command, and nobody outside of it is asked.
 use anyhow::{Context, Result};
-use std::collections::HashSet;
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use windows::Data::Json::{JsonObject, JsonValueType};
+use windows::Data::Json::JsonObject;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::core::HSTRING;
 
@@ -33,42 +32,74 @@ pub fn reaches(ip: IpAddr) -> Option<bool> {
     ask(&["ping", "--c=1", "--timeout=4s", "--until-direct=false", &ip.to_string()]).map(|said| said.contains("pong from"))
 }
 
-/// The PCs that are on.
-pub fn others() -> Result<Vec<Ipv4Addr>> {
+/// Someone in this Tailscale, or to whom a PC of it is shared.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Person {
+    /// What Tailscale calls them. It stays when they rename themselves or get another PC.
+    pub id: String,
+    /// As they wrote it, so anything can be in it.
+    pub name: String,
+    /// The owner of this PC, with others.
+    pub mine: bool,
+    /// Their PCs, and whether each is on.
+    pub pcs: Vec<(Ipv4Addr, bool)>,
+}
+
+/// Everybody who could have beam. Without servers, which have tags instead of an owner, and without phones.
+pub fn people() -> Result<Vec<Person>> {
     Ok(read(&ask(&["status", "--json"]).context("Tailscale does not answer")?)?)
 }
 
-/// Without phones, servers and the like, on which there is no beam. The PC of a friend from outside has no system here.
-fn read(status: &str) -> windows::core::Result<Vec<Ipv4Addr>> {
+/// Who has the PC with this address.
+pub fn owner(ip: Ipv4Addr) -> Option<String> {
+    people().ok()?.into_iter().find(|p| p.pcs.iter().any(|(pc, _)| *pc == ip)).map(|p| p.id)
+}
+
+fn read(status: &str) -> windows::core::Result<Vec<Person>> {
     let status = JsonObject::Parse(&HSTRING::from(status))?;
-    let mut found = HashSet::new();
-    let mut all = Vec::new();
-    let peers = HSTRING::from("Peer");
-    if !status.HasKey(&peers)? || status.GetNamedValue(&peers)?.ValueType()? != JsonValueType::Object {
-        return Ok(all);
-    }
-    for peer in status.GetNamedObject(&peers)? {
+    let inside = |of: &JsonObject, name: &str| of.GetNamedObject(&HSTRING::from(name));
+    let number = |of: &JsonObject| of.GetNamedNumber(&HSTRING::from("UserID"));
+    let words = |of: &JsonObject, name: &str| {
+        of.GetNamedStringOrDefault(&HSTRING::from(name), &HSTRING::new()).map(|s| s.to_string_lossy())
+    };
+    // Without anybody else these are null.
+    let (Ok(peers), Ok(users), own) = (inside(&status, "Peer"), inside(&status, "User"), inside(&status, "Self")) else {
+        return Ok(Vec::new());
+    };
+    let own = own.and_then(|own| number(&own)).ok();
+    let (mut found, mut logins) = (Vec::<Person>::new(), Vec::new());
+    for peer in peers {
         let peer = peer.Value()?.GetObject()?;
-        let system = peer.GetNamedStringOrDefault(&HSTRING::from("OS"), &HSTRING::new())?.to_string_lossy();
-        if !peer.GetNamedBooleanOrDefault(&HSTRING::from("Online"), false)? || !["", "windows"].contains(&&system[..]) {
+        // The PC of someone from outside has no system here.
+        let tagged = peer.GetNamedArray(&HSTRING::from("Tags")).is_ok_and(|t| t.Size() != Ok(0));
+        if tagged || !["", "windows"].contains(&&words(&peer, "OS")?[..]) {
             continue;
         }
-        // Servers have tags instead of an owner, and some let others out to the internet.
-        let tagged =
-            peer.HasKey(&HSTRING::from("Tags"))? && peer.GetNamedArray(&HSTRING::from("Tags")).is_ok_and(|t| t.Size() != Ok(0));
-        if tagged || peer.GetNamedBooleanOrDefault(&HSTRING::from("ExitNodeOption"), false)? {
+        let (Ok(ips), Ok(user)) = (peer.GetNamedArray(&HSTRING::from("TailscaleIPs")), number(&peer)) else { continue };
+        let on = peer.GetNamedBooleanOrDefault(&HSTRING::from("Online"), false)?;
+        let Some(ip) = ips.into_iter().find_map(|ip| ip.GetString().ok()?.to_string_lossy().parse().ok()) else { continue };
+        let id = format!("{user}");
+        if let Some(person) = found.iter_mut().find(|p| p.id == id) {
+            person.pcs.push((ip, on));
             continue;
         }
-        let Ok(ips) = peer.GetNamedArray(&HSTRING::from("TailscaleIPs")) else { continue };
-        for ip in ips {
-            if let Ok(ip) = ip.GetString()?.to_string_lossy().parse()
-                && found.insert(ip)
-            {
-                all.push(ip);
-            }
+        // Someone may be without either.
+        let of = |what: &str| inside(&users, &id).and_then(|user| words(&user, what)).unwrap_or_default();
+        let login = of("LoginName");
+        let name = Some(of("DisplayName")).filter(|n| !n.trim().is_empty());
+        let name = name.unwrap_or_else(|| login.split('@').next().unwrap_or_default().into());
+        logins.push(login);
+        found.push(Person { id, name, mine: Some(user) == own, pcs: vec![(ip, on)] });
+    }
+    // Two of the same name have to be told apart.
+    let names: Vec<_> = found.iter().map(|p| p.name.to_lowercase()).collect();
+    for (person, login) in found.iter_mut().zip(&logins) {
+        if names.iter().filter(|n| **n == person.name.to_lowercase()).count() > 1 {
+            person.name = format!("{} ({login})", person.name);
         }
     }
-    Ok(all)
+    found.sort_by_key(|p| (p.mine, p.name.to_lowercase()));
+    Ok(found)
 }
 
 #[cfg(test)]
@@ -76,20 +107,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_pcs_that_are_on_and_could_have_beam() {
-        let status = r#"{ "Version": "1", "Self": { "TailscaleIPs": ["100.64.0.1"], "Online": true, "OS": "windows" }, "Peer": {
-            "a": { "OS": "windows", "Online": true, "TailscaleIPs": ["100.64.0.2", "fd7a:115c:a1e0::2"] },
-            "b": { "OS": "", "Online": true, "ShareeNode": true, "TailscaleIPs": ["100.64.0.3"] },
-            "c": { "OS": "windows", "Online": false, "TailscaleIPs": ["100.64.0.4"] },
-            "d": { "OS": "android", "Online": true, "TailscaleIPs": ["100.64.0.5"] },
-            "e": { "OS": "windows", "Online": true, "TailscaleIPs": null },
-            "f": { "OS": "windows", "Online": true, "TailscaleIPs": ["nonsense", "100.64.0.2"] },
-            "g": { "OS": "windows", "Online": true, "Tags": ["tag:server"], "TailscaleIPs": ["100.64.0.6"] },
-            "h": { "OS": "windows", "Online": true, "ExitNodeOption": true, "TailscaleIPs": ["100.64.0.7"] } } }"#;
+    fn people_and_not_phones_or_servers() {
+        let status = r#"{ "Self": { "TailscaleIPs": ["100.64.0.1"], "UserID": 1, "OS": "windows" },
+          "User": { "1": { "DisplayName": "Me" }, "2": { "DisplayName": "Ben", "LoginName": "ben@example.com" },
+            "4132091516275892": { "DisplayName": " ", "LoginName": "anna@example.com" }, "9": { "DisplayName": "servers" },
+            "5": { "DisplayName": "ben", "LoginName": "ben@example.org" } },
+          "Peer": {
+            "a": { "UserID": 2, "OS": "windows", "Online": true, "TailscaleIPs": ["fd7a:115c:a1e0::2", "100.64.0.2"] },
+            "b": { "UserID": 4132091516275892, "OS": "", "ShareeNode": true, "Online": true, "TailscaleIPs": ["100.64.0.3"] },
+            "c": { "UserID": 2, "OS": "windows", "Online": false, "TailscaleIPs": ["100.64.0.4"] },
+            "d": { "UserID": 2, "OS": "android", "Online": true, "TailscaleIPs": ["100.64.0.5"] },
+            "e": { "UserID": 2, "OS": "windows", "Online": true, "TailscaleIPs": null },
+            "f": { "UserID": 9, "OS": "windows", "Online": true, "Tags": ["tag:server"], "TailscaleIPs": ["100.64.0.6"] },
+            "h": { "UserID": 5, "OS": "windows", "Online": true, "TailscaleIPs": ["100.64.0.8"] },
+            "g": { "UserID": 1, "OS": "windows", "Online": true, "TailscaleIPs": ["100.64.0.7"] } } }"#;
+        let ip = |n| Ipv4Addr::new(100, 64, 0, n);
+        let person = |id: &str, name: &str, mine, pcs: &[(u8, bool)]| Person {
+            id: id.into(),
+            name: name.into(),
+            mine,
+            pcs: pcs.iter().map(|(n, on)| (ip(*n), *on)).collect(),
+        };
         let mut found = read(status).unwrap();
-        found.sort();
-        assert_eq!(found, [Ipv4Addr::new(100, 64, 0, 2), Ipv4Addr::new(100, 64, 0, 3)]);
-        for none in [r#"{ "Peer": null }"#, "{}"] {
+        let anna = person("4132091516275892", "anna", false, &[(3, true)]);
+        let ben = person("2", "Ben (ben@example.com)", false, &[(2, true), (4, false)]);
+        let other = person("5", "ben (ben@example.org)", false, &[(8, true)]);
+        found.iter_mut().for_each(|p| p.pcs.sort());
+        assert_eq!(found, [anna, ben, other, person("1", "Me", true, &[(7, true)])]);
+        for none in [r#"{ "Peer": null, "User": null }"#, "{}"] {
             assert!(read(none).unwrap().is_empty());
         }
         assert!(read("Tailscale is stopped.").is_err());

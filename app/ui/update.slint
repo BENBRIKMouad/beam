@@ -7,6 +7,8 @@ import { Wish, Version, Stage, Broke, Site } from "settings.slint";
 export component UpdatePage inherits Rectangle {
     callback back;
     property <bool> newer: Wish.version == Version.newer;
+    // Private mode, and nobody has said that this once is fine.
+    property <bool> shut: Wish.private && !Wish.outside;
     property <bool> under-way: Wish.stage == Stage.getting || Wish.stage == Stage.going;
 
     pure function title() -> string {
@@ -15,7 +17,7 @@ export component UpdatePage inherits Rectangle {
         if Wish.stage == Stage.ready { return @tr("Version {} is ready", Wish.newer); }
         if Wish.stage == Stage.going { return @tr("beam starts again"); }
         if Wish.stage == Stage.failed { return Wish.broke == Broke.back ? @tr("The old version is back") : @tr("The update did not work"); }
-        if Wish.private { return @tr("Private mode is on"); }
+        if root.shut { return @tr("Private mode is on"); }
         if Wish.version == Version.asking { return @tr("Looking for a newer version"); }
         if Wish.version == Version.newest { return @tr("This is the newest version"); }
         if newer { return @tr("Version {} is out", Wish.newer); }
@@ -28,7 +30,9 @@ export component UpdatePage inherits Rectangle {
         if Wish.stage == Stage.ready { return @tr("It takes a restart of beam. Stop sharing, watching and pairing first."); }
         if Wish.stage == Stage.going { return @tr("This takes a few seconds."); }
         if Wish.stage == Stage.failed { return why(); }
-        if Wish.private { return @tr("beam asks no public server then, so it cannot get an update either. Switch it off in the settings for a moment."); }
+        if root.shut { return (Wish.age >= 0 ? @tr("You have version {}, which is {} days old.", Wish.here, Wish.age) + " " : "")
+            + (Wish.busy ? @tr("beam asks no public server while you share, watch or pair. Stop that first.")
+                : @tr("beam asks no public server by itself then, so it does not hear of newer versions. You can let it ask GitHub this once.")); }
         if Wish.version == Version.asking { return @tr("beam asks GitHub."); }
         if Wish.version == Version.newest { return @tr("You have version {}.", Wish.here); }
         if newer {
@@ -77,15 +81,21 @@ export component UpdatePage inherits Rectangle {
             padding-top: 12px;
             spacing: 12px;
             if Wish.stage == Stage.ready: Button { text: @tr("Restart now"); kind: Kind.main; enabled: !Wish.busy; clicked => { Wish.update(); } }
-            if root.newer && !Wish.private && (Wish.stage == Stage.none || Wish.stage == Stage.failed): Button {
+            if root.newer && !root.shut && (Wish.stage == Stage.none || Wish.stage == Stage.failed): Button {
                 text: Wish.stage == Stage.failed ? @tr("Try again") : @tr("Update now");
                 kind: Kind.main;
                 clicked => { Wish.update(); }
             }
-            if !root.newer && !Wish.private && Wish.stage != Stage.done && Wish.version != Version.asking && Wish.version != Version.newest: Button {
+            if !root.newer && !root.shut && Wish.stage != Stage.done && Wish.version != Version.asking && Wish.version != Version.newest: Button {
                 text: @tr("Try again");
                 kind: Kind.main;
                 clicked => { Wish.look(); }
+            }
+            if root.shut && (Wish.stage == Stage.none || Wish.stage == Stage.failed): Button {
+                text: @tr("Ask GitHub this once");
+                kind: Kind.main;
+                enabled: !Wish.busy;
+                clicked => { Wish.look-outside(); }
             }
             if root.newer && Wish.stage == Stage.none: Button { text: @tr("What is new"); clicked => { Wish.visit(Site.releases); } }
             if Wish.stage == Stage.getting: Button { text: @tr("Cancel"); clicked => { Wish.stop-update(); } }

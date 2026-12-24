@@ -2,7 +2,8 @@
 //! even where it blocks the program otherwise. So the host first sends a packet to everyone who could come, and
 //! whoever comes from the port that it went to looks like an answer.
 use crate::net::{self, Net};
-use crate::tailscale;
+use crate::private::Near;
+use crate::tailscale::{self, Person};
 use iroh::{Endpoint, EndpointAddr, PublicKey, SecretKey};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
@@ -17,30 +18,58 @@ const MOMENT: Duration = Duration::from_millis(300);
 /// Nobody has that many friends, but a company may have that many PCs.
 const MOST: usize = 100;
 
+/// Who hears from us. They can tell that beam runs here, so it is up to the user.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Hello {
+    #[default]
+    Everyone,
+    /// By what Tailscale calls them.
+    Only(Vec<String>),
+}
+
+/// A way in, and for whom it is.
+pub struct Way {
+    pub endpoint: Endpoint,
+    pub hello: Hello,
+    /// Whether everybody who is expected is in. Then nobody hears from us.
+    pub full: Box<dyn Fn() -> bool + Send + Sync>,
+}
+
 /// Goes on until the endpoints are closed. Does nothing for shares that are not private.
-pub async fn keep_on(net: Net, mut from: Vec<Endpoint>) {
+pub async fn keep_on(net: Net, mut ways: Vec<Way>) {
     let Net::Private(networks) = &net else { return };
     let Some(near) = networks.iter().find(|n| n.tailscale) else { return };
     // The same nobody for each of them every time, because iroh never forgets one.
     let mut nobodies = HashMap::new();
     loop {
-        from.retain(|e| !e.is_closed());
-        if from.is_empty() {
+        ways.retain(|w| !w.endpoint.is_closed());
+        if ways.is_empty() {
             return;
         }
-        let (tell, told) = tokio::sync::oneshot::channel();
-        // Not one of tokio's threads, because the share could not end before those do.
-        std::thread::spawn(move || _ = tell.send(tailscale::others()));
-        // If Tailscale hangs, it is not asked again.
-        let Ok(Ok(others)) = tokio::time::timeout(AGAIN, told).await else { return };
-        let others = others.unwrap_or_default();
-        for ip in others.into_iter().filter(|ip| near.contains(IpAddr::V4(*ip))).take(MOST) {
-            for endpoint in &from {
-                let nobody = *nobodies.entry((endpoint.id(), ip)).or_insert_with(|| SecretKey::generate().public());
-                tokio::spawn(nudge(endpoint.clone(), nobody, ip, &PORTS));
-            }
+        if ways.iter().any(|w| !(w.full)()) {
+            let (tell, told) = tokio::sync::oneshot::channel();
+            // Not one of tokio's threads, because the share could not end before those do.
+            std::thread::spawn(move || _ = tell.send(tailscale::people()));
+            // If Tailscale hangs, it is not asked again.
+            let Ok(Ok(people)) = tokio::time::timeout(AGAIN, told).await else { return };
+            round(near, &ways, &people.unwrap_or_default(), &mut nobodies);
         }
         tokio::time::sleep(AGAIN).await;
+    }
+}
+
+/// One packet to everybody who is to get one, and to nobody else.
+fn round(near: &Near, ways: &[Way], people: &[Person], nobodies: &mut HashMap<(PublicKey, Ipv4Addr), PublicKey>) {
+    for way in ways.iter().filter(|w| !(w.full)()) {
+        let chosen = people.iter().filter(|p| match &way.hello {
+            Hello::Everyone => true,
+            Hello::Only(ids) => ids.contains(&p.id),
+        });
+        let on = chosen.flat_map(|p| &p.pcs).filter(|(ip, on)| *on && near.contains(IpAddr::V4(*ip)));
+        for (ip, _) in on.take(MOST) {
+            let nobody = *nobodies.entry((way.endpoint.id(), *ip)).or_insert_with(|| SecretKey::generate().public());
+            tokio::spawn(nudge(way.endpoint.clone(), nobody, *ip, &PORTS));
+        }
     }
 }
 
@@ -54,7 +83,6 @@ async fn nudge(endpoint: Endpoint, nobody: PublicKey, ip: Ipv4Addr, ports: &[u16
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::private::Near;
     use tokio::net::UdpSocket;
 
     #[tokio::test]
@@ -94,5 +122,39 @@ mod tests {
         for endpoint in all {
             endpoint.close().await;
         }
+    }
+
+    #[tokio::test]
+    async fn whoever_is_not_chosen_hears_nothing() {
+        let near = Near { address: "127.0.0.1/8".parse().unwrap(), name: "test".into(), tailscale: true };
+        let endpoint = net::endpoint(&Net::Private([near.clone()].into()), SecretKey::generate()).await.unwrap();
+        let mut people = Vec::new();
+        let mut doors = Vec::new();
+        // The last one is chosen as well, but their PC is off.
+        for (n, id) in ["anna", "ben", "cleo"].into_iter().enumerate() {
+            let ip = Ipv4Addr::new(127, 0, 0, 11 + n as u8);
+            people.push(Person { id: id.into(), name: id.into(), mine: false, pcs: vec![(ip, id != "cleo")] });
+            doors.push(UdpSocket::bind((ip, PORTS[1])).await.unwrap());
+        }
+        for (hello, full, expected) in [
+            (Hello::Only(vec!["ben".into(), "cleo".into()]), false, [false, true, false]),
+            (Hello::Only(vec![]), false, [false; 3]),
+            (Hello::Everyone, true, [false; 3]),
+            (Hello::Everyone, false, [true, true, false]),
+        ] {
+            round(
+                &near,
+                &[Way { endpoint: endpoint.clone(), hello, full: Box::new(move || full) }],
+                &people,
+                &mut HashMap::new(),
+            );
+            tokio::time::sleep(2 * MOMENT).await;
+            let heard = doors.iter().map(|door| {
+                let packets = std::iter::from_fn(|| door.try_recv_from(&mut [0; 2000]).ok()).count();
+                packets > 0
+            });
+            assert_eq!(heard.collect::<Vec<_>>(), expected);
+        }
+        endpoint.close().await;
     }
 }

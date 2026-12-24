@@ -369,6 +369,8 @@ export component Sharing inherits Rectangle {
 // What is left of it beside a game.
 export component SmallBar inherits Rectangle {
     in property <int> viewers;
+    // Who has just come, for a moment.
+    in property <string> news;
     callback pause;
     callback stop;
     callback expand;
@@ -395,7 +397,7 @@ export component SmallBar inherits Rectangle {
         Words { text: Theme.paused ? @tr("Paused") : @tr("Live"); font-weight: 600; color: root.ink; }
         Rectangle { width: 8px; }
         Changing {
-            text: root.viewers == 1 ? @tr("1 watching") : @tr("{} watching", root.viewers);
+            text: root.news != "" ? root.news : root.viewers == 1 ? @tr("1 watching") : @tr("{} watching", root.viewers);
             size: Theme.small;
             ink: root.ink;
             horizontal-stretch: 1;

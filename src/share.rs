@@ -9,11 +9,13 @@ use crate::net::{self, Bye, Net, Route, WANT_KEY, Welcome, frame_header};
 use crate::pace::{Adapt, Flow, Sample, Verdict};
 use crate::private;
 use crate::sound::Quality;
+use crate::strangers::Strangers;
 use anyhow::{Context, Result, bail, ensure};
 use bytes::Bytes;
 use iroh::endpoint::{ConnectOptions, Connection, RecvStream, SendStream, VarInt};
 use iroh::{Endpoint, PublicKey, SecretKey};
 use std::collections::{HashSet, VecDeque};
+use std::net::IpAddr;
 use std::sync::atomic::{
     AtomicBool, AtomicU64,
     Ordering::{Relaxed, Release},
@@ -30,8 +32,8 @@ const PUBLIC_RELAY_RATE: u64 = 8_000_000;
 const PATIENCE: Duration = Duration::from_secs(5);
 /// Time for a friend to find the best way in.
 const FINDING: Duration = Duration::from_secs(30);
-/// Strangers being checked at once.
-const STRANGERS: usize = 16;
+/// Places on top of two for each viewer, for those who have the code and are not in yet.
+const SPARE: usize = 16;
 /// Connections of one paired friend at once. Coming in takes up to two, and a dropped one may still be there.
 const TRIES_OF_A_FRIEND: usize = 8;
 
@@ -144,8 +146,8 @@ impl Room {
             removed: Mutex::new(HashSet::new()),
             count: AtomicU64::new(0),
             // A friend who comes back takes another place while the old connection times out.
-            friends: Arc::new(Semaphore::new(2 * max_viewers + STRANGERS)),
-            undecided: Arc::new(Semaphore::new(2 * max_viewers + STRANGERS)),
+            friends: Arc::new(Semaphore::new(2 * max_viewers + SPARE)),
+            undecided: Arc::new(Semaphore::new(2 * max_viewers + SPARE)),
         })
     }
 
@@ -206,6 +208,21 @@ impl Room {
             held_back: m.held_back,
         };
         members.iter().map(watcher).collect()
+    }
+
+    /// Where each paired friend is who watches, by what we know them by.
+    pub fn whereabouts(&self) -> Vec<(PublicKey, IpAddr)> {
+        let members = self.members.lock().unwrap();
+        members.iter().filter(|m| m.friend.is_some()).filter_map(|m| Some((m.guest, Route::origin(&m.connection)?))).collect()
+    }
+
+    /// As many watch as can.
+    pub fn is_full(&self) -> bool {
+        self.members.lock().unwrap().len() >= self.max_viewers
+    }
+
+    pub fn has(&self, guest: PublicKey) -> bool {
+        self.members.lock().unwrap().iter().any(|m| m.guest == guest)
     }
 
     /// Hangs up on a viewer, whose identity cannot come back.
@@ -289,7 +306,7 @@ impl Room {
 
     /// Lets viewers in until the endpoint closes.
     async fn serve(self: Arc<Self>, net: Net, endpoint: Endpoint, entry: Arc<Entry>) {
-        let strangers = Arc::new(Semaphore::new(STRANGERS));
+        let strangers = Strangers::default();
         // One friend cannot take the places of the others.
         let own = Arc::new(Semaphore::new(TRIES_OF_A_FRIEND));
         while let Some(incoming) = endpoint.accept().await {
@@ -297,10 +314,7 @@ impl Room {
                 incoming.ignore();
                 continue;
             }
-            let Ok(permit) = strangers.clone().try_acquire_owned() else {
-                incoming.refuse();
-                continue;
-            };
+            let Some((incoming, place)) = strangers.admit(incoming) else { continue };
             let (room, net, entry, own) = (self.clone(), net.clone(), entry.clone(), own.clone());
             // Each viewer has a link of their own, so a speed of their own.
             let flow = Flow::new(self.orders.bitrate.load(Relaxed));
@@ -315,6 +329,7 @@ impl Room {
                     anyhow::Ok((connection, talk, number?))
                 };
                 let Ok(Ok((connection, mut talk, number))) = timeout(PATIENCE, checked).await else { return };
+                place.passed();
                 let _hang_up = Close(&connection);
                 tokio::spawn(private::guard(net.clone(), connection.clone()));
                 let known = match &entry.friend {
@@ -333,7 +348,6 @@ impl Room {
                 let Ok(friend) = places.clone().try_acquire_owned() else {
                     return if known.is_some() { Bye::Full } else { Bye::Busy }.say(&connection);
                 };
-                drop(permit);
                 let asked = room.clone().ask(known, entry.clone(), connection.clone(), number);
                 let back = tokio::spawn(room.clone().call_back(net, entry.clone(), connection.clone(), friend, asked.clone()));
                 if let Ok(Ok(av1)) = timeout(FINDING, Self::come_in(&mut talk.1)).await {
@@ -975,11 +989,39 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn strangers_cannot_keep_friends_out() {
+        let rig = Rig::new(1).await;
+        // They go on coming, and never say anything.
+        let flood = tokio::spawn({
+            let (viewer, address) = (rig.viewer.clone(), rig.address());
+            async move {
+                let mut all = JoinSet::new();
+                loop {
+                    let (viewer, address) = (viewer.clone(), address.clone());
+                    all.spawn(async move {
+                        let connection = viewer.connect(address, net::ALPN).await;
+                        tokio::time::sleep(Duration::from_secs(30)).await;
+                        drop(connection);
+                    });
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+        });
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        // From elsewhere, and in one try. By now the host wants to see that they are really there.
+        let elsewhere = Net::Loopback((Ipv4Addr::new(127, 0, 0, 2), 0).into());
+        let door = Door::new(elsewhere, rig.address(), Secrets::derive(CODE), false, SecretKey::generate()).await.unwrap();
+        let joined = timeout(Duration::from_secs(3), door.join()).await;
+        flood.abort();
+        joined.expect("they waited in vain").unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn friends_who_never_come_in_cannot_pile_up() {
         let rig = Rig::new(1).await;
         let door = rig.door(CODE, true).await;
         let mut held = Vec::new();
-        for _ in 0..2 + STRANGERS {
+        for _ in 0..2 + SPARE {
             let connection = door.endpoint.connect(rig.address(), net::ALPN).await.unwrap();
             let talk = door.knock(&connection).await.unwrap();
             held.push((connection, talk));
@@ -993,7 +1035,7 @@ mod tests {
         assert_eq!(Bye::from(&one_more), Some(Bye::Full));
         // Their places are free again once they leave.
         held.clear();
-        while rig.room.friends.available_permits() < 2 + STRANGERS {
+        while rig.room.friends.available_permits() < 2 + SPARE {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
@@ -1165,7 +1207,7 @@ mod tests {
         let (_connection, _talk, (mut say, mut hear)) = unknown(&rig, &rig.door(CODE, false).await).await;
         say.write_all(&[net::NUMBER]).await.unwrap();
         hear.read_exact(&mut [0; 32]).await.unwrap();
-        assert_eq!(rig.room.friends.available_permits(), 2 + STRANGERS);
+        assert_eq!(rig.room.friends.available_permits(), 2 + SPARE);
     }
 
     #[tokio::test(flavor = "multi_thread")]

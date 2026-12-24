@@ -37,6 +37,10 @@ if ($NewKey) {
 $version = [regex]::Match((Get-Content -Raw app\Cargo.toml), '(?m)^version = "(.+)"').Groups[1].Value
 $tag = "v$version"
 if (-not (Test-Path "$keys\key.txt")) { throw "the key is not on this PC. It belongs into $keys\key.txt" }
+# Only looks whether it is there. Any program of this user could read it, and sign versions for everybody.
+if (Test-Path "$keys\BACKUP*") {
+    throw "the backup of the key still lies in plain text in $keys. Move it to a password manager or a USB stick first"
+}
 $commit = git rev-parse HEAD
 if (-not $Again) {
     if (git status --porcelain --untracked-files=no) { throw 'there are changes that are not committed' }
@@ -56,7 +60,8 @@ elseif ((git rev-parse "$tag^{commit}") -ne $commit) { throw "$tag is another co
 
 "Waiting for GitHub to build $tag"
 $run = foreach ($try in 1..30) {
-    $id = gh run list -R $repo --workflow release.yml --commit $commit --json databaseId --jq '.[0].databaseId'
+    # Only what the tag has started. Whoever took over the account could start others for the same commit.
+    $id = gh run list -R $repo --workflow release.yml --event push --branch $tag --commit $commit --json databaseId --jq '.[0].databaseId'
     if ($id) { $id; break }
     Start-Sleep 4
 }

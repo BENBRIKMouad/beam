@@ -4,7 +4,8 @@ use crate::event::{Failure, Tell, Unpaired};
 use crate::friends::{Book, Friend, check_name};
 use crate::net::{self, Net};
 use crate::pace::Flow;
-use crate::{private, watch};
+use crate::strangers::Strangers;
+use crate::{engine, private, watch};
 use anyhow::{Context, Result, bail, ensure};
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr, SecretKey};
@@ -38,15 +39,16 @@ pub struct Partner {
 
 /// Waits for the friend. Only the first one with the code gets a try, so nobody can go on guessing the number.
 pub async fn wait(net: &Net, endpoint: &Endpoint, secrets: Arc<Secrets>) -> Result<Partner> {
-    let mut arriving = JoinSet::new();
+    let (mut arriving, strangers) = (JoinSet::new(), Strangers::default());
     let (connection, mut talk) = loop {
         tokio::select! {
-            incoming = endpoint.accept(), if arriving.len() < 16 => {
+            incoming = endpoint.accept() => {
                 let incoming = incoming.context("the network is gone")?;
                 if !private::allows(net, &incoming.remote_addr().into()) {
                     incoming.ignore();
                     continue;
                 }
+                let Some((incoming, place)) = strangers.admit(incoming) else { continue };
                 let config = endpoint.create_server_config_builder(vec![ALPN.to_vec()]);
                 let config = Arc::new(config.set_transport_config(net::transport(Flow::new(1_000_000), true)).build());
                 let secrets = secrets.clone();
@@ -59,6 +61,7 @@ pub async fn wait(net: &Net, endpoint: &Endpoint, secrets: Arc<Secrets>) -> Resu
                         net::Bye::WrongCode.say(&connection);
                         bail!("wrong code");
                     }
+                    place.passed();
                     Ok((connection, (say, hear)))
                 }));
             }
@@ -130,7 +133,7 @@ impl Partner {
             anyhow::Ok(())
         };
         timeout(THINKING, both).await.context(left())?.context(left())?;
-        Ok(Friend { name, secret, first: self.first, ask: false })
+        Ok(Friend { name, secret, first: self.first, ask: true })
     }
 }
 
@@ -177,6 +180,7 @@ pub async fn run<A: Future<Output = Result<Option<String>>>>(
             }
         };
         let number = partner.number.clone();
+        let origin = net::Route::origin(&partner.connection);
         let friend = partner
             .agree(async {
                 let name = ask(number).await?;
@@ -189,7 +193,11 @@ pub async fn run<A: Future<Output = Result<Option<String>>>>(
             })
             .await?;
         let name = friend.name.clone();
-        book.add(friend)?;
+        book.add(friend.clone())?;
+        if let Some(ip) = origin {
+            // The program may end right after this.
+            _ = timeout(Duration::from_secs(2), engine::remember(book.clone(), friend, ip)).await;
+        }
         Ok(name)
     };
     let result = result.await;

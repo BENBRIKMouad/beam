@@ -66,7 +66,7 @@ export component Question inherits Rectangle {
                 Small { text: @tr("{} s left", root.left); }
             }
             Small {
-                text: root.friend != "" ? @tr("Your paired friend. You chose to be asked each time.")
+                text: root.friend != "" ? @tr("Your paired friend. beam asks until you switch that off on their page.")
                     : root.address == "" ? @tr("Someone has your code. beam cannot see from where.") : @tr("Someone at {} has your code.", root.address);
                 wrap: word-wrap;
             }
@@ -76,7 +76,8 @@ export component Question inherits Rectangle {
             Digits { text: root.number; accessible-label: @tr("Your number is {}", root.number); }
         }
         Words {
-            text: @tr("Ask your friend for the number on their screen. Let them in only if it is the same.");
+            text: @tr("Ask your friend for the number on their screen. Let them in only if it is the same.")
+                + (root.friend == "" ? " " + @tr("If they already see a picture, refuse: it is not yours.") : "");
             wrap: word-wrap;
         }
         Rectangle { vertical-stretch: 1; }

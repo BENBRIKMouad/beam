@@ -144,6 +144,8 @@ export global Say {
     pure public function paused() -> string { @tr("Paused by your friend") }
     pure public function lost() -> string { @tr("Connection lost, reconnecting") }
     pure public function slower() -> string { @tr("The connection is slow, so the picture is smaller for now") }
+    pure public function doubt() -> string { @tr("Has your friend not let you in yet? Then this is not their screen, so close it") }
+    pure public function came(name: string) -> string { name == "" ? @tr("Someone is watching") : @tr("{} is watching", name) }
     pure public function echo() -> string { @tr("If your friend hears themselves, press M to mute") }
     pure public function screen() -> string { @tr("Your friend's screen") }
     pure public function screen-of(name: string) -> string { @tr("{}'s screen", name) }
@@ -169,6 +171,7 @@ export global Say {
     pure public function copied-one() -> string { @tr("You have copied a code.") }
     pure public function no-address() -> string { @tr("Private mode is on, so this needs the address too.") }
     pure public function tailscale() -> string { @tr("Over Tailscale") }
+    pure public function own-pcs() -> string { @tr("Your other PCs") }
     pure public function network(name: string) -> string { @tr("In the same network ({})", name) }
     pure public function keys-taken(keys: string) -> string { @tr("Another program uses {} already, so nothing was changed.", keys) }
     pure public function keys-answer(keys: string) -> string { @tr("beam uses {} to answer who may watch. Try others.", keys) }

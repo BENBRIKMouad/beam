@@ -20,6 +20,7 @@ use beam::pause::Pause;
 use beam::peek::Small;
 use beam::private;
 use beam::release::Release;
+use beam::tailscale::Person;
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -34,9 +35,11 @@ use std::time::{Duration, Instant};
 mod around;
 mod friends;
 mod gate;
+mod hello;
 mod updating;
 pub use around::speak;
 pub use friends::show_friends;
+pub use hello::show_people;
 
 thread_local!(static APP: RefCell<Weak<App>> = RefCell::default());
 
@@ -142,6 +145,8 @@ struct App {
     pairing: RefCell<Option<friends::Paired>>,
     /// What the firewall does at the addresses of a private share.
     doors: RefCell<HashMap<IpAddr, Door>>,
+    /// Everybody in our Tailscale, in private mode.
+    people: RefCell<Vec<Person>>,
     /// What was watched last, for another try.
     last: RefCell<Option<Goal>>,
     /// Something in the clipboard that is offered.
@@ -184,6 +189,8 @@ struct Shared {
     running: Arc<Running>,
     thread: JoinHandle<()>,
     asking: Option<Asking>,
+    /// When somebody was let in last.
+    yes: Option<Instant>,
 }
 
 /// What both threads know about a share.
@@ -248,6 +255,7 @@ pub fn run(motion: Motion, light: Option<bool>, aside: bool, updated: Option<boo
         monitors: Default::default(),
         pairing: Default::default(),
         doors: Default::default(),
+        people: Default::default(),
         last: Default::default(),
         copied: Default::default(),
         volume: 1.0.into(),
@@ -365,6 +373,7 @@ impl App {
         wish.on_use_relay(|| later(App::use_relay));
         wish.on_visit(native::open);
         wish.on_look(|| later(App::look));
+        wish.on_look_outside(|| later(App::look_outside));
         wish.on_update(|| later(App::update));
         wish.on_stop_update(|| later(App::stop_update));
         w.on_types(|text| code::types(&text));
@@ -380,11 +389,13 @@ impl App {
         w.set_quality(choices.quality as i32);
         w.set_tune(choices.tune.is_some());
         show_settings(w, &choices.settings);
+        wish.set_age(updates::age());
         w.set_windows(ModelRc::new(VecModel::<Source>::default()));
         w.set_monitors(ModelRc::new(VecModel::<Source>::default()));
         w.set_viewers(ModelRc::new(VecModel::<Viewer>::default()));
         drop(choices);
         self.connect_friends();
+        self.connect_people();
         self.typed("");
     }
 
@@ -419,9 +430,14 @@ impl App {
             self.window.set_ask(true);
             self.window.set_sure(false);
         }
+        if matches!(page, Page::Picker | Page::Pair) {
+            self.look_for_people();
+        }
         self.pair_page(page == Page::Pair);
         if page == Page::Update {
             self.update_page();
+        } else {
+            self.window.global::<Wish>().set_outside(false);
         }
         if page == Page::Home {
             self.list_friends();
@@ -594,6 +610,7 @@ impl App {
                 leave_out: choices.settings.leave_out(),
                 upload: choices.settings.most(),
                 tell_friends: choices.settings.tell,
+                hello: choices.settings.hello.clone(),
             };
             self.share(options, Sharing::new(what, people, format.bitrate), code, monitor);
         }
@@ -668,7 +685,7 @@ impl App {
         self.window.set_copied(false);
         self.window.set_preview(Image::default());
         fill::<Viewer>(&self.window.get_viewers(), Vec::new());
-        self.share.replace(Some(Shared { id, state, code, sound, monitor, running, thread, asking: None }));
+        self.share.replace(Some(Shared { id, state, code, sound, monitor, running, thread, asking: None, yes: None }));
         self.start_clock();
         self.echo();
     }
@@ -676,6 +693,13 @@ impl App {
     fn share_told(&self, id: u64, event: Event) {
         let mut share = self.share.borrow_mut();
         let Some(share) = share.as_mut().filter(|s| s.id == id) else { return };
+        // Whoever got in with a yes just now is no news.
+        if let Event::Joined { viewer, .. } = &event
+            && share.yes.is_none_or(|yes| yes.elapsed() > Duration::from_secs(10))
+        {
+            let viewer = viewer.clone();
+            later(move |app| app.came(viewer));
+        }
         match share.state.hear(event) {
             Todo::Nothing => {}
             Todo::StopAsking => share.asking = None,
@@ -742,6 +766,7 @@ impl App {
         // Too quick to have been read. The question stays.
         if !matches!(answered, Some(Err(beam::event::NoAnswer::TooQuick))) {
             (share.asking, share.state.question) = (None, None);
+            share.yes = yes.then(Instant::now).or(share.yes);
         }
     }
 
@@ -946,6 +971,7 @@ impl App {
         match event {
             Event::Announced { number } => self.window.set_number(number.into()),
             Event::Window(Act::Opened(video)) => {
+                watch.state.doubt = watch.friend.is_none().then(|| Instant::now() + engine::DOUBT);
                 let volume = self.volume_of(watch.tag.as_deref());
                 watch.remote.volume((volume * 100.0) as u32);
                 watch.overlay = self.overlay(video, watch.friend.as_deref(), volume).ok();
@@ -1227,6 +1253,7 @@ impl Watched {
     fn write(&self, window: &MainWindow) {
         let say = window.global::<Say>();
         let line = self.state.line().map(|line| match line {
+            Line::Doubt => say.invoke_doubt(),
             Line::Paused => say.invoke_paused(),
             Line::Lost => say.invoke_lost(),
             Line::Slower => say.invoke_slower(),

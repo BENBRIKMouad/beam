@@ -132,11 +132,14 @@ pub struct Watching {
     pub over: Option<(Trouble, String)>,
     /// Until when to say that two shares with sound can echo.
     pub echo: Option<Instant>,
+    /// Until when to say what gives a false host away.
+    pub doubt: Option<Instant>,
 }
 
 /// What to say over the picture.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Line {
+    Doubt,
     Paused,
     Lost,
     Slower,
@@ -173,7 +176,10 @@ impl Watching {
     }
 
     pub fn line(&self) -> Option<Line> {
-        if self.lost {
+        // First, because a false host can cause all the others.
+        if self.doubt.is_some_and(|until| Instant::now() < until) {
+            Some(Line::Doubt)
+        } else if self.lost {
             Some(Line::Lost)
         } else if self.paused {
             Some(Line::Paused)

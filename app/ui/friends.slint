@@ -1,7 +1,8 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Words, Small, Title, Button, IconButton, Kind, Field } from "widgets.slint";
+import { Words, Small, Title, Button, IconButton, Kind, Field, Along } from "widgets.slint";
 import { Card, Told, OnOff } from "settings.slint";
+import { Hello, Hearers } from "hello.slint";
 import { Answer, Digits } from "question.slint";
 import { Way, Ways } from "sharing.slint";
 
@@ -117,6 +118,7 @@ component Naming inherits Center {
 }
 
 component Start inherits VerticalLayout {
+    callback show(length, length);
     alignment: start;
     spacing: 16px;
     Words {
@@ -163,6 +165,13 @@ component Start inherits VerticalLayout {
                     Note { text: Pals.code-note; wrong: Pals.code-wrong; }
                 }
             }
+        }
+    }
+    if Hello.people.length > 0: Card {
+        Hearers {
+            padding: 24px;
+            pairing: true;
+            reached(y, height) => { root.show(y, height); }
         }
     }
 }
@@ -246,7 +255,24 @@ export component PairPage inherits Rectangle {
             }
             Rectangle {
                 vertical-stretch: 1;
-                if Pals.step == Step.start: Start { width: 100%; height: 100%; }
+                if Pals.step == Step.start: HorizontalLayout {
+                    x: 0;
+                    width: parent.width + 24px;
+                    height: 100%;
+                    spacing: 12px;
+                    page := Flickable {
+                        content-height: start.preferred-height;
+                        start := Start {
+                            width: parent.width;
+                            show(y, height) => { page.content-y = Theme.seen(page.content-y, page.height, y - self.absolute-position.y, height); }
+                        }
+                    }
+                    Along {
+                        at <=> page.content-y;
+                        seen: page.height;
+                        all: page.content-height;
+                    }
+                }
                 if Pals.step == Step.opening: Center { width: 100%; height: 100%; title: @tr("Making a code"); }
                 if Pals.step == Step.inviting: Inviting { width: 100%; height: 100%; exposed: root.exposed; seen: root.seen; }
                 if Pals.step == Step.joining: Center { width: 100%; height: 100%; title: @tr("Looking for your friend"); about: @tr("This can take up to half a minute."); }
@@ -262,7 +288,7 @@ export component PairPage inherits Rectangle {
                     width: 100%;
                     height: 100%;
                     title: @tr("You are paired with {}", Pals.name);
-                    about: @tr("That was needed only once. To let them watch, share with My paired friends. To watch them, click their name on the first page. Neither takes a code.")
+                    about: @tr("That was needed only once. To let them watch, share with My paired friends. To watch them, click their name on the first page. Neither takes a code.") + " " + @tr("beam asks you before they get in, until you switch that off on their page.")
                         + (root.live ? " " + @tr("They can watch from your next share on, not the one that runs now.") : "");
                     HorizontalLayout { alignment: center; Button { text: @tr("Done"); kind: Kind.main; clicked => { root.back(); } } }
                 }

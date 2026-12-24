@@ -9,5 +9,10 @@ fn main() {
         .with_bundled_translations("lang")
         .with_default_translation_context(slint_build::DefaultTranslationContext::None);
     slint_build::compile_with_config("ui/app.slint", config).unwrap();
+    // When this was made, as far as git knows. In private mode, only that says that there may be something newer.
+    let made = std::process::Command::new("git").args(["log", "-1", "--format=%ct"]).output();
+    let made = made.ok().and_then(|o| String::from_utf8(o.stdout).ok()).unwrap_or_default();
+    println!("cargo::rustc-env=BEAM_MADE={}", made.trim());
+    println!("cargo::rerun-if-changed=../.git/logs/HEAD");
     give_icon("../assets/night.ico");
 }

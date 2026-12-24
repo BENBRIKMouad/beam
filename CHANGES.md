@@ -8,6 +8,13 @@
   Windows takes your friend for an answer. Both of you need this version.
 - **Let friends connect.** When the firewall would still keep friends out, beam says so beside the address, before you send it. One click, one question from
   Windows, and it is fixed.
+- **You choose who can tell.** That small packet goes to all your Tailscale friends, or only to those you pick, and to nobody else. A share for paired friends
+  tells only them, once beam knows who they are there.
+- **beam asks about newly paired friends**, until you switch that off for one of them. It also says who comes in without a question.
+- **Somebody who only claims to be your friend is easier to notice.** Whoever watches with a code is told at the start how to see it, and so are you when beam asks.
+- **`beam` in a terminal decodes in a locked-down process**, as the app always did.
+- In private mode beam says how old it is, and asks GitHub for a newer version once if you want it to.
+- Strangers who find the way to your PC cannot keep your friends out by taking all the places.
 - When a private share does not answer, beam finds out whether it is Tailscale that does not reach the other PC, and says so.
 - Arrow keys go through the tabs and through every choice, and Ctrl+Tab to the next tab.
 

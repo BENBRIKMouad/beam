@@ -671,7 +671,7 @@ export component Settings inherits Rectangle {
                                     name: Index.updates.name;
                                     about: Index.updates.about;
                                     warning: !Wish.updates ? ""
-                                        : Wish.private ? @tr("Not while private mode is on.")
+                                        : Wish.private ? @tr("Not while private mode is on.") + (Wish.age >= 0 ? " " + @tr("This version is {} days old.", Wish.age) : "")
                                         : Wish.version == Version.asking ? @tr("Looking")
                                         : Wish.version == Version.newest ? @tr("This is the newest version.")
                                         : Wish.version == Version.newer ? @tr("Version {} is out.", Wish.newer)

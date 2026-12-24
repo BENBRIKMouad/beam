@@ -8,13 +8,14 @@ use crate::code::Secrets;
 use crate::friends::{Book, Friend, today};
 use crate::net::{self, Net};
 use crate::pace::Flow;
+use crate::strangers::Strangers;
 use anyhow::{Result, ensure};
 use iroh::endpoint::{Connection, IdleTimeout, VarInt};
 use iroh::{Endpoint, EndpointAddr, SecretKey};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::runtime::Runtime;
-use tokio::sync::{Notify, Semaphore, watch};
+use tokio::sync::{Notify, watch};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{sleep, timeout};
 
@@ -22,8 +23,6 @@ use tokio::time::{sleep, timeout};
 const ALPN: &[u8] = b"beam-bell/1";
 /// For someone to prove who they are.
 const PATIENCE: Duration = Duration::from_secs(5);
-/// Calls that are being checked at once, for each friend.
-const STRANGERS: usize = 4;
 /// Between two looks at the list of friends and the date.
 const LOOK: Duration = Duration::from_secs(20);
 /// Before a friend who could not be reached is tried again. They may have started their PC by then.
@@ -115,7 +114,7 @@ async fn attend(net: Net, book: Book, look: Arc<Notify>, tell: Heard) {
 
 /// Takes the calls of one friend. Only the newest one counts.
 async fn serve(endpoint: Endpoint, secrets: Arc<Secrets>, name: String, shares: watch::Sender<bool>, tell: Heard) {
-    let strangers = Arc::new(Semaphore::new(STRANGERS));
+    let strangers = Strangers::default();
     let mut checking = JoinSet::new();
     let mut call: Option<Connection> = None;
     let say = |now: bool| {
@@ -133,14 +132,10 @@ async fn serve(endpoint: Endpoint, secrets: Arc<Secrets>, name: String, shares: 
         tokio::select! {
             incoming = endpoint.accept() => {
                 let Some(incoming) = incoming else { return };
-                let Ok(permit) = strangers.clone().try_acquire_owned() else {
-                    incoming.refuse();
-                    continue;
-                };
+                let Some((incoming, place)) = strangers.admit(incoming) else { continue };
                 let config = endpoint.create_server_config_builder(vec![ALPN.to_vec()]).set_transport_config(quiet());
                 let (config, secrets) = (Arc::new(config.build()), secrets.clone());
                 checking.spawn(async move {
-                    let _permit = permit;
                     let checked = async {
                         let connection = incoming.accept_with(config)?.await?;
                         let (mut say, mut hear) = connection.accept_bi().await?;
@@ -151,7 +146,11 @@ async fn serve(endpoint: Endpoint, secrets: Arc<Secrets>, name: String, shares: 
                         say.finish()?;
                         anyhow::Ok(connection)
                     };
-                    timeout(PATIENCE, checked).await
+                    let checked = timeout(PATIENCE, checked).await;
+                    if let Ok(Ok(_)) = checked {
+                        place.passed();
+                    }
+                    checked
                 });
             }
             Some(checked) = checking.join_next() => {

@@ -11,25 +11,27 @@ use crate::friends::{self, Book, Friend};
 use crate::gpu::Gpu;
 use crate::guest::Guests;
 use crate::host::{self, Picture, Source};
-use crate::net::{self, Net};
-use crate::nudge;
+use crate::net::{self, Net, Route};
+use crate::nudge::{self, Hello};
 use crate::pair;
 use crate::pause::{Key, Pause};
 use crate::peek::Small;
-use crate::private::Near;
+use crate::private::{self, Near};
 use crate::share::{self, Entry, Room};
 use crate::sound::{self, Audience};
+use crate::tailscale;
 use crate::viewer::{self, Feed};
 pub use crate::viewer::{Led, TOGGLE_MINI};
 use crate::watch::{Door, Session, Shared};
 use anyhow::{Result, bail, ensure};
 use iroh::{Endpoint, EndpointAddr, PublicKey, SecretKey, TransportAddr};
-use std::net::SocketAddr;
+use std::collections::HashSet;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinSet;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
@@ -52,6 +54,9 @@ pub struct Options {
     pub upload: Option<u64>,
     /// Paired friends hear of it, if they want to.
     pub tell_friends: bool,
+    /// Who hears of a private share, so that the firewall lets them in. Only paired friends do if it is for them, as far
+    /// as it is known who they are in Tailscale.
+    pub hello: Hello,
 }
 
 /// These can change during a share.
@@ -229,7 +234,7 @@ fn audience(target: &Target, leave_out: App) -> Audience {
 
 impl Share {
     pub fn open(net: Net, options: Options, tell: Tell) -> Result<Self> {
-        let Options { target, limits, fps, sound, people, who, without_key, pause_key, leave_out, upload, tell_friends } =
+        let Options { target, limits, fps, sound, people, who, without_key, pause_key, leave_out, upload, tell_friends, hello } =
             options;
         let mut alone = None;
         if let Who::Paired(friends) = &who {
@@ -266,7 +271,9 @@ impl Share {
             Who::Code { code, .. } => {
                 let endpoint = runtime.block_on(share::open(&net, &room, Entry::code(Secrets::derive(&code))))?;
                 opened(&endpoint);
-                runtime.spawn(nudge::keep_on(net.clone(), vec![endpoint.clone()]));
+                let everybody = room.clone();
+                let way = nudge::Way { endpoint: endpoint.clone(), hello, full: Box::new(move || everybody.is_full()) };
+                runtime.spawn(nudge::keep_on(net.clone(), vec![way]));
                 room.tell(Event::Invitation(Invitation::Code { code, places: places(&net, &endpoint) }));
             }
             Who::Paired(friends) => {
@@ -280,7 +287,14 @@ impl Share {
                     entries.push((friend, guest, runtime.block_on(share::open(&net, &room, entry))?));
                 }
                 opened(&entries[0].2);
-                runtime.spawn(nudge::keep_on(net.clone(), entries.iter().map(|(.., e)| e.clone()).collect()));
+                let owners = Book::open()?.owners().unwrap_or_default();
+                let ways = entries.iter().map(|(friend, guest, endpoint)| {
+                    let hello = owners.get(&friend.tag()).map_or(hello.clone(), |id| Hello::Only(vec![id.clone()]));
+                    let (room, id) = (room.clone(), guest.as_ref().map(|(id, _)| *id));
+                    let full = Box::new(move || id.is_some_and(|id| room.has(id) || room.is_removed(id)));
+                    nudge::Way { endpoint: endpoint.clone(), hello, full }
+                });
+                runtime.spawn(nudge::keep_on(net.clone(), ways.collect()));
                 let invited = entries.iter().map(|(f, _, e)| (f.name.clone(), places(&net, e).unwrap_or_default())).collect();
                 room.tell(Event::Invitation(Invitation::Friends(invited)));
                 runtime.spawn(watch_book(Book::open()?, room.clone(), entries));
@@ -378,10 +392,34 @@ fn places(net: &Net, endpoint: &Endpoint) -> Option<Vec<Place>> {
 /// Whom an endpoint is for, what they are known by, and whether to ask about them.
 type Way = (Friend, Option<(PublicKey, Arc<AtomicBool>)>, Endpoint);
 
+/// Keeps who a friend is in Tailscale, if that is how they are connected. The next private share says hello only to them.
+/// Says when that is done.
+pub fn remember(book: Book, friend: Friend, ip: IpAddr) -> oneshot::Receiver<()> {
+    let (tell, told) = oneshot::channel();
+    let in_tailscale = |ip| private::networks().iter().any(|n| n.tailscale && n.contains(ip));
+    std::thread::spawn(move || {
+        if let IpAddr::V4(own) = ip.to_canonical()
+            && in_tailscale(ip)
+            && let Some(owner) = tailscale::owner(own)
+        {
+            _ = book.met(&friend, &owner);
+        }
+        _ = tell.send(());
+    });
+    told
+}
+
 /// Throws out friends who are removed while we share, and asks about others from now on.
 async fn watch_book(book: Book, room: Arc<Room>, mut entries: Vec<Way>) {
+    let mut met = HashSet::new();
     while !entries.is_empty() {
         tokio::time::sleep(Duration::from_secs(1)).await;
+        for (id, ip) in room.whereabouts() {
+            let friend = entries.iter().find(|(_, guest, _)| guest.as_ref().is_some_and(|(g, _)| *g == id));
+            if let Some((friend, ..)) = friend.filter(|_| met.insert((id, ip))) {
+                _ = remember(book.clone(), friend.clone(), ip);
+            }
+        }
         let Ok(now) = book.friends() else { continue };
         for (friend, guest, endpoint) in entries.extract_if(.., |(f, ..)| !now.iter().any(|n| n.secret == f.secret)) {
             room.tell(Event::Removed { name: friend.name });
@@ -420,11 +458,14 @@ impl Drop for Alone {
 /// Our identity, and the secrets we share with the host.
 type Keys = Vec<(SecretKey, Secrets)>;
 
+/// How long to warn of somebody who only claims to be the host, for whoever watches with a code.
+pub const DOUBT: Duration = Duration::from_secs(15);
+
 /// Whom to watch.
 pub struct Host {
     /// Keys to try at once, and for how many seconds.
     tries: Vec<(Keys, u64)>,
-    friend: Option<String>,
+    friend: Option<Friend>,
     _alone: Option<Alone>,
 }
 
@@ -445,7 +486,7 @@ impl Host {
         let today = friends::today();
         let keys = |days: &[u64]| days.iter().map(|d| (SecretKey::generate(), friend.secrets(false, *d))).collect();
         let tries = vec![(keys(&[today]), 6), (keys(&[today - 1, today + 1]), 8), (keys(&[today]), 6)];
-        Self { tries, friend: Some(friend.name.clone()), _alone: None }
+        Self { tries, friend: Some(friend.clone()), _alone: None }
     }
 }
 
@@ -503,7 +544,7 @@ pub struct Watch {
     shared: Shared,
     caged: bool,
     runtime: Runtime,
-    _host: Host,
+    host: Host,
     _ready: Option<cage::Ready>,
 }
 
@@ -528,7 +569,7 @@ impl Watch {
                 joined = knock(&net, address, tries, av1, &tell, &doors) => match joined {
                     Err(e) if e.is::<net::Bye>() => Err(e),
                     Err(_) if host.friend.is_some() && address.is_none() => {
-                        bail!(Failure::FriendUnreachable(host.friend.clone().unwrap_or_default()))
+                        bail!(Failure::FriendUnreachable(host.friend.as_ref().map(|f| f.name.clone()).unwrap_or_default()))
                     }
                     joined => joined,
                 },
@@ -544,6 +585,9 @@ impl Watch {
                 }
             }
         })?;
+        if let (Some(friend), Some(ip), Ok(book)) = (&host.friend, Route::origin(&session.connection), Book::open()) {
+            _ = remember(book, friend.clone(), ip);
+        }
         let size = (session.welcome.width, session.welcome.height);
         if !can_decode(&gpu, Coding::Hevc, size) {
             bail!(cannot(Some(size))?);
@@ -553,13 +597,16 @@ impl Watch {
         _ = remote.0.begun.set(shared.clone());
         // It may have come after the last look and before there was a window to close.
         shared.board.close.store(remote.0.stopped.load(SeqCst), SeqCst);
-        Ok(Self { gpu, door, session, shared, caged, runtime, _host: host, _ready: ready })
+        Ok(Self { gpu, door, session, shared, caged, runtime, host, _ready: ready })
     }
 
     /// Shows the share in a window of its own on this thread, until either side ends it. The command line leaves the
     /// window to itself, without `led`.
     pub fn run(self, led: Option<Led>) -> Result<()> {
-        let Self { gpu, door, session, shared, caged, runtime, .. } = self;
+        let Self { gpu, door, session, shared, caged, runtime, host, .. } = self;
+        if led.is_none() && host.friend.is_none() {
+            *shared.board.doubt.lock().unwrap() = Some(Instant::now() + DOUBT);
+        }
         let size = (session.welcome.width, session.welcome.height);
         let (frames, packets) = std::sync::mpsc::channel();
         let receiving = runtime.spawn({
@@ -666,7 +713,7 @@ pub struct Pairing {
 
 impl Pairing {
     /// `visiting` if the friend made the code. `address` is where they are, in private mode.
-    pub fn open(net: Net, code: &str, visiting: bool, address: Option<SocketAddr>, tell: Tell) -> Result<Self> {
+    pub fn open(net: Net, code: &str, visiting: bool, address: Option<SocketAddr>, hello: Hello, tell: Tell) -> Result<Self> {
         let (book, runtime) = (Book::open()?, Runtime::new()?);
         // Before anybody is asked anything.
         book.check()?;
@@ -679,7 +726,8 @@ impl Pairing {
         } else {
             let endpoint = runtime.block_on(pair::open(&net, &secrets))?;
             runtime.block_on(online(&net, &endpoint));
-            runtime.spawn(nudge::keep_on(net.clone(), vec![endpoint.clone()]));
+            let way = nudge::Way { endpoint: endpoint.clone(), hello, full: Box::new(|| false) };
+            runtime.spawn(nudge::keep_on(net.clone(), vec![way]));
             tell(Event::Invitation(Invitation::Code { code: code.into(), places: places(&net, &endpoint) }));
             (endpoint, None)
         };
@@ -980,6 +1028,7 @@ mod tests {
             leave_out: &[],
             upload: None,
             tell_friends: false,
+            hello: Hello::Everyone,
         };
         let (hand, over) = channel();
         let sharing = std::thread::spawn(move || {

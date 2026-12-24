@@ -106,6 +106,8 @@ export component Home inherits Rectangle {
     callback settings;
     // A version that is newer than this one.
     in property <string> newer;
+    // In private mode nobody hears of one, so this is how many days old this one is, once that is many.
+    in property <int> old;
     callback get-newer;
     callback code-edited(string);
 
@@ -135,6 +137,7 @@ export component Home inherits Rectangle {
             Title { text: "beam"; }
             Rectangle { horizontal-stretch: 1; }
             if root.newer != "": Button { text: @tr("Update to {}", root.newer); clicked => { root.get-newer(); } }
+            if root.newer == "" && root.old > 0: Button { text: @tr("This beam is {} days old", root.old); clicked => { root.get-newer(); } }
             Button { icon: Icons.settings; text: @tr("Settings"); kind: Kind.bare; clicked => { root.settings(); } }
         }
 

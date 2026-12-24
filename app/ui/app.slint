@@ -10,9 +10,10 @@ import { Index } from "index.slint";
 import { UpdatePage } from "update.slint";
 import { Welcome } from "welcome.slint";
 import { PairPage, FriendPage, Pals, Step } from "friends.slint";
+import { Hello, Someone } from "hello.slint";
 import { Words, Small, Title, Arrive } from "widgets.slint";
 
-export { Theme, Index, Say, Notice, Trouble, Help, Way, Doorway, Asked, Gate, Wish, Keys, Site, Version, Stage, Broke, Pals, Step }
+export { Theme, Index, Say, Notice, Trouble, Help, Way, Doorway, Asked, Gate, Wish, Keys, Site, Version, Stage, Broke, Pals, Step, Hello, Someone }
 
 export enum Page { home, picker, sharing, waiting, trouble, settings, pair, friend, welcome, update }
 
@@ -132,6 +133,7 @@ export component MainWindow inherits Window {
             }
             settings => { root.page = Page.settings; }
             newer: Wish.version == Version.newer ? Wish.newer : "";
+            old: Wish.private && Wish.age >= 60 ? Wish.age : 0;
             get-newer => { root.page = Page.update; }
             join => { root.join(); }
             watch(name) => { root.watch(name); }
@@ -271,6 +273,7 @@ export component BarWindow inherits Window {
     width: 340px;
     height: 48px;
     in property <int> viewers;
+    in property <string> news;
     callback pause <=> bar.pause;
     callback stop <=> bar.stop;
     callback expand <=> bar.expand;
@@ -279,7 +282,7 @@ export component BarWindow inherits Window {
     Arrive {
         from-y: 8px;
         ground: Theme.paused ? Theme.amber : Theme.raised;
-        bar := SmallBar { viewers: root.viewers; }
+        bar := SmallBar { viewers: root.viewers; news: root.news; }
     }
 }
 

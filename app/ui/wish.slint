@@ -51,6 +51,11 @@ export global Wish {
     in property <Version> version;
     in property <string> here: "0.0.0";
     in property <string> newer;
+    // How many days this one is old. Less than 0 if nobody knows.
+    in property <int> age: -1;
+    // Somebody chose to ask GitHub this once, although private mode is on.
+    in property <bool> outside;
+    callback look-outside;
     callback chosen;
     // Waits for new keys, or not any more.
     callback listen(Keys);

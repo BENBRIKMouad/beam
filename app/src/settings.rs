@@ -1,6 +1,7 @@
 //! What is set once and kept, whatever is shared. Each share has choices of its own, see picks.rs.
 use beam::engine::{App, DISCORD};
 use beam::net::Net;
+use beam::nudge::Hello;
 use beam::pause::Key;
 use std::collections::BTreeMap;
 
@@ -49,6 +50,8 @@ pub struct Settings {
     pub visible: bool,
     /// Only through Tailscale or the local network, without any public server.
     pub private: bool,
+    /// Who hears of a private share. By what Tailscale calls them, and without their names.
+    pub hello: Hello,
     pub upload: u32,
     /// One of `VOICES`.
     pub voice: usize,
@@ -83,6 +86,7 @@ impl Default for Settings {
         Self {
             visible: false,
             private: false,
+            hello: Hello::Everyone,
             upload: 0,
             voice: 0,
             pause: Key::USUAL,
@@ -125,6 +129,11 @@ impl Settings {
         let keys = [("open", self.open_key), ("mute", self.mute_key)];
         let keys = keys.into_iter().filter_map(|(name, key)| Some(format!("{name} {}\n", key?)));
         let volumes = self.volumes.iter().map(|(tag, percent)| format!("volume {tag} {percent}\n"));
+        let hello = match &self.hello {
+            Hello::Everyone => "all".into(),
+            Hello::Only(ids) => format!("only {}", ids.join(" ")),
+        };
+        text += &format!("hello {}\n", hello.trim_end());
         text.extend(updates.into_iter().chain(language).chain(relay).chain(keys).chain(volumes));
         text
     }
@@ -135,6 +144,14 @@ impl Settings {
         match name {
             "visible" => self.visible = value == "true",
             "private" => self.private = value == "true",
+            "hello" => {
+                let mut words = value.split(' ');
+                let is_id = |id: &&str| !id.is_empty() && id.len() < 21 && id.bytes().all(|b| b.is_ascii_digit());
+                self.hello = match words.next() {
+                    Some("only") => Hello::Only(words.filter(is_id).map(Into::into).collect()),
+                    _ => Hello::Everyone,
+                }
+            }
             "upload" => self.upload = value.parse().ok().filter(|u| UPLOADS.contains(u)).unwrap_or(0),
             "voice" => self.voice = VOICES.iter().position(|v| v.0 == value).unwrap_or(0),
             "pause" => self.pause = value.parse().ok().filter(|k| !is_answer(*k)).unwrap_or(Key::USUAL),
@@ -179,6 +196,7 @@ mod tests {
             let settings = Settings {
                 visible: true,
                 private: true,
+                hello: Hello::Only(["17", "4132091516275892"].iter().take(voice % 3).map(|id| id.to_string()).collect()),
                 upload: 20,
                 voice,
                 pause,
@@ -216,6 +234,9 @@ mod tests {
             "volume 0123456789abcdef 900",
             "volume 0123456789abcdef",
             "tray maybe",
+            "hello",
+            "hello anna",
+            "hello all 17",
         ] {
             assert_eq!(read(text), Settings::default(), "{text}");
         }

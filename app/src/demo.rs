@@ -1,16 +1,18 @@
 //! Every screen in every state, with made-up people, programs and pictures.
 use crate::code;
-use crate::live::{explain, show_friends, show_settings};
+use crate::live::{explain, show_friends, show_people, show_settings};
 use crate::motion::{self, Motion};
 use crate::settings::Settings;
 use crate::*;
 use anyhow::{Context, bail};
+use beam::nudge::Hello as Whom;
+use beam::tailscale::Person;
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, Image, LogicalPosition, Model, ModelRc, SharedString, VecModel, Window};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-pub const SCREENS: [&str; 86] = [
+pub const SCREENS: [&str; 93] = [
     "home",
     "home-empty",
     "home-code",
@@ -18,6 +20,7 @@ pub const SCREENS: [&str; 86] = [
     "home-many",
     "home-sharing",
     "home-newer",
+    "home-old",
     "welcome",
     "welcome-looking",
     "update",
@@ -26,6 +29,7 @@ pub const SCREENS: [&str; 86] = [
     "update-failed",
     "update-done",
     "update-needed",
+    "update-private",
     "picker",
     "picker-code",
     "picker-monitor",
@@ -37,6 +41,7 @@ pub const SCREENS: [&str; 86] = [
     "paused",
     "bar",
     "bar-paused",
+    "bar-news",
     "pair",
     "pair-code",
     "pair-private",
@@ -48,6 +53,11 @@ pub const SCREENS: [&str; 86] = [
     "friend",
     "friend-forget",
     "now-friends-private",
+    // Who hears of a private share.
+    "now-hello",
+    "now-hello-some",
+    "now-hello-friends",
+    "pair-hello",
     "now-not-sharing",
     "question",
     "question-friend",
@@ -271,6 +281,14 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
             window.global::<Wish>().set_newer("0.9.0".into());
             window.global::<Wish>().set_version(Version::Newer);
         }
+        "home-old" | "update-private" => {
+            let wish = window.global::<Wish>();
+            wish.set_private(true);
+            wish.set_age(75);
+            if screen == "update-private" {
+                window.set_page(Page::Update);
+            }
+        }
         "update-needed" => {
             window.set_page(Page::Trouble);
             window.set_trouble(Trouble::TheyAreNewer);
@@ -320,6 +338,23 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
             window.set_windows(list([]));
             window.set_search("solitaire".into());
             window.set_chosen(-1);
+        }
+        s if s.contains("hello") => {
+            let person = |id: &str, name: &str| Person { id: id.into(), name: name.into(), mine: id == "4", pcs: Vec::new() };
+            let people = [
+                person("1", "Anna Lindqvist"),
+                person("2", "Ben"),
+                person("3", "Oliver-Alexander from the climbing club in the valley"),
+                person("4", "Me"),
+            ];
+            let whom = if s == "now-hello-some" { Whom::Only(vec!["2".into()]) } else { Whom::Everyone };
+            show_people(&window, &people, &whom, (s == "now-hello-friends") as usize);
+            window.set_page(if s == "pair-hello" { Page::Pair } else { Page::Picker });
+            window.set_friends_only(s == "now-hello-friends");
+            if s == "now-hello-some" {
+                show_friends(&window, Vec::new(), &sharing);
+                window.window().set_size(slint::LogicalSize::new(760.0, 560.0));
+            }
         }
         "now-tune" => {
             window.set_page(Page::Picker);
@@ -561,8 +596,11 @@ pub fn run(language: &str, screen: &str, dark: bool, motion: Motion, picture: Op
         }};
     }
     match screen {
-        "bar" | "bar-paused" => {
+        "bar" | "bar-paused" | "bar-news" => {
             let window = BarWindow::new()?;
+            if screen == "bar-news" {
+                window.set_news(window.global::<Say>().invoke_came("Oliver-…".into()));
+            }
             window.set_viewers(3);
             show!(window, |_| true)
         }
@@ -777,6 +815,8 @@ mod tests {
         window.global::<Wish>().on_update(move || *update.borrow_mut() = "update".into());
         window.global::<Wish>().on_stop_update(move || *stop.borrow_mut() = "stop update".into());
         window.global::<Wish>().on_look(move || *look.borrow_mut() = "look".into());
+        let outside = said.clone();
+        window.global::<Wish>().on_look_outside(move || *outside.borrow_mut() = "look outside".into());
         let said = said.clone();
         window.global::<Wish>().on_listen(move |which| *said.borrow_mut() = format!("listen {which:?}"));
     }
@@ -799,6 +839,9 @@ mod tests {
             on_ask_changed() => "ask";
             on_forget() => "forget";
         }
+        let (one, all) = (said.clone(), said.clone());
+        window.global::<Hello>().on_turn(move |row| *one.borrow_mut() = format!("turn {row}"));
+        window.global::<Hello>().on_turn_everyone(move || *all.borrow_mut() = "turn everyone".into());
     }
 
     fn has(all: &[String], wanted: &[&str]) {
@@ -860,6 +903,9 @@ mod tests {
         let picker =
             ["page Home", "chosen 1", "chosen 2", "chosen 3", "chosen 4", "chosen 5", "friends only false", "sound false", "go"];
         has(&enter("picker", 20), &picker);
+        for screen in ["now-hello", "now-hello-some", "now-hello-friends", "pair-hello"] {
+            has(&space(screen, 30), &["turn everyone", "turn 0", "turn 1", "turn 2", "turn 3"]);
+        }
         has(&enter("sharing", 10), &["copied", "shrink", "pause", "page Picker", "stop"]);
         has(&enter("now-home", 6), &["page Settings"]);
         // Of several that belong together, Tab only gets to one, see below.
@@ -874,6 +920,8 @@ mod tests {
         assert!(!space("now-settings-found", 9).contains(&"start".to_string()));
         has(&space("now-settings-nothing", 9), &["tab 0"]);
         has(&enter("home-newer", 8), &["page Update"]);
+        has(&enter("home-old", 8), &["page Update"]);
+        has(&enter("update-private", 4), &["look outside", "page Home"]);
         has(&enter("update", 4), &["update", "visit Releases", "page Home"]);
         has(&enter("update-getting", 4), &["stop update"]);
         has(&enter("update-failed", 4), &["update", "page Home"]);
@@ -1170,7 +1218,7 @@ mod tests {
         init_no_event_loop();
         for screen in SCREENS {
             match screen {
-                "bar" | "bar-paused" => check_controls(screen, &BarWindow::new().unwrap()),
+                "bar" | "bar-paused" | "bar-news" => check_controls(screen, &BarWindow::new().unwrap()),
                 "question" | "question-friend" => check_controls(screen, &QuestionWindow::new().unwrap()),
                 "watching-plain" | "watching-trouble" => continue,
                 s if s.starts_with("controls") => check_controls(s, &controls_window(s).unwrap()),

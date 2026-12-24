@@ -6,15 +6,28 @@ use beam::release;
 impl App {
     /// The daily look, if somebody wants it.
     pub(super) fn look_for_versions(&self) {
-        if self.choices.borrow().settings.updates == Some(true) {
+        if self.choices.borrow().settings.updates == Some(true) && !self.is_private() {
             self.look();
         }
     }
 
-    /// Asks GitHub for the newest version. Never in private mode.
+    /// Somebody wants to know, although private mode is on. It counts until they leave the page, and not during a share.
+    pub(super) fn look_outside(&self) {
+        if !self.show_busy() {
+            self.window.global::<Wish>().set_outside(true);
+            self.look();
+        }
+    }
+
+    /// Private mode is on, and nobody has said that this once is fine.
+    fn is_shut(&self) -> bool {
+        self.is_private() && !self.window.global::<Wish>().get_outside()
+    }
+
+    /// Asks GitHub for the newest version. In private mode only after a click.
     pub(super) fn look(&self) {
         let wish = self.window.global::<Wish>();
-        if self.is_private() {
+        if self.is_shut() {
             return wish.set_version(Version::Unasked);
         }
         // What is under way goes on with the version that it began with.
@@ -75,7 +88,7 @@ impl App {
             return self.restart();
         }
         let Some(release) = self.found.borrow().clone() else { return self.look() };
-        if self.is_private() || self.getting.borrow().is_some() {
+        if self.is_shut() || self.getting.borrow().is_some() {
             return;
         }
         let stop = Arc::new(AtomicBool::new(false));

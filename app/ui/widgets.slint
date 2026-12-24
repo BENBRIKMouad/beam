@@ -82,6 +82,8 @@ export component Changing inherits Rectangle {
         x: 0;
         y: (parent.height - self.height) / 2 + min(1, root.to - root.now) * 8px;
         opacity: 1 - min(1, root.to - root.now) * 0.8;
+        width: min(self.preferred-width, root.width);
+        overflow: elide;
         text: root.text;
         color: root.ink;
         font-size: root.size;
@@ -361,6 +363,41 @@ export component Field inherits Rectangle {
         if root.clears != "" && input.text != "": VerticalLayout {
             alignment: center;
             IconButton { width: 32px; height: 32px; around: 6px; icon: Icons.cross; name: root.clears; clicked => { root.clear(); } }
+        }
+    }
+}
+
+// One of several that can all be on. The whole line shows it, and a check mark for whoever does not see that.
+export component Row inherits Press {
+    in property <bool> on;
+    accessible-role: checkbox;
+    accessible-checkable: true;
+    accessible-checked: on;
+    height: 36px;
+    Rectangle {
+        border-radius: Theme.round;
+        border-width: root.on ? 1px : 0px;
+        border-color: Theme.quiet;
+        background: root.on ? Theme.high : root.hover ? Theme.high.transparentize(50%) : transparent;
+        animate background { duration: Theme.quick; easing: ease-out; }
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 8px;
+            Silent {
+                text: root.name;
+                font-size: Theme.small;
+                font-weight: root.on ? 600 : 400;
+                color: root.on || root.hover ? Theme.text : Theme.quiet;
+                overflow: elide;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                accessible-role: none;
+            }
+            VerticalLayout {
+                alignment: center;
+                Icon { shape: Icons.check; ink: Theme.text; size: 16px; visible: root.on; }
+            }
         }
     }
 }

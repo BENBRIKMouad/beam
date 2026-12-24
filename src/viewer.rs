@@ -67,6 +67,9 @@ impl Drop for Mailbox {
     }
 }
 
+/// Whoever has the code could pass for the host, and show a number that the real host is asked about at that moment.
+const DOUBT: &str = "Has your friend not let you in yet? Then this is not their screen, so close it.";
+
 /// Words shown over the picture.
 #[derive(Default)]
 pub struct Board {
@@ -78,6 +81,8 @@ pub struct Board {
     pub fps: AtomicU32,
     /// Shown instead of all that, in a window that is `Led`.
     pub written: Mutex<String>,
+    /// Until when to warn of somebody who only claims to be the host. Not in a window that is `Led`.
+    pub doubt: Mutex<Option<Instant>>,
     /// Closes the window.
     pub close: AtomicBool,
 }
@@ -177,6 +182,9 @@ pub fn run(gpu: &Gpu, feed: Feed, size: (u32, u32), telemetry: Option<Arc<Teleme
         if STATS.get() {
             let figures = board.figures.lock().unwrap().as_ref().map(Figures::to_string).unwrap_or_default();
             wanted = format!("{wanted}\n{fps:.0} fps, {figures}").trim().into();
+        }
+        if board.doubt.lock().unwrap().is_some_and(|until| Instant::now() < until) {
+            wanted = format!("{DOUBT}\n{wanted}").trim().into();
         }
         if led {
             wanted = board.written.lock().unwrap().clone();

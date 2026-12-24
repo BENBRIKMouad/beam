@@ -1,7 +1,8 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
+import { Hearers, Hello } from "hello.slint";
 import { Wish } from "settings.slint";
-import { Cover, Words, Silent, Small, Title, Button, IconButton, Kind, Field, Press, Choice, Switch } from "widgets.slint";
+import { Cover, Words, Silent, Small, Title, Button, IconButton, Kind, Field, Press, Choice, Switch, Along } from "widgets.slint";
 
 export struct Source { id: string, name: string, program: string, size: string, picture: image, icon: image, monitor: bool }
 
@@ -88,14 +89,15 @@ component Stepper inherits HorizontalLayout {
     in property <string> name;
     in property <string> value;
     callback step(int);
+    callback reached;
     height: 36px;
     Small { text: root.name; horizontal-stretch: 1; }
     VerticalLayout {
         alignment: center;
         HorizontalLayout {
-            IconButton { width: 32px; height: 32px; icon: Icons.minus; name: @tr("Less"); said: @tr("{}: less, now {}", root.name, root.value); clicked => { root.step(-1); } }
+            IconButton { width: 32px; height: 32px; icon: Icons.minus; name: @tr("Less"); said: @tr("{}: less, now {}", root.name, root.value); clicked => { root.step(-1); } reached => { root.reached(); } }
             Silent { width: 92px; horizontal-alignment: center; font-size: Theme.small; text: root.value; accessible-role: none; }
-            IconButton { width: 32px; height: 32px; icon: Icons.plus; name: @tr("More"); said: @tr("{}: more, now {}", root.name, root.value); clicked => { root.step(1); } }
+            IconButton { width: 32px; height: 32px; icon: Icons.plus; name: @tr("More"); said: @tr("{}: more, now {}", root.name, root.value); clicked => { root.step(1); } reached => { root.reached(); } }
         }
     }
 }
@@ -240,85 +242,116 @@ export component Picker inherits Rectangle {
                 Button { text: @tr("Share without asking"); large: true; about: root.what; only-space: true; clicked => { root.go(); } }
             }
             if !root.sure: VerticalLayout {
-                padding: 24px;
-                spacing: 22px;
-                if root.instead: Words {
-                    text: @tr("Those who watch stay, and the code stays the same. They see the new picture at once.");
-                    wrap: word-wrap;
-                    color: Theme.quiet;
-                }
-                if !root.instead: Section {
-                    name: @tr("Who can watch");
-                    VerticalLayout {
-                        if root.friend-count > 0: Choice {
-                            name: @tr("My paired friends");
-                            note: @tr("They join without a code.");
-                            on: root.friends-only;
-                            clicked => { root.friends-only = true; }
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    side := Flickable {
+                        function show(y: length, height: length) {
+                            self.content-y = Theme.seen(self.content-y, self.height, y - choices.absolute-position.y, height);
                         }
-                        if root.friend-count == 0: Small { text: root.ask ? @tr("Anyone you let in, with a code.") : @tr("Anyone who has the code."); wrap: word-wrap; }
-                        if root.friend-count > 0: Choice {
-                            name: root.ask ? @tr("Anyone I let in, with a code") : @tr("Anyone who has the code");
-                            on: !root.friends-only;
-                            clicked => { root.friends-only = false; }
-                        }
-                        if !root.friends-only: HorizontalLayout {
-                            padding-left: root.friend-count > 0 ? 26px : 0px;
-                            Small { text: @tr("Ask me about each"); horizontal-stretch: 1; }
-                            Switch { name: @tr("Ask me about each of them"); on <=> root.ask; }
-                        }
-                        if !root.friends-only: HorizontalLayout {
-                            padding-left: root.friend-count > 0 ? 26px : 0px;
-                            property <float> there: 0;
-                            init => { there = 1; }
-                            animate there { duration: Theme.quick; easing: ease-out; }
-                            opacity: there;
-                            height: 44px * there;
-                            Small { text: @tr("People you expect"); horizontal-stretch: 1; }
-                            VerticalLayout {
-                                alignment: center;
-                                HorizontalLayout {
-                                    IconButton { width: 32px; height: 32px; icon: Icons.minus; name: @tr("Fewer"); said: @tr("Fewer people, now {}", root.people); clicked => { root.people = max(1, root.people - 1); } }
-                                    Words { width: 24px; horizontal-alignment: center; text: root.people; }
-                                    IconButton { width: 32px; height: 32px; icon: Icons.plus; name: @tr("More"); said: @tr("More people, now {}", root.people); clicked => { root.people = min(16, root.people + 1); } }
+                        content-height: choices.preferred-height;
+                        choices := VerticalLayout {
+                            alignment: start;
+                            padding: 24px;
+                            padding-right: 12px;
+                            spacing: 22px;
+                            if root.instead: Words {
+                                text: @tr("Those who watch stay, and the code stays the same. They see the new picture at once.");
+                                wrap: word-wrap;
+                                color: Theme.quiet;
+                            }
+                            if !root.instead: Section {
+                                name: @tr("Who can watch");
+                                VerticalLayout {
+                                    if root.friend-count > 0: Choice {
+                                        name: @tr("My paired friends");
+                                        note: @tr("They join without a code.");
+                                        on: root.friends-only;
+                                        clicked => { root.friends-only = true; }
+                                        reached => { side.show(self.absolute-position.y, self.height); }
+                                    }
+                                    if root.friend-count == 0: Small { text: root.ask ? @tr("Anyone you let in, with a code.") : @tr("Anyone who has the code."); wrap: word-wrap; }
+                                    if root.friend-count > 0: Choice {
+                                        name: root.ask ? @tr("Anyone I let in, with a code") : @tr("Anyone who has the code");
+                                        on: !root.friends-only;
+                                        clicked => { root.friends-only = false; }
+                                        reached => { side.show(self.absolute-position.y, self.height); }
+                                    }
+                                    if !root.friends-only: HorizontalLayout {
+                                        padding-left: root.friend-count > 0 ? 26px : 0px;
+                                        Small { text: @tr("Ask me about each"); horizontal-stretch: 1; }
+                                        Switch { name: @tr("Ask me about each of them"); on <=> root.ask; reached => { side.show(self.absolute-position.y, self.height); } }
+                                    }
+                                    if !root.friends-only: HorizontalLayout {
+                                        padding-left: root.friend-count > 0 ? 26px : 0px;
+                                        property <float> there: 0;
+                                        init => { there = 1; }
+                                        animate there { duration: Theme.quick; easing: ease-out; }
+                                        opacity: there;
+                                        height: 44px * there;
+                                        Small { text: @tr("People you expect"); horizontal-stretch: 1; }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            HorizontalLayout {
+                                                IconButton { width: 32px; height: 32px; icon: Icons.minus; name: @tr("Fewer"); said: @tr("Fewer people, now {}", root.people); clicked => { root.people = max(1, root.people - 1); } reached => { side.show(self.absolute-position.y, self.height); } }
+                                                Words { width: 24px; horizontal-alignment: center; text: root.people; }
+                                                IconButton { width: 32px; height: 32px; icon: Icons.plus; name: @tr("More"); said: @tr("More people, now {}", root.people); clicked => { root.people = min(16, root.people + 1); } reached => { side.show(self.absolute-position.y, self.height); } }
+                                            }
+                                        }
+                                    }
+                                    if !root.friends-only && Hello.people.length > 0: Hearers {
+                                        padding-top: 8px;
+                                        reached(y, height) => { side.show(y, height); }
+                                    }
+                                    if root.friends-only && Hello.people.length > 0: Hearers {
+                                        paired: true;
+                                        padding-top: 8px;
+                                        reached(y, height) => { side.show(y, height); }
+                                    }
+                                }
+                            }
+                            if !root.instead: HorizontalLayout {
+                                spacing: 12px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+                                    Words { text: @tr("Sound"); font-weight: 600; }
+                                    Small {
+                                        text: !root.sound ? @tr("Nobody hears anything.")
+                                            : root.monitor ? @tr("Everything you hear, except {}.", Wish.voices[Wish.voice]) : @tr("Only this program.");
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                VerticalLayout { alignment: start; Switch { name: @tr("Sound"); on <=> root.sound; reached => { side.show(self.absolute-position.y, self.height); } } }
+                            }
+                            if !root.instead: Section {
+                                name: @tr("Quality");
+                                if root.tune: VerticalLayout {
+                                    Stepper { name: @tr("Pictures"); value: @tr("{} a second", root.tune-fps); reached => { side.show(self.absolute-position.y, self.height); } step(by) => { root.step(0, by); } }
+                                    Stepper { name: @tr("Size"); value: root.tune-size; reached => { side.show(self.absolute-position.y, self.height); } step(by) => { root.step(1, by); } }
+                                    Stepper { name: @tr("Highest rate"); value: @tr("{} Mbps", root.rate); reached => { side.show(self.absolute-position.y, self.height); } step(by) => { root.step(2, by); } }
+                                    HorizontalLayout { alignment: start; Button { text: @tr("Simple again"); kind: Kind.bare; clicked => { root.tune = false; } reached => { side.show(self.absolute-position.y, self.height); } } }
+                                }
+                                if !root.tune: VerticalLayout {
+                                    for name[i] in [@tr("Automatic"), @tr("Save upload"), @tr("Best motion"), @tr("Sharpest text")]: Choice {
+                                        name: name;
+                                        on: root.quality == i;
+                                        clicked => { root.quality = i; }
+                                        reached => { side.show(self.absolute-position.y, self.height); }
+                                    }
+                                    HorizontalLayout { alignment: start; Button { text: @tr("Fine-tune"); kind: Kind.bare; clicked => { root.tune = true; } reached => { side.show(self.absolute-position.y, self.height); } } }
                                 }
                             }
                         }
                     }
-                }
-                if !root.instead: HorizontalLayout {
-                    spacing: 12px;
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 2px;
-                        Words { text: @tr("Sound"); font-weight: 600; }
-                        Small {
-                            text: !root.sound ? @tr("Nobody hears anything.")
-                                : root.monitor ? @tr("Everything you hear, except {}.", Wish.voices[Wish.voice]) : @tr("Only this program.");
-                            wrap: word-wrap;
-                        }
-                    }
-                    VerticalLayout { alignment: start; Switch { name: @tr("Sound"); on <=> root.sound; } }
-                }
-                if !root.instead: Section {
-                    name: @tr("Quality");
-                    if root.tune: VerticalLayout {
-                        Stepper { name: @tr("Pictures"); value: @tr("{} a second", root.tune-fps); step(by) => { root.step(0, by); } }
-                        Stepper { name: @tr("Size"); value: root.tune-size; step(by) => { root.step(1, by); } }
-                        Stepper { name: @tr("Highest rate"); value: @tr("{} Mbps", root.rate); step(by) => { root.step(2, by); } }
-                        HorizontalLayout { alignment: start; Button { text: @tr("Simple again"); kind: Kind.bare; clicked => { root.tune = false; } } }
-                    }
-                    if !root.tune: VerticalLayout {
-                        for name[i] in [@tr("Automatic"), @tr("Save upload"), @tr("Best motion"), @tr("Sharpest text")]: Choice {
-                            name: name;
-                            on: root.quality == i;
-                            clicked => { root.quality = i; }
-                        }
-                        HorizontalLayout { alignment: start; Button { text: @tr("Fine-tune"); kind: Kind.bare; clicked => { root.tune = true; } } }
+                    Along {
+                        at <=> side.content-y;
+                        seen: side.height;
+                        all: side.content-height;
                     }
                 }
-                Rectangle { vertical-stretch: 1; }
                 VerticalLayout {
+                    padding: 24px;
+                    padding-top: 12px;
                     spacing: 12px;
                     if !root.instead: Small {
                         text: root.limit > 0 && root.rate * root.viewers > root.limit ? @tr("Up to {} Mbps of your upload, however many watch. That is the limit in the settings.", root.limit)
