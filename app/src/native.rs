@@ -236,10 +236,18 @@ pub fn ring() {
 pub fn open(site: Site) {
     let address = match site {
         Site::Tailscale => w!("https://tailscale.com"),
+        // Beside each PC there is a way to share it with somebody.
+        Site::Invite => w!("https://login.tailscale.com/admin/machines"),
         Site::Beam => w!("https://github.com/BENBRIKMouad/beam"),
         Site::Releases => w!("https://github.com/BENBRIKMouad/beam/releases"),
     };
     unsafe { ShellExecuteW(null_mut(), w!("open"), address, null(), null(), SW_SHOWNORMAL) };
+}
+
+/// Starts a program that was installed on this PC.
+pub fn start(program: &std::path::Path) {
+    let program = wide(&program.display().to_string());
+    unsafe { ShellExecuteW(null_mut(), w!("open"), program.as_ptr(), null(), null(), SW_SHOWNORMAL) };
 }
 
 /// Where Windows looks for what to start when somebody signs in.

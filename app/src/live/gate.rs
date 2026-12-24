@@ -1,6 +1,6 @@
 //! Whether the firewall of Windows lets friends come to a private share, and the button for when it does not.
 use super::*;
-use crate::{Asked, Doorway, Gate, Way};
+use crate::{Asked, Doorway, Gate, Hello, Way};
 use beam::firewall;
 
 fn doorway(door: Option<&Door>, tailscale: bool) -> Doorway {
@@ -13,8 +13,13 @@ fn doorway(door: Option<&Door>, tailscale: bool) -> Doorway {
     }
 }
 
+/// By the address alone. Only our own ones are asked about.
+fn is_tailscale(ip: &IpAddr) -> bool {
+    matches!(ip, IpAddr::V4(ip) if ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64)
+}
+
 impl App {
-    fn gate(&self) -> Gate<'_> {
+    pub(super) fn gate(&self) -> Gate<'_> {
         self.window.global()
     }
 
@@ -47,12 +52,15 @@ impl App {
         });
     }
 
-    fn show_doors(&self, doors: HashMap<IpAddr, Door>) {
+    pub(super) fn show_doors(&self, doors: HashMap<IpAddr, Door>) {
         self.doors.replace(doors);
         if let Some(share) = self.share.borrow().as_ref() {
             self.show_ways(&share.state);
         }
         self.show_pair_ways();
+        // The choice of who can join says it too.
+        let through = self.doors.borrow().iter().find(|(ip, _)| is_tailscale(ip)).map(|(_, door)| doorway(Some(door), false));
+        self.window.global::<Hello>().set_door(through.unwrap_or(Doorway::Open));
     }
 
     /// The button. Windows asks the user, so this can take long.

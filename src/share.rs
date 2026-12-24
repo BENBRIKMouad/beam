@@ -107,6 +107,8 @@ pub struct Room {
     entries: Mutex<Vec<Endpoint>>,
     /// Friends who were removed during this share.
     removed: Mutex<HashSet<PublicKey>>,
+    /// PCs in our Tailscale of people for whom this share is not, even if they have the code.
+    others: Mutex<HashSet<IpAddr>>,
     count: AtomicU64,
     /// Friends, watching or still finding a way in.
     friends: Arc<Semaphore>,
@@ -144,6 +146,7 @@ impl Room {
             callers: Mutex::new(Vec::new()),
             entries: Mutex::new(Vec::new()),
             removed: Mutex::new(HashSet::new()),
+            others: Mutex::new(HashSet::new()),
             count: AtomicU64::new(0),
             // A friend who comes back takes another place while the old connection times out.
             friends: Arc::new(Semaphore::new(2 * max_viewers + SPARE)),
@@ -202,7 +205,7 @@ impl Room {
     pub fn watchers(&self) -> Vec<Watcher> {
         let members = self.members.lock().unwrap();
         let watcher = |m: &Member| Watcher {
-            viewer: Viewer { id: m.id, friend: m.friend.clone() },
+            viewer: Viewer { id: m.id, friend: m.friend.clone(), from: Route::origin(&m.connection) },
             route: Route::of(&m.connection),
             rate: m.want,
             held_back: m.held_back,
@@ -219,6 +222,15 @@ impl Room {
     /// As many watch as can.
     pub fn is_full(&self) -> bool {
         self.members.lock().unwrap().len() >= self.max_viewers
+    }
+
+    /// Turns away everyone who comes from there.
+    pub fn keep_out(&self, others: HashSet<IpAddr>) {
+        *self.others.lock().unwrap() = others;
+    }
+
+    fn is_for(&self, connection: &Connection) -> bool {
+        Route::origin(connection).is_none_or(|ip| !self.others.lock().unwrap().contains(&ip))
     }
 
     pub fn has(&self, guest: PublicKey) -> bool {
@@ -273,7 +285,7 @@ impl Room {
         let id = self.count.fetch_add(1, Relaxed) + 1;
         let (connection, flow) = (connection.clone(), flow.clone());
         let friend = guest.name.clone();
-        let viewer = Viewer { id, friend: friend.clone() };
+        let viewer = Viewer { id, friend: friend.clone(), from: Route::origin(&connection) };
         members.push(Member {
             id,
             guest: guest.id,
@@ -333,6 +345,7 @@ impl Room {
                 let _hang_up = Close(&connection);
                 tokio::spawn(private::guard(net.clone(), connection.clone()));
                 let known = match &entry.friend {
+                    None if !room.is_for(&connection) => Some(Answer::No),
                     None => room.guests.known(connection.remote_id()),
                     Some(friend) if room.removed.lock().unwrap().contains(&friend.id) => Some(Answer::No),
                     // Whoever lost the connection has the same identity as before, and may come back without a question.
@@ -1430,6 +1443,21 @@ mod tests {
         assert_eq!(session.welcome.width, FORMAT.width);
         // It does not call back, wherever it is asked to.
         assert!(timeout(Duration::from_secs(3), inside.called_back(&session.connection)).await.is_ok_and(|c| c.is_none()));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn whoever_was_not_chosen_gets_nothing_for_the_code() {
+        let rig = Rig::with(4, Guests::ask(4)).await;
+        rig.room.keep_out([Ipv4Addr::LOCALHOST.into()].into());
+        let refused = timeout(Duration::from_secs(3), rig.door(CODE, false).await.join()).await.unwrap();
+        assert_eq!(refused.err().unwrap().downcast_ref(), Some(&Bye::Refused));
+        assert!(rig.room.guests.question().is_none());
+        // The others are asked about as always.
+        rig.room.keep_out([Ipv4Addr::new(100, 64, 0, 9).into()].into());
+        let door = rig.door(CODE, false).await;
+        let (session, _) = tokio::join!(door.join(), rig.answer(true));
+        assert_eq!(session.unwrap().welcome.width, FORMAT.width);
+        assert_eq!(rig.room.watchers()[0].viewer.from, Some(Ipv4Addr::LOCALHOST.into()));
     }
 
     #[tokio::test(flavor = "multi_thread")]

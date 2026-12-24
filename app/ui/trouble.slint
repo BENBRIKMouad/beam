@@ -172,6 +172,12 @@ export global Say {
     pure public function no-address() -> string { @tr("Private mode is on, so this needs the address too.") }
     pure public function tailscale() -> string { @tr("Over Tailscale") }
     pure public function own-pcs() -> string { @tr("Your other PCs") }
+    // Behind other names.
+    pure public function own-pcs-too() -> string { @tr("your other PCs") }
+    pure public function watches(delay: string) -> string { delay == "" ? @tr("Watching") : @tr("Watching, {}", delay) }
+    pure public function somebody() -> string { @tr("Somebody") }
+    pure public function wants() -> string { @tr("Wants to watch") }
+    pure public function not-here() -> string { @tr("Not here yet") }
     pure public function network(name: string) -> string { @tr("In the same network ({})", name) }
     pure public function keys-taken(keys: string) -> string { @tr("Another program uses {} already, so nothing was changed.", keys) }
     pure public function keys-answer(keys: string) -> string { @tr("beam uses {} to answer who may watch. Try others.", keys) }

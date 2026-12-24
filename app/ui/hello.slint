@@ -1,56 +1,281 @@
 import { Theme } from "theme.slint";
-import { Small, Row } from "widgets.slint";
+import { Icon, Icons } from "icons.slint";
+import { Doorway, Asked, Gate } from "sharing.slint";
+import { Words, Small, Button, Kind, Field, Row, Either, Face, Along } from "widgets.slint";
 
-export struct Someone { name: string, on: bool }
-
-// Who hears of a private share, so that the firewall lets them in. See nudge.rs.
-export global Hello {
-    // Empty if there is no Tailscale, or no private mode.
-    in property <[Someone]> people;
-    in property <bool> everyone: true;
-    // The names of those who are chosen.
-    in property <string> chosen;
-    // Paired friends of whom beam does not know yet who they are in Tailscale.
-    in property <int> unknown;
-    callback turn(int);
-    callback turn-everyone;
+export struct Someone {
+    id: string,
+    name: string,
+    letter: string,
+    // The user's own other PCs.
+    mine: bool,
+    hue: int,
+    // One of their PCs is on.
+    here: bool,
+    on: bool,
+    // Whether the one before and the one after are on as well.
+    above: bool,
+    below: bool,
 }
 
-export component Hearers inherits VerticalLayout {
-    // For a pairing, and not for a share.
-    in property <bool> pairing;
-    // Those who are paired. Others count only for those who are not known yet.
-    in property <bool> paired;
+// Whom beam finds in Tailscale.
+export enum Crowd { looking, some, all-away, nobody, off, missing }
+
+// Whom a private share is for. They hear of it, so that the firewall lets them in, and others do not get in. See nudge.rs.
+export global Hello {
+    in property <Crowd> crowd;
+    in property <bool> everyone: true;
+    // Those that the search leaves over, and how many there are in all.
+    in property <[Someone]> people;
+    in property <int> count;
+    in-out property <string> search;
+    // Everything else about the share is shown, which is not needed each time.
+    in-out property <bool> more;
+    // The first three, and how they are called for short.
+    in property <[Someone]> faces;
+    in property <[string]> names;
+    // How many are chosen, and for the first two their names, if those are short enough. Own PCs have none.
+    in property <int> chosen;
+    in property <string> first;
+    in property <string> second;
+    in property <bool> own;
+    // Paired friends of whom beam does not know yet who they are in Tailscale.
+    in property <int> unknown;
+    // What the firewall of Windows does with those who come through Tailscale.
+    in property <Doorway> door;
+    // There is another network of one's own.
+    in property <bool> near;
+    callback turn(string);
+    callback choose(bool);
+    callback searched;
+    callback open-tailscale;
+    callback get-tailscale;
+    callback invite;
+
+    out property <bool> usable: crowd == Crowd.looking || crowd == Crowd.some || crowd == Crowd.all-away;
+    out property <bool> ready: everyone || chosen > 0;
+    pure public function together() -> string {
+        if root.count == 1 { return root.faces[0].mine ? root.faces[0].name : root.names[0]; }
+        if root.count == 2 { return @tr("{} and {}", root.names[0], root.names[1]); }
+        if root.count == 3 { return @tr("{}, {} and {}", root.names[0], root.names[1], root.names[2]); }
+        return @tr("{}, {} and {} more", root.names[0], root.names[1], root.count - 2);
+    }
+    pure public function button() -> string {
+        if !root.ready { return @tr("Choose a friend"); }
+        if root.crowd == Crowd.all-away { return @tr("Share and wait"); }
+        if root.door == Doorway.shut { return @tr("Share anyway"); }
+        if root.everyone { return @tr("Share with all friends"); }
+        if root.chosen == 1 && root.own { return @tr("Share with your other PCs"); }
+        if root.first == "" { return root.chosen == 1 ? @tr("Share with one friend") : @tr("Share with {} friends", root.chosen); }
+        if root.chosen == 1 { return @tr("Share with {}", root.first); }
+        if root.own { return @tr("Share with {} and your other PCs", root.first); }
+        return @tr("Share with {} and {}", root.first, root.second);
+    }
+}
+
+// The lines to choose from.
+component Lines inherits VerticalLayout {
     callback reached(length, length);
-    property <bool> choice: !paired || Hello.unknown > 0;
-    if !root.choice: Small { text: @tr("Only the friends you are paired with can tell that you are sharing."); wrap: word-wrap; }
-    if root.choice: Small {
-        text: root.paired ? @tr("beam does not know yet who all of your paired friends are in Tailscale. Until they have joined once, it says hello to:")
-            : @tr("So that your firewall lets them in, beam says hello to:");
+    alignment: start;
+    for one in Hello.people: Row {
+        name: one.name;
+        letter: one.letter;
+        icon: one.mine ? Icons.monitor : "";
+        hue: one.hue;
+        on: one.on;
+        above: one.above;
+        below: one.below;
+        enabled: one.here;
+        about: one.here ? "" : @tr("PC is off");
+        clicked => { Hello.turn(one.id); }
+        reached => { root.reached(self.absolute-position.y, self.height); }
+    }
+    if Hello.people.length == 0: Small { height: 48px; text: @tr("Nobody with that name"); accessible-live-region: AccessibleLiveness.polite; }
+}
+
+component Find inherits VerticalLayout {
+    padding-bottom: 8px;
+    Field {
+        icon: Icons.search;
+        name: @tr("Search friends");
+        placeholder: @tr("Search friends");
+        clears: @tr("Clear the search");
+        text <=> Hello.search;
+        edited => { Hello.searched(); }
+    }
+}
+
+// Something in the middle of an empty space.
+component Middle inherits VerticalLayout {
+    in property <string> title;
+    in property <string> about;
+    alignment: center;
+    spacing: 4px;
+    @children
+    Words { text: root.title; font-weight: 600; wrap: word-wrap; horizontal-alignment: center; accessible-live-region: AccessibleLiveness.polite; }
+    Small { text: root.about; wrap: word-wrap; horizontal-alignment: center; }
+}
+
+component Faces inherits HorizontalLayout {
+    in property <bool> grey;
+    alignment: center;
+    padding-bottom: 10px;
+    property <int> shown: Hello.faces.length + (Hello.count > 3 ? 1 : 0);
+    Rectangle {
+        width: root.shown * 44px + 12px;
+        height: 56px;
+        for one[i] in Hello.faces: Rectangle {
+            x: i * 44px - 4px;
+            width: 64px;
+            height: 64px;
+            border-radius: 32px;
+            background: Theme.raised;
+            Face { size: 56px; letter: one.letter; icon: one.mine ? Icons.monitor : ""; hue: one.hue; grey: root.grey; }
+        }
+        if Hello.count > 3: Rectangle {
+            x: 3 * 44px - 4px;
+            width: 64px;
+            height: 64px;
+            border-radius: 32px;
+            background: Theme.raised;
+            Face { size: 56px; letter: "+" + (Hello.count - 3); grey: true; }
+        }
+    }
+}
+
+// Windows keeps them out, or may do so.
+component Blocked inherits Rectangle {
+    in property <bool> shut: Hello.door != Doorway.public;
+    border-radius: 11px;
+    border-width: 2px;
+    border-color: Theme.amber;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 4px;
+        Words { text: @tr("Windows may block your friends"); font-weight: 600; wrap: word-wrap; }
+        Small {
+            text: !root.shut ? Gate.about(Doorway.public)
+                : Gate.asked == Asked.no ? @tr("Click below, then Yes. This is only needed once on this PC.") : Gate.answer();
+            wrap: word-wrap;
+            accessible-live-region: AccessibleLiveness.polite;
+        }
+        if root.shut: VerticalLayout {
+            padding-top: 10px;
+            Button { text: @tr("Let friends connect"); kind: Kind.light; min-height: 40px; enabled: Gate.asked != Asked.now; clicked => { Gate.open(); } }
+        }
+    }
+}
+
+// Who can join a private share, where there is not much room.
+export component Crew inherits VerticalLayout {
+    // Only for those who are paired. The others count only for those who are not known yet.
+    in property <bool> paired;
+    // Nobody is asked about.
+    in property <bool> unasked;
+    callback apart;
+    callback near;
+    callback clicked;
+    property <bool> choice: Hello.usable && (!paired || Hello.unknown > 0);
+    spacing: 14px;
+    Words { text: @tr("Who can join?"); font-weight: 600; }
+    if root.paired && Hello.usable: Small {
+        text: @tr("Your paired friends. They need no code, but each needs an address of their own.")
+            + (root.choice ? " " + @tr("beam does not know yet who all of them are in Tailscale. Until they have joined once, it says hello to:") : "");
         wrap: word-wrap;
     }
-    if root.choice: VerticalLayout {
-        padding-top: 10px;
-        padding-bottom: 10px;
-        spacing: 4px;
-        Row {
-            name: @tr("All friends");
-            on: Hello.everyone;
-            clicked => { Hello.turn-everyone(); }
-            reached => { root.reached(self.absolute-position.y, self.height); }
+    if root.choice: Either {
+        left: @tr("All friends");
+        right: @tr("Choose");
+        second: !Hello.everyone;
+        pick(second) => { Hello.choose(second); }
+        clicked => { root.clicked(); }
+    }
+    property <bool> blocked: Hello.door == Doorway.shut || Hello.door == Doorway.public;
+    if root.choice && Hello.everyone && root.blocked: Blocked { }
+    if root.choice && Hello.everyone: Middle {
+        vertical-stretch: 1;
+        title: Hello.crowd == Crowd.looking ? "" : Hello.crowd == Crowd.all-away ? @tr("Nobody is on right now") : Hello.together();
+        about: Hello.crowd == Crowd.looking ? "" : Hello.crowd == Crowd.all-away ? @tr("Start anyway. Your friends can join once their PC is on.")
+            : root.paired ? "" : root.unasked ? @tr("Whoever has the invite gets in, without a question.") : @tr("You still say yes to each of them.");
+        // There is not enough room for both in a small window.
+        if Hello.count > 0 && !root.blocked: Faces { grey: Hello.crowd == Crowd.all-away; }
+    }
+    if root.choice && !Hello.everyone: VerticalLayout {
+        vertical-stretch: 1;
+        if Hello.count > 6: Find { }
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: 100px;
+            list := Flickable {
+                x: -4px;
+                width: parent.width + 8px;
+                content-height: lines.preferred-height;
+                lines := VerticalLayout {
+                    alignment: start;
+                    if root.blocked: VerticalLayout {
+                        padding: 4px;
+                        Blocked { }
+                    }
+                    Lines {
+                        // Room for the ring around a line.
+                        padding: 4px;
+                        reached(y, height) => { list.content-y = Theme.seen(list.content-y, list.height, y - lines.absolute-position.y, height); }
+                    }
+                }
+            }
+            Along {
+                // In the empty space beside it.
+                x: parent.width + 6px;
+                height: parent.height;
+                at <=> list.content-y;
+                seen: list.height;
+                all: list.content-height;
+            }
         }
-        for one[i] in Hello.people: Row {
-            name: one.name;
-            on: one.on;
-            clicked => { Hello.turn(i); }
-            reached => { root.reached(self.absolute-position.y, self.height); }
+        if root.unasked && !root.paired: Small { text: @tr("Whoever has the invite gets in, without a question."); wrap: word-wrap; }
+    }
+    if !root.choice && Hello.usable: Rectangle { vertical-stretch: 1; }
+    if !Hello.usable: Middle {
+        vertical-stretch: 1;
+        title: Hello.crowd == Crowd.nobody ? @tr("No friends here yet") : Hello.crowd == Crowd.off ? @tr("Tailscale is off") : @tr("Tailscale is not on this PC");
+        about: Hello.crowd == Crowd.nobody ? @tr("Private mode finds friends through Tailscale. Share this PC with one there, or just send a code.")
+            : @tr("In private mode, beam needs it to find your friends.");
+        HorizontalLayout {
+            alignment: center;
+            padding-bottom: 10px;
+            Icon { shape: Hello.crowd == Crowd.nobody ? Icons.invite : Icons.power; ink: Hello.crowd == Crowd.nobody ? Theme.quiet : Theme.amber; size: 46px; }
         }
     }
-    if root.choice: Small {
-        text: Hello.everyone ? (root.pairing ? @tr("Everyone in your Tailscale can tell that beam is open here. To pair, they still need the code.")
-                : @tr("Everyone in your Tailscale can tell that you are sharing. This lets nobody in."))
-            : Hello.chosen != "" ? (root.pairing ? @tr("Can tell that beam is open here: {}. To pair, they still need the code.", Hello.chosen)
-                : @tr("Can tell that you are sharing: {}. This lets nobody in.", Hello.chosen))
+    if !Hello.usable: VerticalLayout {
+        spacing: 8px;
+        if Hello.crowd == Crowd.nobody: Button { text: @tr("Invite a friend"); kind: Kind.light; min-height: 44px; clicked => { Hello.invite(); } }
+        if Hello.crowd == Crowd.off: Button { text: @tr("Open Tailscale"); kind: Kind.light; min-height: 44px; clicked => { Hello.open-tailscale(); } }
+        if Hello.crowd == Crowd.missing: Button { text: @tr("Get Tailscale"); kind: Kind.light; min-height: 44px; clicked => { Hello.get-tailscale(); } }
+        Button { text: @tr("Share without private mode"); min-height: 44px; clicked => { root.apart(); } }
+        if Hello.near: Button { text: @tr("Share in my own network"); kind: Kind.bare; min-height: 44px; clicked => { root.near(); } }
+    }
+}
+
+// The same for a pairing, where there is room.
+export component Hearers inherits VerticalLayout {
+    callback reached(length, length);
+    spacing: 12px;
+    Small { text: @tr("So that your firewall lets them in, beam says hello to:"); wrap: word-wrap; }
+    HorizontalLayout {
+        alignment: start;
+        Either {
+            width: 300px;
+            left: @tr("All friends");
+            right: @tr("Choose");
+            second: !Hello.everyone;
+            pick(second) => { Hello.choose(second); }
+            reached(y, height) => { root.reached(y, height); }
+        }
+    }
+    if !Hello.everyone && Hello.count > 6: Find { }
+    if !Hello.everyone: Lines { reached(y, height) => { root.reached(y, height); } }
+    Small {
+        text: Hello.ready ? @tr("They can tell that beam is open here. To pair, they still need the code.")
             : @tr("Nobody can tell, but your firewall may keep your friend out.");
         wrap: word-wrap;
         accessible-live-region: AccessibleLiveness.polite;

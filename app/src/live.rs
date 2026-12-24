@@ -16,6 +16,7 @@ use beam::engine::{self, Bell, Control, Host, Led, Options, Remote, Share, Watch
 use beam::event::{Act, Event, Place, Tell};
 use beam::firewall::Door;
 use beam::friends::Book;
+use beam::nudge::Hello as Whom;
 use beam::pause::Pause;
 use beam::peek::Small;
 use beam::private;
@@ -39,7 +40,7 @@ mod hello;
 mod updating;
 pub use around::speak;
 pub use friends::show_friends;
-pub use hello::show_people;
+pub use hello::{Crew, show_people};
 
 thread_local!(static APP: RefCell<Weak<App>> = RefCell::default());
 
@@ -147,6 +148,13 @@ struct App {
     doors: RefCell<HashMap<IpAddr, Door>>,
     /// Everybody in our Tailscale, in private mode.
     people: RefCell<Vec<Person>>,
+    /// Looks again while it is chosen who can join, and whether it is at it.
+    eyes: Timer,
+    looks: Cell<bool>,
+    /// How many people were expected because so many were chosen.
+    counted: Cell<usize>,
+    /// Who was chosen before it was for everyone.
+    dropped: RefCell<Vec<String>>,
     /// What was watched last, for another try.
     last: RefCell<Option<Goal>>,
     /// Something in the clipboard that is offered.
@@ -189,6 +197,8 @@ struct Shared {
     running: Arc<Running>,
     thread: JoinHandle<()>,
     asking: Option<Asking>,
+    /// For whom it is, if there is one invite for all of them.
+    whom: Option<Whom>,
     /// When somebody was let in last.
     yes: Option<Instant>,
 }
@@ -256,6 +266,10 @@ pub fn run(motion: Motion, light: Option<bool>, aside: bool, updated: Option<boo
         pairing: Default::default(),
         doors: Default::default(),
         people: Default::default(),
+        eyes: Default::default(),
+        looks: Default::default(),
+        counted: Default::default(),
+        dropped: Default::default(),
         last: Default::default(),
         copied: Default::default(),
         volume: 1.0.into(),
@@ -363,6 +377,8 @@ impl App {
             on_shrink() => |app| app.shrink();
             on_help(way) => |app, way: Help| app.help(way);
             on_welcomed(look) => |app, look: bool| app.welcomed(look);
+            on_check() => |app| app.check();
+            on_go_apart() => |app| app.go_apart();
             on_copy_way(row) => |app, row: i32| app.copy_way(row as usize);
         }
         w.global::<Gate>().on_open(|| later(App::let_friends_in));
@@ -430,9 +446,7 @@ impl App {
             self.window.set_ask(true);
             self.window.set_sure(false);
         }
-        if matches!(page, Page::Picker | Page::Pair) {
-            self.look_for_people();
-        }
+        self.meet(page);
         self.pair_page(page == Page::Pair);
         if page == Page::Update {
             self.update_page();
@@ -561,11 +575,17 @@ impl App {
         } else {
             state::plain(&found.target.name)
         };
+        let (crew, expected) = (self.is_crew(), w.get_people().clamp(1, 16) as usize);
+        let whom = if crew { self.chosen_now() } else { Whom::Everyone };
         let choices = {
             let mut choices = self.choices.borrow_mut();
-            (choices.people, choices.sound) = (w.get_people().clamp(1, 16) as usize, w.get_sound());
+            choices.sound = w.get_sound();
+            // A private share is for those who were chosen, however many are expected otherwise.
+            if !crew {
+                choices.people = expected;
+            }
             // Without friends there was no choice.
-            if w.get_friends().row_count() > 0 {
+            if !crew && w.get_friends().row_count() > 0 {
                 choices.friends = w.get_friends_only();
             }
             _ = choices.save();
@@ -595,7 +615,7 @@ impl App {
                 }
             } else {
                 let code = beam::code::generate();
-                (code.clone(), choices.people, Who::Code { code, ask: w.get_ask() })
+                (code.clone(), expected, Who::Code { code, ask: w.get_ask() })
             };
             w.set_unasked(matches!(who, Who::Code { ask: false, .. }));
             let options = Options {
@@ -610,9 +630,10 @@ impl App {
                 leave_out: choices.settings.leave_out(),
                 upload: choices.settings.most(),
                 tell_friends: choices.settings.tell,
-                hello: choices.settings.hello.clone(),
+                hello: whom.clone(),
             };
-            self.share(options, Sharing::new(what, people, format.bitrate), code, monitor);
+            let whom = (crew && !code.is_empty()).then_some(whom);
+            self.share(options, Sharing::new(what, people, format.bitrate), code, monitor, whom);
         }
         self.show_share();
         w.set_page(Page::Sharing);
@@ -649,7 +670,7 @@ impl App {
         }
     }
 
-    fn share(&self, options: Options, state: Sharing, code: String, monitor: bool) {
+    fn share(&self, options: Options, state: Sharing, code: String, monitor: bool, whom: Option<Whom>) {
         self.stop_sharing();
         let id = self.next();
         if monitor {
@@ -658,7 +679,7 @@ impl App {
         let before = std::mem::take(&mut *self.leaving.borrow_mut());
         let running = Arc::new(Running::default());
         let sound = options.sound;
-        let (private, relay) = (self.is_private(), self.relay());
+        let (private, relay) = (self.is_private() && !self.window.get_apart(), self.relay());
         let tell: Tell = Arc::new(move |event| later(move |app| app.share_told(id, event)));
         let thread = std::thread::spawn({
             let running = running.clone();
@@ -685,7 +706,7 @@ impl App {
         self.window.set_copied(false);
         self.window.set_preview(Image::default());
         fill::<Viewer>(&self.window.get_viewers(), Vec::new());
-        self.share.replace(Some(Shared { id, state, code, sound, monitor, running, thread, asking: None, yes: None }));
+        self.share.replace(Some(Shared { id, state, code, sound, monitor, running, thread, asking: None, whom, yes: None }));
         self.start_clock();
         self.echo();
     }
@@ -699,6 +720,15 @@ impl App {
         {
             let viewer = viewer.clone();
             later(move |app| app.came(viewer));
+        }
+        let from = match &event {
+            Event::Joined { viewer, .. } => viewer.from,
+            Event::Asked(question) => question.from,
+            _ => None,
+        };
+        // Somebody may have a new PC.
+        if share.whom.is_some() && from.is_some_and(|ip| self.owner(ip).is_none()) {
+            later(App::look_for_people);
         }
         match share.state.hear(event) {
             Todo::Nothing => {}
@@ -718,6 +748,7 @@ impl App {
         let id = question.id;
         window.set_friend(state::plain(&question.friend.unwrap_or_default()).into());
         window.set_address(question.from.map(|ip| ip.to_string()).unwrap_or_default().into());
+        window.set_owner(question.from.and_then(|ip| self.owner(ip)).map(|p| self.called(&p)).unwrap_or_default());
         window.set_number(question.number.into());
         window.set_most(question.patience.as_secs() as i32);
         window.set_left(question.patience.as_secs() as i32);
@@ -749,7 +780,7 @@ impl App {
             });
         }
         native::hide_from_capture(handle, self.covers());
-        native::move_to(handle, native::corner(400.0, 372.0, false));
+        native::move_to(handle, native::corner(400.0, 420.0, false));
         let keys = native::Keys::new(move |yes| later(move |app| app.answer(id, yes)));
         asking.window.set_keys(keys.work);
         if asking.window.show().is_ok() {
@@ -796,13 +827,13 @@ impl App {
 
     fn remove(&self, row: usize) {
         let viewers = self.window.get_viewers();
-        let Some(mut viewer) = viewers.row_data(row).filter(|v| !v.leaving) else { return };
+        let Some(mut viewer) = viewers.row_data(row).filter(|v| !v.leaving && v.is == Is::Watching) else { return };
         if let Ok(id) = viewer.id.parse() {
             self.control(|c| c.remove(id));
         }
         viewer.leaving = true;
         viewers.set_row_data(row, viewer);
-        self.window.set_watching(viewers.iter().filter(|v| !v.leaving).count() as i32);
+        self.window.set_watching(viewers.iter().filter(|v| !v.leaving && v.is == Is::Watching).count() as i32);
     }
 
     fn stop_sharing(&self) {
@@ -882,17 +913,19 @@ impl App {
         let most = share.state.most.min(part);
         let row = |w: &beam::event::Watcher| Viewer {
             id: w.viewer.id.to_string().into(),
-            name: w.viewer.friend.as_deref().map_or_else(|| say.invoke_viewer(w.viewer.id as i32), |n| state::plain(n).into()),
+            name: self.name_of(&w.viewer),
             route: w.route.as_ref().map_or_else(Default::default, |r| say.invoke_route(r.relayed)),
             delay: w.route.as_ref().map_or_else(Default::default, |r| format!("{} ms", r.rtt.as_millis()).into()),
             mark: state::mark(w, most),
-            leaving: false,
+            ..Default::default()
         };
         let mut rows: Vec<Viewer> = watchers.iter().map(row).collect();
         self.window.set_watching(rows.len() as i32);
+        self.introduce(share, &watchers, &mut rows);
         // Who has just left closes the gap first, and is gone the next time.
         for (place, old) in all.iter().enumerate() {
-            if !old.leaving && !rows.iter().any(|r| r.id == old.id) {
+            // Whoever only changes what they do has a line all the time.
+            if !old.leaving && old.is == Is::Watching && !rows.iter().any(|r| r.id == old.id) {
                 rows.insert(place.min(rows.len()), Viewer { leaving: true, ..old });
             }
         }

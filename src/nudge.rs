@@ -5,7 +5,7 @@ use crate::net::{self, Net};
 use crate::private::Near;
 use crate::tailscale::{self, Person};
 use iroh::{Endpoint, EndpointAddr, PublicKey, SecretKey};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
@@ -27,12 +27,23 @@ pub enum Hello {
     Only(Vec<String>),
 }
 
+impl Hello {
+    pub fn is_for(&self, person: &Person) -> bool {
+        match self {
+            Hello::Everyone => true,
+            Hello::Only(ids) => ids.contains(&person.id),
+        }
+    }
+}
+
 /// A way in, and for whom it is.
 pub struct Way {
     pub endpoint: Endpoint,
     pub hello: Hello,
     /// Whether everybody who is expected is in. Then nobody hears from us.
     pub full: Box<dyn Fn() -> bool + Send + Sync>,
+    /// Is told the PCs of everybody else, each time they are looked for.
+    pub others: Box<dyn Fn(HashSet<IpAddr>) + Send + Sync>,
 }
 
 /// Goes on until the endpoints are closed. Does nothing for shares that are not private.
@@ -61,11 +72,12 @@ pub async fn keep_on(net: Net, mut ways: Vec<Way>) {
 /// One packet to everybody who is to get one, and to nobody else.
 fn round(near: &Near, ways: &[Way], people: &[Person], nobodies: &mut HashMap<(PublicKey, Ipv4Addr), PublicKey>) {
     for way in ways.iter().filter(|w| !(w.full)()) {
-        let chosen = people.iter().filter(|p| match &way.hello {
-            Hello::Everyone => true,
-            Hello::Only(ids) => ids.contains(&p.id),
-        });
-        let on = chosen.flat_map(|p| &p.pcs).filter(|(ip, on)| *on && near.contains(IpAddr::V4(*ip)));
+        let (chosen, others): (Vec<_>, Vec<_>) = people.iter().partition(|p| way.hello.is_for(p));
+        // If Tailscale did not answer, what it said before still counts.
+        if !people.is_empty() {
+            (way.others)(others.iter().flat_map(|p| &p.pcs).map(|(ip, _)| IpAddr::V4(*ip)).collect());
+        }
+        let on = chosen.into_iter().flat_map(|p| &p.pcs).filter(|(ip, on)| *on && near.contains(IpAddr::V4(*ip)));
         for (ip, _) in on.take(MOST) {
             let nobody = *nobodies.entry((way.endpoint.id(), *ip)).or_insert_with(|| SecretKey::generate().public());
             tokio::spawn(nudge(way.endpoint.clone(), nobody, *ip, &PORTS));
@@ -144,7 +156,7 @@ mod tests {
         ] {
             round(
                 &near,
-                &[Way { endpoint: endpoint.clone(), hello, full: Box::new(move || full) }],
+                &[Way { endpoint: endpoint.clone(), hello, full: Box::new(move || full), others: Box::new(|_| ()) }],
                 &people,
                 &mut HashMap::new(),
             );

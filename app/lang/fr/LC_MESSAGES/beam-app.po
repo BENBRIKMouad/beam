@@ -667,9 +667,6 @@ msgstr "Quiconque a ce code voit ton écran, sans question"
 msgid "Send this code to your friend, and to nobody else"
 msgstr "Envoie ce code à ton ami et à personne d'autre"
 
-msgid "Private mode: your friend needs this code and an address. Copy takes both. Send them to nobody else."
-msgstr "Mode privé : ton ami a besoin de ce code et d'une adresse. Copier prend les deux. Ne les envoie à personne d'autre."
-
 msgid "Open tailscale.com"
 msgstr "Ouvrir tailscale.com"
 
@@ -1390,12 +1387,6 @@ msgstr "Vérifie qu'ils partagent encore et que {} est correct. Le pare-feu de W
 msgid "Asks no public server at all, not even to find your friend. You do not need this for Tailscale: without private mode, beam takes the fastest way it finds, Tailscale or another. In private mode a code alone is not enough: beam also gives your friend an address, and you need theirs. Counts from the next share on."
 msgstr "Ne demande rien à aucun serveur public, pas même pour trouver ton ami. Tu n'en as pas besoin pour Tailscale : sans le mode privé, beam prend le chemin le plus rapide qu'il trouve, Tailscale ou un autre. En mode privé, un code seul ne suffit pas : beam donne aussi une adresse à ton ami, et il te faut la sienne. Compte à partir du prochain partage."
 
-msgid "Only the friends you are paired with can tell that you are sharing."
-msgstr "Seuls les amis avec qui tu es associé peuvent voir que tu partages."
-
-msgid "beam does not know yet who all of your paired friends are in Tailscale. Until they have joined once, it says hello to:"
-msgstr "beam ne sait pas encore qui sont tous tes amis associés dans Tailscale. Tant qu'ils ne sont pas venus une fois, il dit bonjour à :"
-
 msgid "So that your firewall lets them in, beam says hello to:"
 msgstr "Pour que ton pare-feu les laisse entrer, beam dit bonjour à :"
 
@@ -1404,18 +1395,6 @@ msgstr "Tous les amis"
 
 msgid "Your other PCs"
 msgstr "Tes autres PC"
-
-msgid "Everyone in your Tailscale can tell that beam is open here. To pair, they still need the code."
-msgstr "Tout le monde dans ton Tailscale peut voir que beam est ouvert ici. Pour s'associer, il leur faut quand même le code."
-
-msgid "Everyone in your Tailscale can tell that you are sharing. This lets nobody in."
-msgstr "Tout le monde dans ton Tailscale peut voir que tu partages. Cela ne laisse entrer personne."
-
-msgid "Can tell that beam is open here: {}. To pair, they still need the code."
-msgstr "Peuvent voir que beam est ouvert ici : {}. Pour s'associer, il leur faut quand même le code."
-
-msgid "Can tell that you are sharing: {}. This lets nobody in."
-msgstr "Peuvent voir que tu partages : {}. Cela ne laisse entrer personne."
 
 msgid "Nobody can tell, but your firewall may keep your friend out."
 msgstr "Personne ne peut le voir, mais ton pare-feu peut bloquer ton ami."
@@ -1449,3 +1428,186 @@ msgstr "S'il voit déjà une image, refuse : ce n'est pas la tienne."
 
 msgid "beam asks you before they get in, until you switch that off on their page."
 msgstr "beam te demande avant de le laisser entrer, jusqu'à ce que tu le désactives sur sa page."
+
+msgid "Back to who can join"
+msgstr "Retour à qui peut rejoindre"
+
+msgid "Change sound, quality and more"
+msgstr "Changer le son, la qualité et plus"
+
+msgid "Check number"
+msgstr "Vérifier"
+
+msgid "Check the number of {}"
+msgstr "Vérifier le nombre de {}"
+
+msgid "Choose"
+msgstr "Choisir qui"
+
+msgid "Choose a friend"
+msgstr "Choisis quelqu'un"
+
+msgid "Click below, then Yes. This is only needed once on this PC."
+msgstr "Clique ci-dessous, puis sur Oui. Il ne faut le faire qu'une fois sur ce PC."
+
+msgid "Copy invite"
+msgstr "Copier l'invitation"
+
+msgid "From a PC of {}, as Tailscale says. The number shows whether that is right."
+msgstr "Depuis un PC de {}, d'après Tailscale. Le nombre montre si c'est vrai."
+
+msgid "Get Tailscale"
+msgstr "Obtenir Tailscale"
+
+msgid "In private mode, beam needs it to find your friends."
+msgstr "En mode privé, beam en a besoin pour trouver tes amis."
+
+msgid "Invite a friend"
+msgstr "Inviter un ami"
+
+msgid "No friends here yet"
+msgstr "Pas encore d'amis ici"
+
+msgid "Nobody is on right now"
+msgstr "Personne n'est en ligne"
+
+msgid "Nobody with that name"
+msgstr "Personne de ce nom"
+
+msgid "Not here yet"
+msgstr "Pas encore là"
+
+msgid "Open Tailscale"
+msgstr "Ouvrir Tailscale"
+
+msgid "PC is off"
+msgstr "PC éteint"
+
+msgid "Private mode finds friends through Tailscale. Share this PC with one there, or just send a code."
+msgstr "Le mode privé trouve tes amis avec Tailscale. Partages-y ce PC avec quelqu'un, ou envoie juste un code."
+
+msgid "Search friends"
+msgstr "Chercher un ami"
+
+msgid "Send this invite to your friends, and to nobody else"
+msgstr "Envoie cette invitation à tes amis, et à personne d'autre"
+
+msgid "Share and wait"
+msgstr "Partager et attendre"
+
+msgid "Share anyway"
+msgstr "Partager quand même"
+
+msgid "Share in my own network"
+msgstr "Partager dans mon réseau"
+
+msgid "Share with all friends"
+msgstr "Partager avec tous"
+
+msgid "Share with one friend"
+msgstr "Partager avec un ami"
+
+msgid "Share with paired friends"
+msgstr "Avec mes amis associés"
+
+msgid "Share with your other PCs"
+msgstr "Partager avec tes PC"
+
+msgid "Share with {}"
+msgstr "Partager avec {}"
+
+msgid "Share with {} and your other PCs"
+msgstr "Avec {} et tes autres PC"
+
+msgid "Share with {} and {}"
+msgstr "Partager avec {} et {}"
+
+msgid "Share with {} friends"
+msgstr "Partager avec {} amis"
+
+msgid "Share without private mode"
+msgstr "Partager sans mode privé"
+
+msgid "Somebody"
+msgstr "Quelqu'un"
+
+msgid "Sound off"
+msgstr "Son coupé"
+
+msgid "Sound on"
+msgstr "Avec le son"
+
+msgid "Start anyway. Your friends can join once their PC is on."
+msgstr "Commence quand même. Tes amis pourront rejoindre dès que leur PC sera allumé."
+
+msgid "Tailscale is not on this PC"
+msgstr "Tailscale n'est pas sur ce PC"
+
+msgid "Tailscale is off"
+msgstr "Tailscale est désactivé"
+
+msgid "They can tell that beam is open here. To pair, they still need the code."
+msgstr "Ils peuvent voir que beam est ouvert ici. Pour s'associer, il leur faut quand même le code."
+
+msgid "They join without a code. Each needs an address of their own."
+msgstr "Ils entrent sans code. Chacun a besoin de sa propre adresse."
+
+msgid "This share"
+msgstr "Ce partage"
+
+msgid "Wants to watch"
+msgstr "Veut regarder"
+
+msgid "Watching, {}"
+msgstr "Regarde, {}"
+
+msgid "Who can join?"
+msgstr "Qui peut rejoindre ?"
+
+msgid "Whoever has the invite gets in, without a question."
+msgstr "Quiconque a l'invitation entre, sans question."
+
+msgid "Whoever has this invite sees your screen, without a question"
+msgstr "Quiconque a cette invitation voit ton écran, sans question"
+
+msgid "Windows may block your friends"
+msgstr "Windows bloque peut-être tes amis"
+
+msgid "Without private mode, only for this share. Public servers help your friends to find this PC, and learn its address."
+msgstr "Sans mode privé, seulement pour ce partage. Des serveurs publics aident tes amis à trouver ce PC, et apprennent son adresse."
+
+msgid "You still say yes to each of them."
+msgstr "Tu dis quand même oui à chacun."
+
+msgid "Your paired friends. They need no code, but each needs an address of their own."
+msgstr "Tes amis associés. Ils n'ont pas besoin de code, mais chacun a besoin de sa propre adresse."
+
+msgid "automatic quality"
+msgstr "qualité automatique"
+
+msgid "beam does not know yet who all of them are in Tailscale. Until they have joined once, it says hello to:"
+msgstr "beam ne sait pas encore qui ils sont tous dans Tailscale. Tant qu'ils ne sont pas venus une fois, il dit bonjour à :"
+
+msgid "best motion"
+msgstr "meilleur mouvement"
+
+msgid "fine-tuned quality"
+msgstr "qualité réglée à la main"
+
+msgid "saves upload"
+msgstr "économise l'envoi"
+
+msgid "sharpest text"
+msgstr "texte le plus net"
+
+msgid "your other PCs"
+msgstr "tes autres PC"
+
+msgid "{} and {}"
+msgstr "{} et {}"
+
+msgid "{}, {} and {}"
+msgstr "{}, {} et {}"
+
+msgid "{}, {} and {} more"
+msgstr "{}, {} et {} de plus"

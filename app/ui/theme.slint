@@ -35,6 +35,10 @@ export global Theme {
     // Something is wrong with what was typed.
     out property <color> wrong: dark ? #fda4af : #be123c;
 
+    // Behind the first letter of somebody's name, always with white on it.
+    out property <[color]> faces: [#4f6bb5, #27776c, #96612c, #8a5a9e, #b0555f, #54733a];
+    out property <color> on-face: #ffffff;
+
     out property <string> face: "Segoe UI Variable";
     out property <string> mono: "Consolas";
     // Four sizes, no more.

@@ -167,10 +167,9 @@ component Start inherits VerticalLayout {
             }
         }
     }
-    if Hello.people.length > 0: Card {
+    if Hello.count > 0: Card {
         Hearers {
             padding: 24px;
-            pairing: true;
             reached(y, height) => { root.show(y, height); }
         }
     }

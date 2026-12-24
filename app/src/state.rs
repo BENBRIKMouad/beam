@@ -307,7 +307,7 @@ mod tests {
     fn joined(id: u64, relayed: bool, most: u64) -> Event {
         let route = Route { id: "0".into(), relayed, rtt: Duration::from_millis(20), sent: 0, lost: 0 };
         let format = Format { width: 1920, height: 1080, fps: 60, bitrate: 10_000_000 };
-        Event::Joined { viewer: Viewer { id, friend: None }, route, format, most }
+        Event::Joined { viewer: Viewer { id, friend: None, from: None }, route, format, most }
     }
 
     #[test]
@@ -377,7 +377,7 @@ mod tests {
     #[test]
     fn marks_follow_the_connection() {
         let watcher = |relayed, ms, rate| Watcher {
-            viewer: Viewer { id: 1, friend: None },
+            viewer: Viewer { id: 1, friend: None, from: None },
             route: Some(Route { id: "0".into(), relayed, rtt: Duration::from_millis(ms), sent: 0, lost: 0 }),
             rate,
             held_back: true,

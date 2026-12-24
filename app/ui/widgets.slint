@@ -142,7 +142,7 @@ export component Press {
     Ring { on: scope.has-focus; around: root.around; }
 }
 
-export enum Kind { main, plain, bare, amber }
+export enum Kind { main, plain, bare, amber, light }
 
 export component Button inherits Press {
     in property <string> text <=> root.name;
@@ -151,7 +151,7 @@ export component Button inherits Press {
     in property <bool> large: false;
     in property <string> hint;
     property <color> ink: !root.enabled ? Theme.quiet
-        : kind == Kind.main ? Theme.on-rose : kind == Kind.amber ? Theme.on-amber : Theme.text;
+        : kind == Kind.main ? Theme.on-rose : kind == Kind.amber ? Theme.on-amber : kind == Kind.light ? Theme.ground : Theme.text;
     min-height: large ? 56px : 36px;
     max-height: self.min-height;
     min-width: row.preferred-width;
@@ -165,6 +165,7 @@ export component Button inherits Press {
             : root.kind == Kind.main ? (root.hover ? Theme.rose-deep : Theme.rose)
             : root.kind == Kind.amber ? (root.hover ? Theme.amber.darker(8%) : Theme.amber)
             : root.kind == Kind.bare ? (root.hover ? Theme.high : transparent)
+            : root.kind == Kind.light ? (root.hover ? Theme.quiet.mix(Theme.text, 0.35) : Theme.text)
             : (root.hover ? Theme.line : Theme.high);
         animate background { duration: Theme.quick; }
         row := HorizontalLayout {
@@ -367,36 +368,139 @@ export component Field inherits Rectangle {
     }
 }
 
-// One of several that can all be on. The whole line shows it, and a check mark for whoever does not see that.
+// Somebody, as the first letter of their name.
+export component Face inherits Rectangle {
+    in property <string> letter;
+    in property <int> hue;
+    // Not there, or a number instead of somebody.
+    in property <bool> grey;
+    // Instead of a letter.
+    in property <string> icon;
+    in property <length> size: 34px;
+    width: size;
+    height: size;
+    border-radius: size / 2;
+    background: grey ? Theme.high : Theme.faces[hue];
+    property <color> ink: grey ? Theme.text : Theme.on-face;
+    if icon == "": Silent { text: root.letter; color: root.ink; font-weight: 600; font-size: root.size > 40px ? 20px : Theme.body; accessible-role: none; }
+    if icon != "": Icon { shape: root.icon; ink: root.ink; size: root.size > 40px ? 24px : 18px; }
+}
+
+// One of several that can all be on. The whole line shows it, and a check mark for whoever does not see that. Those
+// that are next to each other look like one.
 export component Row inherits Press {
     in property <bool> on;
+    in property <bool> above;
+    in property <bool> below;
+    in property <string> letter;
+    in property <string> icon;
+    in property <int> hue;
     accessible-role: checkbox;
     accessible-checkable: true;
     accessible-checked: on;
-    height: 36px;
+    height: 48px;
     Rectangle {
-        border-radius: Theme.round;
-        border-width: root.on ? 1px : 0px;
-        border-color: Theme.quiet;
-        background: root.on ? Theme.high : root.hover ? Theme.high.transparentize(50%) : transparent;
+        border-top-left-radius: root.on && root.above ? 0px : 12px;
+        border-top-right-radius: self.border-top-left-radius;
+        border-bottom-left-radius: root.on && root.below ? 0px : 12px;
+        border-bottom-right-radius: self.border-bottom-left-radius;
+        background: root.on ? (root.hover ? Theme.quiet.mix(Theme.text, 0.2) : Theme.text) : root.hover ? Theme.high : Theme.high.with-alpha(0);
         animate background { duration: Theme.quick; easing: ease-out; }
         HorizontalLayout {
-            padding-left: 12px;
+            padding-left: 8px;
             padding-right: 12px;
-            spacing: 8px;
-            Silent {
-                text: root.name;
-                font-size: Theme.small;
-                font-weight: root.on ? 600 : 400;
-                color: root.on || root.hover ? Theme.text : Theme.quiet;
-                overflow: elide;
-                horizontal-stretch: 1;
-                vertical-alignment: center;
-                accessible-role: none;
-            }
+            spacing: 12px;
             VerticalLayout {
                 alignment: center;
-                Icon { shape: Icons.check; ink: Theme.text; size: 16px; visible: root.on; }
+                Face { letter: root.letter; icon: root.icon; hue: root.hue; grey: !root.enabled; }
+            }
+            Silent {
+                text: root.name;
+                font-weight: root.on ? 600 : 400;
+                color: root.on ? Theme.ground : root.enabled ? Theme.text : Theme.quiet;
+                overflow: elide;
+                horizontal-stretch: 1;
+                accessible-role: none;
+            }
+            if root.enabled: VerticalLayout {
+                alignment: center;
+                Icon { shape: Icons.check; ink: Theme.ground; size: 18px; visible: root.on; }
+            }
+            if !root.enabled: Silent { text: root.about; font-size: Theme.small; color: Theme.quiet; accessible-role: none; }
+        }
+    }
+}
+
+// One of two. Tab gets to the one that is on, and the arrows to the other.
+export component Either inherits Rectangle {
+    in property <string> left;
+    in property <string> right;
+    in property <bool> second;
+    callback pick(bool);
+    callback reached(length, length);
+    // It was clicked with the mouse. Whatever had the keyboard may be gone with that.
+    callback clicked;
+    // Where an arrow led. It counts only once that one is on.
+    property <int> to: -1;
+    height: 44px;
+    border-radius: 11px;
+    background: Theme.ground;
+    accessible-role: radio-group;
+    Rectangle {
+        x: root.second ? root.width / 2 : 4px;
+        y: 4px;
+        width: root.width / 2 - 4px;
+        height: 36px;
+        border-radius: 8px;
+        background: Theme.high;
+        border-width: 1px;
+        border-color: Theme.line;
+        animate x { duration: Theme.travel; easing: ease-out; }
+    }
+    FocusScope {
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.RightArrow || event.text == Key.DownArrow || event.text == Key.LeftArrow || event.text == Key.UpArrow {
+                root.to = root.second ? 0 : 1;
+                root.pick(!root.second);
+                return accept;
+            }
+            reject
+        }
+        for name[i] in [root.left, root.right]: one := Press {
+            property <bool> on: (i == 1) == root.second;
+            property <bool> called: self.on && root.to == i;
+            changed called => {
+                if self.called {
+                    self.focus();
+                    root.to = -1;
+                }
+            }
+            x: i == 0 ? 4px : root.width / 2;
+            y: 4px;
+            width: root.width / 2 - 4px;
+            height: 36px;
+            around: 8px;
+            name: name;
+            stop: self.on;
+            accessible-role: radio-button;
+            accessible-checkable: true;
+            accessible-checked: self.on;
+            reached => { root.reached(self.absolute-position.y, self.height); }
+            clicked => {
+                root.pick(i == 1);
+                if !self.focused { root.clicked(); }
+            }
+            Silent {
+                width: parent.width - 8px;
+                horizontal-alignment: center;
+                overflow: elide;
+                text: name;
+                font-size: Theme.small;
+                font-weight: 600;
+                color: one.on || one.hover ? Theme.text : Theme.quiet;
+                accessible-role: none;
             }
         }
     }

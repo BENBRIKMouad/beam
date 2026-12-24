@@ -161,6 +161,8 @@ pub struct Viewer {
     pub id: u64,
     /// The name of a paired friend.
     pub friend: Option<String>,
+    /// None if only a relay's address is known.
+    pub from: Option<IpAddr>,
 }
 
 impl Display for Viewer {

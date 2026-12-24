@@ -1,6 +1,6 @@
 //! Every screen in every state, with made-up people, programs and pictures.
 use crate::code;
-use crate::live::{explain, show_friends, show_people, show_settings};
+use crate::live::{Crew, explain, show_friends, show_people, show_settings};
 use crate::motion::{self, Motion};
 use crate::settings::Settings;
 use crate::*;
@@ -12,7 +12,7 @@ use slint::{ComponentHandle, Image, LogicalPosition, Model, ModelRc, SharedStrin
 use std::path::PathBuf;
 use std::rc::Rc;
 
-pub const SCREENS: [&str; 93] = [
+pub const SCREENS: [&str; 110] = [
     "home",
     "home-empty",
     "home-code",
@@ -54,13 +54,30 @@ pub const SCREENS: [&str; 93] = [
     "friend-forget",
     "now-friends-private",
     // Who hears of a private share.
-    "now-hello",
-    "now-hello-some",
-    "now-hello-friends",
+    "crew",
+    "crew-choose",
+    "crew-many",
+    "crew-found",
+    "crew-none-found",
+    "crew-long",
+    "crew-away",
+    "crew-nobody",
+    "crew-off",
+    "crew-missing",
+    "crew-shut",
+    "crew-shut-choose",
+    "crew-friends",
+    "crew-unasked",
+    "crew-more",
+    "crew-small",
+    "crew-sharing",
+    "crew-watched",
     "pair-hello",
+    "pair-hello-some",
     "now-not-sharing",
     "question",
     "question-friend",
+    "question-owner",
     "waiting",
     "watching",
     "watching-plain",
@@ -211,6 +228,118 @@ fn ways(window: &MainWindow, friend: &str, doors: [Doorway; 2]) -> ModelRc<Way> 
     ])
 }
 
+/// Who can join a private share, in all its ways.
+fn crew(window: &MainWindow, screen: &str) {
+    let person = |(n, name): (usize, &&str)| Person {
+        id: n.to_string(),
+        name: name.to_string(),
+        mine: *name == "Me",
+        pcs: vec![([100, 64, 0, n as u8].into(), *name != "Mika" && screen != "crew-away")],
+    };
+    let names: &[&str] = match screen {
+        "crew-many" | "crew-found" | "crew-none-found" | "crew-small" | "crew-shut-choose" => &[
+            "Aya",
+            "Iris",
+            "Jonas",
+            "Lena",
+            "Maximiliane Oberhauser-Lindqvist",
+            "Mika",
+            "Noor",
+            "Pavel",
+            "Sam",
+            "Sam Keller",
+            "Tom",
+            "Me",
+        ],
+        "crew-long" => &[
+            "Maximiliane-Alexandra Oberhauser-Lindqvist",
+            "\u{202e}",
+            "🦊 fox",
+            "名前 太郎",
+            "Sam (sam@example.com)",
+            "sam (sam@example.org)",
+        ],
+        "crew-nobody" | "crew-off" | "crew-missing" => &[],
+        _ => &["Sam", "Lena", "Tom", "Mika", "Me"],
+    };
+    let people: Vec<_> = names.iter().enumerate().map(person).collect();
+    let only = |ids: &[usize]| Whom::Only(ids.iter().map(|i| i.to_string()).collect());
+    let whom = match screen {
+        "crew-choose" | "crew-watched" => only(&[0, 1]),
+        "crew-many" | "crew-found" | "crew-none-found" | "crew-small" => only(&[0, 1, 2, 8]),
+        "crew-long" => only(&[0]),
+        "crew-shut-choose" | "pair-hello-some" => only(&[]),
+        _ => Whom::Everyone,
+    };
+    let crowd = match screen {
+        "crew-away" => Crowd::AllAway,
+        "crew-nobody" => Crowd::Nobody,
+        "crew-off" => Crowd::Off,
+        "crew-missing" => Crowd::Missing,
+        _ => Crowd::Some,
+    };
+    let search = if screen == "crew-found" {
+        "sam"
+    } else if screen == "crew-none-found" {
+        "zz"
+    } else {
+        ""
+    };
+    let hello = window.global::<Hello>();
+    hello.set_search(search.into());
+    let show = move |window: &MainWindow, whom: &Whom, search: &str| {
+        show_people(window, &Crew { crowd, people: &people, whom, search });
+    };
+    show(window, &whom, search);
+    hello.set_unknown((screen == "crew-friends") as i32);
+    hello.set_more(screen == "crew-more");
+    hello.set_near(screen == "crew-off");
+    hello.set_door(if screen.starts_with("crew-shut") { Doorway::Shut } else { Doorway::Open });
+    let (weak, show) = (window.as_weak(), Rc::new(show));
+    let whom = Rc::new(std::cell::RefCell::new(whom));
+    let again = move || {
+        let w = weak.unwrap();
+        show(&w, &whom.borrow(), &w.global::<Hello>().get_search());
+    };
+    // Enough to try it out.
+    hello.on_searched(again);
+    window.global::<Wish>().set_private(true);
+    window.set_friends_only(screen == "crew-friends");
+    window.set_ask(screen != "crew-unasked");
+    window.set_page(match screen {
+        s if s.starts_with("pair") => Page::Pair,
+        "crew-sharing" | "crew-watched" => Page::Sharing,
+        _ => Page::Picker,
+    });
+    if matches!(screen, "crew-small" | "crew-shut-choose" | "crew-watched" | "crew-shut") {
+        window.window().set_size(slint::LogicalSize::new(760.0, 560.0));
+    }
+    if window.get_page() == Page::Sharing {
+        let say = window.global::<Say>();
+        let row = |name: &str, hue, is, about| Viewer {
+            name: name.into(),
+            letter: name.chars().take(1).collect::<String>().into(),
+            hue,
+            is,
+            about,
+            mark: 3,
+            ..Default::default()
+        };
+        window.set_live(true);
+        window.set_ways(ways(window, "", [Doorway::Open; 2]));
+        let first = if screen == "crew-sharing" {
+            [row("Sam", 0, Is::Away, say.invoke_not_here()), row("Lena", 1, Is::Away, say.invoke_not_here())]
+        } else {
+            [
+                row("Sam", 0, Is::Watching, say.invoke_watches("14 ms".into())),
+                row("Maximiliane Oberhauser-Lindqvist", 1, Is::Asking, say.invoke_wants()),
+            ]
+        };
+        window.set_viewers(list(first.into_iter().chain([row("Tom", 2, Is::Away, say.invoke_not_here())])));
+        window.set_watching((screen == "crew-watched") as i32);
+    }
+}
+
 fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
     let window = MainWindow::new()?;
     let (windows, monitors, game) = sources();
@@ -339,23 +468,7 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
             window.set_search("solitaire".into());
             window.set_chosen(-1);
         }
-        s if s.contains("hello") => {
-            let person = |id: &str, name: &str| Person { id: id.into(), name: name.into(), mine: id == "4", pcs: Vec::new() };
-            let people = [
-                person("1", "Anna Lindqvist"),
-                person("2", "Ben"),
-                person("3", "Oliver-Alexander from the climbing club in the valley"),
-                person("4", "Me"),
-            ];
-            let whom = if s == "now-hello-some" { Whom::Only(vec!["2".into()]) } else { Whom::Everyone };
-            show_people(&window, &people, &whom, (s == "now-hello-friends") as usize);
-            window.set_page(if s == "pair-hello" { Page::Pair } else { Page::Picker });
-            window.set_friends_only(s == "now-hello-friends");
-            if s == "now-hello-some" {
-                show_friends(&window, Vec::new(), &sharing);
-                window.window().set_size(slint::LogicalSize::new(760.0, 560.0));
-            }
-        }
+        s if s.starts_with("crew") || s.contains("hello") => crew(&window, s),
         "now-tune" => {
             window.set_page(Page::Picker);
             window.set_tune(true);
@@ -436,7 +549,10 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         window.set_friends_only(screen.starts_with("now-friends"));
         match screen {
             "now-private" => window.set_ways(ways(&window, "", [Doorway::Open; 2])),
-            "now-shut" => window.set_ways(ways(&window, "", [Doorway::HalfShut, Doorway::Shut])),
+            "now-shut" => {
+                window.window().set_size(slint::LogicalSize::new(760.0, 560.0));
+                window.set_ways(ways(&window, "", [Doorway::HalfShut, Doorway::Shut]));
+            }
             "now-let-in" => {
                 window.global::<Gate>().set_asked(Asked::Done);
                 window.set_ways(ways(&window, "", [Doorway::Open; 2]));
@@ -604,10 +720,11 @@ pub fn run(language: &str, screen: &str, dark: bool, motion: Motion, picture: Op
             window.set_viewers(3);
             show!(window, |_| true)
         }
-        "question" | "question-friend" => {
+        "question" | "question-friend" | "question-owner" => {
             let window = QuestionWindow::new()?;
-            window.set_friend(if screen == "question" { "" } else { "Anna" }.into());
+            window.set_friend(if screen == "question-friend" { "Anna" } else { "" }.into());
             window.set_address("203.0.113.24".into());
+            window.set_owner(if screen == "question-owner" { "Maximiliane Oberhauser-Lindqvist" } else { "" }.into());
             window.set_number("442 490".into());
             window.set_left(41);
             show!(window, |_| true)
@@ -840,8 +957,18 @@ mod tests {
             on_forget() => "forget";
         }
         let (one, all) = (said.clone(), said.clone());
-        window.global::<Hello>().on_turn(move |row| *one.borrow_mut() = format!("turn {row}"));
-        window.global::<Hello>().on_turn_everyone(move || *all.borrow_mut() = "turn everyone".into());
+        let hello = window.global::<Hello>();
+        hello.on_turn(move |id| *one.borrow_mut() = format!("turn {id}"));
+        hello.on_choose(move |some| *all.borrow_mut() = if some { "choose" } else { "all friends" }.into());
+        let (invite, open, get, apart) = (said.clone(), said.clone(), said.clone(), said.clone());
+        hello.on_invite(move || *invite.borrow_mut() = "invite".into());
+        hello.on_open_tailscale(move || *open.borrow_mut() = "open Tailscale".into());
+        hello.on_get_tailscale(move || *get.borrow_mut() = "get Tailscale".into());
+        window.on_go_apart(move || *apart.borrow_mut() = "apart".into());
+        let (door, check, way) = (said.clone(), said.clone(), said.clone());
+        window.global::<Gate>().on_open(move || *door.borrow_mut() = "open door".into());
+        window.on_check(move || *check.borrow_mut() = "check".into());
+        window.on_copy_way(move |row| *way.borrow_mut() = format!("copy way {row}"));
     }
 
     fn has(all: &[String], wanted: &[&str]) {
@@ -903,9 +1030,22 @@ mod tests {
         let picker =
             ["page Home", "chosen 1", "chosen 2", "chosen 3", "chosen 4", "chosen 5", "friends only false", "sound false", "go"];
         has(&enter("picker", 20), &picker);
-        for screen in ["now-hello", "now-hello-some", "now-hello-friends", "pair-hello"] {
-            has(&space(screen, 30), &["turn everyone", "turn 0", "turn 1", "turn 2", "turn 3"]);
-        }
+        has(&enter("crew", 20), &["page Home", "chosen 1", "go"]);
+        has(&space("crew-choose", 20), &["turn 0", "turn 1", "turn 2", "turn 4", "go"]);
+        // Mika's PC is off.
+        assert!(!space("crew-choose", 20).contains(&"turn 3".into()));
+        has(&space("crew-many", 30), &["turn 0", "turn 11", "go"]);
+        has(&enter("crew-away", 20), &["go"]);
+        has(&enter("crew-nobody", 20), &["invite", "apart"]);
+        has(&enter("crew-off", 20), &["open Tailscale", "apart", "go"]);
+        has(&enter("crew-missing", 20), &["get Tailscale", "apart"]);
+        has(&enter("crew-shut", 20), &["open door", "go"]);
+        // Nobody is chosen there.
+        assert!(!enter("crew-shut-choose", 30).contains(&"go".into()));
+        has(&space("crew-unasked", 20), &["sure true"]);
+        has(&enter("crew-watched", 20), &["copy way 0", "copy way 1", "check"]);
+        has(&space("pair-hello", 20), &["invite"]);
+        has(&space("pair-hello-some", 20), &["turn 0", "turn 4"]);
         has(&enter("sharing", 10), &["copied", "shrink", "pause", "page Picker", "stop"]);
         has(&enter("now-home", 6), &["page Settings"]);
         // Of several that belong together, Tab only gets to one, see below.
@@ -1063,6 +1203,56 @@ mod tests {
     }
 
     #[test]
+    fn who_can_join_works_with_the_keyboard() {
+        init_no_event_loop();
+        let window = main_window("crew-many", Motion::Never).unwrap();
+        started(window.window(), 920.0, 660.0);
+        let said = Rc::new(RefCell::new(String::new()));
+        let hello = window.global::<Hello>();
+        let (chosen, weak) = (said.clone(), window.as_weak());
+        hello.on_choose(move |some| {
+            chosen.borrow_mut().push(if some { 'c' } else { 'a' });
+            // As in the app, it counts only a moment later.
+            let weak = weak.clone();
+            slint::Timer::single_shot(std::time::Duration::from_millis(10), move || {
+                weak.unwrap().global::<Hello>().set_everyone(!some);
+            });
+        });
+        let settle = || i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(20));
+        let key = |key: Key| {
+            press(window.window(), key);
+            settle();
+        };
+        // The search for friends takes letters, and the one for windows does not get them.
+        click(window.window(), middle(&window, "Search friends"));
+        press(window.window(), "s");
+        press(window.window(), "a");
+        settle();
+        assert_eq!((hello.get_search().as_str(), window.get_search().as_str()), ("sa", ""));
+        assert_eq!(hello.get_people().row_count(), 2);
+        // Back from there are the two ways to choose, and the arrows go from one to the other and stay there.
+        let shift: SharedString = Key::Shift.into();
+        window.window().dispatch_event(WindowEvent::KeyPressed { text: shift.clone() });
+        press(window.window(), Key::Backtab);
+        window.window().dispatch_event(WindowEvent::KeyReleased { text: shift });
+        settle();
+        key(Key::LeftArrow);
+        key(Key::RightArrow);
+        key(Key::UpArrow);
+        assert_eq!(said.take(), "aca");
+        // The keyboard went along: Tab leads from there past the other one.
+        key(Key::Space);
+        assert_eq!(said.take(), "a");
+        // Everything else is one step back from there, and Escape leaves that first.
+        click(window.window(), middle(&window, "Change sound, quality and more"));
+        assert!(hello.get_more());
+        key(Key::Escape);
+        assert!(!hello.get_more() && window.get_page() == Page::Picker);
+        key(Key::Escape);
+        assert_eq!(window.get_page(), Page::Home);
+    }
+
+    #[test]
     fn new_keys_are_not_searched_for() {
         init_no_event_loop();
         let window = main_window("now-settings-shortcuts", Motion::Never).unwrap();
@@ -1100,7 +1290,7 @@ mod tests {
         let answers = |key: Key, tabs: usize, ready: bool| {
             let window = QuestionWindow::new().unwrap();
             window.set_ready(ready);
-            started(window.window(), 400.0, 372.0);
+            started(window.window(), 400.0, 420.0);
             let said = Rc::new(RefCell::new(Vec::new()));
             let answered = said.clone();
             window.on_answer(move |yes| answered.borrow_mut().push(yes));
@@ -1181,7 +1371,7 @@ mod tests {
         let said = Rc::new(RefCell::new(Vec::new()));
         let window = QuestionWindow::new().unwrap();
         window.set_ready(true);
-        started(window.window(), 400.0, 372.0);
+        started(window.window(), 400.0, 420.0);
         let answered = said.clone();
         window.on_answer(move |yes| answered.borrow_mut().push(if yes { "in" } else { "out" }));
         targets(&window).into_iter().for_each(|(_, place)| click(window.window(), place));
@@ -1219,7 +1409,7 @@ mod tests {
         for screen in SCREENS {
             match screen {
                 "bar" | "bar-paused" | "bar-news" => check_controls(screen, &BarWindow::new().unwrap()),
-                "question" | "question-friend" => check_controls(screen, &QuestionWindow::new().unwrap()),
+                "question" | "question-friend" | "question-owner" => check_controls(screen, &QuestionWindow::new().unwrap()),
                 "watching-plain" | "watching-trouble" => continue,
                 s if s.starts_with("controls") => check_controls(s, &controls_window(s).unwrap()),
                 s if s.starts_with("watching") => check_controls(s, &watch_window(s).unwrap()),
@@ -1257,6 +1447,11 @@ mod tests {
                 pairs.push((ground, t.get_text(), colour));
                 pairs.push((ground, t.get_quiet(), colour));
             }
+            for face in t.get_faces().iter() {
+                pairs.push(("letter", t.get_on_face(), face));
+            }
+            // A line that is chosen, also under the mouse.
+            pairs.push(("chosen", t.get_ground(), t.get_text()));
             pairs.push(("green", t.get_green(), t.get_raised()));
             pairs.push(("wrong", t.get_wrong(), t.get_raised()));
             for (name, ink, under) in pairs {

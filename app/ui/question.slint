@@ -44,6 +44,8 @@ export component Question inherits Rectangle {
     // A paired friend, who came without a code.
     in property <string> friend;
     in property <string> address;
+    // Whose PC that is, as Tailscale says.
+    in property <string> owner;
     in property <string> number;
     in property <int> left;
     in property <int> most: 60;
@@ -67,6 +69,7 @@ export component Question inherits Rectangle {
             }
             Small {
                 text: root.friend != "" ? @tr("Your paired friend. beam asks until you switch that off on their page.")
+                    : root.owner != "" ? @tr("From a PC of {}, as Tailscale says. The number shows whether that is right.", root.owner)
                     : root.address == "" ? @tr("Someone has your code. beam cannot see from where.") : @tr("Someone at {} has your code.", root.address);
                 wrap: word-wrap;
             }

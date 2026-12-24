@@ -12,10 +12,18 @@ use windows::core::HSTRING;
 /// Even a company with thousands of PCs has less to say.
 const MOST: u64 = 16 << 20;
 
+fn folder() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("ProgramFiles")?).join("Tailscale"))
+}
+
+/// The program with its window, if Tailscale is on this PC at all.
+pub fn program() -> Option<PathBuf> {
+    folder().map(|f| f.join("tailscale-ipn.exe")).filter(|p| p.exists())
+}
+
 /// None if there is no Tailscale.
 fn ask(words: &[&str]) -> Option<String> {
-    let program = PathBuf::from(std::env::var_os("ProgramFiles")?).join("Tailscale").join("tailscale.exe");
-    let mut command = Command::new(program);
+    let mut command = Command::new(folder()?.join("tailscale.exe"));
     command.args(words).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut running = command.creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
     let mut said = Vec::new();

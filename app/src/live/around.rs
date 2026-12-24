@@ -181,7 +181,7 @@ impl App {
     /// Somebody watches, and nobody was asked about it just now. That should not go unseen.
     pub(super) fn came(&self, viewer: beam::event::Viewer) {
         let say = self.window.global::<Say>();
-        let name = viewer.friend.map_or_else(|| say.invoke_viewer(viewer.id as i32).to_string(), |n| state::plain(&n));
+        let name = self.name_of(&viewer).to_string();
         native::ring();
         if let Some(bar) = self.bar.borrow().as_ref() {
             let short = if name.chars().count() > 8 { name.chars().take(7).chain(['…']).collect() } else { name };

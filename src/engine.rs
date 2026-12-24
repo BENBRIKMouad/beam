@@ -271,8 +271,13 @@ impl Share {
             Who::Code { code, .. } => {
                 let endpoint = runtime.block_on(share::open(&net, &room, Entry::code(Secrets::derive(&code))))?;
                 opened(&endpoint);
-                let everybody = room.clone();
-                let way = nudge::Way { endpoint: endpoint.clone(), hello, full: Box::new(move || everybody.is_full()) };
+                let (everybody, inside) = (room.clone(), room.clone());
+                let way = nudge::Way {
+                    endpoint: endpoint.clone(),
+                    hello,
+                    full: Box::new(move || everybody.is_full()),
+                    others: Box::new(move |pcs| inside.keep_out(pcs)),
+                };
                 runtime.spawn(nudge::keep_on(net.clone(), vec![way]));
                 room.tell(Event::Invitation(Invitation::Code { code, places: places(&net, &endpoint) }));
             }
@@ -292,7 +297,7 @@ impl Share {
                     let hello = owners.get(&friend.tag()).map_or(hello.clone(), |id| Hello::Only(vec![id.clone()]));
                     let (room, id) = (room.clone(), guest.as_ref().map(|(id, _)| *id));
                     let full = Box::new(move || id.is_some_and(|id| room.has(id) || room.is_removed(id)));
-                    nudge::Way { endpoint: endpoint.clone(), hello, full }
+                    nudge::Way { endpoint: endpoint.clone(), hello, full, others: Box::new(|_| ()) }
                 });
                 runtime.spawn(nudge::keep_on(net.clone(), ways.collect()));
                 let invited = entries.iter().map(|(f, _, e)| (f.name.clone(), places(&net, e).unwrap_or_default())).collect();
@@ -726,7 +731,7 @@ impl Pairing {
         } else {
             let endpoint = runtime.block_on(pair::open(&net, &secrets))?;
             runtime.block_on(online(&net, &endpoint));
-            let way = nudge::Way { endpoint: endpoint.clone(), hello, full: Box::new(|| false) };
+            let way = nudge::Way { endpoint: endpoint.clone(), hello, full: Box::new(|| false), others: Box::new(|_| ()) };
             runtime.spawn(nudge::keep_on(net.clone(), vec![way]));
             tell(Event::Invitation(Invitation::Code { code: code.into(), places: places(&net, &endpoint) }));
             (endpoint, None)

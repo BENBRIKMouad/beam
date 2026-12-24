@@ -57,8 +57,13 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 - The Windows firewall can keep friends out. Over Tailscale, beam gets around that: while you share, it sends a small packet every ten seconds to the PCs of
   your friends that are switched on, from the port that friends come to. The firewall then takes a friend for an answer. Those PCs can tell that beam runs
   here, and nothing else. Phones and servers get none. It stops while everyone you expect is watching. Your friend needs version 0.3 or newer.
-- The app lets you choose who gets that packet: all friends in your Tailscale, or one or more. Nobody else gets any. This lets nobody in. A share for paired friends
-  sends it only to them. The first time, beam may not know yet who they are in Tailscale, and takes your choice instead. The command always takes all friends.
+- In the app, **Who can join?** decides it: all friends in your Tailscale, or only those you choose. Nobody else gets that packet, and nobody else from your
+  Tailscale gets in, not even with an invite that was passed on. Friends whose PC is off cannot be chosen. With **All friends**, they can come once it is on.
+- Everyone still needs the invite and your yes. The app names people by the PC they come from, as Tailscale says. That is only a label, so compare the number.
+- In private mode, paired friends join with the same invite as everyone else, and beam asks you about them. They can also come without a code: under
+  **Change**, pick **My paired friends**. Then each of them needs an address of their own, and only they get the packet. The first time, beam may not know yet
+  who they are in Tailscale, and takes your choice instead.
+- The command always takes all friends.
 - If the firewall is still in the way, the app says so beside the address and offers **Let friends connect**. Windows asks you once. Its own tool `netsh` then
   adds one rule, or changes the ones that Windows made for beam: incoming UDP, for this beam only, from Tailscale and your own network, and only in networks
   that Windows takes for private ones. beam itself never gets administrator rights. If you move its folder, you have to do it again.
