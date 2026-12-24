@@ -226,7 +226,10 @@ export component Switch inherits Press {
     accessible-checkable: true;
     accessible-checked: on;
     clicked => { root.on = !root.on; }
+    // On whole pixels, wherever the texts around it have pushed it. Its thin line would be blurred otherwise.
+    property <length> top: root.absolute-position.y + 4px;
     Rectangle {
+        y: 4px + round(root.top / 1phx) * 1phx - root.top;
         width: 44px;
         height: 24px;
         border-radius: 12px;
@@ -324,6 +327,8 @@ export component Field inherits Rectangle {
         spacing: 8px;
         if root.icon != "": VerticalLayout {
             alignment: center;
+            // The middle of letters is a little below that of their line.
+            padding-top: 2px;
             Icon { shape: root.icon; ink: Theme.quiet; size: 18px; }
         }
         Rectangle {

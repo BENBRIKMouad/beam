@@ -21,7 +21,7 @@ export component Told inherits VerticalLayout {
     Rectangle {
         for mark in Wish.search == "" || title.preferred-width > title.width ? [] : Index.marks(root.name, Wish.search): Rectangle {
             x: before.preferred-width - 2px;
-            width: hit.preferred-width + 4px;
+            width: hit.preferred-width + 2px;
             border-radius: 4px;
             background: Theme.line;
             before := Silent { visible: false; text: mark.before; font-weight: 600; accessible-role: none; }
@@ -94,24 +94,23 @@ component Look inherits Rectangle {
         }
         Rectangle {
             border-radius: Theme.round;
-            border-width: root.on ? 2px : 1px;
-            border-color: root.on ? Theme.text : root.hover ? Theme.quiet : Theme.line;
+            border-width: 1px;
+            border-color: root.hover ? Theme.quiet : Theme.line;
             animate border-color { duration: Theme.quick; }
         }
-        if root.on: Rectangle {
-            x: parent.width - self.width - 8px;
-            y: 8px;
-            width: 20px;
-            height: 20px;
-            border-radius: 10px;
-            background: Theme.text;
-            border-width: 1px;
-            border-color: Theme.ground;
-            Icon { shape: Icons.check; ink: Theme.ground; size: 14px; }
-        }
+    }
+    // A little way off, because it could not be seen on a picture of the same colour.
+    if root.on: Rectangle {
+        x: -4px;
+        y: -4px;
+        width: parent.width + 8px;
+        height: picture.height + 8px;
+        border-radius: Theme.round + 4px;
+        border-width: 2px;
+        border-color: Theme.text;
     }
     Silent {
-        y: 76px;
+        y: 78px;
         height: 24px;
         width: 100%;
         horizontal-alignment: center;
@@ -135,7 +134,7 @@ component OneOf inherits Card {
     callback picked;
     callback reached;
     property <int> across: looks ? 3 : max(1, min(root.all.length, floor((area.width + 8px) / (root.least + 8px))));
-    property <length> pitch: looks ? 108px : 44px;
+    property <length> pitch: looks ? 110px : 44px;
     property <bool> moved;
     function pick(i: int) {
         root.chosen = i;
@@ -307,6 +306,7 @@ component Side inherits Press {
             spacing: 12px;
             VerticalLayout {
                 alignment: center;
+                padding-top: 2px;
                 Icon { shape: root.icon; ink: root.ink; }
             }
             Silent { text: root.name; color: root.ink; font-weight: root.on ? 600 : 400; horizontal-stretch: 1; overflow: elide; accessible-role: none; }
