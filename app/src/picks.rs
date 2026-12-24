@@ -171,6 +171,8 @@ pub struct Choices {
     pub quality: usize,
     /// Numbers of one's own, in place of the quality.
     pub tune: Option<Tune>,
+    /// Our windows stay visible to whatever captures the screen, also while a monitor is shared.
+    pub visible: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -186,7 +188,7 @@ const MBPS: [u32; 12] = [4, 8, 12, 16, 24, 35, 50, 70, 100, 140, 200, 300];
 
 impl Default for Choices {
     fn default() -> Self {
-        Self { people: 4, sound: true, quality: 0, tune: None }
+        Self { people: 4, sound: true, quality: 0, tune: None, visible: false }
     }
 }
 
@@ -257,8 +259,8 @@ impl Choices {
     }
 
     fn write(&self) -> String {
-        let Self { people, sound, quality, tune } = self;
-        let mut text = format!("people {people}\nsound {sound}\nquality {quality}\n");
+        let Self { people, sound, quality, tune, visible } = self;
+        let mut text = format!("people {people}\nsound {sound}\nquality {quality}\nvisible {visible}\n");
         if let Some(Tune { fps, longest, mbps }) = tune {
             text += &format!("tune {fps} {} {}\n", longest.unwrap_or(0), mbps.unwrap_or(0));
         }
@@ -274,6 +276,7 @@ impl Choices {
             match (words[0], number(1)) {
                 ("people", Some(n @ 1..=16)) => all.people = n as usize,
                 ("sound", _) => all.sound = words.get(1) != Some(&"false"),
+                ("visible", _) => all.visible = words.get(1) == Some(&"true"),
                 ("quality", Some(n @ 0..=3)) => all.quality = n as usize,
                 ("tune", Some(fps)) if RATES.contains(&fps) => {
                     let longest = number(2).filter(|l| SIDES.contains(l));
@@ -334,12 +337,12 @@ mod tests {
 
     #[test]
     fn choices_are_kept_and_nonsense_is_not() {
-        let mut choices = Choices { people: 7, sound: false, quality: 2, tune: None };
+        let mut choices = Choices { people: 7, sound: false, quality: 2, tune: None, visible: true };
         assert_eq!(Choices::read(&choices.write()), choices);
         choices.fine_tune(true, WIDE);
         choices.step(2, true, WIDE);
         assert_eq!(Choices::read(&choices.write()), choices);
-        for text in ["", "people 0\nquality 9", "tune 1000 5 5", "people\ntune\n\n \u{0}", "people -4"] {
+        for text in ["", "people 0\nquality 9", "tune 1000 5 5", "people\ntune\n\n \u{0}", "people -4", "visible\nvisible 1"] {
             assert_eq!(Choices::read(text), Choices::default(), "{text:?}");
         }
     }

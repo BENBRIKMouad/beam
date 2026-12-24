@@ -5,11 +5,12 @@ import { Sharing, SmallBar, Viewer } from "sharing.slint";
 import { Question, Waiting } from "question.slint";
 import { Watching, Controls } from "watching.slint";
 import { Say, Notice, Trouble, Help, TroublePage } from "trouble.slint";
+import { Settings } from "settings.slint";
 import { Words, Small, Title, Arrive } from "widgets.slint";
 
 export { Theme, Say, Notice, Trouble, Help }
 
-export enum Page { home, picker, sharing, waiting, trouble }
+export enum Page { home, picker, sharing, waiting, trouble, settings }
 
 export component MainWindow inherits Window {
     title: "beam";
@@ -75,6 +76,9 @@ export component MainWindow inherits Window {
     in property <bool> open: true;
     in property <Notice> notice;
     in property <bool> exposed;
+    in property <bool> seen;
+    in-out property <bool> visible-to-all;
+    callback stay-visible(bool);
     in property <string> pause-key: "Ctrl+Alt+P";
     in property <Trouble> trouble;
     in property <string> trouble-detail;
@@ -111,6 +115,7 @@ export component MainWindow inherits Window {
                 root.instead = false;
                 root.page = root.live ? Page.sharing : Page.picker;
             }
+            settings => { root.page = Page.settings; }
             join => { root.join(); }
             watch(name) => { root.watch(name); }
             code-edited(text) => { root.code-edited(text); }
@@ -158,6 +163,7 @@ export component MainWindow inherits Window {
             open: root.open;
             notice: root.notice;
             exposed: root.exposed;
+            seen: root.seen;
             key: root.pause-key;
             later: root.later;
             tailscale => { root.tailscale(); }
@@ -177,6 +183,14 @@ export component MainWindow inherits Window {
         Waiting {
             number: root.number;
             cancel => { root.cancel(); }
+        }
+    }
+    if page == Page.settings: Arrive {
+        from-x: 24px;
+        Settings {
+            visible-to-all <=> root.visible-to-all;
+            stay-visible(on) => { root.stay-visible(on); }
+            back => { root.page = Page.home; }
         }
     }
     if page == Page.trouble: Arrive {

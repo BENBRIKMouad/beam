@@ -84,6 +84,8 @@ export component Sharing inherits Rectangle {
     in property <Notice> notice;
     // Windows does not keep this window out of the share, so it must not show the code.
     in property <bool> exposed;
+    // Viewers can see this window, because somebody chose that.
+    in property <bool> seen;
     in property <string> key: "Ctrl+Alt+P";
     in property <bool> later;
     // Rose only once it is true.
@@ -155,6 +157,11 @@ export component Sharing inherits Rectangle {
                     Words { text: @tr("Send this code to your friend, and to nobody else"); }
                     if root.exposed: Words {
                         text: @tr("The code is not shown here, because this version of Windows would let viewers see it. You can still copy it.");
+                        wrap: word-wrap;
+                        color: Theme.quiet;
+                    }
+                    if root.seen: Words {
+                        text: @tr("People who watch can see it here too, as you chose in the settings.");
                         wrap: word-wrap;
                         color: Theme.quiet;
                     }

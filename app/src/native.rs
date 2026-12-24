@@ -8,6 +8,7 @@ use std::sync::{Arc, mpsc::channel};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, POINT, RECT};
 use windows_sys::Win32::Globalization::{GetTimeFormatEx, TIME_NOSECONDS};
+use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
@@ -40,9 +41,15 @@ pub async fn made(window: &slint::Window) -> Option<isize> {
 }
 
 /// Keeps a window out of everything that captures the screen, or at least black there, which is all that older
-/// versions of Windows can do. False if neither works.
-pub fn hide_from_capture(window: isize) -> bool {
-    [WDA_EXCLUDEFROMCAPTURE, WDA_MONITOR].into_iter().any(|how| unsafe { SetWindowDisplayAffinity(window as HWND, how) } != 0)
+/// versions of Windows can do. Or lets it be seen again. False if that does not work.
+pub fn hide_from_capture(window: isize, hide: bool) -> bool {
+    let ways: &[_] = if hide { &[WDA_EXCLUDEFROMCAPTURE, WDA_MONITOR] } else { &[WDA_NONE] };
+    ways.iter().any(|how| unsafe { SetWindowDisplayAffinity(window as HWND, *how) } != 0)
+}
+
+/// Waits until the screen has been drawn once more, with whatever was changed just now.
+pub fn drawn_anew() {
+    unsafe { DwmFlush() };
 }
 
 /// Clicks on it do not take the keyboard away from the program in front.

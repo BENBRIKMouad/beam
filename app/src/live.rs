@@ -17,6 +17,7 @@ use beam::peek::Small;
 use beam::private;
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::{Rc, Weak};
@@ -69,6 +70,9 @@ struct App {
     watch: RefCell<Option<Watched>>,
     /// Threads of shares that are over, but perhaps still say goodbye.
     leaving: RefCell<Vec<JoinHandle<()>>>,
+    /// Shares in which a monitor could be seen, until their threads are done. They keep a monitor for good, because the
+    /// engine may still have it for a moment after something else was chosen.
+    monitors: RefCell<HashSet<u64>>,
     /// Code and address of what was watched last, for another try.
     last: RefCell<Option<(String, Option<SocketAddr>)>>,
     /// Something in the clipboard that is offered.
@@ -146,6 +150,7 @@ pub fn run(motion: Motion, light: Option<bool>) -> Result<()> {
         share: Default::default(),
         watch: Default::default(),
         leaving: Default::default(),
+        monitors: Default::default(),
         last: Default::default(),
         copied: Default::default(),
         volume: 1.0.into(),
@@ -156,15 +161,8 @@ pub fn run(motion: Motion, light: Option<bool>) -> Result<()> {
     });
     APP.set(Rc::downgrade(&app));
     app.connect();
-    let window = app.window.as_weak();
     motion.allow(&app.window, light, |w| w.get_live());
-    slint::spawn_local(async move {
-        let Some(window) = window.upgrade() else { return };
-        // Nobody may see it before it is hidden from viewers.
-        let handle = native::made(window.window()).await;
-        window.set_exposed(!handle.is_some_and(native::hide_from_capture));
-        _ = window.show();
-    })?;
+    app.window.show()?;
     slint::run_event_loop_until_quit()?;
     // Whoever is still connected should hear that it is over. But a thread that hangs must not keep the app.
     let begun = Instant::now();
@@ -225,6 +223,11 @@ impl App {
             on_remove(row) => |app, row: i32| app.remove(row as usize);
             on_tailscale() => |_| native::open_tailscale();
             on_help(way) => |app, way: Help| app.help(way);
+            on_stay_visible(on) => |app, on: bool| {
+                app.choices.borrow_mut().visible = on;
+                _ = app.choices.borrow().save();
+                app.cover();
+            };
         }
         w.on_types(|text| code::types(&text));
         w.window().on_close_requested(|| {
@@ -243,6 +246,7 @@ impl App {
         w.set_sound(choices.sound);
         w.set_quality(choices.quality as i32);
         w.set_tune(choices.tune.is_some());
+        w.set_visible_to_all(choices.visible);
         w.set_windows(ModelRc::new(VecModel::<Source>::default()));
         w.set_monitors(ModelRc::new(VecModel::<Source>::default()));
         w.set_viewers(ModelRc::new(VecModel::<Viewer>::default()));
@@ -383,6 +387,12 @@ impl App {
         };
         let (limits, format) = choices.plan(found.size);
         if w.get_instead()
+            && monitor
+            && let Some(id) = self.share.borrow().as_ref().map(|s| s.id)
+        {
+            self.cover_from(id);
+        }
+        if w.get_instead()
             && let Some(share) = self.share.borrow_mut().as_mut()
         {
             if let Some(control) = share.running.control.get() {
@@ -410,9 +420,36 @@ impl App {
 
     // Sharing.
 
+    /// To be called before a share gets to see a monitor.
+    fn cover_from(&self, share: u64) {
+        self.monitors.borrow_mut().insert(share);
+        self.cover();
+        native::drawn_anew();
+    }
+
+    /// Whether our windows have to be hidden from everything that captures the screen.
+    fn covers(&self) -> bool {
+        !self.monitors.borrow().is_empty() && !self.choices.borrow().visible
+    }
+
+    /// Viewers of a monitor must not see codes and questions. The rest of the time our windows are like any others, so
+    /// that they can be used from afar.
+    fn cover(&self) {
+        let hide = self.covers();
+        let done = |window: &slint::Window| native::handle(window).is_some_and(|h| native::hide_from_capture(h, hide));
+        self.window.set_exposed(!done(self.window.window()) && hide);
+        self.window.set_seen(!hide && !self.monitors.borrow().is_empty());
+        if let Some(asking) = self.share.borrow().as_ref().and_then(|s| s.asking.as_ref()) {
+            done(asking.window.window());
+        }
+    }
+
     fn share(&self, options: Options, state: Sharing, code: String, monitor: bool) {
         self.stop_sharing();
         let id = self.next();
+        if monitor {
+            self.cover_from(id);
+        }
         let before = std::mem::take(&mut *self.leaving.borrow_mut());
         let running = Arc::new(Running::default());
         let sound = options.sound;
@@ -481,7 +518,8 @@ impl App {
         slint::spawn_local(async move {
             let Some(window) = weak.upgrade() else { return };
             let Some(handle) = native::made(window.window()).await else { return };
-            native::hide_from_capture(handle);
+            let Some(app) = APP.with_borrow(Weak::upgrade) else { return };
+            native::hide_from_capture(handle, app.covers());
             native::move_to(handle, native::corner(400.0, 372.0));
             if window.show().is_ok() {
                 native::never_activate(handle);
@@ -532,6 +570,9 @@ impl App {
     }
 
     fn share_ended(&self, id: u64, result: Result<()>) {
+        // Only now nothing is captured any more.
+        self.monitors.borrow_mut().remove(&id);
+        self.cover();
         if self.share.borrow().as_ref().is_none_or(|s| s.id != id) {
             return;
         }
@@ -690,7 +731,8 @@ impl App {
         slint::spawn_local(async move {
             let Some(overlay) = weak.upgrade() else { return };
             if let Some(handle) = native::made(overlay.window.window()).await {
-                native::hide_from_capture(handle);
+                // Always, like the video itself, which would show itself without end if the monitor is shared too.
+                native::hide_from_capture(handle, true);
                 overlay.ready(handle);
             }
         })?;

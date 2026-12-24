@@ -122,7 +122,7 @@ export component Home inherits Rectangle {
             VerticalLayout { alignment: center; Mark { } }
             Title { text: "beam"; }
             Rectangle { horizontal-stretch: 1; }
-            if root.later: Button { icon: Icons.settings; text: @tr("Settings"); kind: Kind.bare; clicked => { root.settings(); } }
+            Button { icon: Icons.settings; text: @tr("Settings"); kind: Kind.bare; clicked => { root.settings(); } }
         }
 
         HorizontalLayout {

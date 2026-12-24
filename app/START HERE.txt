@@ -1,0 +1,23 @@
+beam: share your screen with a friend
+
+Both of you need Windows 11 and this same version. Unpack the whole zip first, then open beam-app.exe.
+If Windows warns about an unknown app: More info, then Run anyway. If the firewall asks: Allow.
+
+SHARE
+  1. Click "Share my screen", pick a monitor or a window, then click "Share".
+  2. Click "Copy code" and send the five words to your friend, privately.
+  3. When they join, compare the number on both screens. If it matches, click "Let in".
+  4. Click "Stop sharing" when you are done.
+  Ctrl+Alt+P pauses: viewers see black and hear nothing.
+
+WATCH
+  1. Paste the code and click "Watch".
+  2. F11 is fullscreen, M mutes, Esc twice stops.
+
+If it says "Detour", there was no direct way between your PCs, and the picture will be small and choppy.
+Being on the same network, or both using Tailscale, helps.
+
+If you control this PC through Parsec or something like it, beam vanishes there while you share a whole monitor, so that
+viewers do not see your code. To keep it, first turn on Settings > "Keep beam visible while I share a monitor".
+
+beam.exe is the same thing for a terminal. README.md is about that one.

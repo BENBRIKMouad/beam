@@ -8,7 +8,7 @@ use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, Image, LogicalPosition, Model, ModelRc, SharedString, VecModel, Window};
 use std::path::PathBuf;
 
-pub const SCREENS: [&str; 42] = [
+pub const SCREENS: [&str; 44] = [
     "home",
     "home-empty",
     "home-code",
@@ -44,7 +44,9 @@ pub const SCREENS: [&str; 42] = [
     "now-getting-ready",
     "now-sharing",
     "now-exposed",
+    "now-seen",
     "now-notice",
+    "now-settings",
     "now-looking",
     "now-waiting",
     "now-no-route",
@@ -180,6 +182,7 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         }
         "now-offer" => window.set_offer(true),
         "now-live" => window.set_live(true),
+        "now-settings" => window.set_page(Page::Settings),
         "now-picker" => window.set_page(Page::Picker),
         "now-picker-none" => {
             window.set_page(Page::Picker);
@@ -206,11 +209,12 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         }
         _ => {}
     }
-    if ["now-getting-ready", "now-sharing", "now-exposed", "now-notice"].contains(&screen) {
+    if ["now-getting-ready", "now-sharing", "now-exposed", "now-seen", "now-notice"].contains(&screen) {
         window.set_page(Page::Sharing);
         window.set_live(true);
         window.set_open(screen != "now-getting-ready");
         window.set_exposed(screen == "now-exposed");
+        window.set_seen(screen == "now-seen");
         window.set_notice(if screen == "now-notice" { Notice::SlowRoute } else { Notice::None });
         set_viewers(&window, if screen == "now-notice" { 3 } else { 0 });
     }
@@ -449,6 +453,8 @@ mod tests {
             note!(on_pause, "pause");
             note!(on_stop, "stop");
             note!(on_shrink, "shrink");
+            let chosen = said.clone();
+            window.on_stay_visible(move |on| *chosen.borrow_mut() = format!("stays visible {on}"));
             let watched = said.clone();
             window.on_watch(move |name| *watched.borrow_mut() = format!("watch {name}"));
             let before =
@@ -494,6 +500,8 @@ mod tests {
             ["page Home", "chosen 1", "chosen 2", "chosen 3", "chosen 4", "chosen 5", "friends only false", "sound false", "go"];
         has(&reach("picker", Key::Return, 20), &picker);
         has(&reach("sharing", Key::Return, 10), &["copied", "shrink", "pause", "page Picker", "stop"]);
+        has(&reach("now-home", Key::Return, 6), &["page Settings"]);
+        has(&reach("now-settings", Key::Space, 3), &["page Home", "stays visible true"]);
         has(&reach("waiting", Key::Return, 3), &["page Home"]);
     }
 

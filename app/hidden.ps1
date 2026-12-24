@@ -1,8 +1,9 @@
-# Proves that no window of the app reaches those who watch a monitor. Run it after a release build of both programs:
+# Proves that no window of the app reaches those who watch a monitor, and that it can be seen the rest of the time, also
+# from afar. Run it after a release build of both programs:
 #   pwsh -Sta app\hidden.ps1
 # It clicks through the app, moves each of its windows over a plain backdrop, and captures only that place. Nothing of
-# that is kept. A window that is not hidden goes last, to show that the test would notice. It takes about a minute,
-# shares only a window of its own, and puts the text back that was on the clipboard.
+# that is kept. It takes about a minute, during which the backdrop covers every monitor. So that is all there is to see
+# when it shares one, and nobody is let in. It keeps its settings apart, and puts the text back that was on the clipboard.
 param([string]$folder = "$PSScriptRoot\..\target\release")
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
@@ -14,14 +15,18 @@ public static class Win {
   [DllImport("user32")] static extern bool EnumWindows(Each e, IntPtr l);
   [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
   [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
-  [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32")] public static extern bool GetWindowRect(IntPtr h, out Box r);
   [DllImport("user32")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int s, uint f);
   [DllImport("user32")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);
   public static IntPtr[] Of(uint process) { var all = new List<IntPtr>(); EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); var c = new StringBuilder(99); GetClassNameW(h, c, 99); if (p == process && IsWindowVisible(h) && c.ToString() != "Winit Thread Event Target") all.Add(h); return true; }, IntPtr.Zero); return all.ToArray(); }
+  [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
+  public static string Title(IntPtr h) { var c = new StringBuilder(99); GetWindowTextW(h, c, 99); return c.ToString(); }
   public static string Class(IntPtr h) { var c = new StringBuilder(99); GetClassNameW(h, c, 99); return c.ToString(); }
   public static void Front(IntPtr h, int x, int y, bool move) { SetWindowPos(h, (IntPtr)(-1), x, y, 0, 0, move ? 0x11u : 0x13u); }
+  // Below everything that is always on top, such as the backdrop.
+  public static void Behind(IntPtr h) { SetWindowPos(h, (IntPtr)(-2), 0, 0, 0, 0, 0x13u); }
   [DllImport("user32")] static extern IntPtr WindowFromPoint(long p);
   // Whether only windows of these programs lie in this place, so that nothing else is captured.
   public static bool Ours(Box r, params uint[] ours) {
@@ -41,17 +46,18 @@ public static class Win {
 '@
 $null = [Win]::SetProcessDpiAwarenessContext([IntPtr]-4)
 $A = [Windows.Automation.AutomationElement]; $everything = [Windows.Automation.Condition]::TrueCondition
-function Find($name) {
+# Without words that only stand next to what has the same name.
+function Find($name, $clickable) {
     foreach ($handle in [Win]::Of($app.Id)) {
         $window = $A::FromHandle($handle); $null = $window.FindFirst('Descendants', $everything)
-        foreach ($e in $window.FindAll('Descendants', $everything)) { try { if ($e.Current.Name -like $name) { return $e } } catch {} }
+        foreach ($e in $window.FindAll('Descendants', $everything)) { try { if ($e.Current.Name -like $name -and !($clickable -and $e.Current.ControlType -eq [Windows.Automation.ControlType]::Text)) { return $e } } catch {} }
     }
 }
-function Wait($name) { foreach ($i in 1..150) { $e = Find $name; if ($e) { return $e }; Start-Sleep -Milliseconds 100 }; throw "there is no '$name'" }
+function Wait($name, $clickable) { foreach ($i in 1..150) { $e = Find $name $clickable; if ($e) { return $e }; Start-Sleep -Milliseconds 100 }; throw "there is no '$name'" }
 function Click($name) {
-    $e = Wait $name; $p = $null
-    foreach ($kind in [Windows.Automation.InvokePattern], [Windows.Automation.SelectionItemPattern]) {
-        if ($e.TryGetCurrentPattern($kind::Pattern, [ref]$p)) { if ($p -is [Windows.Automation.InvokePattern]) { $p.Invoke() } else { $p.Select() }; Start-Sleep -Milliseconds 400; return }
+    $e = Wait $name $true; $p = $null
+    foreach ($kind in [Windows.Automation.InvokePattern], [Windows.Automation.SelectionItemPattern], [Windows.Automation.TogglePattern]) {
+        if ($e.TryGetCurrentPattern($kind::Pattern, [ref]$p)) { if ($p -is [Windows.Automation.InvokePattern]) { $p.Invoke() } elseif ($p -is [Windows.Automation.TogglePattern]) { $p.Toggle() } else { $p.Select() }; Start-Sleep -Milliseconds 400; return }
     }
     throw "'$name' cannot be clicked"
 }
@@ -66,53 +72,85 @@ function Seen($h) {
     $b.UnlockBits($d); $b.Dispose()
 }
 $colour = [Drawing.Color]::FromArgb(24, 120, 90); $plain = $colour.ToArgb() -band 0xffffff; $failed = 0
-function Check($screen, $count) {
+# Looks at each window of the app on its own. $what is 'hidden' or 'seen'.
+function Check($screen, $count, $what, $but) {
     $all = [Win]::Of($app.Id)
     if ($all.Count -lt $count) { throw "$screen should have $count windows, and has $($all.Count)" }
-    # The controls keep to the video by themselves.
-    foreach ($h in $all) { [Win]::Front($h, 140, 140, $all.Count -lt 3) }
-    [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 500
-    $most = ($all | ForEach-Object { Seen $_ } | Measure-Object -Maximum).Maximum
-    if ($most -gt 0) { $script:failed++ }
-    '{0,-34} {1} window(s), {2:0.0}% can be seen{3}' -f $screen, $all.Count, $most, $(if ($most -gt 0) { '   FAILED' })
+    # The controls come first, because they do not stay for long.
+    $parts = foreach ($h in $all | Sort-Object { [Win]::Title($_) -notlike '*controls' }) {
+        if ([Win]::Title($h) -eq $but) { continue }
+        $all | Where-Object { $_ -ne $h } | ForEach-Object { [Win]::Behind($_) }
+        # The controls keep to the video by themselves.
+        [Win]::Front($h, 140, 140, [Win]::Title($h) -notlike '*controls')
+        [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 300
+        Seen $h
+        if (![Win]::IsWindowVisible($h)) { throw "a window of '$screen' was gone too early" }
+    }
+    $range = $parts | Measure-Object -Minimum -Maximum
+    $good = if ($what -eq 'hidden') { $range.Maximum -eq 0 } else { $range.Minimum -gt 50 }
+    if (!$good) { $script:failed++ }
+    '{0,-40} {1} window(s), should be {2}: {3:0.0}% to {4:0.0}% can be seen{5}' -f $screen, $range.Count, $what, $range.Minimum, $range.Maximum, $(if (!$good) { '   FAILED' })
+}
+# The search leaves only one window, so that nothing has to be scrolled into sight.
+function Pick($what, $button) {
+    (Wait 'Search').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('only a test'); Start-Sleep -Milliseconds 400
+    Click $what; Click $button; $null = Wait 'Copy code'
+}
+# Someone wants to watch the present share, and is refused.
+function Knock {
+    $lines = foreach ($e in $A::FromHandle(([Win]::Of($app.Id) | Where-Object { [Win]::Title($_) -eq 'beam' })).FindAll('Descendants', $everything)) { $n = $e.Current.Name; if ($n -match '^Copy') { break }; if ($n -cmatch '^[a-z]+(-[a-z]*)*$' -and $n -ne 'beam') { $n } }
+    $script:others += Start-Process "$folder\beam.exe" (-join $lines) -PassThru -WindowStyle Hidden -RedirectStandardOutput "$log.2"
+    $null = Wait 'Let in'
 }
 if ([Windows.Forms.Clipboard]::GetDataObject().GetFormats().Count -and ![Windows.Forms.Clipboard]::ContainsText()) { throw 'Something else than text is on the clipboard, which this test could not put back.' }
 $clip = [Windows.Forms.Clipboard]::GetText()
 $area = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-$back = New-Object Windows.Forms.Form -Property @{ Text = 'backdrop'; FormBorderStyle = 'None'; StartPosition = 'Manual'; Bounds = $area; BackColor = $colour; TopMost = $true; ShowInTaskbar = $false }
+$settings = New-Item -ItemType Directory "$([IO.Path]::GetTempPath())beam-$PID"
+$back = New-Object Windows.Forms.Form -Property @{ Text = 'backdrop'; FormBorderStyle = 'None'; StartPosition = 'Manual'; Bounds = [Windows.Forms.SystemInformation]::VirtualScreen; BackColor = $colour; TopMost = $true; ShowInTaskbar = $false }
 $shown = New-Object Windows.Forms.Form -Property @{ Text = 'only a test'; StartPosition = 'Manual'; Bounds = "$($area.Right - 320),$($area.Bottom - 240),300,200"; TopMost = $true }
 $back.Show(); [Win]::Front($back.Handle, 0, 0, $false); [Windows.Forms.Application]::DoEvents()
 $log = [IO.Path]::GetTempFileName(); $others = @()
-$app = Start-Process "$folder\beam-app.exe" -PassThru
+$app = Start-Process "$folder\beam-app.exe" -PassThru -Environment @{ LOCALAPPDATA = "$settings" }
+if ($app.WaitForExit(1000)) { throw 'beam runs already. Please close it first.' }
 try {
-    $null = Wait 'Share my screen'; Check 'home' 1
+    $null = Wait 'Share my screen'; Check 'home' 1 seen
     # A window that the command line can share, and the app too.
     $shown.Show(); [Windows.Forms.Application]::DoEvents()
     $host_ = Start-Process "$folder\beam.exe" '--window', '"only a test"', '--no-ask' -PassThru -WindowStyle Hidden -RedirectStandardOutput $log; $others += $host_
     foreach ($i in 1..100) { Start-Sleep -Milliseconds 200; $found = [regex]::Match("$(Get-Content -Raw $log)", 'Code: ([a-z-]+)'); if ($found.Success) { break } }
     $edit = (Wait 'Code from your friend').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern); $edit.SetValue($found.Groups[1].Value); Start-Sleep -Milliseconds 300
-    Check 'home with a code' 1
     Click 'Watch with this code'
     foreach ($i in 1..150) { $video = [Win]::Of($app.Id) | Where-Object { [Win]::Class($_) -eq 'beam' }; if ($video) { break }; Start-Sleep -Milliseconds 100 }
     Start-Sleep -Milliseconds 700; $null = [Win]::PostMessageW($video, 0x200, 0, 0x640064); Start-Sleep -Milliseconds 200
-    Check 'watching, with the controls' 3
+    Check 'the video and its controls' 3 hidden 'beam'
     Click 'Stop watching'
-    Click 'Share my screen'; $null = Wait 'only a test'; Start-Sleep 2; Check 'picker with previews' 1
-    Click 'only a test'; Click 'Share'; $null = Wait 'Copy code'; Check 'sharing with the code' 1
-    $lines = foreach ($e in $A::FromHandle(([Win]::Of($app.Id))[0]).FindAll('Descendants', $everything)) { $n = $e.Current.Name; if ($n -match '^Copy') { break }; if ($n -cmatch '^[a-z]+(-[a-z]*)*$' -and $n -ne 'beam') { $n } }
-    $others += Start-Process "$folder\beam.exe" (-join $lines) -PassThru -WindowStyle Hidden -RedirectStandardOutput "$log.2"
-    $null = Wait 'Let in'; Check 'the question' 2
-    Start-Sleep 1; Click 'Refuse'; Click 'Pause'; Check 'paused' 1
-    Click 'Stop sharing'
-    [Win]::Front($shown.Handle, 0, 0, $false); [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 500
-    $seen = Seen $shown.Handle
-    '{0,-34} {1:0.0}% can be seen, as it should' -f 'a window that is not hidden', $seen
-    if ($seen -lt 50) { throw 'the test sees nothing at all' }
+
+    Click 'Share my screen'; $null = Wait 'only a test'; Start-Sleep 2; Check 'picker with previews' 1 seen
+    Pick 'only a test' 'Share'; Check 'sharing a window, with the code' 1 seen
+    Knock; Check 'the question' 2 seen; Click 'Refuse'
+    Click 'Share something else'; Pick 'Main monitor*' 'Share this instead'; Check 'a monitor instead' 1 hidden
+    Click 'Stop sharing'; Start-Sleep 3; Check 'home again' 1 seen
+
+    Click 'Share my screen'; Pick 'Main monitor*' 'Share'; Check 'sharing a monitor, with the code' 1 hidden
+    Knock; Check 'the question' 2 hidden; Click 'Refuse'
+    Click 'Share something else'; $null = Wait 'Search'; Check 'picker during that' 1 hidden; Click 'Back'
+    Click 'Pause'; Check 'paused' 1 hidden; Click 'Resume'
+    Click 'Watch a friend too'; Check 'home during that' 1 hidden
+    Click 'Settings'; Check 'settings during that' 1 hidden
+    Click 'Keep beam visible*'; Check 'settings, now visible' 1 seen
+    Click 'Back'; Click 'Back to your share'; $null = Wait '*as you chose in the settings.'; Check 'sharing a monitor, now visible' 1 seen
+    # Whoever was refused is not asked about again in the same share.
+    Click 'Stop sharing'; Click 'Share my screen'; Pick 'Main monitor*' 'Share'
+    Knock; Check 'the question, now visible' 2 seen; Click 'Refuse'
+    if ((Get-Content "$settings\beam\app.txt") -notcontains 'visible true') { throw 'the setting was not kept' }
+    Click 'Watch a friend too'; Click 'Settings'; Click 'Keep beam visible*'; Check 'settings, hidden again' 1 hidden
+    Click 'Back'; Click 'Back to your share'; Click 'Stop sharing'
 } finally {
     $others | ForEach-Object { if (!$_.HasExited) { Stop-Process -Id $_.Id } }
     if (!$app.HasExited) { $null = $app.CloseMainWindow(); if (!$app.WaitForExit(7000)) { Stop-Process -Id $app.Id } }
     $shown.Close(); $back.Close(); if ($clip) { [Windows.Forms.Clipboard]::SetText($clip) } else { [Windows.Forms.Clipboard]::Clear() }
     Remove-Item $log, "$log.2" -ErrorAction SilentlyContinue
+    Remove-Item -Recurse $settings -ErrorAction SilentlyContinue
 }
-if ($failed) { throw "$failed screen(s) can be seen" }
-'Nobody sees the app.'
+if ($failed) { throw "$failed screen(s) are not as they should be" }
+'Viewers do not see the app, and nothing else is kept from seeing it.'

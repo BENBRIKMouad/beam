@@ -1,0 +1,58 @@
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Words, Small, Title, IconButton, Switch } from "widgets.slint";
+
+// What stays as it is until somebody changes it. Each with one line on what it does.
+export component Settings inherits Rectangle {
+    in-out property <bool> visible-to-all;
+    callback stay-visible(bool);
+    changed visible-to-all => { root.stay-visible(root.visible-to-all); }
+    callback back;
+    FocusScope {
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.back();
+                return accept;
+            }
+            reject
+        }
+    }
+    VerticalLayout {
+        padding: 32px;
+        padding-top: 24px;
+        spacing: 28px;
+        alignment: start;
+        HorizontalLayout {
+            height: 40px;
+            spacing: 8px;
+            IconButton { icon: Icons.back; name: @tr("Back"); clicked => { root.back(); } }
+            Title { text: @tr("Settings"); horizontal-stretch: 1; }
+        }
+        Rectangle {
+            border-radius: Theme.round;
+            background: Theme.raised;
+            HorizontalLayout {
+                padding: 24px;
+                spacing: 32px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+                    Words { text: switch.name; font-weight: 600; }
+                    Small { text: switch.about; wrap: word-wrap; }
+                    Small { text: @tr("People who watch can then see beam too, with your code."); color: Theme.text; wrap: word-wrap; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    switch := Switch {
+                        name: @tr("Keep beam visible while I share a monitor");
+                        about: @tr("For using this PC from afar, through Parsec for example. Without it, beam cannot be seen there during such a share.");
+                        on <=> root.visible-to-all;
+                    }
+                }
+            }
+        }
+    }
+}
