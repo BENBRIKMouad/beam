@@ -1,18 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 420" role="img" aria-labelledby="t d" font-family="'Segoe UI Variable','Segoe UI',system-ui,-apple-system,Helvetica,Arial,sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 456" role="img" aria-labelledby="t d" font-family="'Segoe UI Variable','Segoe UI',system-ui,-apple-system,Helvetica,Arial,sans-serif">
 <title id="t">How beam works</title>
-<desc id="d">Your PC sends picture and sound, encrypted, straight to your friend's PC. Share and send five words, compare the number on both screens, then watch.</desc>
-<defs><linearGradient id="b" x1="0" x2="1"><stop offset="0" stop-color="#e11d48"/><stop offset="1" stop-color="#e11d48" stop-opacity=".35"/></linearGradient></defs>
-<rect width="1000" height="420" rx="16" fill="#0d0d0f"/>
-<path d="M254 104 746 64V204L254 164Z" fill="url(#b)"/>
-<g fill="#18181b" stroke="#f4f4f5" stroke-width="4"><rect x="94" y="64" width="160" height="104" rx="10" fill="#e11d48"/><rect x="746" y="48" width="184" height="120" rx="10"/></g>
-<g stroke="#f4f4f5" stroke-width="4" stroke-linecap="round"><path d="M174 170v20M142 192h64M838 170v20M806 192h64"/></g>
-<path d="M750 142 790 104 822 132 862 92 926 146V158a6 6 0 0 1-6 6H756a6 6 0 0 1-6-6Z" fill="#e11d48"/><circle cx="790" cy="78" r="10" fill="#ffefcf"/>
-<g fill="#f4f4f5" text-anchor="middle"><text x="174" y="224" font-size="20" font-weight="600">Your PC</text><text x="838" y="224" font-size="20" font-weight="600">Your friend's PC</text>
-<text x="500" y="129" font-size="22" font-weight="600">Picture and sound, encrypted</text><text x="500" y="156" font-size="17">straight between your PCs</text></g>
-<g fill="#18181b"><rect x="32" y="256" width="300" height="132" rx="12"/><rect x="350" y="256" width="300" height="132" rx="12"/><rect x="668" y="256" width="300" height="132" rx="12"/></g>
-<g fill="#e11d48"><circle cx="64" cy="290" r="15"/><circle cx="382" cy="290" r="15"/><circle cx="700" cy="290" r="15"/></g>
-<g fill="#fff" font-size="17" font-weight="600" text-anchor="middle"><text x="64" y="296">1</text><text x="382" y="296">2</text><text x="700" y="296">3</text></g>
-<g fill="#f4f4f5" font-size="20" font-weight="600"><text x="92" y="297">Send five words</text><text x="410" y="297">Compare the number</text><text x="728" y="297">Watch</text></g>
-<g fill="#f4f4f5" font-family="Consolas,ui-monospace,Menlo,monospace"><text x="50" y="336" font-size="17">copper-otter-lantern-</text><text x="50" y="360" font-size="17">walnut-quill</text><text x="368" y="345" font-size="26">482 913</text></g>
-<g fill="#a9a9b2" font-size="16"><text x="368" y="371">Same on both screens? Let them in.</text><text x="686" y="337">Up to 5120x2160 at 120 fps,</text><text x="686" y="361">with sound.</text></g>
+<desc id="d">Your PC sends picture and sound, encrypted, straight to your friend's PC, which shows the same picture. Send five words, compare the number on both screens, then watch.</desc>
+<defs>
+<clipPath id="glass"><rect width="236" height="132" rx="8"/></clipPath>
+<g id="scene"><path fill="#18181b" d="M0 0H236V132H0Z"/><circle cx="66" cy="38" r="12" fill="#f4f4f5"/>
+<g stroke-width="6" stroke-linejoin="round"><path fill="#7d1530" stroke="#7d1530" d="M-9 112 76 65 124 96 200 61 245 86V141H-9Z"/><path fill="#e11d48" stroke="#e11d48" d="M-9 124 50 95 84 113 148 53 245 124V141H-9Z"/></g></g>
+</defs>
+<rect width="1000" height="456" rx="16" fill="#0d0d0f"/>
+<path d="M300 84L700 48V168L300 132Z" fill="#e11d48"/>
+<g transform="translate(64 42)"><path d="M118 134V158M84 158H152" fill="none" stroke="#f4f4f5" stroke-width="4" stroke-linecap="round"/><g clip-path="url(#glass)"><use href="#scene"/></g><rect width="236" height="132" rx="8" fill="none" stroke="#f4f4f5" stroke-width="4"/></g>
+<g transform="translate(700 42)"><path d="M118 134V158M84 158H152" fill="none" stroke="#f4f4f5" stroke-width="4" stroke-linecap="round"/><g clip-path="url(#glass)"><use href="#scene"/></g><rect width="236" height="132" rx="8" fill="none" stroke="#f4f4f5" stroke-width="4"/></g>
+<g fill="#f4f4f5" text-anchor="middle"><text x="182" y="234" font-size="20" font-weight="600">Your PC</text><text x="818" y="234" font-size="20" font-weight="600">Your friend's PC</text>
+<text x="500" y="104" fill="#fff" font-size="20" font-weight="600">Picture and sound</text><text x="500" y="128" fill="#fff" font-size="16">encrypted, PC to PC</text></g>
+<g transform="translate(32 272)"><rect width="300" height="152" rx="12" fill="#18181b"/><circle cx="35" cy="35" r="15" fill="#e11d48"/><text x="35" y="41" fill="#fff" font-size="17" font-weight="600" text-anchor="middle">1</text><text x="62" y="42" fill="#f4f4f5" font-size="20" font-weight="600">Send five words</text><g fill="#f4f4f5" font-size="18" font-weight="600" font-family="Consolas,ui-monospace,Menlo,monospace"><text x="20" y="80">copper-otter-lantern-</text><text x="20" y="103">walnut-quill</text></g><text x="20" y="133" fill="#a9a9b2" font-size="16">Your friend types them in</text></g>
+<g transform="translate(350 272)"><rect width="300" height="152" rx="12" fill="#18181b"/><circle cx="35" cy="35" r="15" fill="#e11d48"/><text x="35" y="41" fill="#fff" font-size="17" font-weight="600" text-anchor="middle">2</text><text x="62" y="42" fill="#f4f4f5" font-size="20" font-weight="600">Compare numbers</text><text x="20" y="99" fill="#f4f4f5" font-size="32" font-weight="600" font-family="Consolas,ui-monospace,Menlo,monospace">442 490</text><text x="20" y="133" fill="#a9a9b2" font-size="16">Same on both? Let them in</text></g>
+<g transform="translate(668 272)"><rect width="300" height="152" rx="12" fill="#18181b"/><circle cx="35" cy="35" r="15" fill="#e11d48"/><text x="35" y="41" fill="#fff" font-size="17" font-weight="600" text-anchor="middle">3</text><text x="62" y="42" fill="#f4f4f5" font-size="20" font-weight="600">Watch</text><text x="20" y="99" fill="#f4f4f5" font-size="32" font-weight="600">120 fps</text><text x="20" y="133" fill="#a9a9b2" font-size="16">Up to 5120x2160, with sound</text></g>
 </svg>
