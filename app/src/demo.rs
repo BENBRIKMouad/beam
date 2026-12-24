@@ -442,6 +442,7 @@ fn save(window: &Window, path: &std::path::Path) -> Result<()> {
 mod tests {
     use super::*;
     use i_slint_backend_testing::{AccessibleRole, ElementRoot, init_no_event_loop};
+    use slint::platform::PointerEventButton;
     use std::cell::RefCell;
 
     fn press(window: &Window, key: impl Into<SharedString>) {
@@ -455,12 +456,49 @@ mod tests {
         window.dispatch_event(WindowEvent::WindowActiveChanged(true));
     }
 
+    /// Moves the mouse there and clicks, as a hand does.
+    fn click(window: &Window, position: LogicalPosition) {
+        let button = PointerEventButton::Left;
+        window.dispatch_event(WindowEvent::PointerMoved { position });
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+    }
+
+    /// The middle of everything that can be clicked, with its name.
+    fn targets(root: &impl ElementRoot) -> Vec<(String, LogicalPosition)> {
+        use AccessibleRole::*;
+        let all = root.root_element().query_descendants().find_all().into_iter();
+        all.filter(|e| matches!(e.accessible_role(), Some(Button | Checkbox | RadioButton | Slider)))
+            .map(|e| {
+                let (corner, size) = (e.absolute_position(), e.size());
+                let middle = LogicalPosition::new(corner.x + size.width / 2.0, corner.y + size.height / 2.0);
+                (e.accessible_label().unwrap_or_default().into(), middle)
+            })
+            .collect()
+    }
+
     /// What `key` does after 0, 1, 2... times Tab. Each time in a new window.
     fn reach(screen: &str, key: Key, tabs: usize) -> Vec<String> {
+        outcomes(screen, 660.0, tabs, |window, tab| {
+            for _ in 0..tab {
+                press(window.window(), Key::Tab);
+            }
+            press(window.window(), key);
+        })
+    }
+
+    /// What a click on each thing does. Each time in a new window, high enough for all of it.
+    fn clicks(screen: &str) -> Vec<String> {
+        let window = main_window(screen, Motion::Never).unwrap();
+        started(window.window(), 920.0, 2000.0);
+        outcomes(screen, 2000.0, targets(&window).len(), |window, i| click(window.window(), targets(window)[i].1))
+    }
+
+    fn outcomes(screen: &str, height: f32, times: usize, act: impl Fn(&MainWindow, usize)) -> Vec<String> {
         let mut done = Vec::new();
-        for tab in 0..tabs {
+        for time in 0..times {
             let window = main_window(screen, Motion::Never).unwrap();
-            started(window.window(), 920.0, 660.0);
+            started(window.window(), 920.0, height);
             let said = Rc::new(RefCell::new(String::new()));
             macro_rules! note {
                 ($on:ident, $what:expr) => {{
@@ -486,10 +524,7 @@ mod tests {
             window.on_watch(move |name| *watched.borrow_mut() = format!("watch {name}"));
             let before =
                 (window.get_page(), window.get_chosen(), window.get_friends_only(), window.get_sound(), window.get_copied());
-            for _ in 0..tab {
-                press(window.window(), Key::Tab);
-            }
-            press(window.window(), key);
+            act(&window, time);
             let after =
                 (window.get_page(), window.get_chosen(), window.get_friends_only(), window.get_sound(), window.get_copied());
             if before.0 != after.0 {
@@ -526,13 +561,23 @@ mod tests {
     #[test]
     fn everything_works_with_the_keyboard() {
         init_no_event_loop();
-        has(&reach("home-code", Key::Return, 8), &["page Picker", "join", "watch Anna"]);
+        works(&|screen, tabs| reach(screen, Key::Return, tabs), &|screen, tabs| reach(screen, Key::Space, tabs));
         has(&reach("home-code", Key::Space, 8), &["page Picker", "join", "watch Anna"]);
+    }
+
+    #[test]
+    fn everything_works_with_the_mouse() {
+        init_no_event_loop();
+        works(&|screen, _| clicks(screen), &|screen, _| clicks(screen));
+    }
+
+    fn works(enter: &dyn Fn(&str, usize) -> Vec<String>, space: &dyn Fn(&str, usize) -> Vec<String>) {
+        has(&enter("home-code", 8), &["page Picker", "join", "watch Anna"]);
         let picker =
             ["page Home", "chosen 1", "chosen 2", "chosen 3", "chosen 4", "chosen 5", "friends only false", "sound false", "go"];
-        has(&reach("picker", Key::Return, 20), &picker);
-        has(&reach("sharing", Key::Return, 10), &["copied", "shrink", "pause", "page Picker", "stop"]);
-        has(&reach("now-home", Key::Return, 6), &["page Settings"]);
+        has(&enter("picker", 20), &picker);
+        has(&enter("sharing", 10), &["copied", "shrink", "pause", "page Picker", "stop"]);
+        has(&enter("now-home", 6), &["page Settings"]);
         let settings = [
             "page Home",
             "listen",
@@ -542,8 +587,8 @@ mod tests {
             "(false, false, 0, 8, 0)",
             "(false, false, 0, 0, 2)",
         ];
-        has(&reach("now-settings", Key::Space, 25), &settings);
-        has(&reach("waiting", Key::Return, 3), &["page Home"]);
+        has(&space("now-settings", 25), &settings);
+        has(&enter("waiting", 3), &["page Home"]);
     }
 
     #[test]
@@ -606,6 +651,62 @@ mod tests {
         press(window.window(), Key::Tab);
         press(window.window(), "m");
         assert!(!window.get_muted());
+    }
+
+    #[test]
+    fn the_controls_over_the_video_work_with_the_mouse() {
+        init_no_event_loop();
+        let window = controls_window("controls").unwrap();
+        started(window.window(), 1360.0, 128.0);
+        let said = Rc::new(RefCell::new(Vec::new()));
+        let (used, full, left) = (said.clone(), said.clone(), said.clone());
+        window.on_used(move || used.borrow_mut().push("used"));
+        window.on_fullscreen(move || full.borrow_mut().push("full"));
+        window.on_leave(move || left.borrow_mut().push("left"));
+        window.set_volume(1.0);
+        let state = || (window.get_muted(), window.get_show_figures(), window.get_on_top());
+        let mut count = 0;
+        for (name, place) in targets(&window) {
+            let (muted, figures, on_top) = state();
+            said.borrow_mut().clear();
+            click(window.window(), place);
+            let said = said.borrow();
+            match name.split(" (").next().unwrap() {
+                "Mute" | "Sound on" => assert_eq!(state(), (!muted, figures, on_top)),
+                "Volume" => assert!((window.get_volume() - 0.5).abs() < 0.05, "volume {}", window.get_volume()),
+                "Figures" => assert_eq!(state(), (muted, !figures, on_top)),
+                "Always on top" => assert_eq!(state(), (muted, figures, !on_top)),
+                "Full screen" => assert!(said.contains(&"full")),
+                "Stop watching" => assert!(said.contains(&"left")),
+                other => panic!("{other} is not tried here"),
+            }
+            count += 1;
+        }
+        assert_eq!(count, 6);
+        // Moving over what is empty keeps them there, as moving over the video does.
+        said.borrow_mut().clear();
+        window.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(700.0, 20.0) });
+        assert_eq!(said.take(), ["used"]);
+    }
+
+    #[test]
+    fn the_question_and_the_small_bar_work_with_the_mouse() {
+        init_no_event_loop();
+        let said = Rc::new(RefCell::new(Vec::new()));
+        let window = QuestionWindow::new().unwrap();
+        window.set_ready(true);
+        started(window.window(), 400.0, 372.0);
+        let answered = said.clone();
+        window.on_answer(move |yes| answered.borrow_mut().push(if yes { "in" } else { "out" }));
+        targets(&window).into_iter().for_each(|(_, place)| click(window.window(), place));
+        let bar = BarWindow::new().unwrap();
+        started(bar.window(), 360.0, 56.0);
+        let (pause, stop, expand) = (said.clone(), said.clone(), said.clone());
+        bar.on_pause(move || pause.borrow_mut().push("pause"));
+        bar.on_stop(move || stop.borrow_mut().push("stop"));
+        bar.on_expand(move || expand.borrow_mut().push("expand"));
+        targets(&bar).into_iter().for_each(|(_, place)| click(bar.window(), place));
+        assert_eq!(said.take(), ["out", "in", "pause", "stop", "expand"]);
     }
 
     fn check_controls(screen: &str, root: &impl ElementRoot) {
