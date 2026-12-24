@@ -134,7 +134,7 @@ For this, beam gives the decoder the right to read `beam.exe` and the FFmpeg fil
   but not whose it is.
 - **Looking for new versions** happens only if you agree. The app then asks GitHub when it starts and once a day, and GitHub sees your IP address. Nothing is
   downloaded before you click. In private mode it never asks by itself, but says how old this version is, and asks once if you click for it.
-- **Updates** are accepted only if they are newer and signed with the maker's key, which is not kept on GitHub. The first zip, which you download by hand, is not checked like that: you
+- **Updates** are accepted only if they are newer and signed with one of the maker's two keys, which are not kept on GitHub. The first zip, which you download by hand, is not checked like that: you
   trust GitHub for it.
 
 ## Building
@@ -158,6 +158,38 @@ After changing FFmpeg, touch `build.rs`, because Cargo does not notice by itself
 - `release.ps1` stops when FFmpeg is not the expected build, or when a Rust library has a known hole in the [RustSec](https://rustsec.org) list.
   Without a connection, `-AllowOffline` goes on without a new list.
 - To release, raise the version in `app/Cargo.toml`, say what is new in [CHANGES.md](CHANGES.md), push, and run `.\publish.ps1`. GitHub builds it, and
-  the PC with the key signs it and makes it public. It stops while a backup of the key lies next to the key.
+  the PC with the key signs it and makes it public. It stops while a backup of the key lies next to the key, and while there is no spare key.
+
+### The two keys
+
+beam takes an update that is signed by the **first key** or by the **spare**. Their public halves are in `src/release-key.txt` and `src/release-key-spare.txt`.
+The first key signs every release and lies encrypted on the maker's PC. The spare is only for the day when the first one is lost or stolen.
+Keep the spare on a USB stick, and the backup of the first key somewhere else, so that both cannot be lost at once.
+
+```powershell
+.\publish.ps1 -NewSpare E:\                      # makes the spare, straight onto the stick
+.\publish.ps1 -CheckKey "E:\the file.txt"        # says which key a file holds, and that it can be read
+.\publish.ps1 -CheckKey                          # the same for a key from a password manager, which you paste
+```
+
+**The first key is lost, but its backup is there:** follow the line in the backup. Nothing else changes.
+
+**The first key and its backup are lost:**
+
+1. Run `.\publish.ps1 -UseSpare "E:\the file.txt"`. The spare is the first key from now on.
+2. Put in **another** stick and run `.\publish.ps1 -NewSpare E:\` for a new spare. The old stick is now the backup of the first key.
+3. Raise the version, commit, push, and run `.\publish.ps1` as always.
+
+**The first key is stolen, or might be:** do the same, but quickly, and on a PC that you trust.
+
+1. Secure the GitHub account first: a new password, and sign out everywhere. A thief needs a way to bring an update to people, too.
+2. Delete `.beam-release\key.txt` in your user folder, and the backup of the stolen key. Then do the three steps above.
+3. Tell people to update, in the text of the release and wherever you reach them.
+
+**What this can and cannot do.** Once a copy of beam has installed that version, it refuses everything that the old key signs, whatever its number, and it
+never goes back to an older version. **A copy that has not updated yet still trusts the stolen key.** Nothing can change that from afar.
+Versions before 0.3.0 do not know the spare at all. They have to be replaced by hand. So does a copy that has slept through two changes of the key.
+
+**The spare is lost or stolen:** make a new one with `-NewSpare`, and publish a version with the first key. Copies that have not updated still trust the old spare.
 
 What beam was first built to do is in [PROMPT.md](PROMPT.md).

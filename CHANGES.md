@@ -15,6 +15,7 @@
 - **beam asks about newly paired friends**, until you switch that off for one of them. It also says who comes in without a question.
 - **Somebody who only claims to be your friend is easier to notice.** Whoever watches with a code is told at the start how to see it, and so are you when beam asks.
 - **`beam` in a terminal decodes in a locked-down process**, as the app always did.
+- **A spare key for updates.** If the key that signs new versions is ever lost or stolen, the spare takes its place, and beam refuses the old one.
 - In private mode beam says how old it is, and asks GitHub for a newer version once if you want it to.
 - Strangers who find the way to your PC cannot keep your friends out by taking all the places.
 - When a private share does not answer, beam finds out whether it is Tailscale that does not reach the other PC, and says so.

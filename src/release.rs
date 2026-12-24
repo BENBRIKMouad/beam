@@ -1,13 +1,17 @@
 //! What makes a download an update: a few lines that say which file it is, signed with a key that only the maker of
 //! beam has. The public half is in here. Whoever takes over the place where the files lie can hold updates back, but
 //! not bring in one of their own.
+//!
+//! There is a spare key, which lies in a drawer. When the first one is lost or stolen, the spare takes its place, and
+//! the next version is built with that and a new spare. Every beam takes it, because it knew the spare already, and from
+//! then on the old key means nothing to it.
 use anyhow::{Context, Result, ensure};
 use iroh::{PublicKey, SecretKey, Signature};
 use sha2::{Digest, Sha256};
 use std::io::Read;
 
-/// The public key. `publish.ps1 -NewKey` makes a pair.
-const KEY: &str = include_str!("release-key.txt");
+/// The public halves of the key and of the spare. `publish.ps1` makes them. An empty file is no key.
+const KEYS: [&str; 2] = [include_str!("release-key.txt"), include_str!("release-key-spare.txt")];
 /// Says what is signed, so that nothing else that this key ever signs can pass for an update.
 const FIRST: &str = "beam update 1";
 /// About five times what a version has now.
@@ -48,15 +52,15 @@ fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
 impl Release {
     /// Reads what lies next to a download. Everything in it is worth nothing before the signature is.
     pub fn read(text: &str) -> Result<Self> {
-        Self::signed_by(KEY, text)
+        Self::signed_by(&KEYS, text)
     }
 
-    fn signed_by(key: &str, text: &str) -> Result<Self> {
-        let key = PublicKey::from_bytes(&unhex(key.trim()).context("no key")?)?;
+    fn signed_by(keys: &[&str], text: &str) -> Result<Self> {
         let text = text.replace("\r\n", "\n");
         let (said, signature) = text.trim_end().rsplit_once("\nsignature ").context("not signed")?;
-        key.verify(said.as_bytes(), &Signature::from_bytes(&unhex(signature).context("no signature")?))
-            .context("signed by someone else")?;
+        let signature = Signature::from_bytes(&unhex(signature).context("no signature")?);
+        let fits = |key: &&str| public(key).is_some_and(|key| key.verify(said.as_bytes(), &signature).is_ok());
+        ensure!(keys.iter().any(fits), "signed by someone else");
         let mut lines = said.lines();
         let mut next = |name: &str| lines.next().and_then(|l| l.strip_prefix(name)).with_context(|| format!("no{name}"));
         ensure!(next(FIRST)?.is_empty(), "meant for another beam");
@@ -83,7 +87,7 @@ impl Release {
     }
 
     pub fn sign(&self, secret: &str) -> Result<String> {
-        let secret = SecretKey::from_bytes(&unhex(secret.trim()).context("that is not a key")?);
+        let secret = secret_key(secret)?;
         let Self { version, size, sha256 } = self;
         let said = format!("{FIRST}\nversion {}\nsize {size}\nsha256 {}", write(*version), hex(sha256));
         let signature = secret.sign(said.as_bytes());
@@ -91,10 +95,23 @@ impl Release {
     }
 }
 
+fn public(key: &str) -> Option<PublicKey> {
+    PublicKey::from_bytes(&unhex(key.trim())?).ok()
+}
+
+fn secret_key(text: &str) -> Result<SecretKey> {
+    Ok(SecretKey::from_bytes(&unhex(text.trim()).context("that is not a key")?))
+}
+
 /// The secret half and the public one.
 pub fn new_key() -> (String, String) {
     let secret = SecretKey::generate();
     (hex(&secret.to_bytes()), hex(secret.public().as_bytes()))
+}
+
+/// The public half of a secret one, to see which key it is.
+pub fn public_of(secret: &str) -> Result<String> {
+    Ok(hex(secret_key(secret)?.public().as_bytes()))
 }
 
 /// Adds up a download while it comes in.
@@ -124,10 +141,10 @@ mod tests {
         let (secret, public) = new_key();
         let release = Release::of([0, 3, 1], &b"the new beam"[..]).unwrap();
         let text = release.sign(&secret).unwrap();
-        assert_eq!(Release::signed_by(&public, &text).unwrap(), release);
-        assert_eq!(Release::signed_by(&public, &text.replace('\n', "\r\n")).unwrap(), release);
+        assert_eq!(Release::signed_by(&[&public], &text).unwrap(), release);
+        assert_eq!(Release::signed_by(&[&public], &text.replace('\n', "\r\n")).unwrap(), release);
 
-        assert!(Release::signed_by(&new_key().1, &text).is_err(), "someone else's");
+        assert!(Release::signed_by(&[&new_key().1], &text).is_err(), "someone else's");
         assert!(Release::read(&text).is_err(), "someone else's");
         for (from, to) in [
             ("version 0.3.1", "version 9.0.0"),
@@ -138,11 +155,33 @@ mod tests {
             ("signature ", "signed "),
         ] {
             assert!(text.contains(from));
-            assert!(Release::signed_by(&public, &text.replacen(from, to, 1)).is_err(), "{to}");
+            assert!(Release::signed_by(&[&public], &text.replacen(from, to, 1)).is_err(), "{to}");
         }
         for text in ["", "signature ", "\nsignature ", "<html>Not Found</html>"] {
-            assert!(Release::signed_by(&public, text).is_err(), "{text}");
+            assert!(Release::signed_by(&[&public], text).is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn the_spare_takes_over_and_the_old_key_is_out() {
+        let [first, spare, next, stranger] = [0; 4].map(|_| new_key());
+        let by = |(secret, _): &(String, String), version| Release::of(version, &b"beam"[..]).unwrap().sign(secret).unwrap();
+        let takes = |keys: [&str; 2], text: &str| Release::signed_by(&keys, text).is_ok();
+
+        let today = [&*first.1, &*spare.1];
+        assert!(takes(today, &by(&first, [1, 0, 0])) && takes(today, &by(&spare, [1, 0, 1])));
+        assert!(!takes(today, &by(&stranger, [1, 0, 1])) && !takes(today, &by(&next, [1, 0, 1])));
+
+        // The version that the spare has signed knows the spare as its key, and a new spare.
+        let after = [&*spare.1, &*next.1];
+        assert!(takes(after, &by(&spare, [1, 0, 2])) && takes(after, &by(&next, [1, 0, 2])));
+        assert!(!takes(after, &by(&first, [9, 0, 0])), "the old key signs nothing any more, however high the number");
+        // Whoever left versions out can still come along.
+        assert!(takes(today, &by(&spare, [1, 5, 0])));
+
+        // While there is no spare, its empty place is not a key that anybody has.
+        assert!(takes([&first.1, ""], &by(&first, [1, 0, 0])) && !takes([&first.1, ""], &by(&spare, [1, 0, 0])));
+        assert!(!takes(["", "\n"], &by(&first, [1, 0, 0])));
     }
 
     #[test]
@@ -151,7 +190,7 @@ mod tests {
         let key = SecretKey::from_bytes(&unhex(&secret).unwrap());
         for said in ["", "hello", "beam update 1", "beam update 1\nversion 1.2.3\nsize 400000000\nsha256 00"] {
             let text = format!("{said}\nsignature {}\n", hex(&key.sign(said.as_bytes()).to_bytes()));
-            assert!(Release::signed_by(&public, &text).is_err(), "{said}");
+            assert!(Release::signed_by(&[&public], &text).is_err(), "{said}");
         }
     }
 
@@ -175,7 +214,19 @@ mod tests {
     }
 
     #[test]
-    fn the_key_in_here_is_one() {
-        assert!(PublicKey::from_bytes(&unhex(KEY.trim()).unwrap()).is_ok());
+    fn the_keys_in_here_are_two() {
+        let [key, spare] = KEYS.map(str::trim);
+        assert!(public(key).is_some());
+        // publish.ps1 does not go on without a spare.
+        assert!(spare.is_empty() || public(spare).is_some() && spare != key);
+    }
+
+    #[test]
+    fn a_saved_key_is_recognised() {
+        let (secret, public) = new_key();
+        assert_eq!(public_of(&format!(" {secret}\r\n")).unwrap(), public);
+        for text in ["", "hello", &secret[1..], &public_of(&secret).unwrap()[..10]] {
+            assert!(public_of(text).is_err());
+        }
     }
 }
