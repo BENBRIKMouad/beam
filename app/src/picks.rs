@@ -249,6 +249,11 @@ impl Choices {
         Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("beam").join("app.txt"))
     }
 
+    /// Whether the app has ever been used on this PC.
+    pub fn exist() -> bool {
+        Self::file().is_some_and(|f| f.exists())
+    }
+
     pub fn load() -> Self {
         Self::file().and_then(|f| std::fs::read_to_string(f).ok()).map_or_else(Self::default, |text| Self::read(&text))
     }

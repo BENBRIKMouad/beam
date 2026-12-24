@@ -11,7 +11,8 @@ export component Controls inherits Rectangle {
     in-out property <bool> on-top;
     // Esc was pressed once.
     in property <bool> leaving;
-    in property <bool> later;
+    // The video is in its small window. That is on top anyway, and has no room for everything.
+    in property <bool> small;
     callback leave;
     callback mini;
     callback fullscreen;
@@ -25,12 +26,12 @@ export component Controls inherits Rectangle {
         padding-right: 8px;
         spacing: 4px;
         VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: root.muted ? Icons.muted : Icons.speaker; ink: root.ink; under: root.under; name: root.muted ? @tr("Sound on (M)") : @tr("Mute (M)"); clicked => { root.muted = !root.muted; } } }
-        VerticalLayout { alignment: center; Slider { name: @tr("Volume"); ink: root.muted ? #8a8a93 : root.ink; under: root.under; value <=> root.volume; } }
-        Rectangle { width: 12px; }
+        if !root.small: VerticalLayout { alignment: center; Slider { name: @tr("Volume"); ink: root.muted ? #8a8a93 : root.ink; under: root.under; value <=> root.volume; } }
+        Rectangle { width: root.small ? 4px : 12px; }
         Words { accessible-live-region: AccessibleLiveness.polite; text: root.leaving ? @tr("Press Esc again to stop watching") : root.who; color: root.ink; horizontal-stretch: 1; overflow: elide; }
-        VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: Icons.figures; on: root.show-figures; ink: root.ink; under: root.under; name: @tr("Figures (S)"); clicked => { root.show-figures = !root.show-figures; } } }
-        VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: Icons.pin; on: root.on-top; ink: root.ink; under: root.under; name: @tr("Always on top"); clicked => { root.on-top = !root.on-top; } } }
-        if root.later: VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: Icons.mini; ink: root.ink; under: root.under; name: @tr("Mini player"); clicked => { root.mini(); } } }
+        if !root.small: VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: Icons.figures; on: root.show-figures; ink: root.ink; under: root.under; name: @tr("Figures (S)"); clicked => { root.show-figures = !root.show-figures; } } }
+        if !root.small: VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: Icons.pin; on: root.on-top; ink: root.ink; under: root.under; name: @tr("Always on top"); clicked => { root.on-top = !root.on-top; } } }
+        VerticalLayout { alignment: center; IconButton { tip: Tip.above; room: 132px; icon: root.small ? Icons.expand : Icons.mini; ink: root.ink; under: root.under; name: root.small ? @tr("Normal window (P)") : @tr("Mini player (P)"); clicked => { root.mini(); } } }
         VerticalLayout { alignment: center; IconButton { tip: Tip.above; room: 92px; icon: Icons.full; ink: root.ink; under: root.under; name: @tr("Full screen (F11)"); clicked => { root.fullscreen(); } } }
         VerticalLayout { alignment: center; IconButton { tip: Tip.above; room: 48px; icon: Icons.leave; ink: root.ink; under: root.under; name: @tr("Stop watching"); clicked => { root.leave(); } } }
     }
@@ -124,7 +125,6 @@ export component Watching inherits Rectangle {
         x: 16px;
         width: parent.width - 32px;
         who: root.who;
-        later: true;
         muted <=> root.muted;
         volume <=> root.volume;
         show-figures <=> root.show-figures;

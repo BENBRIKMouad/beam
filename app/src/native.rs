@@ -1,4 +1,5 @@
 //! What the app needs from Windows itself.
+use crate::Site;
 use beam::pause;
 use slint::winit_030::{
     WinitWindowAccessor, winit::raw_window_handle::HasWindowHandle, winit::raw_window_handle::RawWindowHandle,
@@ -6,15 +7,19 @@ use slint::winit_030::{
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, mpsc::channel};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, POINT, RECT};
-use windows_sys::Win32::Globalization::{GetTimeFormatEx, TIME_NOSECONDS};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError, HWND, POINT, RECT};
+use windows_sys::Win32::Globalization::{GetTimeFormatEx, GetUserDefaultUILanguage, TIME_NOSECONDS};
 use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+use windows_sys::Win32::System::Registry::{
+    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+};
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
@@ -69,9 +74,9 @@ pub fn keep_aside(window: isize) {
     }
 }
 
-/// Where the upper left corner of a window of this size has to be, so that it sits in the lower right corner of the
-/// monitor that is in use.
-pub fn corner(width: f32, height: f32) -> (i32, i32) {
+/// Where the upper left corner of a window of this size has to be, so that it sits in the lower or the upper right
+/// corner of the monitor that is in use.
+pub fn corner(width: f32, height: f32, upper: bool) -> (i32, i32) {
     unsafe {
         let monitor = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -79,12 +84,29 @@ pub fn corner(width: f32, height: f32) -> (i32, i32) {
         let (mut dpi, mut same) = (96, 96);
         GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
         let far = |length: f32| ((length + 16.0) * dpi as f32 / 96.0) as i32;
-        (info.rcWork.right - far(width), info.rcWork.bottom - far(height))
+        (info.rcWork.right - far(width), if upper { info.rcWork.top + far(0.0) } else { info.rcWork.bottom - far(height) })
     }
 }
 
 pub fn move_to(window: isize, (x, y): (i32, i32)) {
-    unsafe { SetWindowPos(window as HWND, null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+    unsafe {
+        SetWindowPos(window as HWND, null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)
+    };
+}
+
+/// Where the mouse is, seen from the upper left corner of a window.
+pub fn mouse_in(window: isize) -> (i32, i32) {
+    let (mut mouse, mut area) = (POINT::default(), RECT::default());
+    unsafe { (GetCursorPos(&mut mouse), GetWindowRect(window as HWND, &mut area)) };
+    (mouse.x - area.left, mouse.y - area.top)
+}
+
+/// Moves a window so that the mouse has this place in it.
+pub fn pull(window: isize, (x, y): (i32, i32)) {
+    let mut mouse = POINT::default();
+    if unsafe { GetCursorPos(&mut mouse) } != 0 {
+        move_to(window, (mouse.x - x, mouse.y - y));
+    }
 }
 
 /// Puts a window over the lower edge of another one, and directly in front of it. It never waits for the thread of
@@ -130,7 +152,16 @@ pub fn set_on_top(window: isize, on: bool) {
 
 /// The video window has no frame then.
 pub fn is_full_screen(video: isize) -> bool {
-    unsafe { GetWindowLongPtrW(video as HWND, GWL_STYLE) as u32 & WS_CAPTION != WS_CAPTION }
+    unsafe { GetWindowLongPtrW(video as HWND, GWL_STYLE) as u32 & (WS_CAPTION | WS_THICKFRAME) == 0 }
+}
+
+/// It has edges to pull then, and nothing else.
+pub fn is_mini(video: isize) -> bool {
+    unsafe { GetWindowLongPtrW(video as HWND, GWL_STYLE) as u32 & (WS_CAPTION | WS_THICKFRAME) == WS_THICKFRAME }
+}
+
+pub fn toggle_mini(video: isize) {
+    unsafe { PostMessageW(video as HWND, beam::engine::TOGGLE_MINI, 0, 0) };
 }
 
 /// Presses F11 in the video window, which knows what to do.
@@ -195,9 +226,67 @@ pub fn ring() {
     unsafe { MessageBeep(MB_ICONEXCLAMATION) };
 }
 
-/// The one page that the app opens, and only when somebody clicks for it.
-pub fn open_tailscale() {
-    unsafe { ShellExecuteW(null_mut(), w!("open"), w!("https://tailscale.com"), null(), null(), SW_SHOWNORMAL) };
+/// The pages that the app opens, and only when somebody clicks for it.
+pub fn open(site: Site) {
+    let address = match site {
+        Site::Tailscale => w!("https://tailscale.com"),
+        Site::Beam => w!("https://github.com/BENBRIKMouad/beam"),
+        Site::Releases => w!("https://github.com/BENBRIKMouad/beam/releases"),
+    };
+    unsafe { ShellExecuteW(null_mut(), w!("open"), address, null(), null(), SW_SHOWNORMAL) };
+}
+
+/// Where Windows looks for what to start when somebody signs in.
+const STARTS: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+/// Starts beam with Windows, beside the clock, or not any more.
+pub fn start_with_windows(on: bool) -> bool {
+    let here = std::env::current_exe().ok().filter(|_| on);
+    write_start(STARTS, here.map(|exe| format!("\"{}\" --tray", exe.display())))
+}
+
+fn write_start(place: &str, command: Option<String>) -> bool {
+    let place = wide(place);
+    unsafe {
+        match command.map(|c| wide(&c)) {
+            Some(c) => {
+                let size = (c.len() * 2) as u32;
+                RegSetKeyValueW(HKEY_CURRENT_USER, place.as_ptr(), w!("beam"), REG_SZ, c.as_ptr().cast(), size) == 0
+            }
+            None => matches!(RegDeleteKeyValueW(HKEY_CURRENT_USER, place.as_ptr(), w!("beam")), 0 | ERROR_FILE_NOT_FOUND),
+        }
+    }
+}
+
+/// A number that this user has set in Windows. 1 if they never did.
+pub fn set_in_windows(place: &str, name: &str) -> u32 {
+    let (mut number, mut size) = (1u32, 4u32);
+    let into = (&raw mut number).cast();
+    let (place, name) = (wide(place), wide(name));
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, place.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, null_mut(), into, &mut size) };
+    number
+}
+
+/// Whether anything pops up here at all. People can switch that off for all programs.
+pub fn notifies() -> bool {
+    set_in_windows("Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications", "ToastEnabled") != 0
+}
+
+/// Which language Windows itself speaks with this user, as two letters. None if beam does not.
+pub fn language() -> Option<&'static str> {
+    match unsafe { GetUserDefaultUILanguage() } & 0x3ff {
+        0x07 => Some("de"),
+        0x0a => Some("es"),
+        0x0c => Some("fr"),
+        _ => None,
+    }
+}
+
+/// Says something without waiting for an answer, where nothing pops up.
+pub fn tell(text: String) {
+    std::thread::spawn(move || unsafe {
+        MessageBoxW(null_mut(), wide(&text).as_ptr(), w!("beam"), MB_ICONINFORMATION | MB_SETFOREGROUND)
+    });
 }
 
 /// For when there is no window to say it in.
@@ -222,6 +311,49 @@ pub fn is_first(called: impl Fn() + Send + 'static) -> bool {
             }
         });
         true
+    }
+}
+
+/// Keys that work in every program, for as long as this exists. `pressed` gets the place of the one that was pressed.
+pub struct Shortcuts {
+    thread: u32,
+    ended: Option<JoinHandle<()>>,
+    /// Those that another program has already.
+    pub taken: Vec<pause::Key>,
+}
+
+impl Shortcuts {
+    pub fn new(keys: Vec<Option<pause::Key>>, pressed: impl Fn(usize) + Send + 'static) -> Self {
+        let (tell, ready) = channel();
+        let ended = std::thread::spawn(move || unsafe {
+            let mut taken = Vec::new();
+            for (id, key) in keys.iter().enumerate().filter_map(|(n, k)| Some((n as i32, (*k)?))) {
+                let with = [(key.ctrl, MOD_CONTROL), (key.alt, MOD_ALT), (key.shift, MOD_SHIFT)];
+                let with = with.into_iter().filter(|(on, _)| *on).fold(MOD_NOREPEAT, |all, (_, key)| all | key);
+                if RegisterHotKey(null_mut(), id, with, key.code as u32) == 0 {
+                    taken.push(key);
+                }
+            }
+            let mut message = MSG::default();
+            // Makes the queue, so that the end can be told to it.
+            PeekMessageW(&mut message, null_mut(), 0, 0, PM_NOREMOVE);
+            _ = tell.send((GetCurrentThreadId(), taken));
+            while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
+                if message.message == WM_HOTKEY {
+                    pressed(message.wParam);
+                }
+            }
+        });
+        let (thread, taken) = ready.recv().unwrap_or_default();
+        Self { thread, ended: Some(ended), taken }
+    }
+}
+
+impl Drop for Shortcuts {
+    fn drop(&mut self) {
+        unsafe { PostThreadMessageW(self.thread, WM_QUIT, 0, 0) };
+        // From then on the keys are free again.
+        self.ended.take().map(JoinHandle::join);
     }
 }
 
@@ -392,6 +524,23 @@ mod tests {
         assert_eq!(rgba.len() as u32, side * side * 4);
         assert!(rgba.chunks(4).any(|p| p[3] == 255) && rgba.chunks(4).any(|p| p[3] == 0));
         assert!(path_of(std::process::id()).is_some_and(|p| p.contains("beam")));
+    }
+
+    #[test]
+    fn beam_can_start_with_windows() {
+        use windows_sys::Win32::System::Registry::*;
+        // Not where Windows looks.
+        let place = "Software\\beam test";
+        assert!(write_start(place, Some("\"C:\\beam\" --tray".into())));
+        let (mut text, mut size) = ([0u16; 60], 120);
+        let into = text.as_mut_ptr().cast();
+        let read = unsafe {
+            RegGetValueW(HKEY_CURRENT_USER, wide(place).as_ptr(), w!("beam"), RRF_RT_REG_SZ, null_mut(), into, &mut size)
+        };
+        assert_eq!(read, 0);
+        assert!(String::from_utf16_lossy(&text).starts_with("\"C:\\beam\" --tray\0"));
+        assert!(write_start(place, None) && write_start(place, None));
+        assert_eq!(unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, wide(place).as_ptr()) }, 0);
     }
 
     #[test]

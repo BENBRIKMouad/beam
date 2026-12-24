@@ -5,13 +5,14 @@ import { Sharing, SmallBar, Viewer, Way } from "sharing.slint";
 import { Question, Waiting } from "question.slint";
 import { Watching, Controls } from "watching.slint";
 import { Say, Notice, Trouble, Help, TroublePage } from "trouble.slint";
-import { Settings, Wish } from "settings.slint";
+import { Settings, Wish, Keys, Site, Version } from "settings.slint";
+import { Welcome } from "welcome.slint";
 import { PairPage, FriendPage, Pals, Step } from "friends.slint";
 import { Words, Small, Title, Arrive } from "widgets.slint";
 
-export { Theme, Say, Notice, Trouble, Help, Way, Wish, Pals, Step }
+export { Theme, Say, Notice, Trouble, Help, Way, Wish, Keys, Site, Version, Pals, Step }
 
-export enum Page { home, picker, sharing, waiting, trouble, settings, pair, friend }
+export enum Page { home, picker, sharing, waiting, trouble, settings, pair, friend, welcome }
 
 export component MainWindow inherits Window {
     title: "beam";
@@ -30,8 +31,8 @@ export component MainWindow inherits Window {
         root.went(root.page);
     }
     callback went(Page);
-    // Shows also what is not built yet.
-    in property <bool> later;
+    // What the graphics card can do, once that is known.
+    in property <string> able;
 
     in property <[Friend]> friends;
     in-out property <string> code;
@@ -63,6 +64,10 @@ export component MainWindow inherits Window {
     changed quality => { root.weigh(); }
     changed tune => { root.weigh(); }
     in-out property <bool> friends-only;
+    // How the next share will be, and how this one is.
+    in-out property <bool> ask: true;
+    in-out property <bool> sure;
+    in property <bool> unasked;
     in-out property <bool> sound: true;
     in property <bool> live;
     in property <string> what;
@@ -121,6 +126,8 @@ export component MainWindow inherits Window {
                 root.page = root.live ? Page.sharing : Page.picker;
             }
             settings => { root.page = Page.settings; }
+            newer: Wish.version == Version.newer ? Wish.newer : "";
+            get-newer => { Wish.visit(Site.releases); }
             join => { root.join(); }
             watch(name) => { root.watch(name); }
             change(name) => {
@@ -138,6 +145,8 @@ export component MainWindow inherits Window {
             monitors: root.monitors;
             chosen <=> root.chosen;
             friends-only <=> root.friends-only;
+            ask <=> root.ask;
+            sure <=> root.sure;
             sound <=> root.sound;
             friend-count: root.friends.length;
             instead: root.instead;
@@ -177,7 +186,7 @@ export component MainWindow inherits Window {
             copied-way: root.copied-way;
             copy-way(n) => { root.copy-way(n); }
             key: root.pause-key;
-            later: root.later;
+            unasked: root.unasked;
             tailscale => { root.tailscale(); }
             copy => { root.copy(); }
             pause => { root.pause(); }
@@ -220,6 +229,13 @@ export component MainWindow inherits Window {
             watch => { root.watch(Pals.friend); }
         }
     }
+    if page == Page.welcome: Arrive {
+        from-y: 16px;
+        Welcome {
+            able: root.able;
+            go => { root.page = Page.home; }
+        }
+    }
     if page == Page.trouble: Arrive {
         from-y: 16px;
         TroublePage {
@@ -242,6 +258,7 @@ export component BarWindow inherits Window {
     callback pause <=> bar.pause;
     callback stop <=> bar.stop;
     callback expand <=> bar.expand;
+    callback drag <=> bar.drag;
     Turn { }
     Arrive {
         from-y: 8px;
@@ -331,12 +348,17 @@ export component ControlsWindow inherits Window {
     in-out property <bool> show-figures <=> controls.show-figures;
     in-out property <bool> on-top <=> controls.on-top;
     in property <bool> leaving <=> controls.leaving;
+    in property <bool> small <=> controls.small;
     in property <bool> shown;
     property <float> there: shown ? 1 : 0;
     animate there { duration: Theme.travel; easing: ease-out; }
     callback leave <=> controls.leave;
     callback fullscreen <=> controls.fullscreen;
+    callback mini <=> controls.mini;
     callback escape;
+    // The small window is held here, and moved.
+    callback grab;
+    callback pull;
     // Somebody is using them, so they stay.
     callback used;
     callback changed-muted(bool);
@@ -363,6 +385,10 @@ export component ControlsWindow inherits Window {
                 root.show-figures = !root.show-figures;
                 return accept;
             }
+            if event.text == "p" || event.text == "P" {
+                root.mini();
+                return accept;
+            }
             if event.text == Key.F11 {
                 root.fullscreen();
                 return accept;
@@ -376,8 +402,12 @@ export component ControlsWindow inherits Window {
         // What is empty here belongs to the picture below.
         TouchArea {
             // "moved" would only tell while a button is held.
-            pointer-event(event) => { if event.kind == PointerEventKind.move { root.used(); } }
-            double-clicked => { root.fullscreen(); }
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.move { root.used(); }
+                if event.kind == PointerEventKind.down && root.small { root.grab(); }
+            }
+            moved => { if root.small { root.pull(); } }
+            double-clicked => { if root.small { root.mini(); } else { root.fullscreen(); } }
         }
         controls := Controls {
             x: 16px;

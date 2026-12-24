@@ -107,6 +107,9 @@ export component Picker inherits Rectangle {
     in-out property <int> chosen: 0;
     in-out property <bool> friends-only;
     in-out property <int> people: 4;
+    // Without it, everyone who has the code gets in. That is for one share only, and takes a second click.
+    in-out property <bool> ask: true;
+    in-out property <bool> sure;
     in-out property <bool> sound: true;
     in-out property <int> quality: 0;
     in property <int> rate: 35;
@@ -132,6 +135,12 @@ export component Picker inherits Rectangle {
     property <length> card: (list.width - 32px) / 3;
     property <length> pitch: card * 9 / 16 + 62px;
 
+    function share() {
+        if root.any {
+            if !root.instead && !root.friends-only && !root.ask { root.sure = true; } else { root.go(); }
+        }
+    }
+
     // Typing searches, wherever the keyboard is.
     keys := FocusScope {
         focus-on-tab-navigation: false;
@@ -139,7 +148,7 @@ export component Picker inherits Rectangle {
         init => { self.focus(); }
         key-pressed(event) => {
             if event.text == Key.Escape {
-                root.back();
+                if root.sure { root.sure = false; } else { root.back(); }
                 return accept;
             }
             if event.modifiers.control || event.modifiers.alt || event.modifiers.meta || !root.types(event.text) {
@@ -186,7 +195,7 @@ export component Picker inherits Rectangle {
                             chosen: root.chosen == i;
                             clicked => { root.chosen = i; }
                             reached => { list.content-y = Theme.seen(list.content-y, list.height, self.absolute-position.y - body.absolute-position.y, self.height); }
-                            double-clicked => { root.go(); }
+                            double-clicked => { root.share(); }
                         }
                     }
                     VerticalLayout {
@@ -206,7 +215,7 @@ export component Picker inherits Rectangle {
                             chosen: root.chosen == root.windows.length + i;
                             clicked => { root.chosen = root.windows.length + i; }
                             reached => { list.content-y = Theme.seen(list.content-y, list.height, self.absolute-position.y - body.absolute-position.y, self.height); }
-                            double-clicked => { root.go(); }
+                            double-clicked => { root.share(); }
                         }
                     }
                 }
@@ -216,7 +225,21 @@ export component Picker inherits Rectangle {
         Rectangle {
             width: 296px;
             background: Theme.raised;
-            VerticalLayout {
+            if root.sure: VerticalLayout {
+                padding: 24px;
+                spacing: 16px;
+                alignment: center;
+                Title { text: @tr("Let everyone in?"); wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
+                Words {
+                    text: @tr("Whoever has the code sees your screen at once, also somebody to whom it was passed on. You see them only once they watch, and can remove them then.");
+                    wrap: word-wrap;
+                }
+                Words { text: @tr("This counts for one share. The next time, beam asks you again."); color: Theme.quiet; wrap: word-wrap; }
+                Rectangle { height: 4px; }
+                Button { text: @tr("Ask me about each"); large: true; clicked => { root.ask = true; root.sure = false; } }
+                Button { text: @tr("Share without asking"); large: true; about: root.what; only-space: true; clicked => { root.go(); } }
+            }
+            if !root.sure: VerticalLayout {
                 padding: 24px;
                 spacing: 22px;
                 if root.instead: Words {
@@ -233,12 +256,16 @@ export component Picker inherits Rectangle {
                             on: root.friends-only;
                             clicked => { root.friends-only = true; }
                         }
-                        if root.friend-count == 0: Small { text: @tr("Anyone you let in, with a code. You are asked about each of them."); wrap: word-wrap; }
+                        if root.friend-count == 0: Small { text: root.ask ? @tr("Anyone you let in, with a code.") : @tr("Anyone who has the code."); wrap: word-wrap; }
                         if root.friend-count > 0: Choice {
-                            name: @tr("Anyone I let in, with a code");
-                            note: @tr("You are asked about each of them.");
+                            name: root.ask ? @tr("Anyone I let in, with a code") : @tr("Anyone who has the code");
                             on: !root.friends-only;
                             clicked => { root.friends-only = false; }
+                        }
+                        if !root.friends-only: HorizontalLayout {
+                            padding-left: root.friend-count > 0 ? 26px : 0px;
+                            Small { text: @tr("Ask me about each"); horizontal-stretch: 1; }
+                            Switch { name: @tr("Ask me about each of them"); on <=> root.ask; }
                         }
                         if !root.friends-only: HorizontalLayout {
                             padding-left: root.friend-count > 0 ? 26px : 0px;
@@ -298,7 +325,7 @@ export component Picker inherits Rectangle {
                             : @tr("Up to {} Mbps of your upload, or {} with {} watching.", root.rate, root.rate * root.viewers, root.viewers);
                         wrap: word-wrap;
                     }
-                    Button { text: root.instead ? @tr("Share this instead") : @tr("Share"); about: root.what; enabled: root.any; kind: Kind.main; large: true; clicked => { root.go(); } }
+                    Button { text: root.instead ? @tr("Share this instead") : @tr("Share"); about: root.what; enabled: root.any; kind: Kind.main; large: true; clicked => { root.share(); } }
                 }
             }
         }

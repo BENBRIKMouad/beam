@@ -121,7 +121,8 @@ export component Sharing inherits Rectangle {
     // Viewers can see this window, because somebody chose that.
     in property <bool> seen;
     in property <string> key: "Ctrl+Alt+P";
-    in property <bool> later;
+    // Everyone who has the code gets in.
+    in property <bool> unasked;
     // Rose only once it is true.
     property <color> band: Theme.paused ? Theme.amber : root.open ? Theme.rose : Theme.raised;
     property <color> on-band: Theme.paused ? Theme.on-amber : root.open ? Theme.on-rose : Theme.text;
@@ -161,7 +162,7 @@ export component Sharing inherits Rectangle {
                     accessible-live-region: AccessibleLiveness.polite;
                 }
                 Words { text: root.open ? @tr("Since {}", root.since) : ""; color: root.on-band; }
-                if root.later: VerticalLayout {
+                VerticalLayout {
                     alignment: center;
                     IconButton {
                         icon: Icons.mini;
@@ -189,7 +190,8 @@ export component Sharing inherits Rectangle {
                     vertical-stretch: 0;
                     spacing: 8px;
                     Words {
-                        text: root.ways.length == 0 ? @tr("Send this code to your friend, and to nobody else")
+                        text: root.unasked && root.ways.length == 0 ? @tr("Whoever has this code sees your screen, without a question")
+                            : root.ways.length == 0 ? @tr("Send this code to your friend, and to nobody else")
                             : @tr("Private mode: your friend needs this code and an address. Copy takes both. Send them to nobody else.");
                         wrap: word-wrap;
                     }
@@ -265,6 +267,7 @@ export component Sharing inherits Rectangle {
                     if root.viewers.length == 0: Small {
                         height: 32px;
                         text: root.code-hidden ? @tr("Nobody is watching.")
+                            : root.unasked ? @tr("Nobody yet. Whoever has the code gets in, and you are not asked.")
                             : root.with-code ? @tr("Nobody yet. You will be asked before anyone gets in.") : @tr("Nobody yet.");
                     }
                     if root.viewers.length == 0: Rectangle { vertical-stretch: 1; }
@@ -328,10 +331,17 @@ export component SmallBar inherits Rectangle {
     callback pause;
     callback stop;
     callback expand;
+    // Somebody takes hold of it, to put it elsewhere.
+    callback drag;
     background: Theme.paused ? Theme.amber : Theme.raised;
     animate background { duration: Theme.travel; easing: ease-out; }
     property <color> ink: Theme.paused ? Theme.on-amber : Theme.text;
     property <color> under: Theme.paused ? #00000026 : Theme.high;
+    TouchArea {
+        mouse-cursor: move;
+        pointer-event(event) => { if event.kind == PointerEventKind.down && event.button == PointerEventButton.left { root.drag(); } }
+        double-clicked => { root.expand(); }
+    }
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 6px;

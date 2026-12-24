@@ -1,0 +1,77 @@
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Mark } from "home.slint";
+import { Words, Small, Title, Button, Kind } from "widgets.slint";
+
+component Point inherits HorizontalLayout {
+    in property <string> icon;
+    in property <string> name;
+    in property <string> about;
+    spacing: 16px;
+    Rectangle {
+        width: 44px;
+        VerticalLayout {
+            alignment: start;
+            Rectangle {
+                width: 44px;
+                height: 44px;
+                border-radius: Theme.round;
+                background: Theme.raised;
+                Icon { shape: root.icon; ink: Theme.text; size: 22px; }
+            }
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 2px;
+        Words { text: root.name; font-weight: 600; }
+        Small { text: root.about; wrap: word-wrap; }
+    }
+}
+
+// Seen once, before anything is set.
+export component Welcome inherits Rectangle {
+    // What the graphics card can do. Empty while that is tried.
+    in property <string> able;
+    callback go;
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            VerticalLayout {
+                width: 560px;
+                spacing: 24px;
+                HorizontalLayout {
+                    spacing: 14px;
+                    VerticalLayout { alignment: center; Mark { } }
+                    Title { text: @tr("Welcome to beam"); horizontal-stretch: 1; }
+                }
+                Point {
+                    icon: Icons.monitor;
+                    name: @tr("Show a window or a whole monitor");
+                    about: @tr("Up to 4K and 120 pictures a second, if your PC, your screen and your upload allow it. With the sound.");
+                }
+                Point {
+                    icon: Icons.check;
+                    name: @tr("You decide who watches");
+                    about: @tr("A friend needs your code, and you are asked before they see anything. Pair once, and neither of you needs a code again.");
+                }
+                Point {
+                    icon: Icons.swap;
+                    name: @tr("From PC to PC");
+                    about: @tr("No account. Everything is encrypted between you two. Public servers help the PCs find each other, and pass the encrypted picture on where there is no direct way.");
+                }
+                Point {
+                    icon: Icons.play;
+                    name: @tr("This PC");
+                    about: root.able == "" ? @tr("Trying your graphics card") : root.able;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    padding-left: 60px;
+                    Button { text: @tr("Start"); kind: Kind.main; large: true; min-width: 160px; clicked => { root.go(); } }
+                }
+            }
+        }
+    }
+}

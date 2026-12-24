@@ -10,12 +10,16 @@ use slint::{ComponentHandle, Image, LogicalPosition, Model, ModelRc, SharedStrin
 use std::path::PathBuf;
 use std::rc::Rc;
 
-pub const SCREENS: [&str; 59] = [
+pub const SCREENS: [&str; 70] = [
     "home",
     "home-empty",
     "home-code",
     "home-wrong",
     "home-many",
+    "home-sharing",
+    "home-newer",
+    "welcome",
+    "welcome-looking",
     "picker",
     "picker-code",
     "picker-monitor",
@@ -55,6 +59,9 @@ pub const SCREENS: [&str; 59] = [
     "now-picker",
     "now-picker-none",
     "now-tune",
+    "now-door",
+    "now-sure",
+    "now-unasked",
     "now-instead",
     "now-getting-ready",
     "now-sharing",
@@ -62,6 +69,10 @@ pub const SCREENS: [&str; 59] = [
     "now-seen",
     "now-notice",
     "now-settings",
+    // The same page further down.
+    "now-settings-2",
+    "now-settings-3",
+    "now-settings-4",
     "now-taken",
     "now-private",
     "now-looking",
@@ -71,6 +82,7 @@ pub const SCREENS: [&str; 59] = [
     "now-other",
     "controls",
     "controls-leaving",
+    "controls-small",
 ];
 
 const CODE: &str = "copper-otter-lantern-walnut-quill";
@@ -172,6 +184,7 @@ fn ways(window: &MainWindow, friend: &str) -> ModelRc<Way> {
 fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
     let window = MainWindow::new()?;
     let (windows, monitors, game) = sources();
+    let sharing = if screen == "home-sharing" { ["Ben".to_string()].into() } else { std::collections::HashSet::new() };
     show_settings(&window, &Settings::default());
     window.set_windows(windows);
     window.set_monitors(monitors);
@@ -180,14 +193,13 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
     window.set_since("12:41".into());
     window.set_code_lines(list(code::lines(CODE).into_iter().map(SharedString::from)));
     window.set_number("442 490".into());
-    show_friends(&window, friends(screen == "home-many"));
+    show_friends(&window, friends(screen == "home-many"), &sharing);
     set_viewers(&window, 2);
-    window.set_later(!screen.starts_with("now"));
     window.set_friends_only(!screen.starts_with("now"));
     window.on_types(|text| code::types(&text));
     let pals = window.global::<Pals>();
     match screen {
-        "home-empty" => show_friends(&window, Vec::new()),
+        "home-empty" => show_friends(&window, Vec::new(), &sharing),
         "home-code" => window.set_code(CODE.into()),
         "home-wrong" => window.set_code("copper-ottre-lantern".into()),
         "picker" | "picker-keys" => window.set_page(Page::Picker),
@@ -206,18 +218,42 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         }
         "now-offer" => window.set_offer(true),
         "now-live" => window.set_live(true),
-        "now-settings" => window.set_page(Page::Settings),
+        s if s.starts_with("now-settings") => {
+            window.set_page(Page::Settings);
+            let wish = window.global::<Wish>();
+            wish.set_open(if s == "now-settings" { "" } else { "Ctrl+Alt+B" }.into());
+            wish.set_updates(s == "now-settings-4");
+            wish.set_newer("0.9.0".into());
+            wish.set_version(if s == "now-settings-4" { Version::Newer } else { Version::Unasked });
+        }
+        "home-newer" => {
+            window.global::<Wish>().set_newer("0.9.0".into());
+            window.global::<Wish>().set_version(Version::Newer);
+        }
+        "welcome" | "welcome-looking" => {
+            window.set_page(Page::Welcome);
+            if screen == "welcome" {
+                window.set_able(window.global::<Say>().invoke_able("NVIDIA GeForce RTX 4080".into(), true, true));
+            }
+        }
+        "now-door" | "now-sure" => {
+            window.set_page(Page::Picker);
+            window.set_ask(false);
+            window.set_sure(screen == "now-sure");
+            window.set_friends_only(false);
+        }
         "now-taken" => {
             window.set_page(Page::Settings);
             let wish = window.global::<Wish>();
             wish.set_visible(true);
             wish.set_upload(4);
             wish.set_voice(2);
-            wish.set_pause_note(window.global::<Say>().invoke_keys_taken("Ctrl+Shift+F9".into()));
+            wish.set_keys_noted(Keys::Pause);
+            wish.set_keys_note(window.global::<Say>().invoke_keys_taken("Ctrl+Shift+F9".into()));
         }
         "now-picker" => {
             window.set_page(Page::Picker);
-            show_friends(&window, Vec::new());
+            show_friends(&window, Vec::new(), &sharing);
         }
         "now-picker-none" => {
             window.set_page(Page::Picker);
@@ -277,12 +313,21 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         }
         _ => {}
     }
-    let shares =
-        ["now-getting-ready", "now-sharing", "now-exposed", "now-seen", "now-private", "now-friends-private", "now-notice"];
+    let shares = [
+        "now-getting-ready",
+        "now-sharing",
+        "now-unasked",
+        "now-exposed",
+        "now-seen",
+        "now-private",
+        "now-friends-private",
+        "now-notice",
+    ];
     if shares.contains(&screen) {
         window.set_page(Page::Sharing);
         window.set_live(true);
         window.set_open(screen != "now-getting-ready");
+        window.set_unasked(screen == "now-unasked");
         window.set_exposed(screen == "now-exposed");
         window.set_seen(screen == "now-seen");
         window.set_friends_only(screen == "now-friends-private");
@@ -392,6 +437,7 @@ fn controls_window(screen: &str) -> Result<ControlsWindow> {
     let window = ControlsWindow::new()?;
     window.set_who(window.global::<Say>().invoke_screen());
     window.set_leaving(screen == "controls-leaving");
+    window.set_small(screen == "controls-small");
     window.set_shown(true);
     Ok(window)
 }
@@ -414,10 +460,13 @@ pub fn frames() -> Result<()> {
     })
 }
 
-pub fn run(screen: &str, dark: bool, motion: Motion, picture: Option<PathBuf>) -> Result<()> {
+pub fn run(language: &str, screen: &str, dark: bool, motion: Motion, picture: Option<PathBuf>) -> Result<()> {
     if !SCREENS.contains(&screen) {
         bail!("no such screen, see --demo list");
     }
+    // Slint knows of the languages once there is a window.
+    let _first = MainWindow::new()?;
+    slint::select_bundled_translation(language)?;
     // Each window has a theme of its own.
     macro_rules! show {
         ($window:expr, $calm:expr) => {{
@@ -469,8 +518,15 @@ fn finish(screen: &str, window: &(impl ComponentHandle + 'static), picture: Opti
         let send = |event| _ = window.window().dispatch_event_with_result(event);
         match &screen[..] {
             "watching-names" => send(WindowEvent::PointerMoved { position: LogicalPosition::new(988.0, 406.0) }),
-            "home-keys" | "picker-keys" => {
-                for _ in 0..if screen == "home-keys" { 2 } else { 8 } {
+            "home-keys" | "picker-keys" | "now-settings-2" | "now-settings-3" | "now-settings-4" => {
+                let times = match &screen[..] {
+                    "home-keys" => 2,
+                    "picker-keys" => 8,
+                    "now-settings-2" => 21,
+                    "now-settings-3" => 30,
+                    _ => 38,
+                };
+                for _ in 0..times {
                     send(WindowEvent::KeyPressed { text: Key::Tab.into() });
                     send(WindowEvent::KeyReleased { text: Key::Tab.into() });
                 }
@@ -546,8 +602,8 @@ mod tests {
     /// What a click on each thing does. Each time in a new window, high enough for all of it.
     fn clicks(screen: &str) -> Vec<String> {
         let window = main_window(screen, Motion::Never).unwrap();
-        started(window.window(), 920.0, 2000.0);
-        outcomes(screen, 2000.0, targets(&window).len(), |window, i| click(window.window(), targets(window)[i].1))
+        started(window.window(), 920.0, 3600.0);
+        outcomes(screen, 3600.0, targets(&window).len(), |window, i| click(window.window(), targets(window)[i].1))
     }
 
     fn outcomes(screen: &str, height: f32, times: usize, act: impl Fn(&MainWindow, usize)) -> Vec<String> {
@@ -572,8 +628,24 @@ mod tests {
             window.global::<Wish>().on_chosen(move || {
                 let window = weak.unwrap();
                 let wish = window.global::<Wish>();
-                let all = (wish.get_visible(), wish.get_private(), wish.get_upload(), wish.get_voice(), wish.get_theme());
-                *chosen.borrow_mut() = format!("{all:?}");
+                let on = [
+                    ("visible", wish.get_visible()),
+                    ("private", wish.get_private()),
+                    ("tell", wish.get_tell()),
+                    ("hear", wish.get_hear()),
+                    ("start", wish.get_start()),
+                    ("updates", wish.get_updates()),
+                    ("quits", !wish.get_tray()),
+                ];
+                let one = [
+                    ("upload", wish.get_upload()),
+                    ("voice", wish.get_voice()),
+                    ("theme", wish.get_theme()),
+                    ("language", wish.get_language()),
+                ];
+                let one = one.iter().filter(|(_, n)| *n > 0).map(|(name, n)| format!("{name} {n}"));
+                let on = on.iter().filter(|(_, on)| *on).map(|(name, _)| name.to_string());
+                *chosen.borrow_mut() = on.chain(one).collect::<Vec<_>>().join(", ");
             });
             note_listening(&window, &said);
             note_friends(&window, &said);
@@ -586,7 +658,13 @@ mod tests {
             window.on_watch(move |name| *watched.borrow_mut() = format!("watch {name}"));
             let before =
                 (window.get_page(), window.get_chosen(), window.get_friends_only(), window.get_sound(), window.get_copied());
+            let (asks, sure) = (window.get_ask(), window.get_sure());
             act(&window, time);
+            let doors = [(sure != window.get_sure(), "sure", !sure), (asks != window.get_ask(), "asks", !asks)];
+            let doors: Vec<String> = doors.iter().filter(|d| d.0).map(|d| format!("{} {}", d.1, d.2)).collect();
+            if !doors.is_empty() {
+                *said.borrow_mut() = doors.join(", ");
+            }
             let after =
                 (window.get_page(), window.get_chosen(), window.get_friends_only(), window.get_sound(), window.get_copied());
             if before.0 != after.0 {
@@ -610,8 +688,11 @@ mod tests {
     }
 
     fn note_listening(window: &MainWindow, said: &Rc<RefCell<String>>) {
+        let (without, visit) = (said.clone(), said.clone());
+        window.global::<Wish>().on_without(move |which| *without.borrow_mut() = format!("without {which:?}"));
+        window.global::<Wish>().on_visit(move |site| *visit.borrow_mut() = format!("visit {site:?}"));
         let said = said.clone();
-        window.global::<Wish>().on_listen(move || *said.borrow_mut() = "listen".into());
+        window.global::<Wish>().on_listen(move |which| *said.borrow_mut() = format!("listen {which:?}"));
     }
 
     fn note_friends(window: &MainWindow, said: &Rc<RefCell<String>>) {
@@ -697,14 +778,27 @@ mod tests {
         has(&enter("now-home", 6), &["page Settings"]);
         let settings = [
             "page Home",
-            "listen",
-            "(true, false, 0, 0, 0)",
-            "(false, true, 0, 0, 0)",
-            "(false, false, 6, 0, 0)",
-            "(false, false, 0, 8, 0)",
-            "(false, false, 0, 0, 2)",
+            "listen Pause",
+            "listen Open",
+            "listen Mute",
+            "visible",
+            "private",
+            "tell",
+            "hear",
+            "start",
+            "quits",
+            "upload 6",
+            "voice 8",
+            "theme 2",
+            "language 4",
+            "visit Beam",
         ];
-        has(&space("now-settings", 25), &settings);
+        has(&space("now-settings", 40), &settings);
+        has(&space("now-settings-4", 42), &["without Open", "visit Releases", "visit Beam"]);
+        has(&enter("home-newer", 8), &["visit Releases"]);
+        has(&enter("welcome", 3), &["page Home"]);
+        has(&space("now-door", 26), &["asks true", "sure true"]);
+        has(&space("now-sure", 20), &["go", "sure false, asks true"]);
         has(&enter("waiting", 3), &["page Home"]);
     }
 
@@ -773,37 +867,42 @@ mod tests {
     #[test]
     fn the_controls_over_the_video_work_with_the_mouse() {
         init_no_event_loop();
-        let window = controls_window("controls").unwrap();
-        started(window.window(), 1360.0, 128.0);
-        let said = Rc::new(RefCell::new(Vec::new()));
-        let (used, full, left) = (said.clone(), said.clone(), said.clone());
-        window.on_used(move || used.borrow_mut().push("used"));
-        window.on_fullscreen(move || full.borrow_mut().push("full"));
-        window.on_leave(move || left.borrow_mut().push("left"));
-        window.set_volume(1.0);
-        let state = || (window.get_muted(), window.get_show_figures(), window.get_on_top());
-        let mut count = 0;
-        for (name, place) in targets(&window) {
-            let (muted, figures, on_top) = state();
-            said.borrow_mut().clear();
-            click(window.window(), place);
-            let said = said.borrow();
-            match name.split(" (").next().unwrap() {
-                "Mute" | "Sound on" => assert_eq!(state(), (!muted, figures, on_top)),
-                "Volume" => assert!((window.get_volume() - 0.5).abs() < 0.05, "volume {}", window.get_volume()),
-                "Figures" => assert_eq!(state(), (muted, !figures, on_top)),
-                "Always on top" => assert_eq!(state(), (muted, figures, !on_top)),
-                "Full screen" => assert!(said.contains(&"full")),
-                "Stop watching" => assert!(said.contains(&"left")),
-                other => panic!("{other} is not tried here"),
+        for (screen, width, all) in [("controls", 1360.0, 7), ("controls-small", 480.0, 4)] {
+            let window = controls_window(screen).unwrap();
+            started(window.window(), width, 128.0);
+            let said = Rc::new(RefCell::new(Vec::new()));
+            let (used, full, left, mini) = (said.clone(), said.clone(), said.clone(), said.clone());
+            window.on_used(move || used.borrow_mut().push("used"));
+            window.on_fullscreen(move || full.borrow_mut().push("full"));
+            window.on_leave(move || left.borrow_mut().push("left"));
+            window.on_mini(move || mini.borrow_mut().push("mini"));
+            window.set_volume(1.0);
+            let state = || (window.get_muted(), window.get_show_figures(), window.get_on_top());
+            let mut count = 0;
+            for (name, place) in targets(&window) {
+                let (muted, figures, on_top) = state();
+                said.borrow_mut().clear();
+                assert!(place.x < width - 16.0, "{name} is at {}", place.x);
+                click(window.window(), place);
+                let said = said.borrow();
+                match name.split(" (").next().unwrap() {
+                    "Mute" | "Sound on" => assert_eq!(state(), (!muted, figures, on_top)),
+                    "Volume" => assert!((window.get_volume() - 0.5).abs() < 0.05, "volume {}", window.get_volume()),
+                    "Figures" => assert_eq!(state(), (muted, !figures, on_top)),
+                    "Always on top" => assert_eq!(state(), (muted, figures, !on_top)),
+                    "Mini player" | "Normal window" => assert!(said.contains(&"mini")),
+                    "Full screen" => assert!(said.contains(&"full")),
+                    "Stop watching" => assert!(said.contains(&"left")),
+                    other => panic!("{other} is not tried here"),
+                }
+                count += 1;
             }
-            count += 1;
+            assert_eq!(count, all);
+            // Moving over what is empty keeps them there, as moving over the video does.
+            said.borrow_mut().clear();
+            window.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(width - 100.0, 20.0) });
+            assert_eq!(said.take(), ["used"]);
         }
-        assert_eq!(count, 6);
-        // Moving over what is empty keeps them there, as moving over the video does.
-        said.borrow_mut().clear();
-        window.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(700.0, 20.0) });
-        assert_eq!(said.take(), ["used"]);
     }
 
     #[test]

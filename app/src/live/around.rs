@@ -1,0 +1,362 @@
+//! What there is of the app besides its window: the icon beside the clock, the small bar, shortcuts, friends who tell that
+//! they share, and the look for newer versions.
+use super::*;
+use crate::tray::{Dot, Pick, Shown};
+use slint::winit_030::WinitWindowAccessor;
+
+/// Between two things that pop up about the same friend, whose connection may come and go.
+const PATIENCE: Duration = Duration::from_secs(5 * 60);
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Chooses what the app speaks. None is as Windows, and what beam does not know is English.
+pub fn speak(language: Option<usize>) {
+    let name = language.map_or_else(|| native::language().unwrap_or_default(), |n| LANGUAGES[n].1);
+    _ = slint::select_bundled_translation(name);
+}
+
+impl App {
+    pub(super) fn begin_around(&self) {
+        self.tray.replace(Tray::new(self.shown(), |pick| later(move |app| app.picked(pick))));
+        // It may lie somewhere else by now.
+        if self.choices.borrow().settings.start {
+            native::start_with_windows(true);
+        }
+        self.hang_bell();
+        self.set_shortcuts();
+        self.look_for_versions();
+        self.daily.start(TimerMode::Repeated, DAY, || later(App::look_for_versions));
+    }
+
+    /// The first page that anybody sees, and only once.
+    pub(super) fn welcome(&self) {
+        _ = self.choices.borrow().save();
+        self.window.set_page(Page::Welcome);
+        std::thread::spawn(|| {
+            let able = catch_unwind(engine::able).ok().and_then(Result::ok);
+            later(move |app| {
+                let say = app.window.global::<Say>();
+                app.window.set_able(match able {
+                    Some(able) => say.invoke_able(state::plain(&able.gpu).into(), able.share, able.watch),
+                    None => say.invoke_unable(),
+                });
+            });
+        });
+    }
+
+    // The window, and what is there without it.
+
+    pub(super) fn show_window(&self) {
+        self.away.set(false);
+        self.bar.take().inspect(|bar| _ = bar.hide());
+        _ = self.window.show();
+        if let Some(handle) = native::handle(self.window.window()) {
+            native::set_visible(handle, true);
+            self.window.window().set_minimized(false);
+            native::to_front(handle);
+        }
+        self.tick();
+    }
+
+    fn hide_window(&self) {
+        self.away.set(true);
+        // Nothing goes on there that nobody sees: no looking around, no pairing and no waiting.
+        if self.window.get_page() == Page::Waiting {
+            self.stop_watching();
+        }
+        self.window.set_page(if self.share.borrow().is_some() { Page::Sharing } else { Page::Home });
+        native::handle(self.window.window()).inspect(|h| native::set_visible(*h, false));
+    }
+
+    /// Somebody closed the window. While something is shared, it must not look as if that were over.
+    pub(super) fn close(&self) {
+        if !self.choices.borrow().settings.tray || self.tray.borrow().is_none() {
+            return self.quit();
+        }
+        if self.share.borrow().is_some() {
+            return self.shrink();
+        }
+        self.hide_window();
+        if !std::mem::replace(&mut self.choices.borrow_mut().settings.explained, true) {
+            _ = self.choices.borrow().save();
+            let say = self.window.global::<Say>();
+            if native::notifies() {
+                self.pop_up(say.invoke_still_here(), say.invoke_still_here_more(), None);
+            } else {
+                native::tell(format!("{}\n\n{}", say.invoke_still_here(), say.invoke_still_here_more()));
+            }
+        }
+    }
+
+    fn quit(&self) {
+        self.stop_sharing();
+        self.stop_watching();
+        self.stop_pairing();
+        self.tray.take();
+        self.bell.take();
+        self.shortcuts.take();
+        _ = self.window.hide();
+        _ = slint::quit_event_loop();
+    }
+
+    /// Leaves only a small bar of a share. It stays on top, for example beside a game.
+    pub(super) fn shrink(&self) {
+        if self.share.borrow().is_none() {
+            return;
+        }
+        crate::quiet_window();
+        let Ok(bar) = BarWindow::new() else { return };
+        bar.on_pause(|| later(|app| app.control(Control::pause)));
+        bar.on_stop(|| later(|app| app.picked(Pick::Stop)));
+        bar.on_expand(|| later(App::show_window));
+        let weak = bar.as_weak();
+        bar.on_drag(move || _ = weak.upgrade().and_then(|b| b.window().with_winit_window(|w| w.drag_window().ok())));
+        bar.window().on_close_requested(|| slint::CloseRequestResponse::KeepWindowShown);
+        self.motion.allow(&bar, &self.light, |_| true);
+        let weak = bar.as_weak();
+        self.bar.replace(Some(bar));
+        self.show_around();
+        _ = slint::spawn_local(async move {
+            let Some(bar) = weak.upgrade() else { return };
+            let Some(handle) = native::made(bar.window()).await else { return };
+            // It may be over again by now.
+            let Some(app) = APP.with_borrow(Weak::upgrade).filter(|a| a.bar.borrow().is_some()) else { return };
+            native::hide_from_capture(handle, app.covers());
+            native::move_to(handle, native::corner(340.0, 48.0, true));
+            if bar.show().is_ok() {
+                native::never_activate(handle);
+                app.hide_window();
+            }
+        });
+    }
+
+    fn shown(&self) -> Shown {
+        let say = self.window.global::<Say>();
+        let share = self.share.borrow();
+        let (live, paused) = (share.is_some(), share.as_ref().is_some_and(|s| s.state.paused));
+        let mut menu = vec![(Pick::Open, say.invoke_menu_open())];
+        if live {
+            menu.extend([(Pick::Pause, say.invoke_menu_pause(paused)), (Pick::Stop, say.invoke_menu_stop())]);
+        } else {
+            menu.push((Pick::Share, say.invoke_menu_share()));
+        }
+        menu.push((Pick::Quit, say.invoke_menu_quit()));
+        Shown {
+            tip: say.invoke_tip(live, paused, self.window.get_watching()).into(),
+            menu: menu.into_iter().map(|(pick, name)| (pick, name.into())).collect(),
+            dot: if paused {
+                Dot::Paused
+            } else if live {
+                Dot::Live
+            } else {
+                Dot::None
+            },
+        }
+    }
+
+    /// The icon and the small bar say how it is.
+    pub(super) fn show_around(&self) {
+        self.tray.borrow().as_ref().inspect(|t| t.show(self.shown()));
+        let share = self.share.borrow();
+        if let Some(share) = share.as_ref() {
+            if let Some(bar) = self.bar.borrow().as_ref() {
+                bar.set_viewers(self.window.get_watching());
+                bar.global::<Theme>().set_paused(share.state.paused);
+            }
+            return;
+        }
+        drop(share);
+        if let Some(bar) = self.bar.take() {
+            _ = bar.hide();
+            if !self.choices.borrow().settings.tray || self.tray.borrow().is_none() {
+                self.show_window();
+            }
+        }
+    }
+
+    fn picked(&self, pick: Pick) {
+        match pick {
+            Pick::Open => self.show_window(),
+            Pick::Share => {
+                self.show_window();
+                self.window.set_instead(false);
+                self.window.set_page(if self.share.borrow().is_some() { Page::Sharing } else { Page::Picker });
+            }
+            Pick::Pause => self.control(Control::pause),
+            Pick::Stop => {
+                self.stop_sharing();
+                self.window.set_page(Page::Home);
+            }
+            Pick::Quit => self.quit(),
+            Pick::Note => {
+                self.show_window();
+                if let Some(name) = self.note.take().filter(|n| self.sharing.borrow().contains(n)) {
+                    self.watch_friend(&name);
+                }
+            }
+        }
+    }
+
+    /// `friend` is watched with a click on it.
+    pub(super) fn pop_up(&self, title: SharedString, text: SharedString, friend: Option<String>) {
+        self.note.replace(friend);
+        self.tray.borrow().as_ref().inspect(|t| t.note(title.into(), text.into()));
+    }
+
+    // Friends who tell that they share.
+
+    /// Lets friends reach us, if that is wanted.
+    pub(super) fn hang_bell(&self) {
+        let wanted = {
+            let settings = &self.choices.borrow().settings;
+            (settings.hear && !settings.private).then(|| settings.relay.clone())
+        };
+        if self.bell.borrow().as_ref().map(|b| &b.0) == wanted.as_ref() {
+            return;
+        }
+        // It says goodbye, which may take a moment.
+        self.bell.take().map(|old| std::thread::spawn(move || drop(old)));
+        if let Some(relay) = wanted {
+            let tell = |name, shares| later(move |app| app.friend_shares(name, shares));
+            let bell = Book::open().and_then(|book| Bell::hang(settings::through(&relay), book, tell));
+            self.bell.replace(bell.ok().map(|b| (relay, b)));
+        }
+        self.sharing.borrow_mut().clear();
+        self.list_friends();
+    }
+
+    fn friend_shares(&self, name: String, shares: bool) {
+        if self.bell.borrow().is_none() {
+            return;
+        }
+        if shares {
+            self.sharing.borrow_mut().insert(name.clone());
+        } else {
+            self.sharing.borrow_mut().remove(&name);
+        }
+        self.list_friends();
+        let watched = self.watch.borrow().as_ref().is_some_and(|w| w.friend.as_ref() == Some(&name));
+        let lately = self.noted.borrow().get(&name).is_some_and(|t| t.elapsed() < PATIENCE);
+        if !shares || watched || lately || native::in_front() {
+            return;
+        }
+        self.noted.borrow_mut().insert(name.clone(), Instant::now());
+        // Whoever sees our monitor also sees what pops up on it.
+        let seen = !self.monitors.borrow().is_empty();
+        let shown = SharedString::from(if seen { String::new() } else { state::plain(&name) });
+        let say = self.window.global::<Say>();
+        self.pop_up(say.invoke_shares(shown.clone()), say.invoke_shares_more(shown), (!seen).then_some(name));
+    }
+
+    // Shortcuts.
+
+    pub(super) fn set_shortcuts(&self) {
+        // The keys have to be free before they can be taken again.
+        self.shortcuts.take();
+        let wish = self.window.global::<Wish>();
+        let (open, mute) = {
+            let settings = &self.choices.borrow().settings;
+            (settings.open_key, settings.mute_key)
+        };
+        if wish.get_listening() != Keys::None || open.or(mute).is_none() {
+            return;
+        }
+        let shortcuts = native::Shortcuts::new(vec![open, mute], |place| {
+            later(move |app| if place == 0 { app.show_window() } else { app.with_overlay(Overlay::mute) })
+        });
+        if let Some(key) = shortcuts.taken.first() {
+            wish.set_keys_noted(if open == Some(*key) { Keys::Open } else { Keys::Mute });
+            wish.set_keys_note(self.window.global::<Say>().invoke_keys_blocked(key.to_string().into()));
+        }
+        self.shortcuts.replace(Some(shortcuts));
+    }
+
+    /// Waits for new keys, or not any more.
+    pub(super) fn listen(&self, which: Keys) {
+        let wish = self.window.global::<Wish>();
+        let on = wish.get_listening() != which;
+        wish.set_listening(if on { which } else { Keys::None });
+        wish.set_keys_note("".into());
+        if on {
+            // Whatever was pressed before does not count.
+            native::pressed();
+            self.ear.start(TimerMode::Repeated, Duration::from_millis(30), || later(App::hear_keys));
+        } else {
+            self.ear.stop();
+        }
+        self.set_shortcuts();
+    }
+
+    fn hear_keys(&self) {
+        let (wish, say) = (self.window.global::<Wish>(), self.window.global::<Say>());
+        let which = wish.get_listening();
+        let Some(key) = native::pressed().filter(|_| which != Keys::None && native::in_front()) else { return };
+        let name = SharedString::from(key.to_string());
+        let all = {
+            let settings = &self.choices.borrow().settings;
+            [(Keys::Pause, Some(settings.pause)), (Keys::Open, settings.open_key), (Keys::Mute, settings.mute_key)]
+        };
+        let note = |text| {
+            wish.set_keys_noted(which);
+            wish.set_keys_note(text);
+        };
+        if all.contains(&(which, Some(key))) {
+            return self.listen(which);
+        }
+        if !key.is_fine() {
+            return note(say.invoke_keys_few());
+        }
+        if settings::is_answer(key) {
+            return note(say.invoke_keys_answer(name));
+        }
+        if all.iter().any(|(_, other)| *other == Some(key)) {
+            return note(say.invoke_keys_own(name));
+        }
+        // Before our own ones are there again.
+        let free = key.is_free();
+        self.listen(which);
+        if free {
+            self.set_keys(which, Some(key));
+        } else {
+            note(say.invoke_keys_taken(name));
+        }
+    }
+
+    pub(super) fn set_keys(&self, which: Keys, key: Option<beam::pause::Key>) {
+        {
+            let settings = &mut self.choices.borrow_mut().settings;
+            match which {
+                Keys::Pause => settings.pause = key.unwrap_or(settings.pause),
+                Keys::Open => settings.open_key = key,
+                Keys::Mute => settings.mute_key = key,
+                Keys::None => {}
+            }
+        }
+        _ = self.choices.borrow().save();
+        self.window.global::<Wish>().set_keys_note("".into());
+        show_settings(&self.window, &self.choices.borrow().settings);
+        self.steer();
+        self.set_shortcuts();
+    }
+
+    // Newer versions.
+
+    pub(super) fn look_for_versions(&self) {
+        let wish = self.window.global::<Wish>();
+        let settings = &self.choices.borrow().settings;
+        if !settings.updates || settings.private {
+            return wish.set_version(Version::Unasked);
+        }
+        wish.set_version(Version::Asking);
+        std::thread::spawn(|| {
+            let (version, newer) = updates::look();
+            later(move |app| {
+                let wish = app.window.global::<Wish>();
+                // Somebody may have switched it off meanwhile.
+                if wish.get_version() == Version::Asking {
+                    wish.set_newer(newer.into());
+                    wish.set_version(version);
+                }
+            });
+        });
+    }
+}

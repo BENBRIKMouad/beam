@@ -109,6 +109,8 @@ $settings = New-Item -ItemType Directory "$([IO.Path]::GetTempPath())beam-$PID"
 $back = New-Object Windows.Forms.Form -Property @{ Text = 'backdrop'; FormBorderStyle = 'None'; StartPosition = 'Manual'; Bounds = [Windows.Forms.SystemInformation]::VirtualScreen; BackColor = $colour; TopMost = $true; ShowInTaskbar = $false }
 $shown = New-Object Windows.Forms.Form -Property @{ Text = 'only a test'; StartPosition = 'Manual'; Bounds = "$($area.Right - 320),$($area.Bottom - 240),300,200"; TopMost = $true }
 $back.Show(); [Win]::Front($back.Handle, 0, 0, $false); [Windows.Forms.Application]::DoEvents()
+# Closing the window ends it, as nobody is there for its menu beside the clock.
+$null = New-Item -ItemType Directory "$settings\beam"; Set-Content "$settings\beam\app.txt" 'tray false'
 $log = [IO.Path]::GetTempFileName(); $others = @()
 $app = Start-Process "$folder\beam-app.exe" -PassThru -Environment @{ LOCALAPPDATA = "$settings" }
 if ($app.WaitForExit(1000)) { throw 'beam runs already. Please close it first.' }
@@ -128,6 +130,7 @@ try {
     Click 'Share my screen'; $null = Wait 'only a test'; Start-Sleep 2; Check 'picker with previews' 2 seen
     Pick 'only a test' 'Share'; Check 'sharing a window, with the code' 2 seen
     Knock; Check 'the question' 3 seen; Click 'Refuse'
+    Click 'Shrink to a small bar'; Start-Sleep -Milliseconds 500; Check 'the small bar' 2 seen; Click 'Open beam'
     Click 'Share something else'; Pick 'Main monitor*' 'Share this instead'; Check 'a monitor instead' 2 hidden
     Click 'Stop sharing'; Start-Sleep 3; Check 'home again' 2 seen
 
@@ -137,6 +140,7 @@ try {
     Click 'Share something else'; $null = Wait 'Search'; Check 'picker during that' 2 hidden; Click 'Back'
     Click 'Pause'; Check 'paused' 2 hidden; Click 'Resume'
     Click 'Watch a friend too'; Check 'home during that' 2 hidden
+    Click 'Back to your share'; Click 'Shrink to a small bar'; Start-Sleep -Milliseconds 500; Check 'the small bar' 2 hidden; Click 'Open beam'; Click 'Watch a friend too'
     Click 'Pair a friend'; Click 'Make a code'; $null = Wait 'Copy code'; Check 'a code for pairing' 2 hidden; Click 'Stop pairing'
     Click 'Settings'; Check 'settings during that' 2 hidden
     Click 'Keep beam visible*'; Check 'settings, now visible' 2 seen

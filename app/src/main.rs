@@ -10,6 +10,8 @@ mod overlay;
 mod picks;
 mod settings;
 mod state;
+mod tray;
+mod updates;
 
 slint::include_modules!();
 
@@ -31,12 +33,18 @@ struct Args {
     /// Light instead of dark
     #[arg(long, hide = true)]
     light: bool,
+    /// What the demo speaks: de, es or fr
+    #[arg(long, hide = true, default_value = "")]
+    language: String,
     /// Writes a picture of it and ends, without showing anything
     #[arg(long, hide = true)]
     picture: Option<std::path::PathBuf>,
     /// Keeps the window out of sight, for checks by other programs
     #[arg(long, hide = true)]
     aside: bool,
+    /// Starts beside the clock, without a window. This is how Windows starts it
+    #[arg(long, hide = true)]
+    tray: bool,
     /// Whether things move. As Windows is set, but always in the demo
     #[arg(long, hide = true, value_enum)]
     motion: Option<motion::Motion>,
@@ -95,7 +103,9 @@ fn start(args: Args) -> Result<()> {
         return demo::frames();
     }
     match args.demo {
-        Some(screen) => demo::run(&screen, !args.light, args.motion.unwrap_or(motion::Motion::Always), args.picture),
-        None => live::run(args.motion.unwrap_or(motion::Motion::Windows), args.light.then_some(true)),
+        Some(screen) => {
+            demo::run(&args.language, &screen, !args.light, args.motion.unwrap_or(motion::Motion::Always), args.picture)
+        }
+        None => live::run(args.motion.unwrap_or(motion::Motion::Windows), args.light.then_some(true), args.tray),
     }
 }

@@ -22,6 +22,8 @@ pub struct Overlay {
     by_keyboard: Cell<bool>,
     /// Until when a second Esc counts.
     leaving: Cell<Option<Instant>>,
+    /// Where the small video is held, seen from its corner.
+    held: Cell<(i32, i32)>,
     timer: Timer,
     me: Weak<Self>,
 }
@@ -35,6 +37,7 @@ impl Overlay {
             until: Default::default(),
             by_keyboard: Default::default(),
             leaving: Default::default(),
+            held: Default::default(),
             timer: Default::default(),
             me: me.clone(),
         })
@@ -65,6 +68,7 @@ impl Overlay {
         if self.until.replace(Some(Instant::now() + STAY)).is_some() {
             return;
         }
+        self.window.set_small(native::is_mini(self.video));
         native::cover_foot(handle, self.video, HEIGHT);
         native::set_visible(handle, true);
         self.window.set_shown(true);
@@ -115,8 +119,27 @@ impl Overlay {
     /// The video is somewhere else, or something else is in front.
     pub fn follow(&self) {
         if let (Some(handle), Some(_)) = (self.handle.get(), self.until.get()) {
+            self.window.set_small(native::is_mini(self.video));
             native::cover_foot(handle, self.video, HEIGHT);
         }
+    }
+
+    /// Our window lies over most of the small video, so it has to pass on that somebody moves it.
+    pub fn grab(&self) {
+        self.held.set(native::mouse_in(self.video));
+    }
+
+    pub fn pull(&self) {
+        native::pull(self.video, self.held.get());
+    }
+
+    pub fn mute(&self) {
+        self.window.set_muted(!self.window.get_muted());
+        self.stir();
+    }
+
+    pub fn mini(&self) {
+        native::toggle_mini(self.video);
     }
 
     /// Tab was pressed in the video.
@@ -132,10 +155,14 @@ impl Overlay {
         native::toggle_full_screen(self.video);
     }
 
-    /// True if somebody wants to stop watching: the second time, and not in full screen.
+    /// True if somebody wants to stop watching: the second time, and not in full screen or the small window.
     pub fn escape(&self) -> bool {
         if native::is_full_screen(self.video) {
             self.full_screen();
+            return false;
+        }
+        if native::is_mini(self.video) {
+            self.mini();
             return false;
         }
         if self.leaving.get().is_some_and(|t| Instant::now() < t) {

@@ -1,6 +1,12 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Words, Small, Title, IconButton, Button, Switch, Choice } from "widgets.slint";
+import { Words, Small, Title, IconButton, Button, Switch, Choice, Field, Kind } from "widgets.slint";
+
+// The keys that can be chosen, and the pages that can be opened.
+export enum Keys { none, pause, open, mute }
+export enum Site { tailscale, beam, releases }
+// What is known about newer versions.
+export enum Version { unasked, asking, newest, newer, unknown }
 
 // What is set. Whoever shows something of it finds it here.
 export global Wish {
@@ -14,13 +20,38 @@ export global Wish {
     in property <[string]> voices: ["Discord"];
     // As Windows, dark or light.
     in-out property <int> theme;
-    // The keys that pause, and whether new ones are waited for.
+    // The keys for each of these, empty if there are none, and for which new ones are waited for.
     in property <string> pause: "Ctrl+Alt+P";
-    in property <bool> listening;
-    // What was wrong with those that were pressed.
-    in property <string> pause-note;
+    in property <string> open;
+    in property <string> mute;
+    in property <Keys> listening;
+    // What was wrong with those that were pressed, and for which they were meant.
+    in property <string> keys-note;
+    in property <Keys> keys-noted;
+    // Friends hear when we share, and we hear when they do.
+    in-out property <bool> tell;
+    in-out property <bool> hear;
+    // Windows lets nothing pop up on this PC.
+    in property <bool> silent;
+    in-out property <bool> tray: true;
+    in-out property <bool> start;
+    // As Windows, and then one of these.
+    in-out property <int> language;
+    in property <[string]> languages: ["English"];
+    // The address of a relay, as it is typed and as it is used.
+    in-out property <string> relay;
+    in property <string> relay-used;
+    in property <bool> relay-wrong;
+    in-out property <bool> updates;
+    in property <Version> version;
+    in property <string> here: "0.0.0";
+    in property <string> newer;
     callback chosen;
-    callback listen;
+    // Waits for new keys, or not any more.
+    callback listen(Keys);
+    callback without(Keys);
+    callback use-relay;
+    callback visit(Site);
 }
 
 export component Card inherits Rectangle {
@@ -90,9 +121,58 @@ component OneOf inherits Card {
     }
 }
 
+component Heading inherits Words {
+    height: 36px;
+    vertical-alignment: bottom;
+    font-weight: 600;
+    accessible-role: text;
+}
+
+// A shortcut, and a way to change it.
+component Shortcut inherits Card {
+    in property <string> name;
+    in property <string> about;
+    in property <string> keys;
+    in property <Keys> which;
+    in property <bool> removable;
+    property <bool> listening: Wish.listening == root.which;
+    callback reached;
+    HorizontalLayout {
+        padding: 20px;
+        spacing: 32px;
+        Told {
+            name: root.name;
+            about: root.about;
+            warning: Wish.keys-noted == root.which && Wish.keys-note != "" ? Wish.keys-note
+                : root.listening ? @tr("Press the new keys now: two of Ctrl, Alt and Shift with a letter, a digit or an F key.") : "";
+        }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 8px;
+                Words { text: root.keys == "" ? @tr("None") : root.keys; color: root.keys == "" ? Theme.quiet : Theme.text; }
+                Rectangle { width: 8px; }
+                Button {
+                    text: root.listening ? @tr("Cancel") : @tr("Change");
+                    said: root.listening ? @tr("Keep it: {}", root.name) : @tr("Change: {}", root.name);
+                    clicked => { Wish.listen(root.which); }
+                    reached => { root.reached(); }
+                }
+                if root.removable && root.keys != "" && !root.listening: Button {
+                    text: @tr("Remove");
+                    said: @tr("Remove: {}", root.name);
+                    clicked => { Wish.without(root.which); }
+                    reached => { root.reached(); }
+                }
+            }
+        }
+    }
+}
+
 // One page, and nothing on it has to be touched.
 export component Settings inherits Rectangle {
     callback back;
+    property <string> unheard: Wish.private ? @tr("Not while private mode is on, because it takes public servers to find each other.") : "";
     property <[string]> limits: [@tr("No limit"), @tr("3 Mbps"), @tr("5 Mbps"), @tr("10 Mbps"), @tr("20 Mbps"), @tr("40 Mbps"), @tr("80 Mbps")];
     function show(y: length, height: length) { list.content-y = Theme.seen(list.content-y, list.height, y, height); }
     FocusScope {
@@ -101,7 +181,7 @@ export component Settings inherits Rectangle {
         init => { self.focus(); }
         key-pressed(event) => {
             if event.text == Key.Escape {
-                if Wish.listening { Wish.listen(); } else { root.back(); }
+                if Wish.listening != Keys.none { Wish.listen(Wish.listening); } else { root.back(); }
                 return accept;
             }
             reject
@@ -125,37 +205,13 @@ export component Settings inherits Rectangle {
                     alignment: start;
                     spacing: 12px;
                     padding-bottom: 32px;
-                    OnOff {
-                        name: @tr("Keep beam visible while I share a monitor");
-                        about: @tr("For using this PC from afar, through Parsec for example. Without it, beam cannot be seen there during such a share.");
-                        warning: @tr("People who watch can then see beam too, with your code.");
-                        on <=> Wish.visible;
-                        changed on => { Wish.chosen(); }
+                    Heading { text: @tr("Sharing"); }
+                    Shortcut {
+                        name: @tr("Pause shortcut");
+                        about: @tr("Works in every program while you share. Viewers see black and hear nothing until you press it again.");
+                        keys: Wish.pause;
+                        which: Keys.pause;
                         reached => { root.show(self.y, self.height); }
-                    }
-                    pause := Card {
-                        HorizontalLayout {
-                            padding: 20px;
-                            spacing: 32px;
-                            Told {
-                                name: @tr("Pause shortcut");
-                                about: @tr("Works in every program while you share. Viewers see black and hear nothing until you press it again.");
-                                warning: Wish.listening && Wish.pause-note == "" ? @tr("Press the new keys now: two of Ctrl, Alt and Shift with a letter, a digit or an F key.") : Wish.pause-note;
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                HorizontalLayout {
-                                    spacing: 16px;
-                                    Words { text: Wish.pause; }
-                                    Button {
-                                        text: Wish.listening ? @tr("Cancel") : @tr("Change");
-                                        said: Wish.listening ? @tr("Keep the pause shortcut") : @tr("Change the pause shortcut");
-                                        clicked => { Wish.listen(); }
-                                        reached => { root.show(pause.y, pause.height); }
-                                    }
-                                }
-                            }
-                        }
                     }
                     OneOf {
                         name: @tr("Upload limit");
@@ -175,19 +231,164 @@ export component Settings inherits Rectangle {
                         reached => { root.show(self.y, self.height); }
                     }
                     OnOff {
-                        name: @tr("Private mode");
-                        about: @tr("Only through Tailscale or your local network, without any public server, for sharing and for watching. A code alone is not enough then: beam also gives your friend an address, and you need theirs. Counts from the next share on.");
-                        on <=> Wish.private;
+                        name: @tr("Keep beam visible while I share a monitor");
+                        about: @tr("For using this PC from afar, through Parsec for example. Without it, beam cannot be seen there during such a share.");
+                        warning: @tr("People who watch can then see beam too, with your code.");
+                        on <=> Wish.visible;
                         changed on => { Wish.chosen(); }
+                        reached => { root.show(self.y, self.height); }
+                    }
+
+                    Heading { text: @tr("Friends"); }
+                    OnOff {
+                        name: @tr("Tell my friends when I share");
+                        about: @tr("Only for shares with My paired friends, and only friends who want to hear of it. They learn nothing but that you are sharing now. Counts from the next share on.");
+                        warning: root.unheard;
+                        on <=> Wish.tell;
+                        changed on => { Wish.chosen(); }
+                        reached => { root.show(self.y, self.height); }
+                    }
+                    OnOff {
+                        name: @tr("Tell me when a friend shares");
+                        about: @tr("Only friends who have switched on the setting above. As long as beam runs, this PC can then be reached by your friends, and by nobody else. The public servers that connect you see its address, but not who you are or who your friends are.");
+                        warning: root.unheard != "" ? root.unheard : Wish.silent ? @tr("Windows is set to show no notifications on this PC, so only the green dot in beam tells you.") : "";
+                        on <=> Wish.hear;
+                        changed on => { Wish.chosen(); }
+                        reached => { root.show(self.y, self.height); }
+                    }
+
+                    Heading { text: @tr("This PC"); }
+                    OnOff {
+                        name: @tr("Keep running when I close the window");
+                        about: @tr("beam stays beside the clock then, where a menu ends it. While you share, a small bar stays as well.");
+                        on <=> Wish.tray;
+                        changed on => { Wish.chosen(); }
+                        reached => { root.show(self.y, self.height); }
+                    }
+                    OnOff {
+                        name: @tr("Start with Windows");
+                        about: @tr("Beside the clock, without a window.");
+                        on <=> Wish.start;
+                        changed on => { Wish.chosen(); }
+                        reached => { root.show(self.y, self.height); }
+                    }
+                    Shortcut {
+                        name: @tr("Shortcut to open beam");
+                        about: @tr("Brings this window to the front, from any program.");
+                        keys: Wish.open;
+                        which: Keys.open;
+                        removable: true;
+                        reached => { root.show(self.y, self.height); }
+                    }
+                    Shortcut {
+                        name: @tr("Shortcut to mute what I watch");
+                        about: @tr("Silences the friend you watch, from any program. Press it again to hear them.");
+                        keys: Wish.mute;
+                        which: Keys.mute;
+                        removable: true;
+                        reached => { root.show(self.y, self.height); }
+                    }
+                    OneOf {
+                        name: @tr("Language");
+                        about: @tr("Everything but English was translated by a machine, and no speaker has checked it yet.");
+                        all: Wish.languages;
+                        across: 5;
+                        chosen <=> Wish.language;
+                        picked => { Wish.chosen(); }
                         reached => { root.show(self.y, self.height); }
                     }
                     OneOf {
                         name: @tr("Theme");
                         about: @tr("What lies over a video is always dark.");
                         all: [@tr("As Windows"), @tr("Dark"), @tr("Light")];
+                        across: 5;
                         chosen <=> Wish.theme;
                         picked => { Wish.chosen(); }
                         reached => { root.show(self.y, self.height); }
+                    }
+
+                    Heading { text: @tr("Connection"); }
+                    OnOff {
+                        name: @tr("Private mode");
+                        about: @tr("Only through Tailscale or your local network, without any public server, for sharing and for watching. A code alone is not enough then: beam also gives your friend an address, and you need theirs. Counts from the next share on.");
+                        on <=> Wish.private;
+                        changed on => { Wish.chosen(); }
+                        reached => { root.show(self.y, self.height); }
+                    }
+                    relay := Card {
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 12px;
+                            Told {
+                                name: @tr("Relay of your own");
+                                about: @tr("A relay connects two PCs that cannot reach each other directly. It never sees the picture, but the addresses of both. If you have a server for iroh relays, type its address here, and your friend does the same. Empty means the public ones.");
+                                warning: Wish.relay-wrong ? @tr("That is not an address of a relay. It begins with https:// and nothing was changed.") : "";
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                field := Field {
+                                    horizontal-stretch: 1;
+                                    mono: true;
+                                    name: @tr("Address of the relay");
+                                    placeholder: "https://relay.example.org";
+                                    text <=> Wish.relay;
+                                    wrong: Wish.relay-wrong;
+                                    accepted => { Wish.use-relay(); }
+                                    changed focused => { if self.focused { root.show(relay.y, relay.height); } }
+                                }
+                                Button {
+                                    text: @tr("Use");
+                                    said: @tr("Use this relay");
+                                    min-height: 40px;
+                                    enabled: Wish.relay != Wish.relay-used;
+                                    clicked => { Wish.use-relay(); }
+                                    reached => { root.show(relay.y, relay.height); }
+                                }
+                            }
+                        }
+                    }
+
+                    Heading { text: @tr("About beam"); }
+                    OnOff {
+                        name: @tr("Look for new versions");
+                        about: @tr("Once a day, beam asks GitHub for the number of the newest version. GitHub sees the address of this PC then. Nothing is downloaded or changed.");
+                        warning: !Wish.updates ? ""
+                            : Wish.private ? @tr("Not while private mode is on.")
+                            : Wish.version == Version.asking ? @tr("Looking")
+                            : Wish.version == Version.newest ? @tr("This is the newest version.")
+                            : Wish.version == Version.newer ? @tr("Version {} is out.", Wish.newer)
+                            : Wish.version == Version.unknown ? @tr("beam could not find out. It tries again tomorrow.") : "";
+                        on <=> Wish.updates;
+                        changed on => { Wish.chosen(); }
+                        reached => { root.show(self.y, self.height); }
+                    }
+                    about := Card {
+                        HorizontalLayout {
+                            padding: 20px;
+                            spacing: 32px;
+                            Told {
+                                name: @tr("beam {}", Wish.here);
+                                about: @tr("No account, no ads, and nothing is counted. Made with Rust, Slint, iroh and FFmpeg. Their licences lie next to beam-app.exe.");
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    if Wish.version == Version.newer: Button {
+                                        text: @tr("Get it");
+                                        said: @tr("Open the page with version {}", Wish.newer);
+                                        kind: Kind.main;
+                                        clicked => { Wish.visit(Site.releases); }
+                                        reached => { root.show(about.y, about.height); }
+                                    }
+                                    Button {
+                                        text: @tr("Open on GitHub");
+                                        clicked => { Wish.visit(Site.beam); }
+                                        reached => { root.show(about.y, about.height); }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

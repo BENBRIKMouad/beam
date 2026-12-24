@@ -1,5 +1,5 @@
 //! When things may move, and a measurement of how evenly they do.
-use crate::Theme;
+use crate::{Theme, native};
 use i_slint_core::{MotionPreference, window::WindowInner};
 use slint::winit_030::{
     EventResult, WinitWindowAccessor,
@@ -7,12 +7,9 @@ use slint::winit_030::{
 };
 use slint::{ComponentHandle, Global, RenderingState, Timer, TimerMode};
 use std::cell::{Cell, RefCell};
-use std::ptr::null_mut;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
-use windows_sys::core::w;
 
 /// None is as Windows. It can change while there are windows.
 pub type Light = Rc<Cell<Option<bool>>>;
@@ -85,12 +82,7 @@ impl Motion {
 
 /// What is set under "Choose your mode" for programs. Light if nobody ever chose.
 fn windows_is_light() -> bool {
-    let (mut light, mut size) = (1u32, 4u32);
-    let place = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
-    let name = w!("AppsUseLightTheme");
-    let into = (&raw mut light).cast();
-    unsafe { RegGetValueW(HKEY_CURRENT_USER, place, name, RRF_RT_REG_DWORD, null_mut(), into, &mut size) };
-    light != 0
+    native::set_in_windows("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "AppsUseLightTheme") != 0
 }
 
 /// Calls `act` every 300 ms, and says how long the pictures took that were drawn while something moved.

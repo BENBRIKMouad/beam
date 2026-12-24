@@ -13,10 +13,13 @@ pub(super) struct Paired {
     thread: JoinHandle<()>,
 }
 
-/// Puts the friends onto the first page.
-pub fn show_friends(window: &MainWindow, names: Vec<String>) {
-    let friend =
-        |name: String| Friend { letter: name.chars().take(1).collect::<String>().to_uppercase().into(), name: name.into() };
+/// Puts the friends onto the first page, and says of these that they are `sharing`.
+pub fn show_friends(window: &MainWindow, names: Vec<String>, sharing: &HashSet<String>) {
+    let friend = |name: String| Friend {
+        letter: name.chars().take(1).collect::<String>().to_uppercase().into(),
+        sharing: sharing.contains(&name),
+        name: name.into(),
+    };
     window.set_friends(ModelRc::new(VecModel::from_iter(names.into_iter().map(friend))));
 }
 
@@ -58,9 +61,12 @@ impl App {
         if self.share.borrow().is_none() {
             self.window.set_friends_only(!names.is_empty() && self.choices.borrow().friends);
         }
-        if !self.window.get_friends().iter().map(|f| f.name).eq(names.iter().map(SharedString::from)) {
-            show_friends(&self.window, names);
+        let sharing = self.sharing.borrow();
+        let now = names.iter().map(|n| (SharedString::from(n), sharing.contains(n)));
+        if !self.window.get_friends().iter().map(|f| (f.name, f.sharing)).eq(now) {
+            show_friends(&self.window, names, &sharing);
         }
+        self.bell.borrow().as_ref().inspect(|(_, bell)| bell.look());
     }
 
     // Pairing.
@@ -84,7 +90,7 @@ impl App {
         self.window.set_page(Page::Pair);
         self.last.replace(Some(Goal::Pair));
 
-        let (id, private) = (self.next(), self.is_private());
+        let (id, private, relay) = (self.next(), self.is_private(), self.relay());
         let partner = Partner::default();
         let tell: Tell = Arc::new(move |event| {
             if let Event::Invitation(Invitation::Code { places, .. }) = event {
@@ -98,7 +104,7 @@ impl App {
                     let net = match (visiting, address) {
                         (true, Some(address)) => private::viewer(address)?,
                         (false, _) if private => private::host()?,
-                        _ => Net::Internet { relay: None },
+                        _ => settings::through(&relay),
                     };
                     let show = move |number: String| later(move |app| app.compare(id, number));
                     Pairing::open(net, &code, visiting, address, tell)?.follow(&partner, show)
@@ -250,6 +256,11 @@ impl App {
         pals.set_ask(Book::open().and_then(|b| b.find(name)).is_ok_and(|f| f.ask));
     }
 
+    /// What stands for a friend in the settings.
+    pub(super) fn tag(name: &str) -> Option<String> {
+        Some(Book::open().ok()?.find(name).ok()?.tag())
+    }
+
     fn rename(&self) {
         let pals = self.pals();
         let (old, new) = (pals.get_friend(), pals.get_name().trim().to_string());
@@ -279,6 +290,7 @@ impl App {
     fn forget(&self) {
         let pals = self.pals();
         let name = pals.get_friend();
+        let tag = Self::tag(&name);
         if let Err(error) = Book::open().and_then(|b| b.forget(&name)) {
             pals.set_forgetting(false);
             return pals.set_name_note(self.name_trouble(&error));
@@ -286,6 +298,10 @@ impl App {
         if self.watch.borrow().as_ref().is_some_and(|w| w.friend.as_deref() == Some(&name)) {
             self.stop_watching();
         }
+        if tag.is_some_and(|t| self.choices.borrow_mut().settings.volumes.remove(&t).is_some()) {
+            _ = self.choices.borrow().save();
+        }
+        self.sharing.borrow_mut().remove(name.as_str());
         self.list_friends();
         self.window.set_page(Page::Home);
     }

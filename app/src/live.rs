@@ -6,20 +6,20 @@ use crate::code::{self, Typed};
 use crate::motion::{self, Light, Motion};
 use crate::overlay::Overlay;
 use crate::picks::{self, Choices, Found, Looker, Picks, Seen};
-use crate::settings::{self, Settings, UPLOADS, VOICES};
+use crate::settings::{self, LANGUAGES, Settings, UPLOADS, VOICES};
 use crate::state::{self, Line, Sharing, Todo, Watching};
+use crate::tray::Tray;
 use crate::*;
 use anyhow::Result;
-use beam::engine::{self, Control, Host, Led, Options, Remote, Share, Watch, Who};
+use beam::engine::{self, Bell, Control, Host, Led, Options, Remote, Share, Watch, Who};
 use beam::event::{Act, Event, Place, Tell};
 use beam::friends::Book;
-use beam::net::Net;
 use beam::pause::Pause;
 use beam::peek::Small;
 use beam::private;
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::{Rc, Weak};
@@ -28,7 +28,9 @@ use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+mod around;
 mod friends;
+pub use around::speak;
 pub use friends::show_friends;
 
 thread_local!(static APP: RefCell<Weak<App>> = RefCell::default());
@@ -52,6 +54,22 @@ pub fn show_settings(window: &MainWindow, settings: &Settings) {
     wish.set_voice(settings.voice as i32);
     wish.set_theme(settings.light.map_or(0, |light| 1 + light as i32));
     wish.set_pause(settings.pause.to_string().into());
+    let keys = |key: Option<beam::pause::Key>| SharedString::from(key.map(|k| k.to_string()).unwrap_or_default());
+    wish.set_open(keys(settings.open_key));
+    wish.set_mute(keys(settings.mute_key));
+    wish.set_tell(settings.tell);
+    wish.set_hear(settings.hear);
+    wish.set_tray(settings.tray);
+    wish.set_start(settings.start);
+    let languages = LANGUAGES.iter().map(|l| l.0.into());
+    let first = window.global::<Say>().invoke_as_windows();
+    wish.set_languages(ModelRc::new(VecModel::from_iter([first].into_iter().chain(languages))));
+    wish.set_language(settings.language.map_or(0, |n| n as i32 + 1));
+    wish.set_relay(settings.relay.as_str().into());
+    wish.set_relay_used(settings.relay.as_str().into());
+    wish.set_updates(settings.updates);
+    wish.set_silent(!native::notifies());
+    wish.set_here(updates::HERE.into());
 }
 
 /// Says below the field what is there so far. `own` is the code of one's own share. In `private` mode, a code needs an
@@ -121,7 +139,7 @@ struct App {
     last: RefCell<Option<Goal>>,
     /// Something in the clipboard that is offered.
     copied: RefCell<Option<String>>,
-    /// The same volume as last time.
+    /// How loud the last share with a code was. Friends have a volume of their own, which is kept.
     volume: Cell<f32>,
     /// It is said only once that two shares can echo.
     echo_said: Cell<bool>,
@@ -131,6 +149,19 @@ struct App {
     /// Runs while new keys for a pause are waited for.
     ear: Timer,
     ticks: Cell<u32>,
+    // What there is besides the window, see around.rs.
+    tray: RefCell<Option<Tray>>,
+    bar: RefCell<Option<BarWindow>>,
+    /// The window is hidden, and the app is only beside the clock or in the small bar.
+    away: Cell<bool>,
+    /// With the relay that it goes through.
+    bell: RefCell<Option<(String, Bell)>>,
+    /// Friends who have told us that they share, when we last popped up something about them, and about whom it was.
+    sharing: RefCell<HashSet<String>>,
+    noted: RefCell<HashMap<String, Instant>>,
+    note: RefCell<Option<String>>,
+    shortcuts: RefCell<Option<native::Shortcuts>>,
+    daily: Timer,
 }
 
 struct Shared {
@@ -178,8 +209,9 @@ impl Drop for Asking {
 
 struct Watched {
     id: u64,
-    /// The name, if it is a paired friend.
+    /// The name, if it is a paired friend, and what stands for them in the settings.
     friend: Option<String>,
+    tag: Option<String>,
     state: Watching,
     remote: Remote,
     thread: JoinHandle<()>,
@@ -187,8 +219,9 @@ struct Watched {
     figures: bool,
 }
 
-/// Runs the app until its window is closed.
-pub fn run(motion: Motion, light: Option<bool>) -> Result<()> {
+/// Runs the app until somebody ends it. With `aside` it starts beside the clock, without its window.
+pub fn run(motion: Motion, light: Option<bool>, aside: bool) -> Result<()> {
+    let first = !Choices::exist() && !aside;
     let choices = Choices::load();
     let app = Rc::new(App {
         window: MainWindow::new()?,
@@ -210,9 +243,24 @@ pub fn run(motion: Motion, light: Option<bool>) -> Result<()> {
         clock: Default::default(),
         ear: Default::default(),
         ticks: Default::default(),
+        tray: Default::default(),
+        bar: Default::default(),
+        away: aside.into(),
+        bell: Default::default(),
+        sharing: Default::default(),
+        noted: Default::default(),
+        note: Default::default(),
+        shortcuts: Default::default(),
+        daily: Default::default(),
     });
     APP.set(Rc::downgrade(&app));
+    // Slint knows of the languages once there is a window.
+    speak(app.choices.borrow().settings.language);
     app.connect();
+    if first {
+        app.welcome();
+    }
+    app.begin_around();
     motion.allow(&app.window, &app.light, |w| w.get_live());
     let window = app.window.as_weak();
     let light = app.light.clone();
@@ -221,7 +269,12 @@ pub fn run(motion: Motion, light: Option<bool>) -> Result<()> {
         // Its frame has the right colour from the beginning.
         native::made(window.window()).await;
         motion::dress(&window, light.get());
-        _ = window.show();
+        // Without a place beside the clock, nobody could ever get at it.
+        later(move |app| {
+            if !aside || app.tray.borrow().is_none() {
+                app.show_window();
+            }
+        });
     })?;
     slint::run_event_loop_until_quit()?;
     // Whoever is still connected should hear that it is over. But a thread that hangs must not keep the app.
@@ -234,10 +287,7 @@ pub fn run(motion: Motion, light: Option<bool>) -> Result<()> {
 
 /// Brings the window to the front, because somebody started the app again.
 pub fn come_forward() {
-    later(|app| {
-        app.window.window().set_minimized(false);
-        native::handle(app.window.window()).inspect(|h| native::to_front(*h));
-    });
+    later(App::show_window);
 }
 
 impl App {
@@ -282,22 +332,20 @@ impl App {
                 app.window.set_page(Page::Home);
             };
             on_remove(row) => |app, row: i32| app.remove(row as usize);
-            on_tailscale() => |_| native::open_tailscale();
+            on_tailscale() => |_| native::open(Site::Tailscale);
+            on_shrink() => |app| app.shrink();
             on_help(way) => |app, way: Help| app.help(way);
             on_copy_way(row) => |app, row: i32| app.copy_way(row as usize);
         }
         let wish = w.global::<Wish>();
         wish.on_chosen(|| later(App::settle));
-        wish.on_listen(|| later(App::listen));
+        wish.on_listen(|which| later(move |app| app.listen(which)));
+        wish.on_without(|which| later(move |app| app.set_keys(which, None)));
+        wish.on_use_relay(|| later(App::use_relay));
+        wish.on_visit(native::open);
         w.on_types(|text| code::types(&text));
         w.window().on_close_requested(|| {
-            later(|app| {
-                app.stop_sharing();
-                app.stop_watching();
-                app.stop_pairing();
-                _ = app.window.hide();
-                _ = slint::quit_event_loop();
-            });
+            later(App::close);
             slint::CloseRequestResponse::KeepWindowShown
         });
         let choices = self.choices.borrow();
@@ -337,8 +385,14 @@ impl App {
             self.window.set_search("".into());
             self.show_picks();
         }
-        if self.window.global::<Wish>().get_listening() {
-            self.listen();
+        let listening = self.window.global::<Wish>().get_listening();
+        if listening != Keys::None {
+            self.listen(listening);
+        }
+        if page == Page::Picker {
+            // Nobody gets in without a question because of something that was chosen for another share.
+            self.window.set_ask(true);
+            self.window.set_sure(false);
         }
         self.pair_page(page == Page::Pair);
         if page == Page::Home {
@@ -354,6 +408,10 @@ impl App {
 
     fn typed(&self, text: &str) {
         explain(&self.window, text, self.share.borrow().as_ref().map(|s| s.code.as_str()), self.is_private());
+    }
+
+    fn relay(&self) -> String {
+        self.choices.borrow().settings.relay.clone()
     }
 
     fn is_private(&self) -> bool {
@@ -493,8 +551,9 @@ impl App {
                 }
             } else {
                 let code = beam::code::generate();
-                (code.clone(), choices.people, Who::Code { code, ask: true })
+                (code.clone(), choices.people, Who::Code { code, ask: w.get_ask() })
             };
+            w.set_unasked(matches!(who, Who::Code { ask: false, .. }));
             let options = Options {
                 target: found.target,
                 limits,
@@ -506,6 +565,7 @@ impl App {
                 pause_key: choices.settings.pause,
                 leave_out: choices.settings.leave_out(),
                 upload: choices.settings.most(),
+                tell_friends: choices.settings.tell,
             };
             self.share(options, Sharing::new(what, people, format.bitrate), code, monitor);
         }
@@ -537,6 +597,7 @@ impl App {
         if let Some(asking) = self.share.borrow().as_ref().and_then(|s| s.asking.as_ref()) {
             done(asking.window.window());
         }
+        self.bar.borrow().as_ref().inspect(|bar| _ = done(bar.window()));
         // The video too. Someone who shares and watches at once would show it to itself without end.
         if let Some(overlay) = self.watch.borrow().as_ref().and_then(|w| w.overlay.as_ref()) {
             overlay.cover(hide);
@@ -552,7 +613,7 @@ impl App {
         let before = std::mem::take(&mut *self.leaving.borrow_mut());
         let running = Arc::new(Running::default());
         let sound = options.sound;
-        let private = self.is_private();
+        let (private, relay) = (self.is_private(), self.relay());
         let tell: Tell = Arc::new(move |event| later(move |app| app.share_told(id, event)));
         let thread = std::thread::spawn({
             let running = running.clone();
@@ -563,7 +624,7 @@ impl App {
                     if running.stopped.load(SeqCst) {
                         return Ok(());
                     }
-                    let net = if private { private::host()? } else { Net::Internet { relay: None } };
+                    let net = if private { private::host()? } else { settings::through(&relay) };
                     let share = Share::open(net, options, tell)?;
                     _ = running.control.set(share.control());
                     if running.stopped.load(SeqCst) {
@@ -622,7 +683,7 @@ impl App {
             let Some(handle) = native::made(window.window()).await else { return };
             let Some(app) = APP.with_borrow(Weak::upgrade) else { return };
             native::hide_from_capture(handle, app.covers());
-            native::move_to(handle, native::corner(400.0, 372.0));
+            native::move_to(handle, native::corner(400.0, 372.0, false));
             if window.show().is_ok() {
                 native::never_activate(handle);
             }
@@ -700,6 +761,11 @@ impl App {
 
     /// Everything about the share that can be seen, except for what changes all the time.
     fn show_share(&self) {
+        self.show_share_here();
+        self.show_around();
+    }
+
+    fn show_share_here(&self) {
         let w = &self.window;
         let share = self.share.borrow();
         w.set_live(share.is_some());
@@ -791,6 +857,7 @@ impl App {
         // Without a name, because the taskbar shows it, and viewers of a monitor can see that.
         let title = self.window.global::<Say>().invoke_screen().to_string();
         let tell: Tell = Arc::new(move |event| later(move |app| app.watch_told(id, event)));
+        let relay = self.relay();
         let thread = std::thread::spawn({
             let (remote, friend) = (remote.clone(), friend.clone());
             move || {
@@ -799,7 +866,7 @@ impl App {
                         Some(name) => Host::friend(&Book::open()?.find(&name)?),
                         None => Host::code(&code),
                     };
-                    let net = address.map_or(Ok(Net::Internet { relay: None }), private::viewer)?;
+                    let net = address.map_or_else(|| Ok(settings::through(&relay)), private::viewer)?;
                     // Always locked down: whatever a friend's PC sends is decoded where it can do no harm.
                     Watch::join(net, address, host, true, &remote, tell)?.run(Some(Led { title }))
                 }));
@@ -809,6 +876,7 @@ impl App {
         });
         self.watch.replace(Some(Watched {
             id,
+            tag: friend.as_deref().and_then(Self::tag),
             friend,
             state: Watching::default(),
             remote,
@@ -829,8 +897,9 @@ impl App {
         match event {
             Event::Announced { number } => self.window.set_number(number.into()),
             Event::Window(Act::Opened(video)) => {
-                watch.remote.volume((self.volume.get() * 100.0) as u32);
-                watch.overlay = self.overlay(video, watch.friend.as_deref()).ok();
+                let volume = self.volume_of(watch.tag.as_deref());
+                watch.remote.volume((volume * 100.0) as u32);
+                watch.overlay = self.overlay(video, watch.friend.as_deref(), volume).ok();
                 if native::in_front() {
                     native::to_front(video);
                 }
@@ -854,15 +923,18 @@ impl App {
         watch.write(&self.window);
     }
 
-    fn overlay(&self, video: isize, friend: Option<&str>) -> Result<Rc<Overlay>> {
+    fn overlay(&self, video: isize, friend: Option<&str>, volume: f32) -> Result<Rc<Overlay>> {
         crate::quiet_window();
         let window = ControlsWindow::new()?;
         let say = window.global::<Say>();
         window.set_who(friend.map_or_else(|| say.invoke_screen(), |name| say.invoke_screen_of(state::plain(name).into())));
-        window.set_volume(self.volume.get());
+        window.set_volume(volume);
         window.on_used(|| later(|app| app.with_overlay(Overlay::stir)));
         window.on_escape(|| later(App::escape));
         window.on_fullscreen(|| later(|app| app.with_overlay(Overlay::full_screen)));
+        window.on_mini(|| later(|app| app.with_overlay(Overlay::mini)));
+        window.on_grab(|| later(|app| app.with_overlay(Overlay::grab)));
+        window.on_pull(|| later(|app| app.with_overlay(Overlay::pull)));
         window.on_leave(|| later(App::stop_watching));
         window.on_changed_on_top(move |on| native::set_on_top(video, on));
         window.on_changed_muted(|on| later(move |app| app.with_remote(|r| r.mute(on))));
@@ -876,7 +948,7 @@ impl App {
         });
         window.on_changed_volume(|volume| {
             later(move |app| {
-                app.volume.set(volume);
+                app.set_volume(volume);
                 app.with_remote(|r| r.volume((volume * 100.0) as u32));
             })
         });
@@ -892,6 +964,21 @@ impl App {
             }
         })?;
         Ok(overlay)
+    }
+
+    fn volume_of(&self, tag: Option<&str>) -> f32 {
+        let Some(tag) = tag else { return self.volume.get() };
+        self.choices.borrow().settings.volumes.get(tag).map_or(1.0, |percent| *percent as f32 / 100.0)
+    }
+
+    /// Kept for a friend, and written down when we stop watching.
+    fn set_volume(&self, volume: f32) {
+        let Some(tag) = self.watch.borrow().as_ref().and_then(|w| w.tag.clone()) else { return self.volume.set(volume) };
+        let volumes = &mut self.choices.borrow_mut().settings.volumes;
+        match (volume * 100.0).round() as u32 {
+            100 => _ = volumes.remove(&tag),
+            percent => _ = volumes.insert(tag, percent),
+        }
     }
 
     fn with_overlay(&self, act: impl Fn(&Overlay)) {
@@ -922,6 +1009,7 @@ impl App {
 
     fn stop_watching(&self) {
         if let Some(watch) = self.watch.take() {
+            _ = self.choices.borrow().save();
             watch.remote.stop();
             self.leaving.borrow_mut().push(watch.thread);
         }
@@ -935,6 +1023,7 @@ impl App {
         let trouble = watch.state.over.clone().or_else(|| result.err().map(|e| state::trouble(&e, false)));
         self.leaving.borrow_mut().push(watch.thread);
         drop(watch.overlay);
+        _ = self.choices.borrow().save();
         match trouble {
             Some(trouble) => self.complain(trouble),
             // They closed the video themselves.
@@ -952,6 +1041,10 @@ impl App {
         self.window.set_trouble(trouble);
         self.window.set_trouble_detail(detail.into());
         self.window.set_page(Page::Trouble);
+        if self.away.get() {
+            let say = self.window.global::<Say>();
+            self.pop_up(say.invoke_title(trouble), say.invoke_shares_more("".into()), None);
+        }
     }
 
     fn help(&self, way: Help) {
@@ -960,7 +1053,7 @@ impl App {
             Trouble::CannotShare | Trouble::WindowGone | Trouble::MonitorGone | Trouble::AlreadyShared
         );
         match way {
-            Help::Tailscale => native::open_tailscale(),
+            Help::Tailscale => native::open(Site::Tailscale),
             Help::Home => self.window.set_page(Page::Home),
             Help::Pair => self.window.set_page(Page::Pair),
             Help::Again if !sharing && self.last.borrow().is_some() => {
@@ -976,23 +1069,42 @@ impl App {
 
     // Settings.
 
-    /// Takes over what is chosen on their page. It counts at once, but for private mode.
+    /// Takes over what is chosen on their page. It counts at once, but for private mode and what friends hear.
     fn settle(&self) {
         let wish = self.window.global::<Wish>();
         let light = [None, Some(false), Some(true)][wish.get_theme().clamp(0, 2) as usize];
+        let before = self.choices.borrow().settings.clone();
         {
             let now = &mut self.choices.borrow_mut().settings;
             (now.visible, now.private, now.light) = (wish.get_visible(), wish.get_private(), light);
             now.upload = UPLOADS.get(wish.get_upload() as usize).copied().unwrap_or(0);
             now.voice = (wish.get_voice() as usize).min(VOICES.len() - 1);
+            (now.tell, now.hear, now.tray, now.updates) = (wish.get_tell(), wish.get_hear(), wish.get_tray(), wish.get_updates());
+            now.language = usize::try_from(wish.get_language() - 1).ok().filter(|n| *n < LANGUAGES.len());
+            now.start = wish.get_start();
+            if now.start != before.start && !native::start_with_windows(now.start) {
+                now.start = before.start;
+                wish.set_start(before.start);
+            }
         }
         _ = self.choices.borrow().save();
         if self.light.replace(light) != light {
             motion::dress(&self.window, light);
             self.share.borrow().as_ref().and_then(|s| s.asking.as_ref()).inspect(|a| motion::dress(&a.window, light));
+            self.bar.borrow().as_ref().inspect(|bar| motion::dress(*bar, light));
         }
+        let now = self.choices.borrow().settings.clone();
+        if now.language != before.language {
+            speak(now.language);
+            show_settings(&self.window, &now);
+        }
+        if (now.updates, now.private) != (before.updates, before.private) {
+            self.look_for_versions();
+        }
+        self.hang_bell();
         self.cover();
         self.steer();
+        self.show_around();
     }
 
     /// Tells the share about them. It may not have been open yet the last time.
@@ -1005,42 +1117,19 @@ impl App {
         });
     }
 
-    /// Waits for new keys, or not any more.
-    fn listen(&self) {
+    /// Takes over the relay that was typed, if it is one.
+    fn use_relay(&self) {
         let wish = self.window.global::<Wish>();
-        let on = !wish.get_listening();
-        wish.set_listening(on);
-        wish.set_pause_note("".into());
-        if on {
-            // Whatever was pressed before does not count.
-            native::pressed();
-            self.ear.start(TimerMode::Repeated, Duration::from_millis(30), || later(App::hear_keys));
-        } else {
-            self.ear.stop();
+        let text = wish.get_relay().trim().to_string();
+        let fine = text.is_empty() || settings::is_relay(&text);
+        wish.set_relay_wrong(!fine);
+        if fine {
+            wish.set_relay(text.as_str().into());
+            wish.set_relay_used(text.as_str().into());
+            self.choices.borrow_mut().settings.relay = text;
+            _ = self.choices.borrow().save();
+            self.hang_bell();
         }
-    }
-
-    fn hear_keys(&self) {
-        let (wish, say) = (self.window.global::<Wish>(), self.window.global::<Say>());
-        let Some(key) = native::pressed().filter(|_| wish.get_listening() && native::in_front()) else { return };
-        let name = SharedString::from(key.to_string());
-        if key == self.choices.borrow().settings.pause {
-            return self.listen();
-        }
-        if !key.is_fine() {
-            return wish.set_pause_note(say.invoke_keys_few());
-        }
-        if settings::is_answer(key) {
-            return wish.set_pause_note(say.invoke_keys_answer(name));
-        }
-        self.listen();
-        if !key.is_free() {
-            return wish.set_pause_note(say.invoke_keys_taken(name));
-        }
-        self.choices.borrow_mut().settings.pause = key;
-        _ = self.choices.borrow().save();
-        wish.set_pause(name);
-        self.steer();
     }
 
     // What changes all the time.
@@ -1062,10 +1151,10 @@ impl App {
             return self.clock.stop();
         }
         self.steer();
-        self.show_share();
         self.show_viewers();
+        self.show_share();
         let w = &self.window;
-        let visible = w.get_page() == Page::Sharing && !w.window().is_minimized();
+        let visible = w.get_page() == Page::Sharing && !w.window().is_minimized() && !self.away.get();
         // While they use another program, every few seconds are enough.
         let wanted = visible && (native::in_front() || ticks % 8 < 2);
         let small = self.share.borrow().as_ref().and_then(|s| s.running.control.get()).and_then(|c| c.peek(wanted));

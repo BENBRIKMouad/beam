@@ -3,7 +3,8 @@ import { Icon, Icons } from "icons.slint";
 import { Cover, Words, Silent, Small, Title, Button, IconButton, Kind, Tip, Field, Press } from "widgets.slint";
 import { Pals } from "friends.slint";
 
-export struct Friend { name: string, letter: string }
+// `sharing` only if their beam has said so. Without that, nothing is known, and nothing is claimed.
+export struct Friend { name: string, letter: string, sharing: bool }
 
 // The mark, at a size where all of it can be seen.
 export component Mark inherits Image {
@@ -31,7 +32,7 @@ component Throw inherits Rectangle {
     Rectangle { x: 100px; y: 0px; width: 185px; height: 104px; border-radius: 6px; border-width: 3px; border-color: Theme.on-rose; }
 }
 
-// One click watches. beam does not look whether they share before that, so it does not say anything about it either.
+// One click watches. Whether they share is only known from friends who tell.
 component FriendCard inherits Rectangle {
     in property <Friend> friend;
     in property <duration> after;
@@ -45,7 +46,7 @@ component FriendCard inherits Rectangle {
     whole := Press {
         width: 100%;
         height: 100%;
-        name: @tr("Watch {}", root.friend.name);
+        name: root.friend.sharing ? @tr("Watch {}, who is sharing now", root.friend.name) : @tr("Watch {}", root.friend.name);
         clicked => { root.watch(); }
         reached => { root.reached(); }
         Rectangle {
@@ -62,7 +63,17 @@ component FriendCard inherits Rectangle {
                     background: whole.hover ? Theme.line : Theme.high;
                     Silent { text: root.friend.letter; font-weight: 600; accessible-role: none; }
                 }
-                Silent { text: root.friend.name; font-weight: 600; overflow: elide; horizontal-stretch: 1; accessible-role: none; }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Silent { text: root.friend.name; font-weight: 600; overflow: elide; accessible-role: none; }
+                    if root.friend.sharing: HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.green; } }
+                        Silent { text: @tr("Sharing now"); color: Theme.green; font-size: Theme.small; accessible-role: none; }
+                    }
+                }
                 Silent { text: @tr("Watch"); color: Theme.quiet; font-size: Theme.small; accessible-role: none; }
             }
         }
@@ -102,6 +113,9 @@ export component Home inherits Rectangle {
     callback change(string);
     callback pair;
     callback settings;
+    // A version that is newer than this one.
+    in property <string> newer;
+    callback get-newer;
     callback code-edited(string);
 
     // A code can be pasted without looking for the field first.
@@ -129,6 +143,7 @@ export component Home inherits Rectangle {
             VerticalLayout { alignment: center; Mark { } }
             Title { text: "beam"; }
             Rectangle { horizontal-stretch: 1; }
+            if root.newer != "": Button { text: @tr("Version {} is out", root.newer); clicked => { root.get-newer(); } }
             Button { icon: Icons.settings; text: @tr("Settings"); kind: Kind.bare; clicked => { root.settings(); } }
         }
 

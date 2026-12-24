@@ -169,12 +169,35 @@ export global Say {
     pure public function keys-taken(keys: string) -> string { @tr("Another program uses {} already, so nothing was changed.", keys) }
     pure public function keys-answer(keys: string) -> string { @tr("beam uses {} to answer who may watch. Try others.", keys) }
     pure public function keys-few() -> string { @tr("Hold two of Ctrl, Alt and Shift, and then press a letter, a digit or an F key.") }
+    pure public function keys-blocked(keys: string) -> string { @tr("Another program uses {} already, so this does not work right now.", keys) }
+    pure public function as-windows() -> string { @tr("As Windows") }
+    pure public function keys-own(keys: string) -> string { @tr("beam uses {} for something else already. Try others.", keys) }
     pure public function for-pairing() -> string { @tr("This pairs you, so that you need no codes afterwards.") }
     pure public function name-bad() -> string { @tr("Up to 30 letters, digits, - or _, and no spaces.") }
     pure public function name-taken() -> string { @tr("You already have a friend with that name.") }
     pure public function not-saved(why: string) -> string { @tr("That could not be saved: {}", why) }
     pure public function unreadable(why: string) -> string { @tr("beam cannot read your list of friends, and has left it alone: {}", why) }
     pure public function way-of(name: string, way: string) -> string { @tr("{}: {}", name, way) }
+    // Beside the clock. No names in the first ones, because viewers of a monitor can see them.
+    pure public function tip(live: bool, paused: bool, count: int) -> string {
+        paused ? @tr("beam: paused") : live ? @tr("beam: live, {} watching", count) : "beam"
+    }
+    pure public function menu-open() -> string { @tr("Open beam") }
+    pure public function menu-share() -> string { @tr("Share my screen") }
+    pure public function menu-pause(paused: bool) -> string { paused ? @tr("Resume") : @tr("Pause") }
+    pure public function menu-stop() -> string { @tr("Stop sharing") }
+    pure public function menu-quit() -> string { @tr("Quit") }
+    pure public function still-here() -> string { @tr("beam is still running") }
+    pure public function still-here-more() -> string { @tr("It stays here, beside the clock. Its menu ends it, and the settings can change that.") }
+    pure public function shares(name: string) -> string { name == "" ? @tr("A friend is sharing") : @tr("{} is sharing", name) }
+    pure public function shares-more(name: string) -> string { name == "" ? @tr("Click to open beam.") : @tr("Click to watch.") }
+    pure public function able(card: string, shares: bool, watches: bool) -> string {
+        shares && watches ? @tr("Your graphics card ({}) can share and watch.", card)
+            : watches ? @tr("Your graphics card ({}) can watch, but it cannot share.", card)
+            : shares ? @tr("Your graphics card ({}) can share, but it cannot show what friends share. Newer drivers sometimes help.", card)
+            : @tr("Your graphics card ({}) can neither share nor watch. Newer drivers sometimes help.", card)
+    }
+    pure public function unable() -> string { @tr("beam could not try your graphics card. It says so again when you share or watch.") }
     pure public function own-code() -> string { @tr("This is your own code. Send it to a friend.") }
 }
 
