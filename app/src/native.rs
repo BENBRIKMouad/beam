@@ -66,6 +66,12 @@ pub fn never_activate(window: isize) {
     }
 }
 
+/// Whether a game is in exclusive full screen, where nothing else can be shown.
+pub fn game_has_the_screen() -> bool {
+    let mut state = 0;
+    unsafe { SHQueryUserNotificationState(&mut state) == 0 && state == QUNS_RUNNING_D3D_FULL_SCREEN }
+}
+
 /// Not in the taskbar or among the windows that Alt+Tab shows.
 pub fn keep_aside(window: isize) {
     unsafe {

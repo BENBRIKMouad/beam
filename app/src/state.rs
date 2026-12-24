@@ -110,8 +110,8 @@ impl Sharing {
 /// How good it is for someone who watches: 3 is good, 1 is weak.
 pub fn mark(watcher: &Watcher, most: u64) -> i32 {
     let Some(route) = &watcher.route else { return 1 };
-    // Before the first measurement, only the way says something.
-    let part = watcher.rate.map_or(1.0, |rate| rate as f64 / most.max(1) as f64);
+    // Before the first measurement, and while the link takes all that the picture needs, only the way says something.
+    let part = watcher.rate.filter(|_| watcher.held_back).map_or(1.0, |rate| rate as f64 / most.max(1) as f64);
     let mark = if part >= 0.8 { 3 } else { 1 + (part >= 0.35) as i32 };
     if route.relayed || route.rtt > Duration::from_millis(150) { mark.min(2) } else { mark }
 }
@@ -350,12 +350,15 @@ mod tests {
             viewer: Viewer { id: 1, friend: None },
             route: Some(Route { id: "0".into(), relayed, rtt: Duration::from_millis(ms), sent: 0, lost: 0 }),
             rate,
+            held_back: true,
         };
         let marks =
             [(false, 20, None), (false, 20, Some(100)), (false, 20, Some(50)), (false, 20, Some(10)), (true, 20, Some(100))]
                 .map(|(relayed, ms, rate)| mark(&watcher(relayed, ms, rate), 100));
         assert_eq!(marks, [3, 3, 2, 1, 2]);
         assert_eq!(mark(&Watcher { route: None, ..watcher(false, 1, None) }, 100), 1);
+        // A calm picture, which needs no more.
+        assert_eq!(mark(&Watcher { held_back: false, ..watcher(false, 20, Some(10)) }, 100), 3);
     }
 
     #[test]

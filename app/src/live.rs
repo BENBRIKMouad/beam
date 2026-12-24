@@ -198,7 +198,8 @@ struct Asking {
     window: QuestionWindow,
     since: Instant,
     patience: Duration,
-    _keys: native::Keys,
+    /// Since when it can be seen, and the keys that answer it, which work only from then on.
+    seen: Option<(Instant, native::Keys)>,
 }
 
 impl Drop for Asking {
@@ -664,31 +665,47 @@ impl App {
         crate::quiet_window();
         let window = QuestionWindow::new()?;
         let id = question.id;
-        let keys = native::Keys::new(move |yes| later(move |app| app.answer(id, yes)));
         window.set_friend(state::plain(&question.friend.unwrap_or_default()).into());
         window.set_address(question.from.map(|ip| ip.to_string()).unwrap_or_default().into());
         window.set_number(question.number.into());
         window.set_most(question.patience.as_secs() as i32);
         window.set_left(question.patience.as_secs() as i32);
-        window.set_keys(keys.work);
         window.set_ready(false);
         window.on_answer(move |yes| later(move |app| app.answer(id, yes)));
         // Only an answer takes the question away.
         window.window().on_close_requested(|| slint::CloseRequestResponse::KeepWindowShown);
-        Timer::single_shot(READING + Duration::from_millis(10), || later(App::tick));
         self.motion.allow(&window, &self.light, |_| true);
         let weak = window.as_weak();
         slint::spawn_local(async move {
             let Some(window) = weak.upgrade() else { return };
             let Some(handle) = native::made(window.window()).await else { return };
-            let Some(app) = APP.with_borrow(Weak::upgrade) else { return };
-            native::hide_from_capture(handle, app.covers());
-            native::move_to(handle, native::corner(400.0, 372.0, false));
-            if window.show().is_ok() {
-                native::never_activate(handle);
-            }
+            later(move |app| app.show_question(id, handle, 1));
         })?;
-        Ok(Asking { id, window, since: Instant::now(), patience: question.patience, _keys: keys })
+        Ok(Asking { id, window, since: Instant::now(), patience: question.patience, seen: None })
+    }
+
+    /// Any window would throw a game out of exclusive full screen. The question waits until the player has left it, and
+    /// rings now and then. Nothing can answer it before it was seen.
+    fn show_question(&self, id: u64, handle: isize, tries: u32) {
+        let mut share = self.share.borrow_mut();
+        let Some(asking) = share.as_mut().and_then(|s| s.asking.as_mut()).filter(|a| a.id == id) else { return };
+        if native::game_has_the_screen() {
+            if tries.is_multiple_of(20) {
+                native::ring();
+            }
+            return Timer::single_shot(Duration::from_millis(500), move || {
+                later(move |app| app.show_question(id, handle, tries + 1));
+            });
+        }
+        native::hide_from_capture(handle, self.covers());
+        native::move_to(handle, native::corner(400.0, 372.0, false));
+        let keys = native::Keys::new(move |yes| later(move |app| app.answer(id, yes)));
+        asking.window.set_keys(keys.work);
+        if asking.window.show().is_ok() {
+            native::never_activate(handle);
+        }
+        asking.seen = Some((Instant::now(), keys));
+        Timer::single_shot(READING + Duration::from_millis(10), || later(App::tick));
     }
 
     fn answer(&self, id: u64, yes: bool) {
@@ -793,7 +810,7 @@ impl App {
         if let Some(asking) = &share.asking {
             let spent = asking.since.elapsed();
             asking.window.set_left(asking.patience.saturating_sub(spent).as_secs_f32().ceil() as i32);
-            asking.window.set_ready(spent > READING);
+            asking.window.set_ready(asking.seen.as_ref().is_some_and(|(since, _)| since.elapsed() > READING));
         }
     }
 
