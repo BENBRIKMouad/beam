@@ -1,6 +1,6 @@
 //! Sound from the host to the viewer: cut into short pieces, sent with their time, and played in
 //! step with the picture.
-use crate::audio::{Heard, RATE, Sample, Speaker, Tap, discord};
+use crate::audio::{App, Heard, RATE, Sample, Speaker, Tap, root_of};
 use crate::cage::CagedSound;
 use crate::codec::{SoundDecoder, SoundEncoder};
 use crate::event::{Event, Tell};
@@ -26,8 +26,9 @@ fn length(samples: usize) -> i64 {
 /// Which programs a share lets viewers hear.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Audience {
-    /// Everything but Discord, so that friends do not hear themselves.
-    Monitor,
+    /// Everything but the program that friends talk in, so that they do not hear themselves. Windows cannot leave out
+    /// more than one.
+    Monitor(App),
     /// One program.
     Program(u32),
 }
@@ -72,7 +73,7 @@ pub fn share(what: impl Fn() -> Option<Audience>, wanted: impl Fn() -> Option<Qu
             if what() != Some(audience) {
                 return false;
             }
-            // Discord may have started or restarted.
+            // That program may have started or restarted.
             if checked.elapsed() > Duration::from_secs(2) {
                 checked = Instant::now();
                 return heard(audience) == choice;
@@ -89,8 +90,8 @@ pub fn share(what: impl Fn() -> Option<Audience>, wanted: impl Fn() -> Option<Qu
 fn heard(what: Audience) -> Heard {
     match what {
         Audience::Program(pid) => Heard::Only(pid),
-        // Without Discord there is nothing to leave out but ourselves, and we are silent.
-        Audience::Monitor => Heard::AllExcept(discord().unwrap_or(std::process::id())),
+        // Without it there is nothing to leave out but ourselves, and we are silent.
+        Audience::Monitor(app) => Heard::AllExcept(root_of(app).unwrap_or(std::process::id())),
     }
 }
 

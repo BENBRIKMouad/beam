@@ -76,6 +76,9 @@ struct Guest {
     name: Option<String>,
 }
 
+/// From this rate on, sound is so little that it may come on top.
+const SPACIOUS: u64 = 3_000_000;
+
 pub struct Room {
     pub orders: Orders,
     /// Who may come in.
@@ -83,6 +86,8 @@ pub struct Room {
     max_viewers: usize,
     /// The user runs their own relay, so it may carry the full rate.
     own_relay: bool,
+    /// Bits per second for all viewers together.
+    upload: AtomicU64,
     members: Mutex<Vec<Member>>,
     /// The endpoints that called friends back.
     callers: Mutex<Vec<Endpoint>>,
@@ -121,6 +126,7 @@ impl Room {
             guests,
             max_viewers,
             own_relay,
+            upload: u64::MAX.into(),
             members: Mutex::new(Vec::new()),
             callers: Mutex::new(Vec::new()),
             entries: Mutex::new(Vec::new()),
@@ -130,6 +136,10 @@ impl Room {
             friends: Arc::new(Semaphore::new(2 * max_viewers + STRANGERS)),
             undecided: Arc::new(Semaphore::new(2 * max_viewers + STRANGERS)),
         })
+    }
+
+    pub fn limit_upload(&self, most: Option<u64>) {
+        self.upload.store(most.unwrap_or(u64::MAX), Relaxed);
     }
 
     fn format(&self) -> Format {
@@ -244,7 +254,7 @@ impl Room {
         }
         // Sound comes first where there is little room, because it is worse to miss.
         let video = target.saturating_sub(Quality::suits(target).cost());
-        self.orders.bitrate.store(if target < 3_000_000 { video.max(100_000) } else { target }, Relaxed);
+        self.orders.bitrate.store(if target < SPACIOUS { video.max(100_000) } else { target }, Relaxed);
         self.orders.av1.store(members.iter().filter(|m| m.want.is_some()).all(|m| m.av1), Relaxed);
         // Last, because the encoder starts with what it finds then.
         self.orders.watched.store(true, Release);
@@ -522,7 +532,7 @@ impl Room {
                     }
                     route = now;
                     let before = adapt.want;
-                    adapt.limit(self.most(&route), self.least());
+                    adapt.limit(self.most(&route).min(self.part()), self.least());
                     // No more can have arrived here than was sent. What was under way at the switch counted wrong.
                     others = others.max(elsewhere(&route));
                     let oldest = line.overdue(adapt.want);
@@ -576,7 +586,7 @@ impl Room {
     }
 
     fn adapt(&self, route: &Route, start: u64) -> Adapt {
-        Adapt::new(self.most(route), start, self.least())
+        Adapt::new(self.most(route).min(self.part()), start, self.least())
     }
 
     /// The lowest rate worth sending. A single viewer can go very low. But everyone gets the same stream, so
@@ -595,6 +605,21 @@ impl Room {
     fn most(&self, route: &Route) -> u64 {
         let cap = if route.relayed && !self.own_relay { PUBLIC_RELAY_RATE } else { u64::MAX };
         self.format().bitrate.min(cap)
+    }
+
+    /// What each viewer may get of the upload, if that is limited. Everyone has a copy of their own.
+    fn part(&self) -> u64 {
+        let all = self.upload.load(Relaxed);
+        if all == u64::MAX {
+            return all;
+        }
+        // The network adds a little to everything.
+        let each = all / self.members.lock().unwrap().len().max(1) as u64 * 19 / 20;
+        // Sound comes on top of a larger rate, see `settle`.
+        match each.saturating_sub(Quality::suits(each).cost()) {
+            video @ SPACIOUS.. => video,
+            _ => each.min(SPACIOUS - 1),
+        }
     }
 
     fn announce(&self, viewer: &Viewer, route: &Route, new: bool) {
@@ -855,6 +880,29 @@ mod tests {
             assert_eq!(got.iter().map(|p| p.number).collect::<Vec<_>>(), (0..60).collect::<Vec<_>>());
             assert!(got.iter().all(|p| p.data == packet(p.number, false).data));
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn everyone_together_stays_below_the_upload_limit() {
+        let rig = Rig::new(4).await;
+        rig.room.limit_upload(Some(12_000_000));
+        let (one, two) = (rig.door(CODE, false).await, rig.door(CODE, false).await);
+        let _first = one.join().await.unwrap();
+        rig.settled().await;
+        assert_eq!(rig.room.part(), 12_000_000 * 19 / 20 - Quality::suits(12_000_000).cost());
+        let second = two.join().await.unwrap();
+        rig.settled().await;
+        let each = rig.room.part();
+        assert!(2 * (each + Quality::suits(each).cost()) < 12_000_000);
+        assert!(rig.room.orders.bitrate.load(Relaxed) <= each);
+        // So little that sound has to fit in as well.
+        rig.room.limit_upload(Some(4_000_000));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(rig.room.orders.bitrate.load(Relaxed) < 2_000_000);
+        assert!(rig.room.members.lock().unwrap().iter().all(|m| m.want.unwrap() < 2_000_000));
+        second.connection.close(VarInt::from_u32(0), b"");
+        rig.room.limit_upload(None);
+        assert_eq!(rig.room.part(), u64::MAX);
     }
 
     #[tokio::test(flavor = "multi_thread")]

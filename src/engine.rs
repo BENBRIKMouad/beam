@@ -1,4 +1,5 @@
 //! Sharing, watching and pairing from beginning to end, for the command line and the app alike.
+pub use crate::audio::{App, DISCORD};
 use crate::cage;
 use crate::capture::{Capture, Target};
 use crate::code::Secrets;
@@ -10,7 +11,7 @@ use crate::guest::Guests;
 use crate::host::{self, Picture, Source};
 use crate::net::{self, Net};
 use crate::pair;
-use crate::pause::Pause;
+use crate::pause::{Key, Pause};
 use crate::peek::Small;
 use crate::private::Near;
 use crate::share::{self, Entry, Room};
@@ -41,6 +42,11 @@ pub struct Options {
     pub who: Who,
     /// What the sign says during a pause if the key belongs to another program.
     pub without_key: &'static str,
+    pub pause_key: Key,
+    /// What not to send along with the sound of a monitor.
+    pub leave_out: App,
+    /// Bits per second for everyone together. None for as much as the others allow.
+    pub upload: Option<u64>,
 }
 
 /// These can change during a share.
@@ -107,6 +113,7 @@ struct Steering {
     switching: AtomicBool,
     /// None without sound.
     audience: Mutex<Option<Audience>>,
+    leave_out: Mutex<App>,
 }
 
 impl Control {
@@ -141,6 +148,23 @@ impl Control {
 
     pub fn limit(&self, limits: Limits) {
         *self.0.limits.lock().unwrap() = limits;
+    }
+
+    /// The most that all viewers together may take.
+    pub fn upload(&self, most: Option<u64>) {
+        self.0.room.limit_upload(most);
+    }
+
+    /// Leaves out this program instead, if a monitor is shared with sound.
+    pub fn leave_out(&self, app: App) {
+        *self.0.leave_out.lock().unwrap() = app;
+        if let Some(Audience::Monitor(now)) = self.0.audience.lock().unwrap().as_mut() {
+            *now = app;
+        }
+    }
+
+    pub fn set_pause_key(&self, key: Key) {
+        self.0.pause.set_key(key);
     }
 
     pub fn watchers(&self) -> Vec<Watcher> {
@@ -180,8 +204,9 @@ impl Source for Switchable {
                 match Capture::new(gpu, &target, self.fps) {
                     Ok(capture) => {
                         self.capture = capture;
+                        let app = *self.control.0.leave_out.lock().unwrap();
                         if let Some(heard) = self.control.0.audience.lock().unwrap().as_mut() {
-                            *heard = audience(&target);
+                            *heard = audience(&target, app);
                         }
                     }
                     Err(e) => self.control.0.room.tell(Event::NotSwitched(e)),
@@ -192,13 +217,13 @@ impl Source for Switchable {
     }
 }
 
-fn audience(target: &Target) -> Audience {
-    target.program().map_or(Audience::Monitor, Audience::Program)
+fn audience(target: &Target, leave_out: App) -> Audience {
+    target.program().map_or(Audience::Monitor(leave_out), Audience::Program)
 }
 
 impl Share {
     pub fn open(net: Net, options: Options, tell: Tell) -> Result<Self> {
-        let Options { target, limits, fps, sound, people, who, without_key } = options;
+        let Options { target, limits, fps, sound, people, who, without_key, pause_key, leave_out, upload } = options;
         let mut alone = None;
         if let Who::Paired(friends) = &who {
             ensure!(!friends.is_empty(), Failure::NoFriends);
@@ -218,6 +243,7 @@ impl Share {
         let own_relay = matches!(net, Net::Internet { relay: Some(_) });
         let guests = if matches!(who, Who::Code { ask: true, .. }) { Guests::ask(most) } else { Guests::anyone(most) };
         let room = Room::new(format, most, own_relay, guests.telling(tell));
+        room.limit_upload(upload);
         let opened = |endpoint: &Endpoint| {
             room.tell(Event::Open);
             if !runtime.block_on(online(&net, endpoint)) {
@@ -245,11 +271,12 @@ impl Share {
             }
         }
         let control = Control(Arc::new(Steering {
-            pause: Pause::new(room.clone(), without_key),
+            pause: Pause::new(room.clone(), without_key, pause_key),
             limits: limits.into(),
             next: None.into(),
             switching: false.into(),
-            audience: sound.then(|| audience(&target)).into(),
+            audience: sound.then(|| audience(&target, leave_out)).into(),
+            leave_out: leave_out.into(),
             room,
         }));
         let source = Switchable { capture, control: control.clone(), fps };
@@ -731,6 +758,9 @@ mod tests {
             people: None,
             who: Who::Code { code: CODE.into(), ask: true },
             without_key: "",
+            pause_key: Key::USUAL,
+            leave_out: &[],
+            upload: None,
         };
         let (hand, over) = channel();
         let sharing = std::thread::spawn(move || {
@@ -815,7 +845,7 @@ mod tests {
         control.stop();
         sharing.join().unwrap().unwrap();
         // Although the control is still there, the next share can have the key.
-        let next = Pause::new(control.0.room.clone(), "");
+        let next = Pause::new(control.0.room.clone(), "", Key::USUAL);
         assert_eq!(Pause::has_key(), had_key);
         next.end();
     }

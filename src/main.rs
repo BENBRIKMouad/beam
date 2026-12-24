@@ -1,7 +1,7 @@
 //! The command line of beam: reads what is asked for, and puts what happens into words.
 use anyhow::{Context, Result, bail, ensure};
 use beam::codec::Format;
-use beam::engine::{self, Control, Host, Limits, Options, Pairing, Remote, Share, Watch, Who};
+use beam::engine::{self, Control, DISCORD, Host, Limits, Options, Pairing, Remote, Share, Watch, Who};
 use beam::event::{Event, Failure, Invitation, NoAnswer, Place, Tell, Unasked, Viewer};
 use beam::friends::Book;
 use beam::net::{Net, Route};
@@ -234,6 +234,9 @@ fn run(cli: Cli) -> Result<()> {
                 people: cli.max_viewers,
                 who,
                 without_key: "Go on in the terminal",
+                pause_key: pause::Key::USUAL,
+                leave_out: DISCORD,
+                upload: None,
             };
             share(net, options)
         }
@@ -450,7 +453,7 @@ fn network_of(place: &Place) -> String {
 }
 
 fn how_to_pause() -> String {
-    if Pause::has_key() { format!("{}, or p and Enter here", pause::KEY) } else { "p and Enter here".into() }
+    if Pause::has_key() { format!("{}, or p and Enter here", pause::Key::USUAL) } else { "p and Enter here".into() }
 }
 
 /// Puts into words what is the same for everyone.

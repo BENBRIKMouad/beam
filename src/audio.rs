@@ -231,9 +231,13 @@ fn default_device() -> Result<(IMMDevice, String)> {
     }
 }
 
-/// The process that started all others of Discord, if it runs.
-pub fn discord() -> Option<u32> {
-    const NAMES: [&str; 4] = ["discord.exe", "discordptb.exe", "discordcanary.exe", "vesktop.exe"];
+/// A program by the names that its file can have, in small letters.
+pub type App = &'static [&'static str];
+
+pub const DISCORD: App = &["discord.exe", "discordptb.exe", "discordcanary.exe", "vesktop.exe"];
+
+/// The process that started all others of a program, if it runs.
+pub fn root_of(app: App) -> Option<u32> {
     let mut found = Vec::new();
     unsafe {
         let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
@@ -242,7 +246,7 @@ pub fn discord() -> Option<u32> {
         while more.is_ok() {
             let end = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
             let name = String::from_utf16_lossy(&entry.szExeFile[..end]).to_lowercase();
-            if NAMES.contains(&name.as_str()) {
+            if app.contains(&name.as_str()) {
                 found.push((entry.th32ProcessID, entry.th32ParentProcessID));
             }
             more = Process32NextW(list, &mut entry);
@@ -250,4 +254,19 @@ pub fn discord() -> Option<u32> {
         _ = CloseHandle(list);
     }
     found.iter().find(|(_, parent)| !found.iter().any(|(pid, _)| pid == parent)).map(|(pid, _)| *pid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_is_found_by_its_name() {
+        let me = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().to_lowercase();
+        let app: App = vec!["no such program.exe", me.leak()].leak();
+        // Another test starts more of these below this one.
+        assert_eq!(root_of(app), Some(std::process::id()));
+        assert_eq!(root_of(&["no such program.exe"]), None);
+        assert_eq!(root_of(&[]), None);
+    }
 }
