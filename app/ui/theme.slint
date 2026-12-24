@@ -8,8 +8,14 @@ export global Theme {
     // Nothing moves: Windows is set that way, or somebody shares and uses another window.
     in property <bool> still: true;
 
+    // The two looks, wherever a picture shows both of them.
+    out property <color> night: #0d0d0f;
+    out property <color> night-raised: #26262b;
+    out property <color> day: #f4f4f6;
+    out property <color> day-raised: #ffffff;
+
     // Three steps of surface.
-    out property <color> ground: (dark ? #0d0d0f : #f4f4f6).mix(dark ? #1c1404 : #fff3d6, 1 - turned);
+    out property <color> ground: (dark ? night : day).mix(dark ? #1c1404 : #fff3d6, 1 - turned);
     out property <color> raised: (dark ? #18181b : #ffffff).mix(dark ? #2a1f09 : #fffbf0, 1 - turned);
     out property <color> high: (dark ? #26262b : #e6e6ea).mix(dark ? #3a2c10 : #fbe3ad, 1 - turned);
     out property <color> line: (dark ? #34343b : #d3d3da).mix(dark ? #54411b : #e5c67c, 1 - turned);

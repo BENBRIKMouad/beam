@@ -3,6 +3,7 @@
 mod art;
 mod code;
 mod demo;
+mod find;
 mod live;
 mod motion;
 mod native;

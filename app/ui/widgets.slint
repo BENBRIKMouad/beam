@@ -98,6 +98,8 @@ export component Press {
     // Enter does nothing where a yes must not happen by accident.
     in property <bool> only-space: false;
     in property <length> around: Theme.round;
+    // Whether Tab stops here. Of several that belong together only one does, and the arrows go on from there.
+    in property <bool> stop: true;
     out property <bool> hover: touch.has-hover && root.enabled;
     out property <bool> down: touch.pressed;
     out property <bool> focused: scope.has-focus;
@@ -119,6 +121,7 @@ export component Press {
     scope := FocusScope {
         enabled: root.enabled;
         focus-on-click: false;
+        focus-on-tab-navigation: root.stop;
         key-pressed(event) => {
             if event.text == " " || (event.text == Key.Return && !root.only-space) {
                 root.clicked();
@@ -283,6 +286,9 @@ export component Field inherits Rectangle {
     in property <string> icon;
     in property <bool> mono: false;
     in property <bool> wrong: false;
+    // The keys that lead here, and what the cross behind a text is called. Without a name there is none.
+    in property <string> hint;
+    in property <string> clears;
     callback accepted <=> input.accepted;
     callback edited <=> input.edited;
     out property <bool> focused: input.has-focus;
@@ -295,6 +301,15 @@ export component Field inherits Rectangle {
         input.focus();
         input.set-selection-offsets(1000000, 1000000);
     }
+    public function again() {
+        input.focus();
+        input.select-all();
+    }
+    public function clear() {
+        input.text = "";
+        input.focus();
+        root.edited();
+    }
     forward-focus: input;
     height: 40px;
     border-radius: Theme.round;
@@ -305,7 +320,7 @@ export component Field inherits Rectangle {
     clip: true;
     HorizontalLayout {
         padding-left: 12px;
-        padding-right: 12px;
+        padding-right: root.clears != "" ? 4px : 12px;
         spacing: 8px;
         if root.icon != "": VerticalLayout {
             alignment: center;
@@ -332,6 +347,43 @@ export component Field inherits Rectangle {
                 accessible-role: text-input;
                 accessible-label: root.name;
                 accessible-placeholder-text: root.placeholder;
+            }
+        }
+        if root.hint != "" && input.text == "" && !input.has-focus: HorizontalLayout {
+            padding-right: 8px;
+            Silent { text: root.hint; color: Theme.quiet; font-size: Theme.small; accessible-role: none; }
+        }
+        if root.clears != "" && input.text != "": VerticalLayout {
+            alignment: center;
+            IconButton { width: 32px; height: 32px; around: 6px; icon: Icons.cross; name: root.clears; clicked => { root.clear(); } }
+        }
+    }
+}
+
+// How far down a page is. It can be pulled, and is not there if everything fits.
+export component Along inherits Rectangle {
+    in-out property <length> at;
+    in property <length> seen;
+    in property <length> all;
+    property <length> size: max(32px, root.height * root.seen / root.all);
+    width: 12px;
+    visible: all > seen + 1px;
+    thumb := Rectangle {
+        x: 4px;
+        y: (root.height - root.size) * -root.at / (root.all - root.seen);
+        width: touch.has-hover || touch.pressed ? 8px : 4px;
+        height: root.size;
+        border-radius: self.width / 2;
+        background: touch.has-hover || touch.pressed ? Theme.quiet : Theme.line;
+        animate width, background { duration: Theme.quick; }
+    }
+    touch := TouchArea {
+        x: 0;
+        y: thumb.y;
+        height: root.size;
+        moved => {
+            if self.pressed {
+                root.at = clamp(root.at - (self.mouse-y - self.pressed-y) * (root.all - root.seen) / (root.height - root.size), root.seen - root.all, 0px);
             }
         }
     }

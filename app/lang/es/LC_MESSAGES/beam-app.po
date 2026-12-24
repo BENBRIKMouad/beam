@@ -436,9 +436,6 @@ msgstr "Cancelar"
 msgid "Press the new keys now: two of Ctrl, Alt and Shift with a letter, a digit or an F key."
 msgstr "Pulsa ahora las teclas nuevas: dos de Ctrl, Alt y Mayús con una letra, una cifra o una tecla F."
 
-msgid "None"
-msgstr "Ninguno"
-
 msgid "Change"
 msgstr "Cambiar"
 
@@ -516,9 +513,6 @@ msgstr "Solo al compartir con «Mis amigos emparejados», y solo a los amigos qu
 
 msgid "Tell me when a friend shares"
 msgstr "Avisarme cuando un amigo comparte"
-
-msgid "Only friends who have switched on the setting above. As long as beam runs, this PC can then be reached by your friends, and by nobody else. The public servers that connect you see its address, but not who you are or who your friends are."
-msgstr "Solo de amigos que tienen activado el ajuste de arriba. Mientras beam esté en marcha, tus amigos pueden llegar a este PC, y nadie más. Los servidores públicos que os conectan ven su dirección, pero no quién eres ni quiénes son tus amigos."
 
 msgid "Windows is set to show no notifications on this PC, so only the green dot in beam tells you."
 msgstr "Windows está configurado para no mostrar notificaciones en este PC, así que solo te avisa el punto verde de beam."
@@ -1287,3 +1281,78 @@ msgstr "beam.exe se está ejecutando en un terminal. Ciérralo y vuelve a intent
 
 msgid "{} percent of {} MB"
 msgstr "{} por ciento de {} MB"
+
+msgid "General"
+msgstr "General"
+
+msgid "Shortcuts"
+msgstr "Atajos"
+
+msgid "Search settings"
+msgstr "Buscar en los ajustes"
+
+msgid "Clear the search"
+msgstr "Borrar la búsqueda"
+
+msgid "Nothing found"
+msgstr "No se ha encontrado nada"
+
+msgid "1 setting"
+msgstr "1 ajuste"
+
+msgid "{} settings"
+msgstr "{} ajustes"
+
+msgid "No setting is called \"{}\". Try another word for it, or look through the tabs."
+msgstr "Ningún ajuste se llama \"{}\". Prueba con otra palabra o mira en las pestañas."
+
+msgid "Back to the tabs"
+msgstr "Volver a las pestañas"
+
+msgid "Set keys"
+msgstr "Elegir teclas"
+
+msgid "Only friends who have switched on \"Tell my friends when I share\". As long as beam runs, this PC can then be reached by your friends, and by nobody else. The public servers that connect you see its address, but not who you are or who your friends are."
+msgstr "Solo de amigos que tienen activado \"Avisar a mis amigos cuando comparto\". Mientras beam esté en marcha, tus amigos pueden llegar a este PC, y nadie más. Los servidores públicos que os conectan ven su dirección, pero no quién eres ni quiénes son tus amigos."
+
+msgid "dark mode light bright night day colour color appearance look design"
+msgstr "apariencia aspecto color colores oscuro claro noche modo oscuro dark"
+
+msgid "translation translate"
+msgstr "idiomas traducción traducir language"
+
+msgid "autostart startup boot login launch automatically"
+msgstr "inicio automático arrancar encender sesión autostart"
+
+msgid "tray background minimize quit exit taskbar"
+msgstr "segundo plano minimizar salir cerrar bandeja barra de tareas"
+
+msgid "bandwidth bitrate internet speed slow lag Mbps megabit"
+msgstr "ancho de banda bitrate internet velocidad lento lag Mbps megabit"
+
+msgid "sound audio call talk echo"
+msgstr "sonido audio llamada hablar eco voz"
+
+msgid "Parsec remote desktop hidden hide window"
+msgstr "Parsec escritorio remoto ocultar escondido ventana"
+
+msgid "notification notify announce message"
+msgstr "notificación notificaciones aviso mensaje"
+
+msgid "shortcut hotkey keybind keyboard"
+msgstr "atajo atajos hotkey teclado teclas combinación"
+
+msgid "sound audio silent volume"
+msgstr "sonido audio silencio volumen mute"
+
+msgid "Tailscale VPN LAN local network privacy direct"
+msgstr "Tailscale VPN LAN red local privacidad directo"
+
+msgid "server detour address iroh"
+msgstr "servidor desvío dirección iroh"
+
+msgid "update upgrade new version automatically"
+msgstr "actualizar actualización nueva versión automático update"
+
+msgid "licence license GitHub about credits"
+msgstr "licencia licencias GitHub acerca créditos"

@@ -95,7 +95,7 @@ fn closest(word: &str) -> Option<&'static str> {
 }
 
 /// Letters to add, drop, change or swap with the next one.
-fn slips(a: &str, b: &str) -> usize {
+pub fn slips(a: &str, b: &str) -> usize {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     let mut rows = vec![vec![0; b.len() + 1]; a.len() + 1];
     for i in 0..=a.len() {

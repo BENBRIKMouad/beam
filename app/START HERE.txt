@@ -26,7 +26,7 @@ PAIR (once for each friend, then neither of you needs a code again)
 
 UPDATING
   When there is a newer version, beam says so on its first page. Click it, then "Update now". Friends and settings stay.
-  Or look by hand: Settings > "Look for an update".
+  Or look by hand: Settings > About beam > "Look for an update".
 
 CLOSING
   The window closes, but beam stays beside the clock. Click its icon to open it, or right-click it and choose Quit.

@@ -436,9 +436,6 @@ msgstr "Abbrechen"
 msgid "Press the new keys now: two of Ctrl, Alt and Shift with a letter, a digit or an F key."
 msgstr "Drück jetzt die neuen Tasten: zwei von Strg, Alt und Umschalt mit einem Buchstaben, einer Ziffer oder einer F-Taste."
 
-msgid "None"
-msgstr "Keine"
-
 msgid "Change"
 msgstr "Ändern"
 
@@ -516,9 +513,6 @@ msgstr "Nur bei Übertragungen für „Meine gekoppelten Freunde“, und nur Fre
 
 msgid "Tell me when a friend shares"
 msgstr "Mir sagen, wenn ein Freund teilt"
-
-msgid "Only friends who have switched on the setting above. As long as beam runs, this PC can then be reached by your friends, and by nobody else. The public servers that connect you see its address, but not who you are or who your friends are."
-msgstr "Nur bei Freunden, die die Einstellung darüber eingeschaltet haben. Solange beam läuft, können deine Freunde diesen PC dann erreichen, sonst niemand. Die öffentlichen Server, die euch verbinden, sehen seine Adresse, aber nicht, wer du bist oder wer deine Freunde sind."
 
 msgid "Windows is set to show no notifications on this PC, so only the green dot in beam tells you."
 msgstr "Windows zeigt auf diesem PC keine Benachrichtigungen, darum sagt es dir nur der grüne Punkt in beam."
@@ -1287,3 +1281,78 @@ msgstr "beam.exe läuft in einem Terminal. Schließe es und versuche es noch ein
 
 msgid "{} percent of {} MB"
 msgstr "{} Prozent von {} MB"
+
+msgid "General"
+msgstr "Allgemein"
+
+msgid "Shortcuts"
+msgstr "Tastenkürzel"
+
+msgid "Search settings"
+msgstr "Einstellungen durchsuchen"
+
+msgid "Clear the search"
+msgstr "Suche leeren"
+
+msgid "Nothing found"
+msgstr "Nichts gefunden"
+
+msgid "1 setting"
+msgstr "1 Einstellung"
+
+msgid "{} settings"
+msgstr "{} Einstellungen"
+
+msgid "No setting is called \"{}\". Try another word for it, or look through the tabs."
+msgstr "Keine Einstellung heißt \"{}\". Versuch ein anderes Wort dafür, oder sieh die Tabs durch."
+
+msgid "Back to the tabs"
+msgstr "Zurück zu den Tabs"
+
+msgid "Set keys"
+msgstr "Festlegen"
+
+msgid "Only friends who have switched on \"Tell my friends when I share\". As long as beam runs, this PC can then be reached by your friends, and by nobody else. The public servers that connect you see its address, but not who you are or who your friends are."
+msgstr "Nur bei Freunden, die \"Meinen Freunden sagen, wenn ich teile\" eingeschaltet haben. Solange beam läuft, können deine Freunde diesen PC dann erreichen, sonst niemand. Die öffentlichen Server, die euch verbinden, sehen seine Adresse, aber nicht, wer du bist oder wer deine Freunde sind."
+
+msgid "dark mode light bright night day colour color appearance look design"
+msgstr "Design Darstellung Aussehen Farbe Farben dunkel hell Nacht Dark Mode"
+
+msgid "translation translate"
+msgstr "Sprachen Übersetzung übersetzen language"
+
+msgid "autostart startup boot login launch automatically"
+msgstr "Autostart automatisch hochfahren anmelden einschalten"
+
+msgid "tray background minimize quit exit taskbar"
+msgstr "Hintergrund minimieren beenden schließen Taskleiste Infobereich"
+
+msgid "bandwidth bitrate internet speed slow lag Mbps megabit"
+msgstr "Bandbreite Bitrate Internet Geschwindigkeit langsam Lag Mbps Megabit Hochladen"
+
+msgid "sound audio call talk echo"
+msgstr "Ton Audio Anruf Telefonieren Sprechen Echo Sprachchat"
+
+msgid "Parsec remote desktop hidden hide window"
+msgstr "Parsec Remote Desktop Fernzugriff verstecken unsichtbar Fenster"
+
+msgid "notification notify announce message"
+msgstr "Benachrichtigung Benachrichtigungen Mitteilung Nachricht Hinweis"
+
+msgid "shortcut hotkey keybind keyboard"
+msgstr "Tastenkürzel Tastenkombination Hotkey Shortcut Tastatur Tasten"
+
+msgid "sound audio silent volume"
+msgstr "Ton Audio stumm lautlos Lautstärke Mute"
+
+msgid "Tailscale VPN LAN local network privacy direct"
+msgstr "Tailscale VPN LAN lokales Netzwerk Privatsphäre Datenschutz direkt"
+
+msgid "server detour address iroh"
+msgstr "Server Umweg Adresse iroh"
+
+msgid "update upgrade new version automatically"
+msgstr "Update Aktualisierung aktualisieren neue Version automatisch"
+
+msgid "licence license GitHub about credits"
+msgstr "Lizenz Lizenzen GitHub Über Info"

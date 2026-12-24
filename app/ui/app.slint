@@ -6,12 +6,13 @@ import { Question, Waiting } from "question.slint";
 import { Watching, Controls } from "watching.slint";
 import { Say, Notice, Trouble, Help, TroublePage } from "trouble.slint";
 import { Settings, Wish, Keys, Site, Version, Stage, Broke } from "settings.slint";
+import { Index } from "index.slint";
 import { UpdatePage } from "update.slint";
 import { Welcome } from "welcome.slint";
 import { PairPage, FriendPage, Pals, Step } from "friends.slint";
 import { Words, Small, Title, Arrive } from "widgets.slint";
 
-export { Theme, Say, Notice, Trouble, Help, Way, Wish, Keys, Site, Version, Stage, Broke, Pals, Step }
+export { Theme, Index, Say, Notice, Trouble, Help, Way, Wish, Keys, Site, Version, Stage, Broke, Pals, Step }
 
 export enum Page { home, picker, sharing, waiting, trouble, settings, pair, friend, welcome, update }
 
@@ -28,6 +29,7 @@ export component MainWindow inherits Window {
     // Nothing has been left yet, so there is no direction to come from.
     property <bool> first: true;
     changed page => {
+        if root.page != Page.settings { Wish.search = ""; }
         root.first = false;
         root.went(root.page);
     }
@@ -215,6 +217,7 @@ export component MainWindow inherits Window {
         Settings {
             back => { root.page = Page.home; }
             update => { root.page = Page.update; }
+            types(text) => { root.types(text) }
         }
     }
     if page == Page.pair: Arrive {

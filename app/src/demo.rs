@@ -10,7 +10,7 @@ use slint::{ComponentHandle, Image, LogicalPosition, Model, ModelRc, SharedStrin
 use std::path::PathBuf;
 use std::rc::Rc;
 
-pub const SCREENS: [&str; 76] = [
+pub const SCREENS: [&str; 81] = [
     "home",
     "home-empty",
     "home-code",
@@ -75,10 +75,15 @@ pub const SCREENS: [&str; 76] = [
     "now-seen",
     "now-notice",
     "now-settings",
-    // The same page further down.
-    "now-settings-2",
-    "now-settings-3",
-    "now-settings-4",
+    "now-settings-sharing",
+    "now-settings-friends",
+    "now-settings-shortcuts",
+    "now-settings-connection",
+    "now-settings-about",
+    "now-settings-found",
+    "now-settings-nothing",
+    // As small as the window gets.
+    "now-settings-narrow",
     "now-taken",
     "now-private",
     "now-looking",
@@ -192,6 +197,7 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
     let (windows, monitors, game) = sources();
     let sharing = if screen == "home-sharing" { ["Ben".to_string()].into() } else { std::collections::HashSet::new() };
     show_settings(&window, &Settings::default());
+    find::connect(&window);
     window.set_windows(windows);
     window.set_monitors(monitors);
     window.set_preview(game);
@@ -227,10 +233,30 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         s if s.starts_with("now-settings") => {
             window.set_page(Page::Settings);
             let wish = window.global::<Wish>();
-            wish.set_open(if s == "now-settings" { "" } else { "Ctrl+Alt+B" }.into());
-            wish.set_updates(s == "now-settings-4");
+            wish.set_open("Ctrl+Alt+B".into());
+            wish.set_updates(s == "now-settings-about");
             wish.set_newer("0.9.0".into());
-            wish.set_version(if s == "now-settings-4" { Version::Newer } else { Version::Unasked });
+            wish.set_version(if s == "now-settings-about" { Version::Newer } else { Version::Unasked });
+            if s == "now-settings-narrow" {
+                wish.set_mute("Ctrl+Alt+F12".into());
+                window.window().set_size(slint::LogicalSize::new(760.0, 560.0));
+            }
+            wish.set_tab(match s {
+                "now-settings-sharing" => 1,
+                "now-settings-friends" => 2,
+                "now-settings-shortcuts" | "now-settings-narrow" => 3,
+                "now-settings-connection" => 4,
+                "now-settings-about" => 5,
+                _ => 0,
+            });
+            wish.set_search(
+                match s {
+                    "now-settings-found" => "share",
+                    "now-settings-nothing" => "submarine",
+                    _ => "",
+                }
+                .into(),
+            );
         }
         "home-newer" => {
             window.global::<Wish>().set_newer("0.9.0".into());
@@ -272,9 +298,7 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         "now-taken" => {
             window.set_page(Page::Settings);
             let wish = window.global::<Wish>();
-            wish.set_visible(true);
-            wish.set_upload(4);
-            wish.set_voice(2);
+            wish.set_tab(3);
             wish.set_keys_noted(Keys::Pause);
             wish.set_keys_note(window.global::<Say>().invoke_keys_taken("Ctrl+Shift+F9".into()));
         }
@@ -473,16 +497,21 @@ fn controls_window(screen: &str) -> Result<ControlsWindow> {
 pub fn frames() -> Result<()> {
     let window = main_window("home", Motion::Always)?;
     let weak = window.as_weak();
-    motion::measure(&window, 32, move |turn| {
+    motion::measure(&window, 39, move |turn| {
         let w = weak.unwrap();
-        match turn % 8 {
+        let wish = w.global::<Wish>();
+        match turn % 13 {
             0 => w.set_page(Page::Picker),
             1 => w.set_chosen((w.get_chosen() + 1) % 4),
             2 => w.invoke_go(),
             3 | 4 => w.invoke_pause(),
             5 => set_viewers(&w, 4),
             6 => remove(&w, 1),
-            _ => w.invoke_stop(),
+            7 => w.invoke_stop(),
+            8 => w.set_page(Page::Settings),
+            9 | 10 => wish.set_tab((wish.get_tab() + 1) % 6),
+            11 => wish.set_search("share".into()),
+            _ => w.set_page(Page::Home),
         }
     })
 }
@@ -545,14 +574,8 @@ fn finish(screen: &str, window: &(impl ComponentHandle + 'static), picture: Opti
         let send = |event| _ = window.window().dispatch_event_with_result(event);
         match &screen[..] {
             "watching-names" => send(WindowEvent::PointerMoved { position: LogicalPosition::new(988.0, 406.0) }),
-            "home-keys" | "picker-keys" | "now-settings-2" | "now-settings-3" | "now-settings-4" => {
-                let times = match &screen[..] {
-                    "home-keys" => 2,
-                    "picker-keys" => 8,
-                    "now-settings-2" => 21,
-                    "now-settings-3" => 30,
-                    _ => 38,
-                };
+            "home-keys" | "picker-keys" => {
+                let times = if screen == "home-keys" { 2 } else { 8 };
                 for _ in 0..times {
                     send(WindowEvent::KeyPressed { text: Key::Tab.into() });
                     send(WindowEvent::KeyReleased { text: Key::Tab.into() });
@@ -607,7 +630,7 @@ mod tests {
     fn targets(root: &impl ElementRoot) -> Vec<(String, LogicalPosition)> {
         use AccessibleRole::*;
         let all = root.root_element().query_descendants().find_all().into_iter();
-        all.filter(|e| matches!(e.accessible_role(), Some(Button | Checkbox | RadioButton | Slider)))
+        all.filter(|e| matches!(e.accessible_role(), Some(Button | Checkbox | RadioButton | Slider | Tab)))
             .map(|e| {
                 let (corner, size) = (e.absolute_position(), e.size());
                 let middle = LogicalPosition::new(corner.x + size.width / 2.0, corner.y + size.height / 2.0);
@@ -665,6 +688,7 @@ mod tests {
                     ("start", wish.get_start()),
                     ("updates", wish.get_updates()),
                     ("quits", !wish.get_tray()),
+                    ("updates off", !wish.get_updates() && wish.get_tab() == 5),
                 ];
                 let one = [
                     ("upload", wish.get_upload()),
@@ -688,7 +712,12 @@ mod tests {
             let before =
                 (window.get_page(), window.get_chosen(), window.get_friends_only(), window.get_sound(), window.get_copied());
             let (asks, sure) = (window.get_ask(), window.get_sure());
+            let place = |window: &MainWindow| (window.global::<Wish>().get_tab(), window.global::<Wish>().get_search());
+            let was = place(&window);
             act(&window, time);
+            if place(&window) != was {
+                *said.borrow_mut() = format!("tab {}", place(&window).0);
+            }
             let doors = [(sure != window.get_sure(), "sure", !sure), (asks != window.get_ask(), "asks", !asks)];
             let doors: Vec<String> = doors.iter().filter(|d| d.0).map(|d| format!("{} {}", d.1, d.2)).collect();
             if !doors.is_empty() {
@@ -809,25 +838,17 @@ mod tests {
         has(&enter("picker", 20), &picker);
         has(&enter("sharing", 10), &["copied", "shrink", "pause", "page Picker", "stop"]);
         has(&enter("now-home", 6), &["page Settings"]);
-        let settings = [
-            "page Home",
-            "listen Pause",
-            "listen Open",
-            "listen Mute",
-            "visible",
-            "private",
-            "tell",
-            "hear",
-            "start",
-            "quits",
-            "upload 6",
-            "voice 8",
-            "theme 2",
-            "language 4",
-            "visit Beam",
-        ];
-        has(&space("now-settings", 40), &settings);
-        has(&space("now-settings-4", 42), &["without Open", "page Update", "visit Beam"]);
+        // Of several that belong together, Tab only gets to one, see below.
+        has(&space("now-settings", 9), &["page Home", "start", "quits"]);
+        has(&space("now-settings-sharing", 9), &["visible"]);
+        has(&space("now-settings-friends", 9), &["tell", "hear"]);
+        has(&space("now-settings-shortcuts", 9), &["listen Pause", "listen Open", "without Open", "listen Mute"]);
+        has(&space("now-settings-connection", 9), &["private"]);
+        has(&space("now-settings-about", 9), &["updates off", "page Update", "visit Beam"]);
+        // What was found works right there, and nothing else is on the page.
+        has(&space("now-settings-found", 9), &["visible", "tell", "hear"]);
+        assert!(!space("now-settings-found", 9).contains(&"start".to_string()));
+        has(&space("now-settings-nothing", 9), &["tab 0"]);
         has(&enter("home-newer", 8), &["page Update"]);
         has(&enter("update", 4), &["update", "visit Releases", "page Home"]);
         has(&enter("update-getting", 4), &["stop update"]);
@@ -839,6 +860,144 @@ mod tests {
         has(&space("now-door", 26), &["asks true", "sure true"]);
         has(&space("now-sure", 20), &["go", "sure false, asks true"]);
         has(&enter("waiting", 3), &["page Home"]);
+    }
+
+    #[test]
+    fn the_tabs_and_the_search_work_with_the_mouse() {
+        init_no_event_loop();
+        let tabs = ["General", "Sharing", "Friends", "Shortcuts", "Connection", "About beam"];
+        let window = main_window("now-settings", Motion::Never).unwrap();
+        started(window.window(), 920.0, 660.0);
+        let wish = window.global::<Wish>();
+        for searched in ["", "share"] {
+            for (i, tab) in tabs.iter().enumerate() {
+                wish.set_search(searched.into());
+                let place = targets(&window).into_iter().find(|(name, _)| name == tab).unwrap().1;
+                click(window.window(), place);
+                assert_eq!((wish.get_tab(), wish.get_search().as_str()), (i as i32, ""));
+            }
+        }
+        // Everything there is can be clicked on its tab, down to the last of several.
+        for (screen, wanted) in [
+            ("now-settings", vec!["theme 1", "theme 2", "language 4", "start", "quits"]),
+            ("now-settings-sharing", vec!["upload 6", "voice 8", "visible"]),
+            ("now-settings-friends", vec!["tell", "hear"]),
+            ("now-settings-shortcuts", vec!["listen Pause", "without Open"]),
+            ("now-settings-connection", vec!["private"]),
+            ("now-settings-about", vec!["updates off", "page Update", "visit Beam"]),
+            ("now-settings-nothing", vec!["tab 0"]),
+        ] {
+            has(&clicks(screen), &wanted);
+        }
+    }
+
+    #[test]
+    fn the_tabs_and_the_search_work_with_the_keyboard() {
+        init_no_event_loop();
+        let window = main_window("now-settings", Motion::Never).unwrap();
+        started(window.window(), 920.0, 660.0);
+        let wish = window.global::<Wish>();
+        let at = |tab: i32, search: &str| assert_eq!((wish.get_tab(), wish.get_search().as_str()), (tab, search));
+        let settle = || i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(20));
+        let key = |key: Key| {
+            press(window.window(), key);
+            settle();
+        };
+        let with_control = |key: Key| {
+            let held: SharedString = Key::Control.into();
+            window.window().dispatch_event(WindowEvent::KeyPressed { text: held.clone() });
+            press(window.window(), key);
+            window.window().dispatch_event(WindowEvent::KeyReleased { text: held });
+            settle();
+        };
+        settle();
+        // Tab goes past the way back and the search to the tabs, and the arrows from one to the next, all around.
+        (0..3).for_each(|_| key(Key::Tab));
+        for tab in [1, 2, 3, 4, 5, 0] {
+            key(Key::DownArrow);
+            at(tab, "");
+        }
+        key(Key::UpArrow);
+        at(5, "");
+        with_control(Key::Tab);
+        at(0, "");
+        // The next stop is the theme, all of which the arrows reach.
+        key(Key::Home);
+        key(Key::Tab);
+        for theme in [1, 2, 0] {
+            key(Key::RightArrow);
+            assert_eq!(wish.get_theme(), theme);
+        }
+        // Letters search from anywhere, and Enter goes to what was found.
+        press(window.window(), "p");
+        press(window.window(), "r");
+        press(window.window(), "i");
+        at(0, "pri");
+        settle();
+        key(Key::Return);
+        key(Key::Space);
+        assert!(wish.get_private());
+        // Escape first ends the search, and only then goes back.
+        key(Key::Escape);
+        at(0, "");
+        assert_eq!(window.get_page(), Page::Settings);
+        key(Key::Escape);
+        assert_eq!(window.get_page(), Page::Home);
+        // The tab is still open the next time, and what was searched for is gone.
+        wish.set_tab(2);
+        window.set_page(Page::Settings);
+        settle();
+        press(window.window(), "x");
+        window.set_page(Page::Home);
+        settle();
+        at(2, "");
+    }
+
+    /// The middle of the first thing with this name, whatever it is.
+    fn middle(window: &MainWindow, name: &str) -> LogicalPosition {
+        let mut all = window.root_element().query_descendants().find_all().into_iter();
+        let e = all.find(|e| e.accessible_label().is_some_and(|label| label == name)).unwrap();
+        LogicalPosition::new(e.absolute_position().x + e.size().width / 2.0, e.absolute_position().y + e.size().height / 2.0)
+    }
+
+    #[test]
+    fn the_name_of_a_switch_switches_too() {
+        init_no_event_loop();
+        let window = main_window("now-settings-connection", Motion::Never).unwrap();
+        started(window.window(), 920.0, 660.0);
+        let place = middle(&window, "Private mode");
+        assert!(place.x < 600.0);
+        click(window.window(), place);
+        assert!(window.global::<Wish>().get_private());
+    }
+
+    #[test]
+    fn a_long_tab_can_be_pulled_along() {
+        init_no_event_loop();
+        let window = main_window("now-settings-sharing", Motion::Never).unwrap();
+        started(window.window(), 920.0, 600.0);
+        let place = || middle(&window, "Upload limit: 80 Mbps").y;
+        let (before, button) = (place(), PointerEventButton::Left);
+        let at = |y| LogicalPosition::new(914.0, y);
+        window.window().dispatch_event(WindowEvent::PointerMoved { position: at(200.0) });
+        window.window().dispatch_event(WindowEvent::PointerPressed { position: at(200.0), button });
+        for y in [220.0, 240.0, 500.0] {
+            window.window().dispatch_event(WindowEvent::PointerMoved { position: at(y) });
+        }
+        assert!(place() < before - 60.0, "{before} {}", place());
+        window.window().dispatch_event(WindowEvent::PointerMoved { position: at(100.0) });
+        assert_eq!(place(), before);
+        window.window().dispatch_event(WindowEvent::PointerReleased { position: at(100.0), button });
+    }
+
+    #[test]
+    fn new_keys_are_not_searched_for() {
+        init_no_event_loop();
+        let window = main_window("now-settings-shortcuts", Motion::Never).unwrap();
+        started(window.window(), 920.0, 660.0);
+        window.global::<Wish>().set_listening(Keys::Pause);
+        press(window.window(), "k");
+        assert_eq!(window.global::<Wish>().get_search(), "");
     }
 
     #[test]
@@ -968,7 +1127,7 @@ mod tests {
         let mut names = Vec::new();
         for element in root.root_element().query_descendants().find_all() {
             use AccessibleRole::*;
-            let Some(Button | Checkbox | RadioButton | Slider | TextInput) = element.accessible_role() else { continue };
+            let Some(Button | Checkbox | RadioButton | Slider | Tab | TextInput) = element.accessible_role() else { continue };
             let name = element.accessible_label().unwrap_or_default().to_string();
             assert!(!name.is_empty(), "something without a name on {screen}");
             let height = element.size().height;

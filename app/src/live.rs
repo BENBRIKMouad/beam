@@ -3,6 +3,7 @@
 //! All of this runs on the one thread that has the windows. The engine shares and watches on threads of its own, which
 //! never wait for this one.
 use crate::code::{self, Typed};
+use crate::find;
 use crate::motion::{self, Light, Motion};
 use crate::overlay::Overlay;
 use crate::picks::{self, Choices, Found, Looker, Picks, Seen};
@@ -49,7 +50,12 @@ fn later(act: impl FnOnce(&App) + Send + 'static) {
 /// Puts the settings onto their page.
 pub fn show_settings(window: &MainWindow, settings: &Settings) {
     let wish = window.global::<Wish>();
-    wish.set_voices(ModelRc::new(VecModel::from_iter(VOICES.map(|v| v.0.into()))));
+    // The lists are made once. A new one would take the keyboard away from whoever is in it.
+    if wish.get_voices().row_count() != VOICES.len() {
+        wish.set_voices(ModelRc::new(VecModel::from_iter(VOICES.map(|v| v.0.into()))));
+    }
+    wish.set_all_voices(VOICES.map(|v| v.0).join(" ").into());
+    wish.set_all_languages(LANGUAGES.map(|l| l.0).join(" ").into());
     wish.set_visible(settings.visible);
     wish.set_private(settings.private);
     wish.set_upload(UPLOADS.iter().position(|u| *u == settings.upload).unwrap_or(0) as i32);
@@ -65,7 +71,10 @@ pub fn show_settings(window: &MainWindow, settings: &Settings) {
     wish.set_start(settings.start);
     let languages = LANGUAGES.iter().map(|l| l.0.into());
     let first = window.global::<Say>().invoke_as_windows();
-    wish.set_languages(ModelRc::new(VecModel::from_iter([first].into_iter().chain(languages))));
+    match wish.get_languages() {
+        all if all.row_count() == LANGUAGES.len() + 1 => all.set_row_data(0, first),
+        _ => wish.set_languages(ModelRc::new(VecModel::from_iter([first].into_iter().chain(languages)))),
+    }
     wish.set_language(settings.language.map_or(0, |n| n as i32 + 1));
     wish.set_relay(settings.relay.as_str().into());
     wish.set_relay_used(settings.relay.as_str().into());
@@ -361,6 +370,7 @@ impl App {
         wish.on_update(|| later(App::update));
         wish.on_stop_update(|| later(App::stop_update));
         w.on_types(|text| code::types(&text));
+        find::connect(w);
         w.window().on_close_requested(|| {
             later(App::close);
             slint::CloseRequestResponse::KeepWindowShown

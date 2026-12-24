@@ -436,9 +436,6 @@ msgstr "Annuler"
 msgid "Press the new keys now: two of Ctrl, Alt and Shift with a letter, a digit or an F key."
 msgstr "Appuie maintenant sur les nouvelles touches : deux parmi Ctrl, Alt et Maj avec une lettre, un chiffre ou une touche F."
 
-msgid "None"
-msgstr "Aucun"
-
 msgid "Change"
 msgstr "Changer"
 
@@ -517,9 +514,6 @@ msgstr "Seulement pour les partages avec « Mes amis associés », et seulement 
 msgid "Tell me when a friend shares"
 msgstr "Me prévenir quand un ami partage"
 
-msgid "Only friends who have switched on the setting above. As long as beam runs, this PC can then be reached by your friends, and by nobody else. The public servers that connect you see its address, but not who you are or who your friends are."
-msgstr "Seulement les amis qui ont activé le réglage ci-dessus. Tant que beam fonctionne, tes amis peuvent alors joindre ce PC, et personne d'autre. Les serveurs publics qui vous relient voient son adresse, mais pas qui tu es ni qui sont tes amis."
-
 msgid "Windows is set to show no notifications on this PC, so only the green dot in beam tells you."
 msgstr "Windows est réglé pour ne pas afficher de notifications sur ce PC, donc seul le point vert dans beam te prévient."
 
@@ -563,7 +557,7 @@ msgid "What lies over a video is always dark."
 msgstr "Ce qui se trouve sur une vidéo est toujours sombre."
 
 msgid "As Windows"
-msgstr "Comme Windows"
+msgstr "Selon Windows"
 
 msgid "Dark"
 msgstr "Sombre"
@@ -1287,3 +1281,78 @@ msgstr "beam.exe tourne dans un terminal. Fermez-le, puis réessayez. Rien n'a �
 
 msgid "{} percent of {} MB"
 msgstr "{} pour cent de {} Mo"
+
+msgid "General"
+msgstr "Général"
+
+msgid "Shortcuts"
+msgstr "Raccourcis"
+
+msgid "Search settings"
+msgstr "Rechercher dans les réglages"
+
+msgid "Clear the search"
+msgstr "Effacer la recherche"
+
+msgid "Nothing found"
+msgstr "Rien trouvé"
+
+msgid "1 setting"
+msgstr "1 réglage"
+
+msgid "{} settings"
+msgstr "{} réglages"
+
+msgid "No setting is called \"{}\". Try another word for it, or look through the tabs."
+msgstr "Aucun réglage ne s'appelle \"{}\". Essaie un autre mot, ou parcours les onglets."
+
+msgid "Back to the tabs"
+msgstr "Retour aux onglets"
+
+msgid "Set keys"
+msgstr "Choisir"
+
+msgid "Only friends who have switched on \"Tell my friends when I share\". As long as beam runs, this PC can then be reached by your friends, and by nobody else. The public servers that connect you see its address, but not who you are or who your friends are."
+msgstr "Seulement les amis qui ont activé \"Prévenir mes amis quand je partage\". Tant que beam fonctionne, tes amis peuvent alors joindre ce PC, et personne d'autre. Les serveurs publics qui vous relient voient son adresse, mais pas qui tu es ni qui sont tes amis."
+
+msgid "dark mode light bright night day colour color appearance look design"
+msgstr "apparence aspect couleur couleurs sombre clair nuit mode sombre dark"
+
+msgid "translation translate"
+msgstr "langues traduction traduire language"
+
+msgid "autostart startup boot login launch automatically"
+msgstr "démarrage automatique allumer session autostart"
+
+msgid "tray background minimize quit exit taskbar"
+msgstr "arrière-plan réduire quitter fermer barre des tâches"
+
+msgid "bandwidth bitrate internet speed slow lag Mbps megabit"
+msgstr "bande passante débit internet vitesse lent lag Mbps mégabit"
+
+msgid "sound audio call talk echo"
+msgstr "son audio appel parler écho vocal"
+
+msgid "Parsec remote desktop hidden hide window"
+msgstr "Parsec bureau à distance masquer caché fenêtre"
+
+msgid "notification notify announce message"
+msgstr "notification notifications avis message"
+
+msgid "shortcut hotkey keybind keyboard"
+msgstr "raccourci raccourcis hotkey clavier touches combinaison"
+
+msgid "sound audio silent volume"
+msgstr "son audio muet silence volume mute"
+
+msgid "Tailscale VPN LAN local network privacy direct"
+msgstr "Tailscale VPN LAN réseau local vie privée confidentialité direct"
+
+msgid "server detour address iroh"
+msgstr "serveur détour adresse iroh"
+
+msgid "update upgrade new version automatically"
+msgstr "mise à jour mettre à jour nouvelle version automatique update"
+
+msgid "licence license GitHub about credits"
+msgstr "licence licences GitHub à propos crédits"

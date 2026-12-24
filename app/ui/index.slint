@@ -1,0 +1,101 @@
+import { Wish } from "wish.slint";
+import { Icons } from "icons.slint";
+
+// A setting, as the page and the search know it. `n` is its place in the list, and `words` are others that mean the same.
+export struct Entry { n: int, tab: int, name: string, about: string, words: string }
+export struct Tab { name: string, icon: string }
+// What fits what was typed: which entries, how many on each tab, and the first of them.
+export struct Hits { on: bool, shown: [bool], tabs: [int], count: int, first: int }
+// A part of a name that was typed, and what stands before it.
+export struct Mark { before: string, hit: string }
+
+// Every setting there is, tab by tab. What is not in here cannot be found.
+export global Index {
+    pure callback find([Entry], string) -> Hits;
+    pure callback marks(string, string) -> [Mark];
+    // "Ctrl+Alt+P" as three keys.
+    pure callback caps(string) -> [string];
+
+    out property <[Tab]> tabs: [
+        { name: @tr("General"), icon: Icons.settings },
+        { name: @tr("Sharing"), icon: Icons.monitor },
+        { name: @tr("Friends"), icon: Icons.people },
+        { name: @tr("Shortcuts"), icon: Icons.keyboard },
+        { name: @tr("Connection"), icon: Icons.connection },
+        { name: @tr("About beam"), icon: Icons.about },
+    ];
+
+    out property <Entry> theme: { n: 0, tab: 0,
+        name: @tr("Theme"),
+        about: @tr("What lies over a video is always dark."),
+        words: @tr("dark mode light bright night day colour color appearance look design") };
+    out property <Entry> language: { n: 1, tab: 0,
+        name: @tr("Language"),
+        about: @tr("Everything but English was translated by a machine, and no speaker has checked it yet."),
+        words: @tr("translation translate") + " " + Wish.all-languages };
+    out property <Entry> start: { n: 2, tab: 0,
+        name: @tr("Start with Windows"),
+        about: @tr("Beside the clock, without a window."),
+        words: @tr("autostart startup boot login launch automatically") };
+    out property <Entry> tray: { n: 3, tab: 0,
+        name: @tr("Keep running when I close the window"),
+        about: @tr("beam stays beside the clock then, where a menu ends it. While you share, a small bar stays as well."),
+        words: @tr("tray background minimize quit exit taskbar") };
+
+    out property <Entry> upload: { n: 4, tab: 1,
+        name: @tr("Upload limit"),
+        about: @tr("For everyone who watches together, so that your game or call has enough left. The picture gets simpler rather than going over it."),
+        words: @tr("bandwidth bitrate internet speed slow lag Mbps megabit") };
+    out property <Entry> voice: { n: 5, tab: 1,
+        name: @tr("Voice app to leave out"),
+        about: @tr("Where you talk with your friends. When you share a monitor, its sound is not sent, so that they do not hear themselves. Windows can leave out only one program at a time."),
+        words: @tr("sound audio call talk echo") + " " + Wish.all-voices };
+    out property <Entry> visible: { n: 6, tab: 1,
+        name: @tr("Keep beam visible while I share a monitor"),
+        about: @tr("For using this PC from afar, through Parsec for example. Without it, beam cannot be seen there during such a share."),
+        words: @tr("Parsec remote desktop hidden hide window") };
+
+    out property <Entry> tell: { n: 7, tab: 2,
+        name: @tr("Tell my friends when I share"),
+        about: @tr("Only for shares with My paired friends, and only friends who want to hear of it. They learn nothing but that you are sharing now. Counts from the next share on."),
+        words: @tr("notification notify announce message") };
+    out property <Entry> hear: { n: 8, tab: 2,
+        name: @tr("Tell me when a friend shares"),
+        about: @tr("Only friends who have switched on \"Tell my friends when I share\". As long as beam runs, this PC can then be reached by your friends, and by nobody else. The public servers that connect you see its address, but not who you are or who your friends are."),
+        words: @tr("notification notify announce message") };
+
+    out property <Entry> pause: { n: 9, tab: 3,
+        name: @tr("Pause shortcut"),
+        about: @tr("Works in every program while you share. Viewers see black and hear nothing until you press it again."),
+        words: @tr("shortcut hotkey keybind keyboard") };
+    out property <Entry> open: { n: 10, tab: 3,
+        name: @tr("Shortcut to open beam"),
+        about: @tr("Brings this window to the front, from any program."),
+        words: @tr("shortcut hotkey keybind keyboard") };
+    out property <Entry> mute: { n: 11, tab: 3,
+        name: @tr("Shortcut to mute what I watch"),
+        about: @tr("Silences the friend you watch, from any program. Press it again to hear them."),
+        words: @tr("shortcut hotkey keybind keyboard") + " " + @tr("sound audio silent volume") };
+
+    out property <Entry> private: { n: 12, tab: 4,
+        name: @tr("Private mode"),
+        about: @tr("Only through Tailscale or your local network, without any public server, for sharing and for watching. A code alone is not enough then: beam also gives your friend an address, and you need theirs. Counts from the next share on."),
+        words: @tr("Tailscale VPN LAN local network privacy direct") };
+    out property <Entry> relay: { n: 13, tab: 4,
+        name: @tr("Relay of your own"),
+        about: @tr("A relay connects two PCs that cannot reach each other directly. It never sees the picture, but the addresses of both. If you have a server for iroh relays, type its address here, and your friend does the same. Empty means the public ones."),
+        words: @tr("server detour address iroh") };
+
+    out property <Entry> updates: { n: 14, tab: 5,
+        name: @tr("Look for new versions"),
+        about: @tr("Once a day, beam asks GitHub for the number of the newest version. GitHub sees the address of this PC then. Nothing is downloaded before you click."),
+        words: @tr("update upgrade new version automatically") };
+    out property <Entry> about: { n: 15, tab: 5,
+        name: @tr("beam {}", Wish.here),
+        about: @tr("No account, no ads, and nothing is counted. Made with Rust, Slint, iroh and FFmpeg. Their licences lie next to beam-app.exe."),
+        words: @tr("update upgrade new version automatically") + " " + @tr("licence license GitHub about credits") };
+
+    out property <[Entry]> all: [
+        theme, language, start, tray, upload, voice, visible, tell, hear, pause, open, mute, private, relay, updates, about
+    ];
+}

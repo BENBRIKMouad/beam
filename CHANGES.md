@@ -1,5 +1,11 @@
 # What is new
 
+## 0.3.0
+
+- **Settings have tabs and a search.** Just type, or press Ctrl+F. It knows other words for the same thing, such as "hotkey" or "dark mode", forgives a typo, and what it finds can be changed right there.
+- The theme is chosen by a picture of it, and a click on the name of a switch switches it too.
+- Arrow keys go through the tabs and through every choice, and Ctrl+Tab to the next tab.
+
 ## 0.2.1
 
 Nothing new to see. It is there to show that the update button works between two versions that are out.
