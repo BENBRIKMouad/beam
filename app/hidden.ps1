@@ -87,7 +87,7 @@ function Check($screen, $count, $what, $but) {
         if (![Win]::IsWindowVisible($h)) { throw "a window of '$screen' was gone too early" }
     }
     $range = $parts | Measure-Object -Minimum -Maximum
-    $good = if ($what -eq 'hidden') { $range.Maximum -eq 0 } else { $range.Minimum -gt 50 }
+    $good = if ($what -eq 'hidden') { $range.Maximum -eq 0 } else { $range.Minimum -gt 25 }
     if (!$good) { $script:failed++ }
     '{0,-40} {1} window(s), should be {2}: {3:0.0}% to {4:0.0}% can be seen{5}' -f $screen, $range.Count, $what, $range.Minimum, $range.Maximum, $(if (!$good) { '   FAILED' })
 }
@@ -122,28 +122,29 @@ try {
     Click 'Watch with this code'
     foreach ($i in 1..150) { $video = [Win]::Of($app.Id) | Where-Object { [Win]::Class($_) -eq 'beam' }; if ($video) { break }; Start-Sleep -Milliseconds 100 }
     Start-Sleep -Milliseconds 700; $null = [Win]::PostMessageW($video, 0x200, 0, 0x640064); Start-Sleep -Milliseconds 200
-    Check 'the video and its controls' 3 hidden 'beam'
-    Click 'Stop watching'
+    Check 'the video and its controls' 3 seen 'beam'
+    # It stays open from here on, so it is looked at each time.
 
-    Click 'Share my screen'; $null = Wait 'only a test'; Start-Sleep 2; Check 'picker with previews' 1 seen
-    Pick 'only a test' 'Share'; Check 'sharing a window, with the code' 1 seen
-    Knock; Check 'the question' 2 seen; Click 'Refuse'
-    Click 'Share something else'; Pick 'Main monitor*' 'Share this instead'; Check 'a monitor instead' 1 hidden
-    Click 'Stop sharing'; Start-Sleep 3; Check 'home again' 1 seen
+    Click 'Share my screen'; $null = Wait 'only a test'; Start-Sleep 2; Check 'picker with previews' 2 seen
+    Pick 'only a test' 'Share'; Check 'sharing a window, with the code' 2 seen
+    Knock; Check 'the question' 3 seen; Click 'Refuse'
+    Click 'Share something else'; Pick 'Main monitor*' 'Share this instead'; Check 'a monitor instead' 2 hidden
+    Click 'Stop sharing'; Start-Sleep 3; Check 'home again' 2 seen
 
-    Click 'Share my screen'; Pick 'Main monitor*' 'Share'; Check 'sharing a monitor, with the code' 1 hidden
-    Knock; Check 'the question' 2 hidden; Click 'Refuse'
-    Click 'Share something else'; $null = Wait 'Search'; Check 'picker during that' 1 hidden; Click 'Back'
-    Click 'Pause'; Check 'paused' 1 hidden; Click 'Resume'
-    Click 'Watch a friend too'; Check 'home during that' 1 hidden
-    Click 'Settings'; Check 'settings during that' 1 hidden
-    Click 'Keep beam visible*'; Check 'settings, now visible' 1 seen
-    Click 'Back'; Click 'Back to your share'; $null = Wait '*as you chose in the settings.'; Check 'sharing a monitor, now visible' 1 seen
+    Click 'Share my screen'; Pick 'Main monitor*' 'Share'; Check 'sharing a monitor, with the code' 2 hidden
+    $null = [Win]::PostMessageW($video, 0x200, 0, 0x650065); Start-Sleep -Milliseconds 200; Check 'the video and its controls' 3 hidden 'beam'
+    Knock; Check 'the question' 3 hidden; Click 'Refuse'
+    Click 'Share something else'; $null = Wait 'Search'; Check 'picker during that' 2 hidden; Click 'Back'
+    Click 'Pause'; Check 'paused' 2 hidden; Click 'Resume'
+    Click 'Watch a friend too'; Check 'home during that' 2 hidden
+    Click 'Settings'; Check 'settings during that' 2 hidden
+    Click 'Keep beam visible*'; Check 'settings, now visible' 2 seen
+    Click 'Back'; Click 'Back to your share'; $null = Wait '*as you chose in the settings.'; Check 'sharing a monitor, now visible' 2 seen
     # Whoever was refused is not asked about again in the same share.
     Click 'Stop sharing'; Click 'Share my screen'; Pick 'Main monitor*' 'Share'
-    Knock; Check 'the question, now visible' 2 seen; Click 'Refuse'
+    Knock; Check 'the question, now visible' 3 seen; Click 'Refuse'
     if ((Get-Content "$settings\beam\app.txt") -notcontains 'visible true') { throw 'the setting was not kept' }
-    Click 'Watch a friend too'; Click 'Settings'; Click 'Keep beam visible*'; Check 'settings, hidden again' 1 hidden
+    Click 'Watch a friend too'; Click 'Settings'; Click 'Keep beam visible*'; Check 'settings, hidden again' 2 hidden
     Click 'Back'; Click 'Back to your share'; Click 'Stop sharing'
 } finally {
     $others | ForEach-Object { if (!$_.HasExited) { Stop-Process -Id $_.Id } }

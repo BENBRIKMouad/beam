@@ -41,13 +41,22 @@ impl Overlay {
     }
 
     /// The window exists now, and has been shown to nobody yet.
-    pub fn ready(&self, handle: isize) {
+    pub fn ready(&self, handle: isize, hide: bool) {
         self.handle.set(Some(handle));
+        // The engine makes the video so that nothing can capture it. From here on, that is up to the app.
+        self.cover(hide);
         native::cover_foot(handle, self.video, HEIGHT);
         // Slint draws only what it takes to be visible.
         _ = self.window.show();
         native::keep_aside(handle);
         self.stir();
+    }
+
+    /// Keeps the video and these out of whatever captures the screen, or not.
+    pub fn cover(&self, hide: bool) {
+        for window in self.handle.get().into_iter().chain([self.video]) {
+            native::hide_from_capture(window, hide);
+        }
     }
 
     /// Shows them, for as long as something goes on.

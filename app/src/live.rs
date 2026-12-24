@@ -442,6 +442,10 @@ impl App {
         if let Some(asking) = self.share.borrow().as_ref().and_then(|s| s.asking.as_ref()) {
             done(asking.window.window());
         }
+        // The video too. Someone who shares and watches at once would show it to itself without end.
+        if let Some(overlay) = self.watch.borrow().as_ref().and_then(|w| w.overlay.as_ref()) {
+            overlay.cover(hide);
+        }
     }
 
     fn share(&self, options: Options, state: Sharing, code: String, monitor: bool) {
@@ -731,9 +735,8 @@ impl App {
         slint::spawn_local(async move {
             let Some(overlay) = weak.upgrade() else { return };
             if let Some(handle) = native::made(overlay.window.window()).await {
-                // Always, like the video itself, which would show itself without end if the monitor is shared too.
-                native::hide_from_capture(handle, true);
-                overlay.ready(handle);
+                let Some(app) = APP.with_borrow(Weak::upgrade) else { return };
+                overlay.ready(handle, app.covers());
             }
         })?;
         Ok(overlay)
