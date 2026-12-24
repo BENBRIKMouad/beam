@@ -167,6 +167,8 @@ pub struct Capture {
 struct Feed {
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
+    /// For a single picture.
+    brief: bool,
 }
 
 impl Feed {
@@ -181,25 +183,43 @@ impl Feed {
         let event = arrived.clone();
         pool.FrameArrived(&TypedEventHandler::new(move |_, _| unsafe { SetEvent(event.0) }))?;
         session.StartCapture()?;
-        Ok(Self { pool, session })
+        Ok(Self { pool, session, brief: false })
     }
 }
 
 impl Drop for Feed {
     fn drop(&mut self) {
-        _ = self.session.Close();
-        _ = self.pool.Close();
+        let (session, pool) = (self.session.clone(), self.pool.clone());
+        let close = move || {
+            _ = session.Close();
+            _ = pool.Close();
+        };
+        // On rare occasions, Windows never comes back from this when the window is gone. That must not keep a share
+        // from ending.
+        if self.brief { close() } else { _ = std::thread::spawn(close) }
     }
 }
 
 impl Capture {
     pub fn new(gpu: &Gpu, target: &Target, fps: u32) -> Result<Self> {
-        let device: IDirect3DDevice =
-            unsafe { CreateDirect3D11DeviceFromDXGIDevice(&gpu.device.cast::<IDXGIDevice>()?)?.cast()? };
         let white = White::watch({
             let target = target.clone();
             move || target.monitor()
         });
+        Self::with(gpu, target, fps, white)
+    }
+
+    /// For a single picture. Without a thread of its own, because next to a window of the app, some graphics
+    /// drivers never quite forget a thread.
+    pub fn once(gpu: &Gpu, target: &Target) -> Result<Self> {
+        let mut capture = Self::with(gpu, target, 20, White::once(target.monitor()))?;
+        capture.feed.brief = true;
+        Ok(capture)
+    }
+
+    fn with(gpu: &Gpu, target: &Target, fps: u32, white: White) -> Result<Self> {
+        let device: IDirect3DDevice =
+            unsafe { CreateDirect3D11DeviceFromDXGIDevice(&gpu.device.cast::<IDXGIDevice>()?)?.cast()? };
         let arrived = Arc::new(Event::new()?);
         let feed = Feed::open(target, &device, white.level() > 0.0, &arrived)?;
         // Nearly a whole frame. With the GPU full, half of one gave 116 new pictures per second

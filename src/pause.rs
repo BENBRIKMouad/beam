@@ -157,6 +157,8 @@ unsafe fn sign() -> Option<HWND> {
             CreateWindowExW(style, class, w!("beam paused"), WS_POPUP, left, 0, width, height, None, None, Some(instance), None)
                 .ok()?;
         SetLayeredWindowAttributes(sign, COLORREF(0), 235, LWA_ALPHA).ok()?;
+        // It must not flash up in the first picture after the pause.
+        _ = SetWindowDisplayAffinity(sign, WDA_EXCLUDEFROMCAPTURE);
         Some(sign)
     }
 }

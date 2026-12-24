@@ -77,13 +77,13 @@ impl Door {
             connection => connection?,
         };
         let result = async {
-            let talk = self.knock(&connection).await?;
+            let talk = soon(self.knock(&connection)).await?;
             tokio::spawn(private::guard(self.net.clone(), connection.clone()));
             if !matches!(self.net, Net::Private(_)) && !net::direct(&connection, Duration::from_secs(1)).await {
                 tokio::select! {
                     _ = net::direct(&connection, Duration::from_secs(12)) => {}
                     Some(other) = self.called_back(&connection) => {
-                        let talk = self.prove(&other).await?;
+                        let talk = soon(self.prove(&other)).await?;
                         return self.come_in(other, talk).await;
                     }
                 }
@@ -125,7 +125,7 @@ impl Door {
             anyhow::Ok(hear.read_exact(&mut word).await?)
         };
         let told = |e| Bye::from(&connection).map_or(e, Into::into);
-        timeout(Duration::from_secs(10), first).await.context("the host did not answer")?.map_err(told)?;
+        soon(first).await.map_err(told)?;
         let talk = async {
             if word == [net::WAIT] {
                 (self.tell)(Event::Waiting);
@@ -221,6 +221,11 @@ impl Door {
             (shared.tell)(Event::Back);
         }
     }
+}
+
+/// A host could connect and then neither say anything nor let us.
+async fn soon<T>(answer: impl Future<Output = Result<T>>) -> Result<T> {
+    timeout(Duration::from_secs(if cfg!(test) { 3 } else { 10 }), answer).await.context("the host did not answer")?
 }
 
 /// Agrees on a number with the host, if someone there has to say yes. It is ready when they are asked.
@@ -517,6 +522,21 @@ mod tests {
 
     fn numbers((packets, jumped): (Vec<Packet>, bool)) -> (Vec<u32>, bool) {
         (packets.iter().map(|p| p.number).collect(), jumped)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_host_that_stays_silent_is_given_up() {
+        let net = Net::Loopback((std::net::Ipv4Addr::LOCALHOST, 0).into());
+        let secrets = Secrets::derive("abacus-abdomen-zoom-yam-zen");
+        // An endpoint for connecting to others takes no streams.
+        let host = net::endpoint(&net, secrets.host.clone()).await.unwrap();
+        let address = EndpointAddr::new(host.id()).with_ip_addr(host.bound_sockets()[0]);
+        let door = Door::new(net, address, secrets, true, SecretKey::generate()).await.unwrap();
+        let silent = async { host.accept().await.unwrap().await.unwrap().closed().await };
+        tokio::select! {
+            joined = timeout(Duration::from_secs(9), door.join()) => assert!(joined.expect("it waits forever").is_err()),
+            _ = silent => panic!("the viewer has to give up by itself"),
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

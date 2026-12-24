@@ -36,7 +36,21 @@ mod watch;
 /// program, and does not come back from here.
 pub fn begin() {
     codec::quiet();
+    keep_pace();
     cage::enter();
     use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
     unsafe { _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+}
+
+/// Windows slows the clocks of programs that have no window in sight. With its terminal minimized, a share sent 60
+/// pictures a second instead of 120.
+fn keep_pace() {
+    use windows::Win32::System::Threading::*;
+    let never = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        StateMask: 0,
+    };
+    let size = size_of_val(&never) as u32;
+    unsafe { _ = SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, (&raw const never).cast(), size) };
 }

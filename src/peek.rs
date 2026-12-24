@@ -96,13 +96,23 @@ pub struct Previews {
 
 impl Previews {
     pub fn new() -> Result<Self> {
-        let gpu = Gpu::new()?;
+        let gpu = Gpu::small()?;
         Ok(Self { peeker: Peeker::new(&gpu)?, gpu })
     }
 
     /// Takes a few hundredths of a second. Afterwards, nothing goes on capturing.
     pub fn of(&mut self, target: &Target) -> Result<Small> {
-        let mut capture = Capture::new(&self.gpu, target, 20)?;
+        let small = self.look(target);
+        // Otherwise the graphics card keeps what each capture used for as long as we go on looking.
+        unsafe {
+            self.gpu.ctx.ClearState();
+            self.gpu.ctx.Flush();
+        }
+        small
+    }
+
+    fn look(&mut self, target: &Target) -> Result<Small> {
+        let mut capture = Capture::once(&self.gpu, target)?;
         let begun = Instant::now();
         loop {
             if let Some(picture) = capture.next(&self.gpu, 0)? {

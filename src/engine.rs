@@ -28,6 +28,7 @@ use tokio::runtime::Runtime;
 use tokio::sync::Notify;
 use tokio::task::JoinSet;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 
 /// What to share, how, and with whom.
 pub struct Options {
@@ -263,6 +264,8 @@ impl Share {
     pub fn run(mut self) -> Result<()> {
         let Self { control, gpu, source, fps, runtime, .. } = &mut self;
         let room = &control.0.room;
+        // So that the PC does not fall asleep on those who watch. Lasts as long as this thread.
+        unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
         if control.0.audience.lock().unwrap().is_some() {
             let steering = control.0.clone();
             std::thread::spawn(move || {
@@ -437,6 +440,7 @@ pub struct Watch {
     caged: bool,
     runtime: Runtime,
     _host: Host,
+    _ready: Option<cage::Ready>,
 }
 
 impl Watch {
@@ -449,10 +453,8 @@ impl Watch {
             bail!(cannot(None)?);
         }
         let runtime = Runtime::new()?;
-        if caged {
-            // Before anybody is asked to let us in.
-            cage::Cage::start("sound")?;
-        }
+        // Before anybody is asked to let us in, because without them it ends here.
+        let ready = caged.then(cage::Ready::start).transpose()?;
         tell(Event::Connecting);
         let av1 = can_decode(&gpu, Coding::Av1, (8192, 4320));
         let tries = std::mem::take(&mut host.tries);
@@ -487,7 +489,7 @@ impl Watch {
         _ = remote.0.begun.set(shared.clone());
         // It may have come after the last look and before there was a window to close.
         shared.board.close.store(remote.0.stopped.load(SeqCst), SeqCst);
-        Ok(Self { gpu, door, session, shared, caged, runtime, _host: host })
+        Ok(Self { gpu, door, session, shared, caged, runtime, _host: host, _ready: ready })
     }
 
     /// Shows the share in a window of its own on this thread, until either side ends it. The command line leaves the

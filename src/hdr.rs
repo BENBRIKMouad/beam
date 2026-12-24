@@ -12,7 +12,7 @@ pub struct White(Arc<AtomicU32>);
 impl White {
     /// `monitor` tells which monitor matters at the moment.
     pub fn watch(monitor: impl Fn() -> HMONITOR + Send + 'static) -> Self {
-        let white = Arc::new(AtomicU32::new(ask(monitor()).unwrap_or(0.0).to_bits()));
+        let Self(white) = Self::once(monitor());
         let theirs: Weak<AtomicU32> = Arc::downgrade(&white);
         std::thread::spawn(move || {
             while let Some(white) = theirs.upgrade() {
@@ -25,6 +25,11 @@ impl White {
             }
         });
         Self(white)
+    }
+
+    /// Only as it is now.
+    pub fn once(monitor: HMONITOR) -> Self {
+        Self(Arc::new(AtomicU32::new(ask(monitor).unwrap_or(0.0).to_bits())))
     }
 
     /// In the units of Windows' linear colours. Zero while HDR is off.

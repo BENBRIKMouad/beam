@@ -107,8 +107,37 @@ impl Drop for Sid {
     }
 }
 
+static READY: Mutex<Vec<(&str, Cage)>> = Mutex::new(Vec::new());
+
+/// One for each task, started ahead of time. Those that nobody took end with this.
+pub struct Ready;
+
+impl Ready {
+    /// Windows can look at a new program for two seconds before it lets it start another. That should not happen
+    /// while someone looks at a black window.
+    pub fn start() -> Result<Self> {
+        let ready = Self;
+        for task in ["sound", "video"] {
+            let cage = Cage::start(task)?;
+            READY.lock().unwrap().push((task, cage));
+        }
+        Ok(ready)
+    }
+}
+
+impl Drop for Ready {
+    fn drop(&mut self) {
+        READY.lock().unwrap().clear();
+    }
+}
+
 impl Cage {
     pub fn start(task: &str) -> Result<Self> {
+        let mut ready = READY.lock().unwrap();
+        if let Some(at) = ready.iter().position(|(what, _)| *what == task) {
+            return Ok(ready.swap_remove(at).1);
+        }
+        drop(ready);
         Self::try_start(task).context("could not start the locked-down decoder")
     }
 
@@ -658,7 +687,14 @@ struct Video {
     decoder: Decoder,
     slots: Vec<(ID3D11Texture2D, IDXGIKeyedMutex)>,
     size: (u32, u32),
+    /// How many pictures were handed over, and how many of them the GPU has finished.
+    handed: u64,
+    finished: ID3D11Fence,
 }
+
+/// How many pictures the GPU may work on at a time. Without a limit, an AMD laptop let 120 a second pile up, and its
+/// screen got a new one only every 150 ms. With only one, it was too slow for them.
+const AT_A_TIME: u64 = 2;
 
 fn open_textures(video: &mut Option<Video>, ear: &mut impl Read) -> Result<Vec<u8>> {
     let size = (u32::from_le_bytes(take(ear)?), u32::from_le_bytes(take(ear)?));
@@ -668,7 +704,10 @@ fn open_textures(video: &mut Option<Video>, ear: &mut impl Read) -> Result<Vec<u
     }
     if video.is_none() {
         let gpu = Gpu::new().context("no GPU in the locked-down decoder")?;
-        *video = Some(Video { decoder: Decoder::new(&gpu), gpu, slots: Vec::new(), size });
+        let mut finished = None;
+        unsafe { gpu.device.cast::<ID3D11Device5>()?.CreateFence(0, D3D11_FENCE_FLAG_NONE, &mut finished)? };
+        let finished = finished.context("no fence")?;
+        *video = Some(Video { decoder: Decoder::new(&gpu), gpu, slots: Vec::new(), size, handed: 0, finished });
     }
     let video = video.as_mut().unwrap();
     let device: ID3D11Device1 = video.gpu.device.cast()?;
@@ -699,7 +738,11 @@ fn decode(video: &mut Option<Video>, ear: &mut impl Read) -> Result<Vec<u8>> {
         let area = D3D11_BOX { right: video.size.0, bottom: video.size.1, back: 1, ..Default::default() };
         video.gpu.ctx.CopySubresourceRegion(texture, 0, 0, 0, 0, &frame.texture(), frame.slice(), Some(&area));
         lock.ReleaseSync(OURS)?;
+        video.handed += 1;
+        video.gpu.ctx.cast::<ID3D11DeviceContext4>()?.Signal(&video.finished, video.handed)?;
         video.gpu.ctx.Flush();
+        // Without an event to set, this comes back once it is so.
+        video.finished.SetEventOnCompletion((video.handed + 1).saturating_sub(AT_A_TIME), HANDLE::default())?;
     }
     Ok(vec![DONE])
 }

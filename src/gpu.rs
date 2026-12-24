@@ -25,14 +25,23 @@ impl Gpu {
     }
 
     pub fn of(kind: D3D_DRIVER_TYPE) -> Result<Self> {
+        let video = if kind == D3D_DRIVER_TYPE_HARDWARE { D3D11_CREATE_DEVICE_VIDEO_SUPPORT } else { Default::default() };
+        Self::with(kind, video)
+    }
+
+    /// For little work now and then. Drivers start dozens of threads for the other kind.
+    pub fn small() -> Result<Self> {
+        Self::with(D3D_DRIVER_TYPE_HARDWARE, D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS)
+    }
+
+    fn with(kind: D3D_DRIVER_TYPE, flags: D3D11_CREATE_DEVICE_FLAG) -> Result<Self> {
         let (mut device, mut ctx) = (None, None);
-        let flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
         unsafe {
             D3D11CreateDevice(
                 None,
                 kind,
                 HMODULE::default(),
-                if kind == D3D_DRIVER_TYPE_HARDWARE { flags | D3D11_CREATE_DEVICE_VIDEO_SUPPORT } else { flags },
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT | flags,
                 Some(&[D3D_FEATURE_LEVEL_11_1]),
                 D3D11_SDK_VERSION,
                 Some(&mut device),

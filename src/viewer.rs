@@ -21,6 +21,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F11, VK_M, VK_S, VK_TAB};
@@ -126,6 +127,8 @@ pub fn run(gpu: &Gpu, feed: Feed, size: (u32, u32), telemetry: Option<Arc<Teleme
     let tell = feed.shared.as_ref().map(|s| s.tell.clone()).filter(|_| feed.led.is_some());
     LED.set(tell.clone());
     let mut window = Window::open(gpu, size, feed.led.as_ref())?;
+    // Whoever only watches touches nothing, and the screen would go dark. Lasts as long as this thread.
+    unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED) };
     let tell = |act| {
         if let Some(tell) = &tell {
             tell(Event::Window(act));

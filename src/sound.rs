@@ -590,7 +590,7 @@ mod tests {
         let turn = pitch.parse::<f32>().unwrap() * std::f32::consts::TAU / RATE as f32;
         let mut speaker = Speaker::open().unwrap();
         let (begun, mut n) = (Instant::now(), 0u32);
-        while begun.elapsed() < Duration::from_secs(6) {
+        while begun.elapsed() < Duration::from_secs(8) {
             let fill = |_, out: &mut [Sample]| {
                 for sample in out {
                     *sample = [(n as f32 * turn % std::f32::consts::TAU).sin() * 0.004; 2];
@@ -644,7 +644,8 @@ mod tests {
     fn an_excluded_program_stays_out_of_the_stream() {
         let pitches = [1013, 1721];
         let mut players = pitches.map(play_tone);
-        std::thread::sleep(Duration::from_millis(1200));
+        // The other tests keep the PC so busy at first that a recording has gaps.
+        std::thread::sleep(Duration::from_millis(4000));
         let quiet = players[0].id();
         let without = loudness(Heard::AllExcept(quiet), pitches);
         let only = loudness(Heard::Only(quiet), pitches);
