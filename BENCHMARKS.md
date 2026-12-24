@@ -326,3 +326,53 @@ It takes no picture from the video. Why the game is even faster then is unknown;
 suffers more: next to that load, 0.8% and 2.6% of its pictures were late, and one took a quarter of a second.
 
 Not measured: a second monitor with another refresh rate, the window in plain sight, and other graphics cards.
+
+## The app at work (2026-12-24)
+
+The app does what the command line does, with the same engine. Both ran in turns, three rounds of about 11 s each, with a generated
+3440x1440@120 picture. Host and viewer were on the same PC, over the internet code path.
+
+| | Command line | App |
+|---|---|---|
+| Watching: pictures per second | 119.4 to 120.1 | 120.0 |
+| Watching: made to shown, p50 of each round | 9.2 to 16.7 ms | 8.9 to 12.0 ms |
+| Sharing: pictures per second | 117.0 to 118.4 | 118.2 to 118.4 |
+| Sharing: made to shown, p50 of each round | 11.3 to 19.7 ms | 7.7 to 15.5 ms |
+| Sharing with `--load 6`: pictures per second | 55 to 72 | 51 to 85 |
+
+With load, the GPU is full, and the viewer has to share it with the game and the host. That is why both are so low and vary so much. Between
+two PCs, only the host's part of it counts (see phase 2).
+
+| | Budget | Measured |
+|---|---|---|
+| Start to a window that can be used | 1 s | 0.38 s |
+| Click on "Share" to its page | 0.1 s | 0.04 s |
+| Click on "Share" to the code | | 3.5 to 4.6 s, of which nearly all is connecting (command line: 3.7 to 3.9 s) |
+| Click on "Watch" to the video's window | 1.5 s, without connecting | 1.2 s with it, and the first picture about 0.3 s later |
+| Answer to a click | 0.1 s | at most 3 ms in the window's own thread |
+| Private memory at home | 100 MB | 100 MB |
+| in the picker, with previews | | 171 to 173 MB |
+| sharing, watching | | 210 to 218 MB, about 200 MB, both steady |
+| CPU at home, sharing with nobody watching | | 0%, 0.4% of one core |
+
+### Found on the way
+
+- **A laptop with AMD graphics showed 6.7 pictures per second** as soon as more than 60 per second arrived, in the app and in the command line with
+  `--sandbox`. The locked-down decoder handed over pictures that its GPU had only been asked for, without a limit, so they piled up, and the
+  screen had to wait for all of them. Now at most two are in progress. On battery, its screen at 60 Hz, one minute each, in turns, from
+  the sixth second on:
+
+  | | Pictures per second | Seconds below 55 | Behind the best, on average |
+  |---|---|---|---|
+  | before, 15 s | 6.7 | all | up to 480 ms, growing and jumping back |
+  | app | 58.2 / 59.5 | 6 / 2 of 56 | 6 / 4 ms |
+  | command line, without `--sandbox` | 60.0 / 58.8 | 0 of 56 / 3 of 55 | 2 / 9 ms |
+
+  The short dips are in both. In most, few pictures arrive for a second and too many in the next.
+- **A minimized terminal halved the frame rate.** Windows slows the clocks of programs without a window in sight, and a share sent 60 pictures
+  per second instead of 120, 40 to 110 ms late instead of 15. beam now asks Windows not to do that. The app itself was not affected.
+- **The video's window could stay black for 1.7 s**, because Windows took that long to start the locked-down decoder. This depended on the build, and
+  the virus scanner is the likely reason. It starts before connecting now.
+
+Not measured: Intel graphics, sharing from AMD graphics for longer than a short test, exclusive full screen, sleep and wake-up, and a change
+of network during a share. The laptop ran everything here except the change for minimized terminals.
