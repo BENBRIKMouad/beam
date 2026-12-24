@@ -12,7 +12,7 @@ use slint::{ComponentHandle, Image, LogicalPosition, Model, ModelRc, SharedStrin
 use std::path::PathBuf;
 use std::rc::Rc;
 
-pub const SCREENS: [&str; 110] = [
+pub const SCREENS: [&str; 115] = [
     "home",
     "home-empty",
     "home-code",
@@ -52,6 +52,7 @@ pub const SCREENS: [&str; 110] = [
     "pair-done",
     "friend",
     "friend-forget",
+    "friend-all",
     "now-friends-private",
     // Who hears of a private share.
     "crew",
@@ -68,6 +69,8 @@ pub const SCREENS: [&str; 110] = [
     "crew-shut-choose",
     "crew-friends",
     "crew-unasked",
+    "crew-free",
+    "crew-more-free",
     "crew-more",
     "crew-small",
     "crew-sharing",
@@ -77,6 +80,7 @@ pub const SCREENS: [&str; 110] = [
     "now-not-sharing",
     "question",
     "question-friend",
+    "question-all",
     "question-owner",
     "waiting",
     "watching",
@@ -95,6 +99,7 @@ pub const SCREENS: [&str; 110] = [
     "now-door",
     "now-sure",
     "now-unasked",
+    "now-free",
     "now-instead",
     "now-getting-ready",
     "now-sharing",
@@ -292,7 +297,7 @@ fn crew(window: &MainWindow, screen: &str) {
     };
     show(window, &whom, search);
     hello.set_unknown((screen == "crew-friends") as i32);
-    hello.set_more(screen == "crew-more");
+    hello.set_more(screen.starts_with("crew-more"));
     hello.set_near(screen == "crew-off");
     hello.set_door(if screen.starts_with("crew-shut") { Doorway::Shut } else { Doorway::Open });
     let (weak, show) = (window.as_weak(), Rc::new(show));
@@ -304,6 +309,7 @@ fn crew(window: &MainWindow, screen: &str) {
     // Enough to try it out.
     hello.on_searched(again);
     window.global::<Wish>().set_private(true);
+    window.global::<Wish>().set_free(screen.ends_with("-free"));
     window.set_friends_only(screen == "crew-friends");
     window.set_ask(screen != "crew-unasked");
     window.set_page(match screen {
@@ -489,6 +495,7 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
             pals.set_ask(s == "friend-forget");
             pals.set_private(s == "friend-forget");
             pals.set_forgetting(s == "friend-forget");
+            window.global::<Wish>().set_ask_all(s == "friend-all");
         }
         s if s.starts_with("pair") => {
             window.set_page(Page::Pair);
@@ -529,6 +536,7 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         "now-getting-ready",
         "now-sharing",
         "now-unasked",
+        "now-free",
         "now-exposed",
         "now-seen",
         "now-private",
@@ -544,6 +552,7 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         window.set_live(true);
         window.set_open(screen != "now-getting-ready");
         window.set_unasked(screen == "now-unasked");
+        window.global::<Wish>().set_free(screen == "now-free");
         window.set_exposed(screen == "now-exposed");
         window.set_seen(screen == "now-seen");
         window.set_friends_only(screen.starts_with("now-friends"));
@@ -720,9 +729,10 @@ pub fn run(language: &str, screen: &str, dark: bool, motion: Motion, picture: Op
             window.set_viewers(3);
             show!(window, |_| true)
         }
-        "question" | "question-friend" | "question-owner" => {
+        "question" | "question-friend" | "question-all" | "question-owner" => {
             let window = QuestionWindow::new()?;
-            window.set_friend(if screen == "question-friend" { "Anna" } else { "" }.into());
+            window.set_friend(if matches!(screen, "question-friend" | "question-all") { "Anna" } else { "" }.into());
+            window.set_all(screen == "question-all");
             window.set_address("203.0.113.24".into());
             window.set_owner(if screen == "question-owner" { "Maximiliane Oberhauser-Lindqvist" } else { "" }.into());
             window.set_number("442 490".into());
@@ -862,6 +872,7 @@ mod tests {
                 let on = [
                     ("visible", wish.get_visible()),
                     ("private", wish.get_private()),
+                    ("without asking", !wish.get_ask_all()),
                     ("tell", wish.get_tell()),
                     ("hear", wish.get_hear()),
                     ("start", wish.get_start()),
@@ -1051,7 +1062,7 @@ mod tests {
         // Of several that belong together, Tab only gets to one, see below.
         has(&space("now-settings", 9), &["page Home", "start", "quits"]);
         has(&space("now-settings-sharing", 9), &["visible"]);
-        has(&space("now-settings-friends", 9), &["tell", "hear"]);
+        has(&space("now-settings-friends", 9), &["without asking", "tell", "hear"]);
         has(&space("now-settings-shortcuts", 9), &["listen Pause", "listen Open", "without Open", "listen Mute"]);
         has(&space("now-settings-connection", 9), &["private"]);
         has(&space("now-settings-about", 9), &["updates off", "page Update", "visit Beam"]);
@@ -1093,7 +1104,7 @@ mod tests {
         for (screen, wanted) in [
             ("now-settings", vec!["theme 1", "theme 2", "language 4", "start", "quits"]),
             ("now-settings-sharing", vec!["upload 6", "voice 8", "visible"]),
-            ("now-settings-friends", vec!["tell", "hear"]),
+            ("now-settings-friends", vec!["without asking", "tell", "hear"]),
             ("now-settings-shortcuts", vec!["listen Pause", "without Open"]),
             ("now-settings-connection", vec!["private"]),
             ("now-settings-about", vec!["updates off", "page Update", "visit Beam"]),
@@ -1409,7 +1420,9 @@ mod tests {
         for screen in SCREENS {
             match screen {
                 "bar" | "bar-paused" | "bar-news" => check_controls(screen, &BarWindow::new().unwrap()),
-                "question" | "question-friend" | "question-owner" => check_controls(screen, &QuestionWindow::new().unwrap()),
+                "question" | "question-friend" | "question-all" | "question-owner" => {
+                    check_controls(screen, &QuestionWindow::new().unwrap())
+                }
                 "watching-plain" | "watching-trouble" => continue,
                 s if s.starts_with("controls") => check_controls(s, &controls_window(s).unwrap()),
                 s if s.starts_with("watching") => check_controls(s, &watch_window(s).unwrap()),

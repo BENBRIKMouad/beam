@@ -67,6 +67,14 @@ impl App {
             show_friends(&self.window, names, &sharing);
         }
         self.bell.borrow().as_ref().inspect(|(_, bell)| bell.look());
+        self.show_free();
+    }
+
+    /// Whether the pages have to say that some friends get in without a question.
+    pub(super) fn show_free(&self) {
+        let ask_all = self.choices.borrow().settings.ask_all;
+        let free = !ask_all && Book::open().and_then(|b| b.friends()).is_ok_and(|all| all.iter().any(|f| !f.ask));
+        self.window.global::<Wish>().set_free(free);
     }
 
     // Pairing.
@@ -291,6 +299,7 @@ impl App {
             pals.set_name_note(self.name_trouble(&error));
             pals.set_ask(!ask);
         }
+        self.show_free();
     }
 
     /// The engine throws them out of a share that runs. What they show us ends here.

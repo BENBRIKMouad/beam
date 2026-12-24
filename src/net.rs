@@ -189,6 +189,8 @@ pub const PROOF: usize = 32;
 pub const COME_IN: [u8; 2] = [0, 1];
 /// It opens a second stream for the number that both people compare, in case the host will be asked.
 pub const NUMBER: u8 = b'N';
+/// The same, and its part of the number is followed by whom it is paired with. Versions before 0.3.0 do not look at that.
+pub const NUMBER_AND_PAIRS: u8 = b'P';
 /// Or it first asks, on a third stream, to be called back, and may come in through that connection instead.
 /// Each side answers with where it calls from or can be reached.
 pub const CALL_BACK: u8 = b'C';

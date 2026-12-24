@@ -50,6 +50,8 @@ pub struct Settings {
     pub visible: bool,
     /// Only through Tailscale or the local network, without any public server.
     pub private: bool,
+    /// Asks about paired friends too, every time, whatever is set for them.
+    pub ask_all: bool,
     /// Who hears of a private share. By what Tailscale calls them, and without their names.
     pub hello: Hello,
     pub upload: u32,
@@ -86,6 +88,7 @@ impl Default for Settings {
         Self {
             visible: false,
             private: false,
+            ask_all: true,
             hello: Hello::Everyone,
             upload: 0,
             voice: 0,
@@ -117,11 +120,12 @@ impl Settings {
     }
 
     pub fn write(&self) -> String {
-        let Self { visible, private, upload, voice, pause, light, tray, explained, start, tell, hear, relay, .. } = self;
+        let Self { visible, private, ask_all, upload, voice, pause, light, tray, explained, start, tell, hear, relay, .. } = self;
         let theme = light.map_or("windows", |l| if l { "light" } else { "dark" });
         let voice = VOICES[*voice].0;
-        let mut text =
-            format!("visible {visible}\nprivate {private}\nupload {upload}\nvoice {voice}\npause {pause}\ntheme {theme}\n");
+        let mut text = format!(
+            "visible {visible}\nprivate {private}\nask {ask_all}\nupload {upload}\nvoice {voice}\npause {pause}\ntheme {theme}\n"
+        );
         text += &format!("tray {tray}\nexplained {explained}\nstart {start}\ntell {tell}\nhear {hear}\n");
         let updates = self.updates.map(|on| format!("updates {on}\n"));
         let language = self.language.map(|n| format!("language {}\n", LANGUAGES[n].0));
@@ -144,6 +148,8 @@ impl Settings {
         match name {
             "visible" => self.visible = value == "true",
             "private" => self.private = value == "true",
+            // Only a clear no lets anybody in without a question.
+            "ask" => self.ask_all = value != "false",
             "hello" => {
                 let mut words = value.split(' ');
                 let is_id = |id: &&str| !id.is_empty() && id.len() < 21 && id.bytes().all(|b| b.is_ascii_digit());
@@ -196,6 +202,7 @@ mod tests {
             let settings = Settings {
                 visible: true,
                 private: true,
+                ask_all: voice % 2 == 0,
                 hello: Hello::Only(["17", "4132091516275892"].iter().take(voice % 3).map(|id| id.to_string()).collect()),
                 upload: 20,
                 voice,

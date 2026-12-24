@@ -35,6 +35,11 @@ impl Friend {
         Secrets::bell(&self.secret, self.first == we_ring, day)
     }
 
+    /// For saying that it is them, or us, at a share with a code.
+    pub fn known(&self, we_share: bool) -> Secrets {
+        Secrets::known(&self.secret, self.first == we_share)
+    }
+
     /// Stands for this friend where their name should not be written down. It stays when they are renamed.
     pub fn tag(&self) -> String {
         to_hex(&Sha256::new_with_prefix(b"beam friend tag").chain_update(self.secret).finalize()[..8])

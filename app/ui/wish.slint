@@ -33,6 +33,10 @@ export global Wish {
     // What was wrong with those that were pressed, and for which they were meant.
     in property <string> keys-note;
     in property <Keys> keys-noted;
+    // Asks about paired friends too, whatever their page says.
+    in-out property <bool> ask-all: true;
+    // Some paired friends get in without a question now.
+    in property <bool> free;
     // Friends hear when we share, and we hear when they do.
     in-out property <bool> tell;
     in-out property <bool> hear;

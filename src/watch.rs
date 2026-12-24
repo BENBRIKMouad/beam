@@ -38,6 +38,8 @@ pub struct Door {
     /// This GPU can decode AV1.
     pub av1: bool,
     net: Net,
+    /// Whom we are paired with, if we come with a code. One of them may be the host.
+    pairs: Option<Arc<[Secrets]>>,
     /// How often in a row we gave away our part of the number and got no answer.
     cheated: Arc<AtomicU32>,
     /// Where the host can call back.
@@ -51,11 +53,17 @@ impl Door {
     pub async fn new(net: Net, host: EndpointAddr, secrets: Secrets, av1: bool, identity: SecretKey) -> Result<Self> {
         let endpoint = net::visitor(&net, identity).await?;
         tokio::spawn(net::refuse(endpoint.clone()));
-        Ok(Self { endpoint, host, secrets, av1, net, cheated: Default::default(), back: Mutex::new(None), tell: silent() })
+        let (cheated, back) = (Default::default(), Mutex::new(None));
+        Ok(Self { endpoint, host, secrets, av1, net, pairs: None, cheated, back, tell: silent() })
     }
 
     pub fn telling(self, tell: Tell) -> Self {
         Self { tell, ..self }
+    }
+
+    /// Lets the host recognise us, if it is one of these.
+    pub fn paired(self, pairs: Option<Arc<[Secrets]>>) -> Self {
+        Self { pairs, ..self }
     }
 
     pub async fn close(&self) {
@@ -102,10 +110,11 @@ impl Door {
         let talk = self.prove(connection).await?;
         let (connection, number) = (connection.clone(), connection.open_bi().await?);
         let (cheated, tell) = (self.cheated.clone(), self.tell.clone());
+        let pairs = self.pairs.as_ref().map(|p| code::introduction(p, &connection)).transpose()?.unwrap_or_default();
         tokio::spawn(async move {
             // None comes if the host knows us already.
             let sent = || _ = cheated.fetch_add(1, Relaxed);
-            if let Ok(number) = introduce(&connection, number, sent, &tell).await {
+            if let Ok(number) = introduce(&connection, number, &pairs, sent, &tell).await {
                 tell(Event::Announced { number });
             }
         });
@@ -231,18 +240,19 @@ async fn soon<T>(answer: impl Future<Output = Result<T>>) -> Result<T> {
 /// Agrees on a number with the host, if someone there has to say yes. It is ready when they are asked.
 /// See `code::commitment`.
 ///
-/// `sent` is called once our part is on its way.
+/// `pairs` says whom we are paired with, or is empty. `sent` is called once our part is on its way.
 pub async fn introduce(
     connection: &Connection,
     (mut say, mut hear): (SendStream, RecvStream),
+    pairs: &[u8],
     sent: impl FnOnce(),
     tell: &Tell,
 ) -> Result<String> {
     let (mine, mut promised, mut theirs): ([u8; 32], _, _) = (rand::random(), [0; 32], [0; 32]);
-    say.write_all(&[net::NUMBER]).await?;
+    say.write_all(&[if pairs.is_empty() { net::NUMBER } else { net::NUMBER_AND_PAIRS }]).await?;
     hear.read_exact(&mut promised).await?;
     sent();
-    say.write_all(&mine).await?;
+    say.write_all(&[&mine[..], pairs].concat()).await?;
     hear.read_exact(&mut theirs).await?;
     if code::commitment(&theirs) != promised {
         tell(Event::Tampered);

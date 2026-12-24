@@ -97,7 +97,7 @@ pub async fn join(net: &Net, connection: Connection, secrets: &Secrets, tell: &T
         tokio::spawn(private::guard(net.clone(), connection.clone()));
         let (mut say, mut hear) = connection.open_bi().await?;
         say.write_all(&secrets.proof(&connection)?).await?;
-        let number = watch::introduce(&connection, connection.open_bi().await?, || (), tell).await?;
+        let number = watch::introduce(&connection, connection.open_bi().await?, &[], || (), tell).await?;
         hear.read_exact(&mut [0]).await?;
         Ok(Partner { connection: connection.clone(), talk: (say, hear), number, first: false })
     };

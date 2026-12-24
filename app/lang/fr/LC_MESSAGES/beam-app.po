@@ -157,12 +157,6 @@ msgstr "Renommer"
 msgid "Ask me each time"
 msgstr "Me demander à chaque fois"
 
-msgid "When you share with your paired friends, beam asks you before {} gets in."
-msgstr "Quand tu partages avec tes amis associés, beam te demande avant de laisser entrer {}."
-
-msgid "When you share with your paired friends, {} gets in without a question."
-msgstr "Quand tu partages avec tes amis associés, {} entre sans question."
-
 msgid "Really forget {}?"
 msgstr "Vraiment oublier {} ?"
 
@@ -1611,3 +1605,36 @@ msgstr "{}, {} et {}"
 
 msgid "{}, {} and {} more"
 msgstr "{}, {} et {} de plus"
+
+msgid "Ask before paired friends join"
+msgstr "Demander avant qu'un ami associé rejoigne"
+
+msgid "beam asks you about everyone, every time, also when you share with My paired friends. Without it, the page of each friend says whether they get in without a question. It changes nothing for people you are not paired with."
+msgstr "beam te demande pour tout le monde, à chaque fois, aussi quand tu partages avec Mes amis associés. Sans cela, la page de chaque ami dit s'il entre sans question. Rien ne change pour les personnes qui ne te sont pas associées."
+
+msgid "question permission allow let in confirm trust"
+msgstr "question permission autoriser laisser entrer confirmer confiance"
+
+msgid "Your paired friend. beam asks about everyone, as the settings say."
+msgstr "Ton ami associé. beam demande pour tout le monde, comme le disent les réglages."
+
+msgid "beam asks about everyone now, as the settings say under Friends. This counts once that is off."
+msgstr "beam demande pour tout le monde, comme le disent les réglages, sous Amis. Ceci compte dès que c'est désactivé."
+
+msgid "beam asks you before {} gets in."
+msgstr "beam te demande avant que {} entre."
+
+msgid "{} gets in without a question."
+msgstr "{} entre sans question."
+
+msgid "beam asks you before they get in, as the settings say."
+msgstr "beam te demande avant qu'ils entrent, comme le disent les réglages."
+
+msgid "You still say yes to each, except paired friends you let in without a question."
+msgstr "Tu dis toujours oui à chacun, sauf aux amis associés que tu laisses entrer sans question."
+
+msgid "Nobody yet. You will be asked, except about paired friends you let in without a question."
+msgstr "Personne encore. On te demandera, sauf pour les amis associés que tu laisses entrer sans question."
+
+msgid "Not about paired friends you let in without a question."
+msgstr "Sauf pour les amis associés que tu laisses entrer sans question."

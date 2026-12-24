@@ -12,7 +12,9 @@
   Tailscale gets in or can tell that you share. Sound and quality are one click away, under Change.
 - **One invite.** Copy it, send it, and see who is watching, who wants to, and who is not here yet, by name.
 - beam says it plainly when nobody is on, when Tailscale is off or empty, and when Windows may block your friends, and has a button for each.
-- **beam asks about newly paired friends**, until you switch that off for one of them. It also says who comes in without a question.
+- **beam asks before paired friends join**, every time, also those you had let in without a question before. Switch that off in the settings under Friends, and the
+  page of each friend decides.
+- **Paired friends are recognised when they come with a code**, so the question names them, and those you do not want to be asked about get in at once.
 - **Somebody who only claims to be your friend is easier to notice.** Whoever watches with a code is told at the start how to see it, and so are you when beam asks.
 - **`beam` in a terminal decodes in a locked-down process**, as the app always did.
 - **A spare key for updates.** If the key that signs new versions is ever lost or stolen, the spare takes its place, and beam refuses the old one.

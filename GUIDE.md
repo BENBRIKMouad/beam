@@ -19,8 +19,12 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 
 - In the app, both click **Pair a friend**. In the terminal, run `beam --pair` and send your friend the command it shows. Compare the
   number, and give each other a name.
-- A share for paired friends needs no code, and nobody else can join it. beam asks you about a new friend
-  each time, until you switch that off in the app, on the page of that friend. Whom you paired with before version 0.3 gets in as you had chosen.
+- A share for paired friends needs no code, and nobody else can join it.
+- **Ask before paired friends join**, in the settings under Friends, is on at first: the app asks you about everyone in every share. Without it, the page of each
+  friend says whether beam asks. It counts at once, also in a share that runs. The command only knows the pages of the friends.
+- Paired friends who come with a code are recognised, so the app names them, and those you let in without a question get in like that there, too. Their PC
+  proves it with the secret of your pairing. Whoever else has the code cannot, and learns nothing about whom you are paired with. A friend with
+  a version before 0.3 is asked about like everyone else.
 - Removing a friend throws them out at once if you are sharing.
 - Friends who join more than a day after you started may not find the share. Then start it again.
 
@@ -59,8 +63,9 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
   here, and nothing else. Phones and servers get none. It stops while everyone you expect is watching. Your friend needs version 0.3 or newer.
 - In the app, **Who can join?** decides it: all friends in your Tailscale, or only those you choose. Nobody else gets that packet, and nobody else from your
   Tailscale gets in, not even with an invite that was passed on. Friends whose PC is off cannot be chosen. With **All friends**, they can come once it is on.
-- Everyone still needs the invite and your yes. The app names people by the PC they come from, as Tailscale says. That is only a label, so compare the number.
-- In private mode, paired friends join with the same invite as everyone else, and beam asks you about them. They can also come without a code: under
+- Everyone needs the invite and your yes, except paired friends you let in without a question. The app names the others by the PC they come from, as Tailscale
+  says. That is only a label, so compare the number.
+- Paired friends join with the same invite as everyone else. They can also come without a code: under
   **Change**, pick **My paired friends**. Then each of them needs an address of their own, and only they get the packet. The first time, beam may not know yet
   who they are in Tailscale, and takes your choice instead.
 - The command always takes all friends.

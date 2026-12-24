@@ -41,8 +41,10 @@ export component Answer inherits Press {
 }
 
 export component Question inherits Rectangle {
-    // A paired friend, who came without a code.
+    // A paired friend. That is certain, however they came.
     in property <string> friend;
+    // beam asks about every paired friend, and not because of what their page says.
+    in property <bool> all;
     in property <string> address;
     // Whose PC that is, as Tailscale says.
     in property <string> owner;
@@ -68,7 +70,8 @@ export component Question inherits Rectangle {
                 Small { text: @tr("{} s left", root.left); }
             }
             Small {
-                text: root.friend != "" ? @tr("Your paired friend. beam asks until you switch that off on their page.")
+                text: root.friend != "" && root.all ? @tr("Your paired friend. beam asks about everyone, as the settings say.")
+                    : root.friend != "" ? @tr("Your paired friend. beam asks until you switch that off on their page.")
                     : root.owner != "" ? @tr("From a PC of {}, as Tailscale says. The number shows whether that is right.", root.owner)
                     : root.address == "" ? @tr("Someone has your code. beam cannot see from where.") : @tr("Someone at {} has your code.", root.address);
                 wrap: word-wrap;

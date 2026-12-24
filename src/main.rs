@@ -225,7 +225,7 @@ fn run(cli: Cli) -> Result<()> {
                     "beam asks you before it lets someone in, which needs a terminal. With --no-ask, everyone who has the \
                      code gets in."
                 );
-                Who::Code { code: code::generate(), ask: !cli.no_ask }
+                Who::Code { code: code::generate(), ask: !cli.no_ask, recognise: false }
             };
             let options = Options {
                 target,
@@ -234,6 +234,7 @@ fn run(cli: Cli) -> Result<()> {
                 sound: !cli.no_audio,
                 people: cli.max_viewers,
                 who,
+                ask_all: false,
                 without_key: "Go on in the terminal",
                 pause_key: pause::Key::USUAL,
                 leave_out: DISCORD,

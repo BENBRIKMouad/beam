@@ -578,6 +578,14 @@ export component Settings inherits Rectangle {
                                 }
 
                                 if root.found.on && root.found.tabs[2] > 0: Heading { text: Index.tabs[2].name; }
+                                if root.has(Index.ask): OnOff {
+                                    name: Index.ask.name;
+                                    about: Index.ask.about;
+                                    on <=> Wish.ask-all;
+                                    changed on => { Wish.chosen(); }
+                                    wanted: root.wanted == Index.ask.n;
+                                    reached => { root.show(self.y, self.height); }
+                                }
                                 if root.has(Index.tell): OnOff {
                                     name: Index.tell.name;
                                     about: Index.tell.about;

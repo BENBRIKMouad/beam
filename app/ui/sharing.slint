@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { Wish } from "wish.slint";
 import { Icon, Icons } from "icons.slint";
 import { Say, Notice } from "trouble.slint";
 import { Changing, Cover, Words, Small, Button, IconButton, Kind, Tip, Face, Along } from "widgets.slint";
@@ -375,9 +376,11 @@ export component Sharing inherits Rectangle {
                                 Changing { text: root.with-code ? @tr("{} of {}", root.watching, root.expected) : root.watching; ink: Theme.quiet; }
                             }
                             if root.viewers.length == 0: Small {
-                                height: 32px;
+                                min-height: 32px;
+                                wrap: word-wrap;
                                 text: root.code-hidden ? @tr("Nobody is watching.")
                                     : root.unasked ? @tr("Nobody yet. Whoever has the code gets in, and you are not asked.")
+                                    : root.with-code && Wish.free ? @tr("Nobody yet. You will be asked, except about paired friends you let in without a question.")
                                     : root.with-code ? @tr("Nobody yet. You will be asked before anyone gets in.") : @tr("Nobody yet.");
                             }
                             if root.viewers.length == 0: Rectangle { vertical-stretch: 1; }

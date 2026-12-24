@@ -45,6 +45,8 @@ pub struct Options {
     /// How many people are expected. None for four, or for all friends.
     pub people: Option<usize>,
     pub who: Who,
+    /// Asks about every paired friend, and not only about those for whom it is set.
+    pub ask_all: bool,
     /// What the sign says during a pause if the key belongs to another program.
     pub without_key: &'static str,
     pub pause_key: Key,
@@ -72,8 +74,9 @@ pub struct Limits {
 
 /// Who may watch.
 pub enum Who {
-    /// Everyone who has the code, and gets a yes if `ask`.
-    Code { code: String, ask: bool },
+    /// Everyone who has the code, and gets a yes if `ask`. Paired friends among them have their names, and may need no
+    /// yes, if `recognise`.
+    Code { code: String, ask: bool, recognise: bool },
     /// These friends, and nobody else.
     Paired(Vec<Friend>),
 }
@@ -174,6 +177,11 @@ impl Control {
         }
     }
 
+    /// Asks about every paired friend from now on, or only about those for whom it is set.
+    pub fn ask_about_all(&self, all: bool) {
+        self.0.room.ask_about_all(all);
+    }
+
     pub fn set_pause_key(&self, key: Key) {
         self.0.pause.set_key(key);
     }
@@ -234,8 +242,21 @@ fn audience(target: &Target, leave_out: App) -> Audience {
 
 impl Share {
     pub fn open(net: Net, options: Options, tell: Tell) -> Result<Self> {
-        let Options { target, limits, fps, sound, people, who, without_key, pause_key, leave_out, upload, tell_friends, hello } =
-            options;
+        let Options {
+            target,
+            limits,
+            fps,
+            sound,
+            people,
+            who,
+            ask_all,
+            without_key,
+            pause_key,
+            leave_out,
+            upload,
+            tell_friends,
+            hello,
+        } = options;
         let mut alone = None;
         if let Who::Paired(friends) = &who {
             ensure!(!friends.is_empty(), Failure::NoFriends);
@@ -260,6 +281,7 @@ impl Share {
         };
         let room = Room::new(format, most, own_relay, guests.telling(tell));
         room.limit_upload(upload);
+        room.ask_about_all(ask_all);
         let opened = |endpoint: &Endpoint| {
             room.tell(Event::Open);
             if !runtime.block_on(online(&net, endpoint)) {
@@ -268,7 +290,13 @@ impl Share {
         };
         let mut ringing = None;
         match who {
-            Who::Code { code, .. } => {
+            Who::Code { code, recognise, .. } => {
+                if recognise {
+                    let book = Book::open()?;
+                    // Without the list they are asked about, like everybody else.
+                    room.recognise(&book.friends().unwrap_or_default());
+                    runtime.spawn(watch_faces(book, room.clone()));
+                }
                 let endpoint = runtime.block_on(share::open(&net, &room, Entry::code(Secrets::derive(&code))))?;
                 opened(&endpoint);
                 let (everybody, inside) = (room.clone(), room.clone());
@@ -439,6 +467,20 @@ async fn watch_book(book: Book, room: Arc<Room>, mut entries: Vec<Way>) {
     }
 }
 
+/// The same for a share with a code, where friends are recognised.
+async fn watch_faces(book: Book, room: Arc<Room>) {
+    let mut before = Vec::new();
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        if let Ok(now) = book.friends()
+            && now != before
+        {
+            room.recognise(&now);
+            before = now;
+        }
+    }
+}
+
 /// Holds a name that only one beam on this PC can have at a time.
 struct Alone(HANDLE);
 unsafe impl Send for Alone {}
@@ -471,6 +513,8 @@ pub struct Host {
     /// Keys to try at once, and for how many seconds.
     tries: Vec<(Keys, u64)>,
     friend: Option<Friend>,
+    /// Whom we are paired with, for a code. The host may be one of them.
+    pairs: Option<Arc<[Secrets]>>,
     _alone: Option<Alone>,
 }
 
@@ -483,7 +527,9 @@ impl Host {
         let own = Book::open().and_then(|b| b.this_pc()).ok().map(|pc| secrets.viewer(&pc));
         let alone = own.as_ref().and_then(|i| Alone::new(&i.public().to_string()));
         let identity = own.filter(|_| alone.is_some()).unwrap_or_else(SecretKey::generate);
-        Self { tries: vec![(vec![(identity, secrets)], 20)], friend: None, _alone: alone }
+        let friends = Book::open().and_then(|b| b.friends()).unwrap_or_default();
+        let pairs = Some(friends.iter().map(|f| f.known(false)).collect());
+        Self { tries: vec![(vec![(identity, secrets)], 20)], friend: None, pairs, _alone: alone }
     }
 
     pub fn friend(friend: &Friend) -> Self {
@@ -491,7 +537,7 @@ impl Host {
         let today = friends::today();
         let keys = |days: &[u64]| days.iter().map(|d| (SecretKey::generate(), friend.secrets(false, *d))).collect();
         let tries = vec![(keys(&[today]), 6), (keys(&[today - 1, today + 1]), 8), (keys(&[today]), 6)];
-        Self { tries, friend: Some(friend.clone()), _alone: None }
+        Self { tries, friend: Some(friend.clone()), pairs: None, _alone: None }
     }
 }
 
@@ -571,7 +617,7 @@ impl Watch {
         let doors = Mutex::new(Vec::new());
         let (door, session) = runtime.block_on(async {
             tokio::select! {
-                joined = knock(&net, address, tries, av1, &tell, &doors) => match joined {
+                joined = knock(&net, address, tries, host.pairs.clone(), av1, &tell, &doors) => match joined {
                     Err(e) if e.is::<net::Bye>() => Err(e),
                     Err(_) if host.friend.is_some() && address.is_none() => {
                         bail!(Failure::FriendUnreachable(host.friend.as_ref().map(|f| f.name.clone()).unwrap_or_default()))
@@ -635,6 +681,7 @@ async fn knock(
     net: &Net,
     address: Option<SocketAddr>,
     tries: Vec<(Keys, u64)>,
+    pairs: Option<Arc<[Secrets]>>,
     av1: bool,
     tell: &Tell,
     all: &Mutex<Vec<Arc<Door>>>,
@@ -645,7 +692,8 @@ async fn knock(
         for (identity, secrets) in keys {
             let mut host = EndpointAddr::new(secrets.host.public());
             host.addrs.extend(address.map(TransportAddr::Ip));
-            let door = Arc::new(Door::new(net.clone(), host, secrets, av1, identity).await?.telling(tell.clone()));
+            let door = Door::new(net.clone(), host, secrets, av1, identity).await?;
+            let door = Arc::new(door.paired(pairs.clone()).telling(tell.clone()));
             all.lock().unwrap().push(door.clone());
             joining.spawn(async move {
                 let session = door.persist(Duration::from_secs(seconds)).await;
@@ -1011,7 +1059,7 @@ mod tests {
 
     fn stranger() -> Host {
         let keys = vec![(SecretKey::generate(), Secrets::derive(CODE))];
-        Host { tries: vec![(keys, 20)], friend: None, _alone: None }
+        Host { tries: vec![(keys, 20)], friend: None, pairs: None, _alone: None }
     }
 
     #[test]
@@ -1027,7 +1075,8 @@ mod tests {
             fps: 60,
             sound: false,
             people: None,
-            who: Who::Code { code: CODE.into(), ask: true },
+            who: Who::Code { code: CODE.into(), ask: true, recognise: false },
+            ask_all: false,
             without_key: "",
             pause_key: Key::USUAL,
             leave_out: &[],

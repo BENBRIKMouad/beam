@@ -344,6 +344,10 @@ export component Picker inherits Rectangle {
                                         Small { text: @tr("Ask me about each"); horizontal-stretch: 1; }
                                         Switch { name: @tr("Ask me about each of them"); on <=> root.ask; reached => { side.show(self.absolute-position.y, self.height); } }
                                     }
+                                    if !root.friends-only && root.ask && Wish.free: VerticalLayout {
+                                        padding-left: root.friend-count > 0 ? 26px : 0px;
+                                        Small { text: @tr("Not about paired friends you let in without a question."); wrap: word-wrap; }
+                                    }
                                     if !root.friends-only: HorizontalLayout {
                                         padding-left: root.friend-count > 0 ? 26px : 0px;
                                         property <float> there: 0;

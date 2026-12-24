@@ -332,10 +332,13 @@ impl App {
         }
         if let Some(question) = &share.state.question {
             let owner = question.from.and_then(|ip| self.owner(ip));
-            let name = owner.as_ref().map_or_else(
-                || question.friend.as_deref().map_or_else(|| say.invoke_somebody(), |n| state::plain(n).into()),
-                |p| if p.mine { say.invoke_own_pcs() } else { tidy(&p.name).into() },
-            );
+            // Who they are to us is certain, and whose PC it is only what Tailscale says.
+            let name = match (&question.friend, &owner) {
+                (Some(friend), _) => state::plain(friend).into(),
+                (None, Some(owner)) if owner.mine => say.invoke_own_pcs(),
+                (None, Some(owner)) => tidy(&owner.name).into(),
+                (None, None) => say.invoke_somebody(),
+            };
             rows.push(Viewer {
                 id: "asks".into(),
                 letter: letter(&name).into(),

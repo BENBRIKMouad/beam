@@ -69,6 +69,12 @@ impl Secrets {
         Self::of_a_pair(b"beam bell 1", secret, first_rings, day)
     }
 
+    /// For a paired friend who comes with a code, to say who they are. They share nothing with those above. No day goes
+    /// into it, because nobody but the other side of an encrypted connection ever sees what comes of it.
+    pub fn known(secret: &[u8; 32], first_shares: bool) -> Self {
+        Self::of_a_pair(b"beam known 1", secret, first_shares, 0)
+    }
+
     fn of_a_pair(what: &[u8], secret: &[u8; 32], first_shares: bool, day: u64) -> Self {
         let keys = Hkdf::<Sha256>::new(Some(what), secret);
         let expand = |label: &[u8]| {
@@ -102,10 +108,36 @@ impl Secrets {
         Ok(self.mac(connection)?.finalize().into_bytes().into())
     }
 
+    /// The same for any of several.
+    pub fn accepts_one(&self, connection: &Connection, proofs: &[u8]) -> bool {
+        let Ok(mac) = self.mac(connection) else { return false };
+        proofs.chunks(32).any(|proof| mac.clone().verify_slice(proof).is_ok())
+    }
+
     /// Compares in constant time.
     pub fn accepts(&self, connection: &Connection, proof: &[u8]) -> bool {
         self.mac(connection).is_ok_and(|mac| mac.verify_slice(proof).is_ok())
     }
+}
+
+/// So many proofs at a time, and so many times that at most.
+const BLOCK: usize = 16;
+const BLOCKS: usize = 16;
+
+/// What a viewer says about whom they are paired with: how many blocks there are, and a proof for each pair, which only
+/// the friend can tell from the random ones that fill it up. Whoever else has the code learns nothing from it, and it
+/// is worth nothing on another connection.
+pub fn introduction(pairs: &[Secrets], connection: &Connection) -> Result<Vec<u8>> {
+    let mut proofs = pairs.iter().take(BLOCK * BLOCKS).map(|p| p.proof(connection)).collect::<Result<Vec<_>>>()?;
+    proofs.resize_with(proofs.len().max(1).next_multiple_of(BLOCK), rand::random);
+    // They are as good as random, so this mixes them.
+    proofs.sort_unstable();
+    Ok([&[(proofs.len() / BLOCK) as u8][..], &proofs.concat()].concat())
+}
+
+/// How many bytes follow the first one. None if nobody would say that.
+pub fn introduction_size(blocks: u8) -> Option<usize> {
+    (1..=BLOCKS).contains(&(blocks as usize)).then_some(blocks as usize * BLOCK * 32)
 }
 
 /// What the host sends first, so that it cannot change its part of the number any more. The viewer's part
@@ -138,6 +170,16 @@ mod tests {
     fn the_example_is_a_code() {
         let example = Failure::NotACode.to_string();
         assert!(parse(example.split(' ').next_back().unwrap()).is_ok(), "{example}");
+    }
+
+    #[test]
+    fn only_so_much_can_be_said_about_pairs() {
+        assert_eq!((introduction_size(1), introduction_size(16)), (Some(512), Some(8192)));
+        assert!([0, 17, 255].iter().all(|blocks| introduction_size(*blocks).is_none()));
+        // The two of a pair say different things, and neither says what they use without a code.
+        let [ours, theirs] = [true, false].map(|first| Secrets::known(&[7; 32], first));
+        assert_ne!(ours.join, theirs.join);
+        assert_ne!(ours.join, Secrets::pair(&[7; 32], true, 0).join);
     }
 
     #[test]

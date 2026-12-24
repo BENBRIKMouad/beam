@@ -14,7 +14,7 @@ use anyhow::{Context, Result, bail, ensure};
 use bytes::Bytes;
 use iroh::endpoint::{ConnectOptions, Connection, RecvStream, SendStream, VarInt};
 use iroh::{Endpoint, PublicKey, SecretKey};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
 use std::sync::atomic::{
     AtomicBool, AtomicU64,
@@ -88,6 +88,15 @@ struct Guest {
     name: Option<String>,
 }
 
+/// A paired friend who may come with the code.
+struct Face {
+    name: String,
+    /// What we know them by, wherever they come from.
+    id: PublicKey,
+    ask: bool,
+    secrets: Secrets,
+}
+
 /// From this rate on, sound is so little that it may come on top.
 const SPACIOUS: u64 = 3_000_000;
 
@@ -107,6 +116,12 @@ pub struct Room {
     entries: Mutex<Vec<Endpoint>>,
     /// Friends who were removed during this share.
     removed: Mutex<HashSet<PublicKey>>,
+    /// The paired friends whom we recognise if they come with the code.
+    faces: Mutex<Vec<Face>>,
+    /// Who of those who came is one of them, by their network identity: what we know them by, and their name.
+    met: Mutex<HashMap<PublicKey, (PublicKey, String)>>,
+    /// Asks about every paired friend, whatever is set for them.
+    ask_all: AtomicBool,
     /// PCs in our Tailscale of people for whom this share is not, even if they have the code.
     others: Mutex<HashSet<IpAddr>>,
     count: AtomicU64,
@@ -146,6 +161,9 @@ impl Room {
             callers: Mutex::new(Vec::new()),
             entries: Mutex::new(Vec::new()),
             removed: Mutex::new(HashSet::new()),
+            faces: Mutex::new(Vec::new()),
+            met: Mutex::new(HashMap::new()),
+            ask_all: false.into(),
             others: Mutex::new(HashSet::new()),
             count: AtomicU64::new(0),
             // A friend who comes back takes another place while the old connection times out.
@@ -217,6 +235,43 @@ impl Room {
     pub fn whereabouts(&self) -> Vec<(PublicKey, IpAddr)> {
         let members = self.members.lock().unwrap();
         members.iter().filter(|m| m.friend.is_some()).filter_map(|m| Some((m.guest, Route::origin(&m.connection)?))).collect()
+    }
+
+    /// Asks about every paired friend from now on, or only about those for whom it is set.
+    pub fn ask_about_all(&self, all: bool) {
+        self.ask_all.store(all, Relaxed);
+    }
+
+    /// Recognises these friends when they come with the code. Those who are not friends any more have to go.
+    pub fn recognise(&self, friends: &[Friend]) {
+        let face = |f: &Friend| {
+            let secrets = f.known(true);
+            Face { name: f.name.clone(), id: secrets.host.public(), ask: f.ask, secrets }
+        };
+        let faces: Vec<_> = friends.iter().map(face).collect();
+        let gone = |(id, _): &(PublicKey, String)| !faces.iter().any(|f| f.id == *id);
+        let gone: HashMap<_, _> = self.met.lock().unwrap().values().filter(|m| gone(m)).cloned().collect();
+        *self.faces.lock().unwrap() = faces;
+        for (id, name) in gone {
+            if !self.is_removed(id) {
+                self.remove(id);
+                self.tell(Event::Removed { name });
+            }
+        }
+    }
+
+    /// Whether this is a paired friend, by what they said about whom they are paired with: what we know them by, their
+    /// name, and whether to ask about them.
+    fn meet(&self, connection: &Connection, pairs: &[u8]) -> Option<(PublicKey, String, bool)> {
+        let faces = self.faces.lock().unwrap();
+        let face = faces.iter().find(|f| f.secrets.accepts_one(connection, pairs))?;
+        self.met.lock().unwrap().insert(connection.remote_id(), (face.id, face.name.clone()));
+        Some((face.id, face.name.clone(), face.ask || self.ask_all.load(Relaxed)))
+    }
+
+    /// Other network identities with which the same friend has come.
+    fn others_of(&self, friend: PublicKey, now: PublicKey) -> Vec<PublicKey> {
+        self.met.lock().unwrap().iter().filter(|(who, (id, _))| *id == friend && **who != now).map(|(who, _)| *who).collect()
     }
 
     /// As many watch as can.
@@ -349,7 +404,9 @@ impl Room {
                     None => room.guests.known(connection.remote_id()),
                     Some(friend) if room.removed.lock().unwrap().contains(&friend.id) => Some(Answer::No),
                     // Whoever lost the connection has the same identity as before, and may come back without a question.
-                    Some(friend) if friend.ask.load(Relaxed) => room.guests.known(connection.remote_id()),
+                    Some(friend) if friend.ask.load(Relaxed) || room.ask_all.load(Relaxed) => {
+                        room.guests.known(connection.remote_id())
+                    }
                     Some(_) => Some(Answer::Yes),
                 };
                 let places = match known {
@@ -456,11 +513,11 @@ impl Room {
         if known.is_none() {
             tokio::spawn(async move {
                 let friend = entry.friend.as_ref();
-                let name = friend.map(|f| f.name.as_str());
-                let answer = self.introduce(&connection, name, number).await.unwrap_or(Answer::Silence);
+                let answer = self.introduce(&connection, friend, number).await.unwrap_or(Answer::Silence);
+                let met = self.met.lock().unwrap().get(&connection.remote_id()).map(|(id, _)| *id);
                 // With a new identity they could go on asking.
-                if let (Answer::No, Some(friend)) = (answer, friend) {
-                    self.remove(friend.id);
+                if let (Answer::No, Some(friend)) = (answer, friend.map(|f| f.id).or(met)) {
+                    self.remove(friend);
                 }
                 tell.send_replace(Some(answer));
                 if answer != Answer::Yes {
@@ -475,16 +532,33 @@ impl Room {
     async fn introduce(
         &self,
         connection: &Connection,
-        friend: Option<&str>,
+        friend: Option<&Known>,
         (mut say, mut hear): (SendStream, RecvStream),
     ) -> Result<Answer> {
-        let (mine, mut theirs) = (rand::random(), [0; 33]);
+        let (mine, mut theirs, mut pairs) = (rand::random(), [0; 33], Vec::new());
         let exchange = async {
             say.write_all(&code::commitment(&mine)).await?;
-            anyhow::Ok(hear.read_exact(&mut theirs).await?)
+            hear.read_exact(&mut theirs).await?;
+            if theirs[0] == net::NUMBER_AND_PAIRS && friend.is_none() {
+                let mut blocks = [0];
+                hear.read_exact(&mut blocks).await?;
+                pairs.resize(code::introduction_size(blocks[0]).context("nobody says that")?, 0);
+                hear.read_exact(&mut pairs).await?;
+            }
+            anyhow::Ok(())
         };
         timeout(PATIENCE, exchange).await??;
         let theirs = theirs[1..].try_into().unwrap();
+        let met = self.meet(connection, &pairs);
+        if let Some((id, _, ask)) = &met {
+            if self.is_removed(*id) {
+                return Ok(Answer::No);
+            }
+            if !ask {
+                return Ok(self.guests.welcome(connection.remote_id(), &self.others_of(*id, connection.remote_id())));
+            }
+        }
+        let friend = friend.map(|f| f.name.clone()).or(met.map(|(_, name, _)| name));
         let who = async {
             // Until the way in is direct, only a relay's address is known.
             net::direct(connection, Duration::from_secs(1)).await;
@@ -494,7 +568,7 @@ impl Room {
             tokio::spawn(async move { say.write_all(&mine).await });
             Ok((Route::origin(connection), number))
         };
-        Ok(self.guests.decide(connection.remote_id(), friend, who, async { _ = connection.closed().await }).await)
+        Ok(self.guests.decide(connection.remote_id(), friend.as_deref(), who, async { _ = connection.closed().await }).await)
     }
 
     fn turn_away(answer: Answer, connection: &Connection) {
@@ -509,7 +583,7 @@ impl Room {
 
     async fn attend(
         &self,
-        guest: Guest,
+        mut guest: Guest,
         connection: &Connection,
         flow: Arc<Flow>,
         (mut say, mut hear): (SendStream, RecvStream),
@@ -526,6 +600,10 @@ impl Room {
         };
         if answer != Answer::Yes {
             return Self::turn_away(answer, connection);
+        }
+        // Only now it is known whether a code has brought a friend.
+        if let Some((id, name)) = self.met.lock().unwrap().get(&guest.id) {
+            guest = Guest { id: *id, name: Some(name.clone()) };
         }
         let Some((seat, packets)) = self.join(&guest, connection, &flow, av1) else {
             let removed = self.removed.lock().unwrap().contains(&guest.id);
@@ -1125,7 +1203,7 @@ mod tests {
             let door = rig.door(CODE, false).await;
             let (connection, _talk, number) = unknown(&rig, &door).await;
             let nobody = silent();
-            let (theirs, ours) = tokio::join!(asked(&rig), watch::introduce(&connection, number, || (), &nobody));
+            let (theirs, ours) = tokio::join!(asked(&rig), watch::introduce(&connection, number, &[], || (), &nobody));
             let ours = ours.unwrap();
             assert_eq!(theirs, ours);
             rig.answer(false).await;
@@ -1142,7 +1220,7 @@ mod tests {
         let (one, two) = (rig.door(CODE, false).await, rig.door(CODE, false).await);
         let (_first, _talk, number) = unknown(&rig, &one).await;
         let first = one.endpoint.clone();
-        let shown = tokio::spawn(async move { watch::introduce(&_first, number, || (), &silent()).await });
+        let shown = tokio::spawn(async move { watch::introduce(&_first, number, &[], || (), &silent()).await });
         asked(&rig).await;
         shown.await.unwrap().unwrap();
 
@@ -1197,7 +1275,7 @@ mod tests {
         let friend = async {
             let connection = viewer.connect(address, net::ALPN).await.unwrap();
             let number = connection.open_bi().await.unwrap();
-            assert!(watch::introduce(&connection, number, || (), &silent()).await.is_err());
+            assert!(watch::introduce(&connection, number, &[], || (), &silent()).await.is_err());
             assert!(connection.close_reason().is_some());
         };
         timeout(Duration::from_secs(10), async { tokio::join!(host, friend) }).await.unwrap();
@@ -1384,6 +1462,118 @@ mod tests {
         assert_eq!(door.come_in(second, talk).await.err().unwrap().downcast_ref(), Some(&Bye::Refused));
         assert_eq!(door.join().await.err().unwrap().downcast_ref(), Some(&Bye::Refused));
         assert!(room.members.lock().unwrap().is_empty());
+    }
+
+    /// The PC of that friend, or of anybody who is paired with these, with the code of a share.
+    async fn with_code(rig: &Rig, ours: &[&Friend]) -> Door {
+        let theirs = ours.iter().map(|f| Friend { first: !f.first, ..(*f).clone() }.known(false)).collect();
+        rig.door(CODE, false).await.paired(Some(theirs))
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_paired_friend_is_recognised_with_the_code_of_everybody() {
+        let rig = Rig::with(2, Guests::ask(2)).await;
+        let (anna, ben) = (friend("anna"), Friend { ask: true, ..friend("ben") });
+        rig.room.recognise(&[ben.clone(), anna.clone()]);
+        // Anna has other friends, whom we do not know.
+        let others: Vec<_> = (0..20).map(|n| friend(&format!("other{n}"))).collect();
+        let hers: Vec<_> = others.iter().chain([&anna]).collect();
+        let first = with_code(&rig, &hers).await;
+        let session = timeout(Duration::from_secs(5), first.join()).await.expect("nobody was to be asked").unwrap();
+        let name = |n: usize| rig.room.watchers()[n].viewer.friend.clone();
+        assert_eq!(name(0).as_deref(), Some("anna"));
+        // Coming back takes no second place, also after everything on her PC was new.
+        let again = with_code(&rig, &[&anna]).await;
+        let _again = timeout(Duration::from_secs(5), again.join()).await.unwrap().unwrap();
+        session.connection.closed().await;
+        assert_eq!(rig.room.watchers().len(), 1);
+
+        // Ben is asked about, but by his name.
+        let bens = with_code(&rig, &[&ben]).await;
+        let (session, question) = tokio::join!(bens.join(), decide(&rig.room, true));
+        assert_eq!(question.friend.as_deref(), Some("ben"));
+        assert_eq!((session.unwrap().welcome.width, name(1).as_deref()), (FORMAT.width, Some("ben")));
+        // Both places are taken, whoever comes.
+        let late = rig.door(CODE, false).await.join().await.err().unwrap();
+        assert_eq!(late.downcast_ref(), Some(&Bye::Used));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn everybody_is_asked_about_if_that_is_wanted() {
+        let anna = friend("anna");
+        let rig = Rig::with(2, Guests::ask(2)).await;
+        rig.room.recognise(std::slice::from_ref(&anna));
+        rig.room.ask_about_all(true);
+        let door = with_code(&rig, &[&anna]).await;
+        let (session, question) = tokio::join!(door.join(), decide(&rig.room, true));
+        assert_eq!((session.is_ok(), question.friend.as_deref()), (true, Some("anna")));
+        // The same without a code.
+        let room = Room::new(FORMAT, 2, false, Guests::friends());
+        room.ask_about_all(true);
+        let (host, _) = paired(&anna, &room).await;
+        let door = paired_door(&anna, &host).await;
+        let (session, question) = tokio::join!(door.join(), decide(&room, false));
+        assert_eq!(session.err().unwrap().downcast_ref(), Some(&Bye::Refused));
+        assert_eq!(question.friend.as_deref(), Some("anna"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn nobody_else_passes_for_a_friend() {
+        let anna = friend("anna");
+        let rig = Rig::with(4, Guests::ask(4)).await;
+        rig.room.recognise(std::slice::from_ref(&anna));
+        let hers = [Friend { first: !anna.first, ..anna.clone() }.known(false)];
+        // What she says somewhere else, where the one with the leaked code sits in between.
+        let elsewhere = rig.stranger().await;
+        let heard = code::introduction(&hers, &elsewhere).unwrap();
+        let ours = [anna.known(false)];
+        let door = rig.door(CODE, false).await;
+        for what in 0..5 {
+            let (connection, _talk, (mut say, _hear)) = unknown(&rig, &door).await;
+            let pairs = match what {
+                0 => heard.clone(),
+                // Her proof for the other direction, as when she would hear what is said to her.
+                1 => code::introduction(&ours, &connection).unwrap(),
+                2 => code::introduction(&[friend("anna").known(false)], &connection).unwrap(),
+                // More than anybody would say, and nothing.
+                3 => vec![255; 9000],
+                _ => vec![0],
+            };
+            // The host may hang up in the middle of it.
+            _ = say.write_all(&[&[net::NUMBER_AND_PAIRS][..], &[7; 32], &pairs].concat()).await;
+            if what < 3 {
+                assert_eq!(decide(&rig.room, false).await.friend, None, "{what}");
+            }
+            timeout(Duration::from_secs(3), connection.closed()).await.expect("they are turned away");
+            assert!(rig.room.watchers().is_empty(), "{what}");
+            // The no was for that identity, and the next one is somebody else.
+            rig.room.guests.forget_answers();
+        }
+        // On the connection it was made for, it is worth something.
+        let door = with_code(&rig, &[&anna]).await;
+        timeout(Duration::from_secs(5), door.join()).await.unwrap().unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_friend_who_was_removed_does_not_come_back_with_the_code() {
+        let (anna, ben) = (friend("anna"), friend("ben"));
+        let rig = Rig::with(4, Guests::ask(4)).await;
+        rig.room.recognise(&[anna.clone(), ben.clone()]);
+        let (hers, his) = (with_code(&rig, &[&anna]).await, with_code(&rig, &[&ben]).await);
+        let (first, second) = (hers.join().await.unwrap(), his.join().await.unwrap());
+        // For this share.
+        let id = rig.room.watchers().iter().find(|w| w.viewer.friend.as_deref() == Some("anna")).unwrap().viewer.id;
+        rig.room.remove_viewer(id);
+        first.connection.closed().await;
+        assert_eq!(hers.join().await.err().unwrap().downcast_ref(), Some(&Bye::Refused));
+        let anew = with_code(&rig, &[&anna]).await;
+        assert_eq!(anew.join().await.err().unwrap().downcast_ref(), Some(&Bye::Refused));
+        assert!(second.connection.close_reason().is_none());
+        // As a friend at all.
+        rig.room.recognise(std::slice::from_ref(&anna));
+        second.connection.closed().await;
+        assert_eq!(Bye::from(&second.connection), Some(Bye::Refused));
+        assert!(rig.room.watchers().is_empty() && rig.room.guests.question().is_none());
     }
 
     /// Answers the question on the screen, once it can have been read.

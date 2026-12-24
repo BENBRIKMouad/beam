@@ -136,6 +136,7 @@ mod tests {
             ("parsec", "Keep beam visible while I share a monitor"),
             ("notification", "Tell me when a friend shares"),
             ("vpn", "Private mode"),
+            ("permission", "Ask before paired friends join"),
             ("espanol", "Language"),
             ("deutsch", "Language"),
             ("update", "Look for new versions"),

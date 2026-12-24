@@ -98,18 +98,29 @@ impl Guests {
 
     /// What is already decided about someone.
     pub fn known(&self, id: PublicKey) -> Option<Answer> {
-        let mut list = self.list.lock().unwrap();
+        self.settled(&mut self.list.lock().unwrap(), id)
+    }
+
+    fn settled(&self, list: &mut List, id: PublicKey) -> Option<Answer> {
         if list.welcome.contains(&id) {
             Some(Answer::Yes)
         } else if list.welcome.len() >= self.most {
             Some(Answer::Used)
         } else if self.open {
-            Some(self.let_in(&mut list, id))
+            Some(self.let_in(list, id))
         } else if list.refused.contains(&id) || list.refused.len() >= self.most_refused {
             Some(Answer::No)
         } else {
             None
         }
+    }
+
+    /// Lets in a friend about whom we do not ask, unless it is decided already. They have one place, so it replaces the
+    /// `others` with which they came before.
+    pub fn welcome(&self, id: PublicKey, others: &[PublicKey]) -> Answer {
+        let mut list = self.list.lock().unwrap();
+        list.welcome.retain(|w| !others.contains(w));
+        self.settled(&mut list, id).unwrap_or_else(|| self.let_in(&mut list, id))
     }
 
     /// Asks about someone, unless it is decided already. Others wait for their turn. `gone` ends when the
@@ -182,6 +193,11 @@ impl Guests {
             (self.tell)(Event::Complete { people: self.most });
         }
         Answer::Yes
+    }
+
+    #[cfg(test)]
+    pub fn forget_answers(&self) {
+        self.list.lock().unwrap().refused.clear();
     }
 
     /// The question on the screen.

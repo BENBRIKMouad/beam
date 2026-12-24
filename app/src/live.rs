@@ -71,6 +71,7 @@ pub fn show_settings(window: &MainWindow, settings: &Settings) {
     let keys = |key: Option<beam::pause::Key>| SharedString::from(key.map(|k| k.to_string()).unwrap_or_default());
     wish.set_open(keys(settings.open_key));
     wish.set_mute(keys(settings.mute_key));
+    wish.set_ask_all(settings.ask_all);
     wish.set_tell(settings.tell);
     wish.set_hear(settings.hear);
     wish.set_tray(settings.tray);
@@ -615,7 +616,7 @@ impl App {
                 }
             } else {
                 let code = beam::code::generate();
-                (code.clone(), expected, Who::Code { code, ask: w.get_ask() })
+                (code.clone(), expected, Who::Code { code, ask: w.get_ask(), recognise: true })
             };
             w.set_unasked(matches!(who, Who::Code { ask: false, .. }));
             let options = Options {
@@ -625,6 +626,7 @@ impl App {
                 sound: choices.sound,
                 people: Some(people),
                 who,
+                ask_all: choices.settings.ask_all,
                 without_key: "Go on in the beam window",
                 pause_key: choices.settings.pause,
                 leave_out: choices.settings.leave_out(),
@@ -747,6 +749,7 @@ impl App {
         let window = QuestionWindow::new()?;
         let id = question.id;
         window.set_friend(state::plain(&question.friend.unwrap_or_default()).into());
+        window.set_all(self.choices.borrow().settings.ask_all);
         window.set_address(question.from.map(|ip| ip.to_string()).unwrap_or_default().into());
         window.set_owner(question.from.and_then(|ip| self.owner(ip)).map(|p| self.called(&p)).unwrap_or_default());
         window.set_number(question.number.into());
@@ -1189,6 +1192,7 @@ impl App {
             (now.visible, now.private, now.light) = (wish.get_visible(), wish.get_private(), light);
             now.upload = UPLOADS.get(wish.get_upload() as usize).copied().unwrap_or(0);
             now.voice = (wish.get_voice() as usize).min(VOICES.len() - 1);
+            now.ask_all = wish.get_ask_all();
             (now.tell, now.hear, now.tray) = (wish.get_tell(), wish.get_hear(), wish.get_tray());
             now.updates = Some(wish.get_updates());
             now.language = usize::try_from(wish.get_language() - 1).ok().filter(|n| *n < LANGUAGES.len());
@@ -1215,6 +1219,7 @@ impl App {
         self.hang_bell();
         self.cover();
         self.steer();
+        self.show_free();
         self.show_around();
     }
 
@@ -1225,6 +1230,7 @@ impl App {
             c.upload(settings.most());
             c.leave_out(settings.leave_out());
             c.set_pause_key(settings.pause);
+            c.ask_about_all(settings.ask_all);
         });
     }
 

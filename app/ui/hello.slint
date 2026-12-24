@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { Wish } from "wish.slint";
 import { Icon, Icons } from "icons.slint";
 import { Doorway, Asked, Gate } from "sharing.slint";
 import { Words, Small, Button, Kind, Field, Row, Either, Face, Along } from "widgets.slint";
@@ -196,7 +197,8 @@ export component Crew inherits VerticalLayout {
         vertical-stretch: 1;
         title: Hello.crowd == Crowd.looking ? "" : Hello.crowd == Crowd.all-away ? @tr("Nobody is on right now") : Hello.together();
         about: Hello.crowd == Crowd.looking ? "" : Hello.crowd == Crowd.all-away ? @tr("Start anyway. Your friends can join once their PC is on.")
-            : root.paired ? "" : root.unasked ? @tr("Whoever has the invite gets in, without a question.") : @tr("You still say yes to each of them.");
+            : root.paired ? "" : root.unasked ? @tr("Whoever has the invite gets in, without a question.") : Wish.free ? @tr("You still say yes to each, except paired friends you let in without a question.")
+            : @tr("You still say yes to each of them.");
         // There is not enough room for both in a small window.
         if Hello.count > 0 && !root.blocked: Faces { grey: Hello.crowd == Crowd.all-away; }
     }
