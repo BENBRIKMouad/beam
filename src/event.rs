@@ -123,11 +123,13 @@ pub struct Place {
     pub network: String,
 }
 
-/// Someone who proved that they know the code.
+/// Someone who proved that they know the code, or that they are a paired friend.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Question {
     /// For the answer.
     pub id: u64,
+    /// The name of a paired friend, who came without a code.
+    pub friend: Option<String>,
     /// None if only a relay's address is known.
     pub from: Option<IpAddr>,
     /// They see the same one.

@@ -130,7 +130,7 @@ impl Partner {
             anyhow::Ok(())
         };
         timeout(THINKING, both).await.context(left())?.context(left())?;
-        Ok(Friend { name, secret, first: self.first })
+        Ok(Friend { name, secret, first: self.first, ask: false })
     }
 }
 

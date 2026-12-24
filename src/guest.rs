@@ -28,6 +28,8 @@ pub struct Guests {
     open: bool,
     /// How many people the code is for.
     most: usize,
+    /// After so many a no is for everyone.
+    most_refused: usize,
     patience: Duration,
     /// Who may wait for an answer at once, and whose question is on the screen.
     places: Semaphore,
@@ -80,9 +82,14 @@ impl Guests {
         Self::ask_first(most, PATIENCE)
     }
 
+    /// For paired friends. There is no code that could be used up or in the wrong hands.
+    pub fn friends() -> Self {
+        Self { most_refused: usize::MAX, ..Self::ask(usize::MAX) }
+    }
+
     pub fn ask_first(most: usize, patience: Duration) -> Self {
         let (places, turn) = (Semaphore::new(PLACES), Semaphore::new(1));
-        Self { open: false, most, patience, places, turn, list: Default::default(), tell: silent() }
+        Self { open: false, most, most_refused: MOST_REFUSED, patience, places, turn, list: Default::default(), tell: silent() }
     }
 
     pub fn telling(self, tell: Tell) -> Self {
@@ -98,7 +105,7 @@ impl Guests {
             Some(Answer::Used)
         } else if self.open {
             Some(self.let_in(&mut list, id))
-        } else if list.refused.contains(&id) || list.refused.len() >= MOST_REFUSED {
+        } else if list.refused.contains(&id) || list.refused.len() >= self.most_refused {
             Some(Answer::No)
         } else {
             None
@@ -106,10 +113,11 @@ impl Guests {
     }
 
     /// Asks about someone, unless it is decided already. Others wait for their turn. `gone` ends when the
-    /// one who asks has given up. `who` is their address and number, and only asked for when their turn has come.
+    /// one who asks has given up. `friend` is their name, if they are paired. `who` is their address and number, and only asked for when their turn has come.
     pub async fn decide(
         &self,
         id: PublicKey,
+        friend: Option<&str>,
         who: impl Future<Output = Result<(Option<IpAddr>, String)>>,
         gone: impl Future<Output = ()>,
     ) -> Answer {
@@ -130,7 +138,7 @@ impl Guests {
             let question = {
                 let mut list = self.list.lock().unwrap();
                 list.asked += 1;
-                let question = Question { id: list.asked, from, number, patience: self.patience };
+                let question = Question { id: list.asked, friend: friend.map(Into::into), from, number, patience: self.patience };
                 list.question = Some(Open { question: question.clone(), since: Instant::now(), say });
                 question
             };
@@ -162,8 +170,8 @@ impl Guests {
             return self.let_in(&mut list, id);
         }
         list.refused.insert(id);
-        if list.refused.len() == MOST_REFUSED {
-            (self.tell)(Event::Shut { refused: MOST_REFUSED });
+        if list.refused.len() == self.most_refused {
+            (self.tell)(Event::Shut { refused: self.most_refused });
         }
         Answer::No
     }
@@ -242,7 +250,7 @@ mod tests {
 
     fn ask(guests: &Arc<Guests>, id: PublicKey) -> tokio::task::JoinHandle<Answer> {
         let guests = guests.clone();
-        tokio::spawn(async move { guests.decide(id, someone(), pending()).await })
+        tokio::spawn(async move { guests.decide(id, None, someone(), pending()).await })
     }
 
     #[tokio::test]
@@ -308,7 +316,7 @@ mod tests {
     async fn a_question_goes_away_with_the_one_who_asked() {
         let guests = Guests::ask(4);
         let gone = tokio::time::sleep(Duration::from_millis(50));
-        assert_eq!(guests.decide(SecretKey::generate().public(), someone(), gone).await, Answer::Silence);
+        assert_eq!(guests.decide(SecretKey::generate().public(), None, someone(), gone).await, Answer::Silence);
         assert!(!asking(&guests));
     }
 
@@ -337,7 +345,7 @@ mod tests {
         let guests = Guests::ask(4);
         for least in [3, 6, 12, 24, 48, 48] {
             guests.list.lock().unwrap().question = Some(Open {
-                question: Question { id: 1, from: None, number: String::new(), patience: PATIENCE },
+                question: Question { id: 1, friend: None, from: None, number: String::new(), patience: PATIENCE },
                 since: Instant::now(),
                 say: oneshot::channel().0,
             });

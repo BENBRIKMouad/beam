@@ -272,6 +272,10 @@ fn share(net: Net, options: Options) -> Result<()> {
     let name = options.target.name.clone();
     let whole_monitor = options.target.program().is_none();
     let asks = !matches!(options.who, Who::Code { ask: false, .. });
+    let first = match &options.who {
+        Who::Paired(friends) => friends.iter().filter(|f| f.ask).map(|f| f.name.clone()).collect(),
+        Who::Code { .. } => Vec::new(),
+    };
     let tell: Tell = Arc::new(move |event| match event {
         Event::Open => println!("Sharing {name}. Ctrl+C stops."),
         Event::Invitation(Invitation::Code { code, places }) => {
@@ -288,7 +292,7 @@ fn share(net: Net, options: Options) -> Result<()> {
         Event::Invitation(Invitation::Friends(friends)) => {
             println!("  These friends can watch, without a question. They run beam --watch and your name.");
             for (friend, places) in friends {
-                println!("    {friend}");
+                println!("    {friend}{}", if first.contains(&friend) { ", but only after a question" } else { "" });
                 for place in places {
                     println!("      private, so they have to add --private={}    {}", place.address, network_of(&place));
                 }
@@ -462,8 +466,9 @@ fn say(event: Event) {
         Event::NoRelay => println!("  No relay answered, so only viewers who can reach this PC directly will get in."),
         Event::Asked(question) => {
             let from = question.from.map_or("an unknown address".into(), |ip| ip.to_string());
+            let who = question.friend.unwrap_or("Someone with the code".into());
             // With the bell, because a game may cover the terminal.
-            println!("\x07  ? Someone with the code wants to watch, from {from}. Their number is {}.", question.number);
+            println!("\x07  ? {who} wants to watch, from {from}. Their number is {}.", question.number);
             println!("    Let them in? Type y or n, then Enter.");
         }
         Event::Unasked(Unasked::Late) => println!("    No answer, so they were turned away."),

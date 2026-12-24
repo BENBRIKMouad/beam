@@ -18,6 +18,8 @@ pub struct Friend {
     pub secret: [u8; 32],
     /// We began the pairing, and not they. Tells the two apart.
     pub first: bool,
+    /// Only gets in after a yes, each time.
+    pub ask: bool,
 }
 
 impl Friend {
@@ -64,10 +66,13 @@ impl Book {
         let Some(data) = self.read("friends")? else { return Ok(Vec::new()) };
         let text = String::from_utf8(data).ok();
         let read = |line: &str| {
-            let mut parts = line.splitn(3, ' ');
+            let mut parts = line.splitn(4, ' ');
             let first = parts.next()? == "1";
             let secret = from_hex(parts.next()?)?;
-            Some(Friend { first, secret, name: parts.next()?.into() })
+            let name = parts.next()?.into();
+            // Versions before 0.1.5 take this for a part of the name, and keep it.
+            let ask = parts.next().map(|word| word == "ask");
+            (ask != Some(false)).then_some(Friend { first, secret, name, ask: ask.is_some() })
         };
         let lines = text.as_deref().and_then(|t| t.strip_prefix(TITLE)).context("the list of friends is from another version")?;
         lines.lines().skip(1).map(|l| read(l).context("the list of friends is damaged")).collect()
@@ -108,6 +113,33 @@ impl Book {
         self.write(&friends)
     }
 
+    pub fn rename(&self, name: &str, new: &str) -> Result<()> {
+        check_name(new)?;
+        self.change(name, |friends, one| {
+            let taken = friends.iter().enumerate().any(|(i, f)| i != one && same(&f.name, new));
+            ensure!(!taken, Failure::NameTaken(new.into()));
+            friends[one].name = new.into();
+            Ok(())
+        })
+    }
+
+    /// Whether they only get in after a yes.
+    pub fn ask_about(&self, name: &str, ask: bool) -> Result<()> {
+        self.change(name, |friends, one| {
+            friends[one].ask = ask;
+            Ok(())
+        })
+    }
+
+    fn change(&self, name: &str, how: impl FnOnce(&mut [Friend], usize) -> Result<()>) -> Result<()> {
+        let _lock = self.lock()?;
+        let secret = self.find(name)?.secret;
+        let mut friends = self.friends()?;
+        let one = friends.iter().position(|f| f.secret == secret).context("they were just removed")?;
+        how(&mut friends, one)?;
+        self.write(&friends)
+    }
+
     /// A secret that stands for this PC, for hosts to recognise it when it comes back with the same code.
     pub fn this_pc(&self) -> Result<[u8; 32]> {
         let _lock = self.lock()?;
@@ -130,7 +162,8 @@ impl Book {
     fn write(&self, friends: &[Friend]) -> Result<()> {
         let mut text = TITLE.to_string() + "\n";
         for friend in friends {
-            text += &format!("{} {} {}\n", friend.first as u8, to_hex(&friend.secret), friend.name);
+            let ask = if friend.ask { " ask" } else { "" };
+            text += &format!("{} {} {}{ask}\n", friend.first as u8, to_hex(&friend.secret), friend.name);
         }
         self.save("friends", text.as_bytes())
     }
@@ -215,7 +248,7 @@ pub mod tests {
     }
 
     pub fn friend(name: &str) -> Friend {
-        Friend { name: name.into(), secret: rand::random(), first: true }
+        Friend { name: name.into(), secret: rand::random(), first: true, ask: false }
     }
 
     #[test]
@@ -232,6 +265,43 @@ pub mod tests {
         assert!(scratch.book().forget("ann").is_err());
         scratch.book().forget("ANNA").unwrap();
         assert_eq!(scratch.book().friends().unwrap(), [jose]);
+    }
+
+    #[test]
+    fn a_change_touches_only_the_one_it_is_for() {
+        let scratch = Scratch::new();
+        let (anna, ben) = (friend("Anna"), friend("Ben"));
+        scratch.book().add(anna.clone()).unwrap();
+        scratch.book().add(ben.clone()).unwrap();
+        scratch.book().ask_about("ben", true).unwrap();
+        scratch.book().rename("anna", "ANNA-2").unwrap();
+        let now = [Friend { name: "ANNA-2".into(), ..anna.clone() }, Friend { ask: true, ..ben.clone() }];
+        assert_eq!(scratch.book().friends().unwrap(), now);
+        for (name, new) in [("Ben", "anna-2"), ("Ben", "two words"), ("Ben", ""), ("nobody", "Cleo")] {
+            assert!(scratch.book().rename(name, new).is_err(), "{name} to {new}");
+        }
+        assert_eq!(scratch.book().friends().unwrap(), now);
+        // Only the size of a letter.
+        scratch.book().rename("Ben", "ben").unwrap();
+        scratch.book().ask_about("ben", false).unwrap();
+        assert_eq!(scratch.book().find("BEN").unwrap(), Friend { name: "ben".into(), ..ben });
+    }
+
+    #[test]
+    fn friends_from_older_versions_are_still_there() {
+        let (scratch, anna, ben) = (Scratch::new(), friend("Anna"), Friend { first: false, ..friend("Ben") });
+        fs::create_dir_all(&scratch.0).unwrap();
+        // What 0.1.4 and before have written.
+        let old = format!("beam friends 1\n1 {} Anna\n0 {} Ben\n", to_hex(&anna.secret), to_hex(&ben.secret));
+        scratch.book().save("friends", old.as_bytes()).unwrap();
+        assert_eq!(scratch.book().friends().unwrap(), [anna, ben]);
+        // And without a new kind of friend, this version writes the same.
+        scratch.book().check().unwrap();
+        assert_eq!(scratch.book().read("friends").unwrap().unwrap(), old.as_bytes());
+        for wrong in ["ask ask", "asks", ""] {
+            scratch.book().save("friends", format!("{} {wrong}\n", old.trim_end()).as_bytes()).unwrap();
+            assert!(scratch.book().friends().is_err(), "{wrong}");
+        }
     }
 
     #[test]

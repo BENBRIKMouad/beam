@@ -2,6 +2,7 @@
 use crate::code::{self, Secrets};
 use crate::codec::{Format, Packet};
 use crate::event::{Event, Failure, Viewer, Watcher};
+use crate::friends::Friend;
 use crate::guest::{Answer, Guests};
 use crate::host::Orders;
 use crate::net::{self, Bye, Net, Route, WANT_KEY, Welcome, frame_header};
@@ -14,7 +15,7 @@ use iroh::endpoint::{ConnectOptions, Connection, RecvStream, SendStream, VarInt}
 use iroh::{Endpoint, PublicKey, SecretKey};
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{
-    AtomicU64,
+    AtomicBool, AtomicU64,
     Ordering::{Relaxed, Release},
 };
 use std::sync::{Arc, Mutex};
@@ -40,9 +41,17 @@ type Asked = watch::Receiver<Option<Answer>>;
 /// One way in, for everyone with a code or for one friend.
 pub struct Entry {
     secrets: Secrets,
-    /// The name of the one friend it is for, and what we know them by. They come with a new network identity
-    /// each time, so that the public servers cannot recognise them. Knowing the secret proves who they are.
-    friend: Option<(String, PublicKey)>,
+    friend: Option<Known>,
+}
+
+/// The one friend that a way in is for.
+struct Known {
+    name: String,
+    /// What we know them by. They come with a new network identity each time, so that the public servers cannot
+    /// recognise them. Knowing the secret proves who they are.
+    id: PublicKey,
+    /// Whether they get in only after a yes. It can change during the share.
+    ask: Arc<AtomicBool>,
 }
 
 impl Entry {
@@ -50,22 +59,23 @@ impl Entry {
         Self { secrets, friend: None }
     }
 
-    pub fn friend(name: String, secrets: Secrets) -> Self {
-        let id = secrets.host.public();
-        Self { secrets, friend: Some((name, id)) }
+    pub fn friend(friend: &Friend, day: u64) -> Self {
+        let secrets = friend.secrets(true, day);
+        let known = Known { name: friend.name.clone(), id: secrets.host.public(), ask: Arc::new(friend.ask.into()) };
+        Self { secrets, friend: Some(known) }
     }
 
     /// Someone who came in here.
     fn someone(&self, identity: PublicKey) -> Guest {
         match &self.friend {
-            Some((name, id)) => Guest { id: *id, name: Some(name.clone()) },
+            Some(known) => Guest { id: known.id, name: Some(known.name.clone()) },
             None => Guest { id: identity, name: None },
         }
     }
 
-    /// What we know a paired friend by.
-    pub fn guest(&self) -> Option<PublicKey> {
-        self.friend.as_ref().map(|(_, id)| *id)
+    /// What we know a paired friend by, and whether to ask about them.
+    pub fn guest(&self) -> Option<(PublicKey, Arc<AtomicBool>)> {
+        self.friend.as_ref().map(|known| (known.id, known.ask.clone()))
     }
 }
 
@@ -292,10 +302,13 @@ impl Room {
                 tokio::spawn(private::guard(net.clone(), connection.clone()));
                 let known = match &entry.friend {
                     None => room.guests.known(connection.remote_id()),
+                    Some(friend) if room.removed.lock().unwrap().contains(&friend.id) => Some(Answer::No),
+                    // Whoever lost the connection has the same identity as before, and may come back without a question.
+                    Some(friend) if friend.ask.load(Relaxed) => room.guests.known(connection.remote_id()),
                     Some(_) => Some(Answer::Yes),
                 };
                 let places = match known {
-                    Some(Answer::Yes) if entry.friend.is_some() => &own,
+                    Some(Answer::Yes) | None if entry.friend.is_some() => &own,
                     Some(Answer::Yes) => &room.friends,
                     None => &room.undecided,
                     Some(answer) => return Self::turn_away(answer, &connection),
@@ -304,7 +317,7 @@ impl Room {
                     return if known.is_some() { Bye::Full } else { Bye::Busy }.say(&connection);
                 };
                 drop(permit);
-                let asked = room.clone().ask(known, connection.clone(), number);
+                let asked = room.clone().ask(known, entry.clone(), connection.clone(), number);
                 let back = tokio::spawn(room.clone().call_back(net, entry.clone(), connection.clone(), friend, asked.clone()));
                 if let Ok(Ok(av1)) = timeout(FINDING, Self::come_in(&mut talk.1)).await {
                     room.attend(entry.someone(connection.remote_id()), &connection, flow, talk, av1, asked).await;
@@ -388,11 +401,23 @@ impl Room {
     }
 
     /// Asks the host about someone who proved they know the code. Whoever was let in before may just come back.
-    fn ask(self: Arc<Self>, known: Option<Answer>, connection: Connection, number: (SendStream, RecvStream)) -> Asked {
+    fn ask(
+        self: Arc<Self>,
+        known: Option<Answer>,
+        entry: Arc<Entry>,
+        connection: Connection,
+        number: (SendStream, RecvStream),
+    ) -> Asked {
         let (tell, asked) = watch::channel(known);
         if known.is_none() {
             tokio::spawn(async move {
-                let answer = self.introduce(&connection, number).await.unwrap_or(Answer::Silence);
+                let friend = entry.friend.as_ref();
+                let name = friend.map(|f| f.name.as_str());
+                let answer = self.introduce(&connection, name, number).await.unwrap_or(Answer::Silence);
+                // With a new identity they could go on asking.
+                if let (Answer::No, Some(friend)) = (answer, friend) {
+                    self.remove(friend.id);
+                }
                 tell.send_replace(Some(answer));
                 if answer != Answer::Yes {
                     Self::turn_away(answer, &connection);
@@ -403,7 +428,12 @@ impl Room {
     }
 
     /// Agrees on a number with someone and asks the host about them. See `code::commitment`.
-    async fn introduce(&self, connection: &Connection, (mut say, mut hear): (SendStream, RecvStream)) -> Result<Answer> {
+    async fn introduce(
+        &self,
+        connection: &Connection,
+        friend: Option<&str>,
+        (mut say, mut hear): (SendStream, RecvStream),
+    ) -> Result<Answer> {
         let (mine, mut theirs) = (rand::random(), [0; 33]);
         let exchange = async {
             say.write_all(&code::commitment(&mine)).await?;
@@ -420,7 +450,7 @@ impl Room {
             tokio::spawn(async move { say.write_all(&mine).await });
             Ok((Route::origin(connection), number))
         };
-        Ok(self.guests.decide(connection.remote_id(), who, async { _ = connection.closed().await }).await)
+        Ok(self.guests.decide(connection.remote_id(), friend, who, async { _ = connection.closed().await }).await)
     }
 
     fn turn_away(answer: Answer, connection: &Connection) {
@@ -755,7 +785,7 @@ mod tests {
     use super::*;
     use crate::codec::Coding;
     use crate::event::silent;
-    use crate::friends::{Friend, tests::friend, today};
+    use crate::friends::{tests::friend, today};
     use crate::watch::{self, Door, End, Shared};
     use iroh::EndpointAddr;
     use std::net::Ipv4Addr;
@@ -1194,8 +1224,8 @@ mod tests {
 
     /// A share for one paired friend.
     async fn paired(friend: &Friend, room: &Arc<Room>) -> (EndpointAddr, PublicKey) {
-        let entry = Entry::friend(friend.name.clone(), friend.secrets(true, today()));
-        let guest = entry.guest().unwrap();
+        let entry = Entry::friend(friend, today());
+        let (guest, _) = entry.guest().unwrap();
         let host = open(&loopback(), room, entry).await.unwrap();
         (EndpointAddr::new(host.id()).with_ip_addr(host.bound_sockets()[0]), guest)
     }
@@ -1275,6 +1305,46 @@ mod tests {
         assert_eq!(door.come_in(second, talk).await.err().unwrap().downcast_ref(), Some(&Bye::Refused));
         assert_eq!(door.join().await.err().unwrap().downcast_ref(), Some(&Bye::Refused));
         assert!(room.members.lock().unwrap().is_empty());
+    }
+
+    /// Answers the question on the screen, once it can have been read.
+    async fn decide(room: &Room, yes: bool) -> crate::event::Question {
+        let question = loop {
+            match room.guests.question().filter(|_| !room.guests.too_quick()) {
+                Some(question) => break question,
+                None => tokio::time::sleep(Duration::from_millis(10)).await,
+            }
+        };
+        room.guests.answer(question.id, yes).unwrap();
+        question
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_friend_is_asked_about_each_time_if_that_is_wanted() {
+        let (anna, ben) = (Friend { ask: true, ..friend("anna") }, friend("ben"));
+        let room = Room::new(FORMAT, 2, false, Guests::friends());
+        let (at_anna, _) = paired(&anna, &room).await;
+        let (at_ben, _) = paired(&ben, &room).await;
+        // More often than there are friends, because there is no code that could be used up.
+        for _ in 0..3 {
+            let door = paired_door(&anna, &at_anna).await;
+            let (session, question) = tokio::join!(door.join(), decide(&room, true));
+            let session = session.unwrap();
+            assert_eq!(question.friend.as_deref(), Some("anna"));
+            // Lost and back again: no second question.
+            session.connection.close(VarInt::from_u32(0), b"");
+            timeout(Duration::from_secs(3), door.join()).await.unwrap().unwrap();
+            assert!(room.guests.question().is_none());
+        }
+        let _ben = paired_door(&ben, &at_ben).await.join().await.unwrap();
+        // A no holds for the rest of the share, whatever they come as.
+        let door = paired_door(&anna, &at_anna).await;
+        let (refused, _) = tokio::join!(door.join(), decide(&room, false));
+        assert_eq!(refused.err().unwrap().downcast_ref(), Some(&Bye::Refused));
+        let again = paired_door(&anna, &at_anna).await.join().await;
+        assert_eq!(again.err().unwrap().downcast_ref(), Some(&Bye::Refused));
+        assert!(room.guests.question().is_none());
+        assert_eq!(room.watchers().iter().map(|w| w.viewer.friend.as_deref()).collect::<Vec<_>>(), [Some("ben")]);
     }
 
     #[tokio::test(flavor = "multi_thread")]

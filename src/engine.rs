@@ -241,7 +241,11 @@ impl Share {
             Who::Paired(friends) => friends.len(),
         });
         let own_relay = matches!(net, Net::Internet { relay: Some(_) });
-        let guests = if matches!(who, Who::Code { ask: true, .. }) { Guests::ask(most) } else { Guests::anyone(most) };
+        let guests = match who {
+            Who::Code { ask: true, .. } => Guests::ask(most),
+            Who::Code { ask: false, .. } => Guests::anyone(most),
+            Who::Paired(_) => Guests::friends(),
+        };
         let room = Room::new(format, most, own_relay, guests.telling(tell));
         room.limit_upload(upload);
         let opened = |endpoint: &Endpoint| {
@@ -260,7 +264,7 @@ impl Share {
                 // Each friend has a way in of their own. So one who was removed does not even learn that we share.
                 let mut entries = Vec::new();
                 for friend in friends {
-                    let entry = Entry::friend(friend.name.clone(), friend.secrets(true, friends::today()));
+                    let entry = Entry::friend(&friend, friends::today());
                     let guest = entry.guest();
                     entries.push((friend, guest, runtime.block_on(share::open(&net, &room, entry))?));
                 }
@@ -346,15 +350,23 @@ fn places(net: &Net, endpoint: &Endpoint) -> Option<Vec<Place>> {
     Some(networks.iter().filter_map(place).collect())
 }
 
-/// Throws out friends who are removed while we share.
-async fn watch_book(book: Book, room: Arc<Room>, mut entries: Vec<(Friend, Option<PublicKey>, Endpoint)>) {
+/// Whom an endpoint is for, what they are known by, and whether to ask about them.
+type Way = (Friend, Option<(PublicKey, Arc<AtomicBool>)>, Endpoint);
+
+/// Throws out friends who are removed while we share, and asks about others from now on.
+async fn watch_book(book: Book, room: Arc<Room>, mut entries: Vec<Way>) {
     while !entries.is_empty() {
         tokio::time::sleep(Duration::from_secs(1)).await;
         let Ok(now) = book.friends() else { continue };
         for (friend, guest, endpoint) in entries.extract_if(.., |(f, ..)| !now.iter().any(|n| n.secret == f.secret)) {
             room.tell(Event::Removed { name: friend.name });
-            guest.inspect(|g| room.remove(*g));
+            guest.inspect(|(id, _)| room.remove(*id));
             endpoint.close().await;
+        }
+        for (friend, guest, _) in &entries {
+            if let (Some((_, ask)), Some(now)) = (guest, now.iter().find(|n| n.secret == friend.secret)) {
+                ask.store(now.ask, Relaxed);
+            }
         }
     }
 }
@@ -591,6 +603,30 @@ async fn knock(
     Err(failed.expect("there is at least one key"))
 }
 
+/// Answers for a pairing that runs on another thread, also before it has begun.
+#[derive(Clone, Default)]
+pub struct Partner(Arc<Talk>);
+
+#[derive(Default)]
+struct Talk {
+    name: Mutex<Option<String>>,
+    said: Notify,
+    stop: Notify,
+}
+
+impl Partner {
+    /// The numbers are the same, and this is what to call the friend. None if they differ.
+    pub fn answer(&self, name: Option<String>) {
+        *self.0.name.lock().unwrap() = name;
+        self.0.said.notify_one();
+    }
+
+    /// Gives up. Nobody is paired then.
+    pub fn stop(&self) {
+        self.0.stop.notify_one();
+    }
+}
+
 /// Pairing with a friend's PC, once it is ready for them.
 pub struct Pairing {
     net: Net,
@@ -633,8 +669,39 @@ impl Pairing {
 
     /// `ask` shows the user the number, and returns what to call the friend, or None if the numbers differ.
     pub fn run<A: Future<Output = Result<Option<String>>>>(self, ask: impl FnOnce(String) -> A) -> Result<String> {
+        self.until(std::future::pending(), ask)
+    }
+
+    /// The same for a window, where the answers come from another thread. `show` gets the number.
+    pub fn follow(self, partner: &Partner, show: impl FnOnce(String)) -> Result<String> {
+        let ask = |number| {
+            show(number);
+            async {
+                partner.0.said.notified().await;
+                Ok(partner.0.name.lock().unwrap().take())
+            }
+        };
+        self.until(partner.0.stop.notified(), ask)
+    }
+
+    fn until<A: Future<Output = Result<Option<String>>>>(
+        self,
+        stop: impl Future<Output = ()>,
+        ask: impl FnOnce(String) -> A,
+    ) -> Result<String> {
         let Self { net, secrets, endpoint, host, book, runtime, tell } = self;
-        let result = runtime.block_on(pair::run(&net, secrets, endpoint, host, &book, &tell, ask));
+        let open = endpoint.clone();
+        let result = runtime.block_on(async {
+            tokio::select! {
+                biased;
+                paired = pair::run(&net, secrets, endpoint, host, &book, &tell, ask) => paired,
+                _ = stop => {
+                    // So that the other side does not wait for us.
+                    _ = tokio::time::timeout(Duration::from_secs(2), open.close()).await;
+                    bail!(Failure::Stopped)
+                }
+            }
+        });
         // A question that nobody waits for any more may still wait for the keyboard.
         runtime.shutdown_background();
         result
@@ -673,7 +740,8 @@ mod tests {
     use super::*;
     use crate::capture;
     use crate::codec::Packet;
-    use crate::event::Unasked;
+    use crate::event::{Unasked, Unpaired, silent};
+    use crate::friends::tests::{Scratch, friend};
     use std::net::Ipv4Addr;
     use std::sync::mpsc::{Receiver, channel};
     use std::time::Instant;
@@ -736,6 +804,116 @@ mod tests {
         let (tell, events) = channel();
         let tell = Mutex::new(tell);
         (Arc::new(move |event| _ = tell.lock().unwrap().send(event)), events)
+    }
+
+    /// Forgetting has to work during a share, wherever it is done.
+    #[test]
+    fn a_forgotten_friend_is_out_at_once_and_the_others_stay() {
+        let scratch = Scratch::new();
+        let (anna, ben) = (friend("anna"), friend("ben"));
+        let (runtime, room) = (Runtime::new().unwrap(), Room::new(format((1280, 720), 60, None), 2, false, Guests::friends()));
+        let net = Net::Loopback((Ipv4Addr::LOCALHOST, 0).into());
+        let mut entries = Vec::new();
+        for one in [&anna, &ben] {
+            scratch.book().add(one.clone()).unwrap();
+            let entry = Entry::friend(one, friends::today());
+            let guest = entry.guest();
+            entries.push((one.clone(), guest, runtime.block_on(share::open(&net, &room, entry)).unwrap()));
+        }
+        let asked = entries[1].1.as_ref().unwrap().1.clone();
+        let at = |n: usize| EndpointAddr::new(entries[n].2.id()).with_ip_addr(entries[n].2.bound_sockets()[0]);
+        let door = |one: &Friend, host: EndpointAddr| {
+            let theirs = Friend { first: !one.first, ..one.clone() };
+            let secrets = theirs.secrets(false, friends::today());
+            runtime.block_on(Door::new(net.clone(), host, secrets, false, SecretKey::generate())).unwrap()
+        };
+        let (at_anna, at_ben) = (door(&anna, at(0)), door(&ben, at(1)));
+        let watching = runtime.block_on(at_anna.join()).unwrap();
+        let staying = runtime.block_on(at_ben.join()).unwrap();
+        runtime.spawn(watch_book(scratch.book(), room.clone(), entries));
+
+        scratch.book().forget("anna").unwrap();
+        scratch.book().ask_about("ben", true).unwrap();
+        let begun = Instant::now();
+        runtime.block_on(watching.connection.closed());
+        assert!(begun.elapsed() < Duration::from_secs(2), "it took {:?}", begun.elapsed());
+        assert_eq!(net::Bye::from(&watching.connection), Some(net::Bye::Refused));
+        // Not even whether we share can be found out any more.
+        let again = runtime.block_on(async { tokio::time::timeout(Duration::from_secs(2), at_anna.join()).await });
+        assert!(!matches!(again, Ok(Ok(_))));
+        until("the other change", || asked.load(Relaxed));
+        assert!(staying.connection.close_reason().is_none());
+        assert_eq!(room.watchers().len(), 1);
+    }
+
+    /// Two PCs in one: the one with the code and the one that gets it. Each has a list of its own.
+    fn pairs(books: [Book; 2]) -> [Pairing; 2] {
+        let net = Net::Loopback((Ipv4Addr::LOCALHOST, 0).into());
+        let runtimes = [0; 2].map(|_| Runtime::new().unwrap());
+        let first = runtimes[0].block_on(pair::open(&net, &Secrets::derive(CODE))).unwrap();
+        let second = runtimes[1].block_on(pair::visitor(&net)).unwrap();
+        let host = EndpointAddr::new(first.id()).with_ip_addr(first.bound_sockets()[0]);
+        let (mut endpoints, mut hosts) = ([first, second].into_iter(), [None, Some(host)].into_iter());
+        let (mut runtimes, mut books) = (runtimes.into_iter(), books.into_iter());
+        [0; 2].map(|_| Pairing {
+            net: net.clone(),
+            secrets: Secrets::derive(CODE),
+            endpoint: endpoints.next().unwrap(),
+            host: hosts.next().unwrap(),
+            book: books.next().unwrap(),
+            runtime: runtimes.next().unwrap(),
+            tell: silent(),
+        })
+    }
+
+    #[test]
+    fn a_window_can_pair_and_give_up() {
+        type Paired = std::thread::JoinHandle<Result<String>>;
+        let begin = |scratch: &[Scratch; 2]| {
+            pairs([scratch[0].book(), scratch[1].book()]).map(|pairing| {
+                let (partner, (show, shown)) = (Partner::default(), channel());
+                let following = partner.clone();
+                let thread: Paired = std::thread::spawn(move || pairing.follow(&following, |number| _ = show.send(number)));
+                (partner, shown, thread)
+            })
+        };
+        let left = |thread: Paired| {
+            let error = thread.join().unwrap().err().unwrap();
+            match error.downcast_ref::<Failure>() {
+                Some(Failure::Stopped) => None,
+                Some(Failure::NotPaired(why)) => Some(*why),
+                _ => panic!("{error:#}"),
+            }
+        };
+        let friends = |scratch: &Scratch| scratch.book().friends().unwrap();
+        let scratch = [0; 2].map(|_| Scratch::new());
+
+        // One gives up while the other thinks about a name.
+        let [one, two] = begin(&scratch);
+        assert_eq!(one.1.recv().unwrap(), two.1.recv().unwrap());
+        two.0.answer(Some("ben".into()));
+        one.0.stop();
+        assert_eq!((left(one.2), left(two.2)), (None, Some(Unpaired::TheyStopped)));
+        // The numbers differ, so one says no.
+        let [one, two] = begin(&scratch);
+        _ = (one.1.recv().unwrap(), two.1.recv().unwrap());
+        one.0.answer(Some("ben".into()));
+        two.0.answer(None);
+        assert_eq!((left(one.2), left(two.2)), (Some(Unpaired::TheyStopped), Some(Unpaired::Refused)));
+        assert!(scratch.iter().all(|s| friends(s).is_empty()));
+
+        let [one, two] = begin(&scratch);
+        _ = (one.1.recv().unwrap(), two.1.recv().unwrap());
+        one.0.answer(Some("ben".into()));
+        two.0.answer(Some("anna".into()));
+        assert_eq!((one.2.join().unwrap().unwrap(), two.2.join().unwrap().unwrap()), ("ben".into(), "anna".into()));
+        assert_eq!(friends(&scratch[0])[0].secret, friends(&scratch[1])[0].secret);
+
+        // Stopped before it began, as when the window is closed at once.
+        let [one, _two] = pairs([scratch[0].book(), scratch[1].book()]);
+        let partner = Partner::default();
+        partner.stop();
+        assert!(matches!(one.follow(&partner, |_| ()).err().unwrap().downcast_ref(), Some(Failure::Stopped)));
     }
 
     fn stranger() -> Host {
