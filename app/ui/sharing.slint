@@ -1,8 +1,9 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
+import { Say, Notice } from "trouble.slint";
 import { Changing, Cover, Words, Small, Button, IconButton, Kind, Tip } from "widgets.slint";
 
-export struct Viewer { name: string, route: string, delay: string, mark: int, leaving: bool }
+export struct Viewer { id: string, name: string, route: string, delay: string, mark: int, leaving: bool }
 
 // Three bars, and the word for them, so that it does not depend on colour.
 component Quality inherits HorizontalLayout {
@@ -78,11 +79,23 @@ export component Sharing inherits Rectangle {
     in property <int> watching;
     in property <image> preview;
     in property <bool> copied;
+    // Viewers can come in from now on. Not before.
+    in property <bool> open: true;
+    in property <Notice> notice;
+    // Windows does not keep this window out of the share, so it must not show the code.
+    in property <bool> exposed;
+    in property <string> key: "Ctrl+Alt+P";
+    in property <bool> later;
+    // Rose only once it is true.
+    property <color> band: Theme.paused ? Theme.amber : root.open ? Theme.rose : Theme.raised;
+    property <color> on-band: Theme.paused ? Theme.on-amber : root.open ? Theme.on-rose : Theme.text;
+    callback tailscale;
     callback copy;
     callback pause;
     callback change;
     callback stop;
     callback shrink;
+    callback away;
     callback remove(int);
 
     VerticalLayout {
@@ -93,7 +106,7 @@ export component Sharing inherits Rectangle {
             animate there { duration: Theme.travel; easing: ease-out; }
             height: 56px * there;
             clip: true;
-            background: Theme.paused ? Theme.amber : Theme.rose;
+            background: root.band;
             animate background { duration: Theme.travel; easing: ease-out; }
             HorizontalLayout {
                 padding-left: 32px;
@@ -101,24 +114,24 @@ export component Sharing inherits Rectangle {
                 spacing: 12px;
                 VerticalLayout {
                     alignment: center;
-                    Icon { shape: Theme.paused ? Icons.pause : Icons.monitor; ink: Theme.paused ? Theme.on-amber : Theme.on-rose; size: 22px; }
+                    Icon { shape: Theme.paused ? Icons.pause : Icons.monitor; ink: root.on-band; size: 22px; }
                 }
                 Words {
-                    text: Theme.paused ? @tr("Paused. Viewers see black and hear nothing.") : @tr("You are live: {}", root.what);
-                    color: Theme.paused ? Theme.on-amber : Theme.on-rose;
+                    text: !root.open ? @tr("Getting ready") : Theme.paused ? @tr("Paused. Viewers see black and hear nothing.") : @tr("You are live: {}", root.what);
+                    color: root.on-band;
                     font-weight: 600;
                     horizontal-stretch: 1;
                     overflow: elide;
                     accessible-live-region: AccessibleLiveness.polite;
                 }
-                Words { text: root.since; color: Theme.paused ? Theme.on-amber : Theme.on-rose; }
-                VerticalLayout {
+                Words { text: root.open ? @tr("Since {}", root.since) : ""; color: root.on-band; }
+                if root.later: VerticalLayout {
                     alignment: center;
                     IconButton {
                         icon: Icons.mini;
                         name: @tr("Shrink to a small bar");
                         tip: Tip.left;
-                        ink: Theme.paused ? Theme.on-amber : Theme.on-rose;
+                        ink: root.on-band;
                         under: Theme.paused ? #00000026 : #ffffff33;
                         clicked => { root.shrink(); }
                     }
@@ -135,11 +148,17 @@ export component Sharing inherits Rectangle {
             VerticalLayout {
                 horizontal-stretch: 1;
                 spacing: 28px;
-                if root.with-code && !root.code-hidden: VerticalLayout {
-                    alignment: start;
+                if !root.open: Words { text: @tr("Your code will be here in a moment."); color: Theme.quiet; height: 40px; }
+                if root.open && root.with-code && !root.code-hidden: VerticalLayout {
+                    vertical-stretch: 0;
                     spacing: 8px;
                     Words { text: @tr("Send this code to your friend, and to nobody else"); }
-                    for line in root.code-lines: Text {
+                    if root.exposed: Words {
+                        text: @tr("The code is not shown here, because this version of Windows would let viewers see it. You can still copy it.");
+                        wrap: word-wrap;
+                        color: Theme.quiet;
+                    }
+                    for line in root.exposed ? [] : root.code-lines: Text {
                         text: line;
                         font-family: Theme.mono;
                         font-size: Theme.huge;
@@ -158,12 +177,21 @@ export component Sharing inherits Rectangle {
                         }
                     }
                 }
-                if root.with-code && root.code-hidden: HorizontalLayout {
-                    height: 40px;
+                if root.notice != Notice.none: HorizontalLayout {
                     spacing: 16px;
-                    Words { text: @tr("Everyone you expected is here, so the code is used up."); color: Theme.quiet; }
+                    Words {
+                        text: Say.notice(root.notice);
+                        color: Theme.quiet;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                        accessible-live-region: AccessibleLiveness.polite;
+                    }
+                    if root.notice == Notice.slow-route: VerticalLayout {
+                        alignment: center;
+                        Button { text: @tr("Open tailscale.com"); clicked => { root.tailscale(); } }
+                    }
                 }
-                if !root.with-code: Words {
+                if root.open && !root.with-code: Words {
                     text: @tr("Your paired friends can join now, without a code.");
                     color: Theme.quiet;
                     height: 40px;
@@ -180,8 +208,10 @@ export component Sharing inherits Rectangle {
                     }
                     if root.viewers.length == 0: Small {
                         height: 32px;
-                        text: root.with-code ? @tr("Nobody yet. You will be asked before anyone gets in.") : @tr("Nobody yet.");
+                        text: root.code-hidden ? @tr("Nobody is watching.")
+                            : root.with-code ? @tr("Nobody yet. You will be asked before anyone gets in.") : @tr("Nobody yet.");
                     }
+                    if root.viewers.length == 0: Rectangle { vertical-stretch: 1; }
                     if root.viewers.length > 0: list := Flickable {
                         vertical-stretch: 1;
                         content-height: root.viewers.length * 48px;
@@ -216,17 +246,19 @@ export component Sharing inherits Rectangle {
                     }
                     if Theme.paused: Words { text: @tr("Black"); color: #a9a9b2; }
                 }
-                Small { text: @tr("What viewers get right now"); }
+                Small { text: root.open ? @tr("What viewers get right now") : ""; }
                 Rectangle { height: 8px; }
                 Button {
                     text: Theme.paused ? @tr("Resume") : @tr("Pause");
                     icon: Theme.paused ? Icons.play : Icons.pause;
                     kind: Theme.paused ? Kind.amber : Kind.plain;
-                    hint: "Ctrl+Alt+P";
+                    hint: root.key;
                     large: true;
+                    enabled: root.open;
                     clicked => { root.pause(); }
                 }
-                Button { text: @tr("Share something else"); icon: Icons.swap; clicked => { root.change(); } }
+                Button { text: @tr("Share something else"); icon: Icons.swap; enabled: root.open; clicked => { root.change(); } }
+                Button { text: @tr("Watch a friend too"); icon: Icons.monitor; clicked => { root.away(); } }
                 Rectangle { vertical-stretch: 1; }
                 Button { text: @tr("Stop sharing"); icon: Icons.stop; clicked => { root.stop(); } }
             }

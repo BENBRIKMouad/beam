@@ -1,0 +1,447 @@
+//! What a share and what watching look like, worked out from what the engine tells. There is no window in here, so
+//! that all of it can be tested.
+use crate::{Notice, Trouble};
+use beam::event::{Event, Failure, Figures, Invitation, Question, Unasked, Watcher};
+use beam::net::Bye;
+use std::time::{Duration, Instant};
+
+/// How long to show what only matters for a moment.
+const MOMENT: Duration = Duration::from_secs(15);
+
+/// One's own share.
+pub struct Sharing {
+    /// There is no picture of it before, so nobody can think that it shows already.
+    pub open: bool,
+    pub what: String,
+    /// What it was before, in case the new one cannot be shared.
+    before: String,
+    pub people: usize,
+    /// Nobody new gets in with the code.
+    pub shut: bool,
+    pub paused: bool,
+    pub question: Option<Question>,
+    /// The highest rate anyone gets.
+    pub most: u64,
+    /// What stays true.
+    fact: Notice,
+    news: Option<(Notice, Instant)>,
+}
+
+/// What has to be done about something that the engine has told.
+#[derive(Debug, PartialEq)]
+pub enum Todo {
+    Nothing,
+    Ask,
+    StopAsking,
+}
+
+impl Sharing {
+    pub fn new(what: String, people: usize, most: u64) -> Self {
+        Self {
+            open: false,
+            before: what.clone(),
+            what,
+            people,
+            shut: false,
+            paused: false,
+            question: None,
+            most,
+            fact: Notice::None,
+            news: None,
+        }
+    }
+
+    pub fn hear(&mut self, event: Event) -> Todo {
+        match event {
+            Event::Invitation(Invitation::Code { .. } | Invitation::Friends(_)) => self.open = true,
+            Event::NoRelay => self.fact = Notice::NoRelay,
+            Event::Asked(question) => {
+                (self.question, self.news) = (Some(question), None);
+                return Todo::Ask;
+            }
+            Event::Unasked(why) => {
+                self.question = None;
+                self.news(if why == Unasked::Late { Notice::Missed } else { Notice::GaveUp });
+                return Todo::StopAsking;
+            }
+            Event::Shut { .. } => (self.shut, self.fact) = (true, Notice::Shut),
+            Event::Complete { .. } => (self.shut, self.fact) = (true, Notice::Complete),
+            Event::Joined { format, most, .. } | Event::Moved { format, most, .. } => {
+                self.news = None;
+                if most < format.bitrate {
+                    self.news(Notice::SlowRoute);
+                }
+            }
+            Event::Paused(paused) => self.paused = paused,
+            Event::SoundStopped(_) => self.news(Notice::NoSound),
+            Event::NotSwitched(_) => {
+                self.what = self.before.clone();
+                self.news(Notice::NotSwitched);
+            }
+            _ => {}
+        }
+        Todo::Nothing
+    }
+
+    pub fn switch(&mut self, what: String, most: u64) {
+        self.before = std::mem::replace(&mut self.what, what);
+        self.most = most;
+    }
+
+    fn news(&mut self, notice: Notice) {
+        self.news = Some((notice, Instant::now()));
+    }
+
+    pub fn notice(&self) -> Notice {
+        self.news.filter(|(_, since)| since.elapsed() < MOMENT).map_or(self.fact, |(notice, _)| notice)
+    }
+}
+
+/// How good it is for someone who watches: 3 is good, 1 is weak.
+pub fn mark(watcher: &Watcher, most: u64) -> i32 {
+    let Some(route) = &watcher.route else { return 1 };
+    // Before the first measurement, only the way says something.
+    let part = watcher.rate.map_or(1.0, |rate| rate as f64 / most.max(1) as f64);
+    let mark = if part >= 0.8 { 3 } else { 1 + (part >= 0.35) as i32 };
+    if route.relayed || route.rtt > Duration::from_millis(150) { mark.min(2) } else { mark }
+}
+
+/// Watching someone else.
+#[derive(Default)]
+pub struct Watching {
+    pub number: String,
+    paused: bool,
+    lost: bool,
+    /// The largest picture so far.
+    largest: (u32, u32),
+    /// The size and since when, once it is smaller.
+    smaller: Option<Instant>,
+    /// Why it ended, if the engine said so.
+    pub over: Option<(Trouble, String)>,
+    /// Until when to say that two shares with sound can echo.
+    pub echo: Option<Instant>,
+}
+
+/// What to say over the picture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Line {
+    Paused,
+    Lost,
+    Slower,
+    Echo,
+}
+
+impl Watching {
+    pub fn hear(&mut self, event: &Event) {
+        match event {
+            Event::Announced { number } => self.number = number.clone(),
+            Event::Watching(_) => self.over = None,
+            Event::HostPaused(paused) => self.paused = *paused,
+            Event::Lost => self.lost = true,
+            Event::Back => self.lost = false,
+            Event::Overwhelmed => self.over = Some((Trouble::Overwhelmed, String::new())),
+            Event::Tampered => self.over = Some((Trouble::Suspicious, String::new())),
+            Event::Over(why) => self.over = Some(trouble(why, false)),
+            _ => {}
+        }
+    }
+
+    pub fn note(&mut self, figures: &Figures) {
+        let (now, before) = (figures.size, self.largest);
+        if now.0 == 0 || now.1 == 0 {
+            return;
+        }
+        let shape = |s: (u32, u32)| s.0 as f64 / s.1.max(1) as f64;
+        // Something else is shared now, or their window has another shape.
+        if (shape(now) / shape(before) - 1.0).abs() > 0.03 || now.0 > before.0 {
+            self.largest = now;
+        }
+        let less = (now.0 as f64 * now.1 as f64) < 0.9 * self.largest.0 as f64 * self.largest.1 as f64;
+        self.smaller = less.then(|| self.smaller.unwrap_or_else(Instant::now));
+    }
+
+    pub fn line(&self) -> Option<Line> {
+        if self.lost {
+            Some(Line::Lost)
+        } else if self.paused {
+            Some(Line::Paused)
+        } else if self.echo.is_some_and(|until| Instant::now() < until) {
+            Some(Line::Echo)
+        } else {
+            // Said once each time, and then it is old news.
+            self.smaller.filter(|since| since.elapsed() < MOMENT).map(|_| Line::Slower)
+        }
+    }
+}
+
+/// What people have to know about an error, and a name or an address to go with it.
+pub fn trouble(error: &anyhow::Error, monitor: bool) -> (Trouble, String) {
+    if let Some(bye) = error.downcast_ref::<Bye>() {
+        let trouble = match bye {
+            Bye::WrongCode => Trouble::WrongCode,
+            Bye::Full => Trouble::Full,
+            Bye::TooSlow => Trouble::TooSlow,
+            Bye::Ended => Trouble::Ended,
+            Bye::NoRoute => Trouble::NoRoute,
+            Bye::Refused => Trouble::Refused,
+            Bye::Unanswered => Trouble::Unanswered,
+            Bye::Used => Trouble::Used,
+            Bye::Busy => Trouble::Busy,
+            Bye::Again => Trouble::Again,
+        };
+        return (trouble, String::new());
+    }
+    let plain = |trouble| (trouble, String::new());
+    let Some(failure) = error.downcast_ref::<Failure>() else { return (Trouble::Other, sentence(&format!("{error:#}"))) };
+    match failure {
+        Failure::NotACode | Failure::NotAWord(_) => plain(Trouble::WrongCode),
+        Failure::CannotEncode { gpu } => (Trouble::CannotShare, gpu.clone()),
+        Failure::NoSuchWindow(_) | Failure::SourceGone => plain(if monitor { Trouble::MonitorGone } else { Trouble::WindowGone }),
+        Failure::CannotDecode { gpu, size: None } => (Trouble::CannotWatch, gpu.clone()),
+        Failure::CannotDecode { size: Some((w, h)), .. } => (Trouble::CannotWatchSize, format!("{w} x {h}")),
+        Failure::Unreachable | Failure::FriendUnreachable(_) => plain(Trouble::Unreachable),
+        Failure::NothingAt { address, .. } | Failure::NotAnAddress(address) => (Trouble::NothingThere, address.clone()),
+        Failure::OtherVersion { older: Some(true) } => plain(Trouble::TheyAreOlder),
+        Failure::OtherVersion { older: Some(false) } => plain(Trouble::TheyAreNewer),
+        Failure::OtherVersion { older: None } => plain(Trouble::OtherVersion),
+        Failure::Suspicious => plain(Trouble::Suspicious),
+        // If the host has said why, that is the better reason.
+        Failure::LostFor(why) => match why.downcast_ref::<Bye>() {
+            Some(_) => trouble(why, monitor),
+            None => plain(Trouble::Lost),
+        },
+        Failure::Stopped => plain(Trouble::None),
+        Failure::NoOwnNetwork => plain(Trouble::NoNetwork),
+        Failure::TailscaleOff(_) => plain(Trouble::TailscaleOff),
+        Failure::OtherNetwork(ip) => (Trouble::OtherNetwork, ip.to_string()),
+        // The app does not ask the engine for any of these yet.
+        Failure::AlreadyShared
+        | Failure::NobodyExpected
+        | Failure::NoFriends
+        | Failure::NoSuchFriend { .. }
+        | Failure::BadName
+        | Failure::NameTaken(_)
+        | Failure::NobodyCame
+        | Failure::NotPaired(_)
+        | Failure::NoPartner => plain(Trouble::Other),
+    }
+}
+
+/// Keeps an error of some library short, and lets nothing in that could pass for more than text.
+fn sentence(text: &str) -> String {
+    let mut text: String = plain(text).chars().take(200).collect();
+    if let Some(first) = text.chars().next() {
+        text.replace_range(..first.len_utf8(), &first.to_uppercase().to_string());
+    }
+    text
+}
+
+/// Text from other programs, without what could change how the rest of the line reads.
+pub fn plain(text: &str) -> String {
+    let odd = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{61c}')
+    };
+    text.chars().map(|c| if odd(c) { ' ' } else { c }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Help, MainWindow, Say};
+    use beam::codec::Format;
+    use beam::event::Viewer;
+    use beam::net::Route;
+    use slint::ComponentHandle;
+
+    fn question(id: u64) -> Question {
+        Question { id, from: None, number: "123 456".into(), patience: Duration::from_secs(60) }
+    }
+
+    fn invited() -> Event {
+        Event::Invitation(Invitation::Code { code: "a-b".into(), places: None })
+    }
+
+    fn joined(id: u64, relayed: bool, most: u64) -> Event {
+        let route = Route { id: "0".into(), relayed, rtt: Duration::from_millis(20), sent: 0, lost: 0 };
+        let format = Format { width: 1920, height: 1080, fps: 60, bitrate: 10_000_000 };
+        Event::Joined { viewer: Viewer { id, friend: None }, route, format, most }
+    }
+
+    #[test]
+    fn a_share_is_not_live_before_it_is() {
+        let mut share = Sharing::new("Glider".into(), 1, 10_000_000);
+        share.hear(Event::Open);
+        share.hear(Event::NoRelay);
+        assert!(!share.open);
+        share.hear(invited());
+        assert!(share.open && share.notice() == Notice::NoRelay);
+    }
+
+    #[test]
+    fn a_question_comes_and_goes() {
+        let mut share = Sharing::new("Glider".into(), 1, 10_000_000);
+        share.hear(invited());
+        assert_eq!(share.hear(Event::Asked(question(1))), Todo::Ask);
+        assert_eq!(share.question, Some(question(1)));
+        assert_eq!(share.hear(Event::Unasked(Unasked::Late)), Todo::StopAsking);
+        assert_eq!((share.question.clone(), share.notice()), (None, Notice::Missed));
+        // The next one makes the old news worthless.
+        assert_eq!(share.hear(Event::Asked(question(2))), Todo::Ask);
+        assert_eq!(share.notice(), Notice::None);
+        share.hear(Event::Unasked(Unasked::Left));
+        assert_eq!(share.notice(), Notice::GaveUp);
+        share.hear(joined(1, false, 10_000_000));
+        assert_eq!(share.notice(), Notice::None);
+        share.hear(Event::Complete { people: 1 });
+        assert!(share.shut && share.notice() == Notice::Complete);
+
+        let mut share = Sharing::new("Glider".into(), 1, 10_000_000);
+        share.hear(invited());
+        share.hear(Event::Shut { refused: 5 });
+        assert!(share.shut && share.notice() == Notice::Shut);
+    }
+
+    #[test]
+    fn a_detour_that_is_too_narrow_is_explained() {
+        let mut share = Sharing::new("Glider".into(), 4, 10_000_000);
+        share.hear(joined(1, true, 2_000_000));
+        assert_eq!(share.notice(), Notice::SlowRoute);
+        share.hear(Event::SoundStopped(anyhow::anyhow!("gone")));
+        assert_eq!(share.notice(), Notice::NoSound);
+    }
+
+    #[test]
+    fn what_cannot_be_shared_does_not_look_shared() {
+        let mut share = Sharing::new("Glider".into(), 4, 1);
+        share.switch("Notes".into(), 2);
+        assert_eq!(share.what, "Notes");
+        share.hear(Event::NotSwitched(anyhow::anyhow!("closed")));
+        assert_eq!((&share.what[..], share.notice()), ("Glider", Notice::NotSwitched));
+    }
+
+    #[test]
+    fn marks_follow_the_connection() {
+        let watcher = |relayed, ms, rate| Watcher {
+            viewer: Viewer { id: 1, friend: None },
+            route: Some(Route { id: "0".into(), relayed, rtt: Duration::from_millis(ms), sent: 0, lost: 0 }),
+            rate,
+        };
+        let marks =
+            [(false, 20, None), (false, 20, Some(100)), (false, 20, Some(50)), (false, 20, Some(10)), (true, 20, Some(100))]
+                .map(|(relayed, ms, rate)| mark(&watcher(relayed, ms, rate), 100));
+        assert_eq!(marks, [3, 3, 2, 1, 2]);
+        assert_eq!(mark(&Watcher { route: None, ..watcher(false, 1, None) }, 100), 1);
+    }
+
+    #[test]
+    fn the_worst_is_said_first() {
+        let mut watching = Watching::default();
+        let figures = |w, h| Figures { size: (w, h), mbps: 1.0, route: None, buffer: 0 };
+        assert_eq!(watching.line(), None);
+        watching.note(&figures(1920, 1080));
+        assert_eq!(watching.line(), None);
+        watching.note(&figures(960, 540));
+        assert_eq!(watching.line(), Some(Line::Slower));
+        watching.hear(&Event::HostPaused(true));
+        assert_eq!(watching.line(), Some(Line::Paused));
+        watching.hear(&Event::Lost);
+        assert_eq!(watching.line(), Some(Line::Lost));
+        watching.hear(&Event::Back);
+        watching.hear(&Event::HostPaused(false));
+        // They share something smaller now, of another shape. That is not slow.
+        watching.note(&figures(500, 700));
+        assert_eq!(watching.line(), None);
+    }
+
+    fn every_failure() -> Vec<anyhow::Error> {
+        use Failure::*;
+        let ip = || "192.0.2.7".parse().unwrap();
+        let mut all: Vec<anyhow::Error> = [
+            NotACode,
+            NotAWord("x".into()),
+            CannotEncode { gpu: "GPU".into() },
+            NoSuchWindow("x".into()),
+            SourceGone,
+            AlreadyShared,
+            NobodyExpected,
+            CannotDecode { gpu: "GPU".into(), size: None },
+            CannotDecode { gpu: "GPU".into(), size: Some((5120, 2160)) },
+            Unreachable,
+            NothingAt { address: "192.0.2.7:5000".into(), tailscale: true, network: "x".into() },
+            FriendUnreachable("x".into()),
+            OtherVersion { older: Some(true) },
+            OtherVersion { older: Some(false) },
+            OtherVersion { older: None },
+            Suspicious,
+            LostFor(anyhow::anyhow!("x")),
+            LostFor(Bye::Full.into()),
+            Stopped,
+            NoOwnNetwork,
+            TailscaleOff(ip()),
+            OtherNetwork(ip()),
+            NotAnAddress("x".into()),
+            NoFriends,
+            NoSuchFriend { name: "x".into(), friends: "x".into() },
+            BadName,
+            NameTaken("x".into()),
+            NobodyCame,
+            NotPaired(beam::event::Unpaired::Refused),
+            NoPartner,
+        ]
+        .into_iter()
+        .map(Into::into)
+        .collect();
+        let byes = [
+            Bye::WrongCode,
+            Bye::Full,
+            Bye::TooSlow,
+            Bye::Ended,
+            Bye::NoRoute,
+            Bye::Refused,
+            Bye::Unanswered,
+            Bye::Used,
+            Bye::Busy,
+            Bye::Again,
+        ];
+        all.extend(byes.map(anyhow::Error::from));
+        all.push(anyhow::anyhow!("the driver \u{202e}fell\r\n over"));
+        all
+    }
+
+    /// The table of everything that can go wrong. It also checks that each has words of its own.
+    #[test]
+    fn every_failure_has_words_and_a_way_out() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = MainWindow::new().unwrap();
+        let say = window.global::<Say>();
+        let mut titles = std::collections::HashMap::new();
+        for error in every_failure() {
+            let (kind, detail) = trouble(&error, false);
+            if kind == Trouble::None {
+                continue;
+            }
+            let (title, why) = (say.invoke_title(kind), say.invoke_why(kind, detail.clone().into()));
+            let button = say.invoke_button(say.invoke_help(kind));
+            println!("{title} | {why} | {button}");
+            assert!(!title.is_empty() && !button.is_empty());
+            for text in [&title, &why] {
+                assert!(!text.contains("--") && !text.contains("{}") && !text.contains(['\n', '\u{202e}']), "{text}");
+            }
+            assert!(titles.insert(title, kind).is_none_or(|k| k == kind), "two with the same title");
+            if kind != Trouble::Other {
+                assert!(why.len() > 20 && detail.is_empty() || why.contains(&detail), "{why}");
+            }
+        }
+        // Everything in the table can be reached, but for what only happens at a monitor or from inside a window.
+        assert_eq!(trouble(&Failure::SourceGone.into(), true).0, Trouble::MonitorGone);
+        assert_eq!(say.invoke_help(Trouble::NoRoute), Help::Tailscale);
+    }
+
+    #[test]
+    fn text_from_elsewhere_is_only_text() {
+        assert_eq!(plain("a\u{202e}b\r\n\t c\u{0}"), "a b c");
+        assert_eq!(sentence("the end"), "The end");
+        assert_eq!(sentence(&"é".repeat(500)).chars().count(), 200);
+    }
+}

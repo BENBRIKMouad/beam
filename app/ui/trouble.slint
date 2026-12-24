@@ -1,0 +1,177 @@
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Words, Small, Title, Button, Kind } from "widgets.slint";
+
+// Every way in which it can end or fail. `detail` is a name or an address, where there is one.
+export enum Trouble {
+    none,
+    // Getting in.
+    unreachable, they-are-older, they-are-newer, other-version, wrong-code, used, refused, unanswered, busy, full, suspicious,
+    // The private mode.
+    nothing-there, tailscale-off, other-network, no-network,
+    // While watching.
+    ended, lost, too-slow, no-route, again, overwhelmed, cannot-watch, cannot-watch-size,
+    // Sharing.
+    window-gone, monitor-gone, cannot-share,
+    // Something that has no words of its own. `detail` says what.
+    other,
+}
+
+// What the one button does.
+export enum Help { again, other, home, tailscale }
+
+// Something to know during a share that goes on.
+export enum Notice { none, no-relay, missed, gave-up, shut, complete, no-sound, not-switched, slow-route }
+
+export global Say {
+    pure public function title(t: Trouble) -> string {
+        if t == Trouble.unreachable { return @tr("Your friend cannot be found"); }
+        if t == Trouble.they-are-older { return @tr("Your friend has to update beam"); }
+        if t == Trouble.they-are-newer { return @tr("You have to update beam"); }
+        if t == Trouble.other-version { return @tr("You have different versions of beam"); }
+        if t == Trouble.wrong-code { return @tr("This code is not right"); }
+        if t == Trouble.used { return @tr("This code is used up"); }
+        if t == Trouble.refused { return @tr("Your friend refused"); }
+        if t == Trouble.unanswered { return @tr("Your friend did not answer"); }
+        if t == Trouble.busy { return @tr("Others are waiting already"); }
+        if t == Trouble.full { return @tr("There is no room left"); }
+        if t == Trouble.suspicious { return @tr("The connection broke off three times"); }
+        if t == Trouble.nothing-there { return @tr("Nobody answers at that address"); }
+        if t == Trouble.tailscale-off { return @tr("Tailscale is not switched on"); }
+        if t == Trouble.other-network { return @tr("That address is in another network"); }
+        if t == Trouble.no-network { return @tr("There is no private network"); }
+        if t == Trouble.ended { return @tr("Your friend stopped sharing"); }
+        if t == Trouble.lost { return @tr("The connection is lost"); }
+        if t == Trouble.too-slow { return @tr("The connection is too slow"); }
+        if t == Trouble.no-route { return @tr("There is no direct way to your friend"); }
+        if t == Trouble.again { return @tr("You are watching somewhere else"); }
+        if t == Trouble.overwhelmed { return @tr("This PC cannot keep up"); }
+        if t == Trouble.cannot-watch { return @tr("This PC cannot show the picture"); }
+        if t == Trouble.cannot-watch-size { return @tr("The picture is too large for this PC"); }
+        if t == Trouble.window-gone { return @tr("The window was closed"); }
+        if t == Trouble.monitor-gone { return @tr("The monitor is gone"); }
+        if t == Trouble.cannot-share { return @tr("This PC cannot share"); }
+        return @tr("Something went wrong");
+    }
+
+    pure public function why(t: Trouble, detail: string) -> string {
+        if t == Trouble.unreachable { return @tr("Either they are not sharing any more, or the code belongs to another share. Ask them for the code they see now."); }
+        if t == Trouble.they-are-older { return @tr("Their beam is older than yours, and the two do not understand each other."); }
+        if t == Trouble.they-are-newer { return @tr("Your beam is older than theirs, and the two do not understand each other."); }
+        if t == Trouble.other-version { return @tr("The two do not understand each other. Both of you should get the newest one."); }
+        if t == Trouble.wrong-code { return @tr("Ask your friend for the code they see now."); }
+        if t == Trouble.used { return @tr("Everyone your friend expected has joined. They have to share again to get a new code."); }
+        if t == Trouble.refused { return @tr("If that was a mistake, they have to share again with a new code."); }
+        if t == Trouble.unanswered { return @tr("They were asked, but nobody clicked. Tell them that you are here, then try again."); }
+        if t == Trouble.busy { return @tr("Your friend is being asked about several others. Try again in a minute."); }
+        if t == Trouble.full { return @tr("As many are watching as your friend allows. Try again when somebody has left."); }
+        if t == Trouble.suspicious { return @tr("Each time it was just before your friend was asked. They may be busy, or someone may be sitting in between. Ask them before you try again."); }
+        if t == Trouble.nothing-there { return @tr("Check that they are still sharing and that {} is right. The firewall on their PC may also block beam.", detail); }
+        if t == Trouble.tailscale-off { return @tr("Your friend shares through Tailscale, a private network between your PCs. Switch it on here, then try again. It is free, from tailscale.com."); }
+        if t == Trouble.other-network { return @tr("You can reach {} only from the same local network. If your friend has Tailscale, ask them for that address.", detail); }
+        if t == Trouble.no-network { return @tr("Private sharing needs Tailscale or a local network, and this PC is in neither."); }
+        if t == Trouble.ended { return @tr("When they share again, they get a new code."); }
+        if t == Trouble.lost { return @tr("beam tried to get back for a minute. Your friend may be offline, or may have stopped sharing."); }
+        if t == Trouble.too-slow { return @tr("Even the smallest picture did not get through in time. A cable instead of Wi-Fi often helps."); }
+        if t == Trouble.no-route { return @tr("Your routers do not let the two PCs talk directly, and the detour is too slow for video. Tailscale is a free program that connects them. You both need it."); }
+        if t == Trouble.again { return @tr("You joined this share a second time, so the first one ended."); }
+        if t == Trouble.overwhelmed { return @tr("The picture came faster than this PC could show it. Close other programs, or ask your friend to choose Save upload."); }
+        if t == Trouble.cannot-watch { return @tr("The graphics card ({}) cannot decode this kind of video. Newer drivers sometimes help.", detail); }
+        if t == Trouble.cannot-watch-size { return @tr("The graphics card cannot decode {}. Ask your friend to choose a smaller size under Fine-tune.", detail); }
+        if t == Trouble.window-gone { return @tr("So the share has ended, and nobody sees anything any more."); }
+        if t == Trouble.monitor-gone { return @tr("It was unplugged or switched off, so the share has ended."); }
+        if t == Trouble.cannot-share { return @tr("The graphics card ({}) cannot encode video. You can still watch your friends.", detail); }
+        return detail;
+    }
+
+    pure public function help(t: Trouble) -> Help {
+        if t == Trouble.no-route || t == Trouble.no-network { return Help.tailscale; }
+        if t == Trouble.window-gone || t == Trouble.monitor-gone { return Help.other; }
+        if t == Trouble.unanswered || t == Trouble.busy || t == Trouble.full || t == Trouble.suspicious || t == Trouble.nothing-there || t == Trouble.tailscale-off
+            || t == Trouble.lost || t == Trouble.too-slow || t == Trouble.again || t == Trouble.overwhelmed || t == Trouble.other {
+            return Help.again;
+        }
+        return Help.home;
+    }
+
+    pure public function button(help: Help) -> string {
+        if help == Help.again { return @tr("Try again"); }
+        if help == Help.other { return @tr("Share something else"); }
+        if help == Help.tailscale { return @tr("Open tailscale.com"); }
+        return @tr("Back to the start");
+    }
+
+    pure public function notice(n: Notice) -> string {
+        if n == Notice.no-relay { return @tr("Only friends whom this PC can reach directly will get in, because no go-between server answered."); }
+        if n == Notice.missed { return @tr("Someone wanted to watch, but you did not answer. They can try again."); }
+        if n == Notice.gave-up { return @tr("Someone wanted to watch, but left before you answered."); }
+        if n == Notice.shut { return @tr("You refused so many that the code lets nobody new in. Share again for a new one."); }
+        if n == Notice.complete { return @tr("Everyone you expected is here, so the code is used up."); }
+        if n == Notice.no-sound { return @tr("The sound has stopped. beam is trying to get it back."); }
+        if n == Notice.not-switched { return @tr("That could not be shared, so viewers still see the same as before."); }
+        if n == Notice.slow-route { return @tr("Someone could only join by a detour, so the picture is small and slow. Tailscale on both PCs fixes that."); }
+        return "";
+    }
+
+    // Over the video.
+    pure public function paused() -> string { @tr("Paused by your friend") }
+    pure public function lost() -> string { @tr("Connection lost, reconnecting") }
+    pure public function slower() -> string { @tr("The connection is slow, so the picture is smaller for now") }
+    pure public function echo() -> string { @tr("If your friend hears themselves, press M to mute") }
+    pure public function screen() -> string { @tr("Your friend's screen") }
+    pure public function figures(fps: int, size: string, rate: string, relayed: bool, delay: int, buffer: int) -> string {
+        @tr("{} fps, {}, {} Mbps", fps, size, rate) + "\n"
+            + (relayed ? @tr("by a detour, {} ms, {} ms buffer", delay, buffer) : @tr("direct, {} ms, {} ms buffer", delay, buffer))
+    }
+
+    // About someone who watches.
+    pure public function viewer(id: int) -> string { @tr("Viewer {}", id) }
+    pure public function route(relayed: bool) -> string { relayed ? @tr("Detour") : @tr("Direct") }
+    pure public function monitor(number: int) -> string { number == 1 ? @tr("Main monitor") : @tr("Monitor {}", number) }
+
+    // Under the field for the code.
+    pure public function words-so-far(count: int, next: string) -> string {
+        next == "" ? @tr("{} of 5 words", count) : @tr("{} of 5 words. Next: {}", count, next)
+    }
+    pure public function wrong-word(word: string, meant: string) -> string {
+        meant == "" ? @tr("No code has the word {}.", word) : @tr("No code has the word {}. Is it {}?", word, meant)
+    }
+    pure public function too-many() -> string { @tr("A code has only 5 words.") }
+    pure public function looks-right() -> string { @tr("Looks right.") }
+    pure public function copied-one() -> string { @tr("You have copied a code.") }
+    pure public function own-code() -> string { @tr("This is your own code. Send it to a friend.") }
+}
+
+export component TroublePage inherits Rectangle {
+    in property <Trouble> trouble;
+    in property <string> detail;
+    callback help(Help);
+    property <Help> way: Say.help(trouble);
+    VerticalLayout {
+        alignment: center;
+        spacing: 16px;
+        HorizontalLayout { alignment: center; Icon { shape: Icons.cross; ink: Theme.quiet; size: 36px; } }
+        Title {
+            text: Say.title(root.trouble);
+            horizontal-alignment: center;
+            accessible-live-region: AccessibleLiveness.polite;
+        }
+        HorizontalLayout {
+            alignment: center;
+            Words {
+                width: min(560px, root.width - 64px);
+                text: Say.why(root.trouble, root.detail);
+                color: Theme.quiet;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            padding-top: 12px;
+            spacing: 12px;
+            Button { text: Say.button(root.way); kind: Kind.main; clicked => { root.help(root.way); } }
+            if root.way != Help.home: Button { text: Say.button(Help.home); clicked => { root.help(Help.home); } }
+        }
+    }
+}

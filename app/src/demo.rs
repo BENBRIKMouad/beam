@@ -1,5 +1,6 @@
 //! Every screen in every state, with made-up people, programs and pictures.
-use crate::code::Typed;
+use crate::code;
+use crate::live::explain;
 use crate::motion::{self, Motion};
 use crate::*;
 use anyhow::{Context, bail};
@@ -7,7 +8,7 @@ use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, Image, LogicalPosition, Model, ModelRc, SharedString, VecModel, Window};
 use std::path::PathBuf;
 
-pub const SCREENS: [&str; 24] = [
+pub const SCREENS: [&str; 42] = [
     "home",
     "home-empty",
     "home-code",
@@ -32,6 +33,25 @@ pub const SCREENS: [&str; 24] = [
     "home-keys",
     "watching-trouble",
     "watching-paused",
+    // As far as the app has come, without what is still to be built.
+    "now-home",
+    "now-offer",
+    "now-live",
+    "now-picker",
+    "now-picker-none",
+    "now-tune",
+    "now-instead",
+    "now-getting-ready",
+    "now-sharing",
+    "now-exposed",
+    "now-notice",
+    "now-looking",
+    "now-waiting",
+    "now-no-route",
+    "now-window-gone",
+    "now-other",
+    "controls",
+    "controls-leaving",
 ];
 
 const CODE: &str = "copper-otter-lantern-walnut-quill";
@@ -74,12 +94,12 @@ fn remove(window: &MainWindow, row: usize) {
 fn viewers(count: usize) -> ModelRc<Viewer> {
     let all = [
         ("Anna", "Direct", "14 ms", 3),
-        ("Viewer 2", "Tailscale", "31 ms", 3),
-        ("Viewer 3", "Relayed", "96 ms", 1),
+        ("Viewer 2", "Direct", "31 ms", 3),
+        ("Viewer 3", "Detour", "96 ms", 1),
         ("Ben", "Direct", "22 ms", 3),
         ("Oliver-Alexander from the climbing club", "Direct", "48 ms", 2),
         ("Mika", "Direct", "18 ms", 3),
-        ("Viewer 7", "Tailscale", "40 ms", 2),
+        ("Viewer 7", "Direct", "40 ms", 2),
         ("Sana", "Direct", "27 ms", 3),
     ];
     list(all.into_iter().take(count).map(|(name, route, delay, mark)| Viewer {
@@ -87,7 +107,7 @@ fn viewers(count: usize) -> ModelRc<Viewer> {
         route: route.into(),
         delay: delay.into(),
         mark,
-        leaving: false,
+        ..Default::default()
     }))
 }
 
@@ -125,41 +145,6 @@ fn draw_sources() -> (ModelRc<Source>, ModelRc<Source>, Image) {
     (list(windows), list(monitors), game)
 }
 
-/// What the field says while someone types.
-fn note(window: &MainWindow, text: &str) {
-    let (note, wrong, ready) = match code::read(text) {
-        Typed::Nothing => (String::new(), false, false),
-        Typed::Partly(1, None) => ("1 of 5 words".into(), false, false),
-        Typed::Partly(n, None) => (format!("{n} of 5 words"), false, false),
-        Typed::Partly(n, Some(word)) => (format!("{n} of 5 words. Next: {word}"), false, false),
-        Typed::Wrong(word, meant) => {
-            let word: String = word.chars().take(20).collect();
-            (
-                meant.map_or(format!("No code has the word {word}."), |m| format!("No code has the word {word}. Is it {m}?")),
-                true,
-                false,
-            )
-        }
-        Typed::TooMany => ("A code has only 5 words.".into(), true, false),
-        Typed::Whole(_) => ("Looks right.".into(), false, true),
-    };
-    window.set_code_note(note.into());
-    window.set_code_wrong(wrong);
-    window.set_code_ready(ready);
-}
-
-/// Broken after a hyphen, so that even the longest words fit at this size.
-fn code_lines(code: &str) -> ModelRc<SharedString> {
-    let mut lines = vec![String::new()];
-    for word in code.split_inclusive('-') {
-        if lines.last().unwrap().len() + word.len() > 22 {
-            lines.push(String::new());
-        }
-        lines.last_mut().unwrap().push_str(word);
-    }
-    list(lines.into_iter().map(SharedString::from))
-}
-
 fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
     let window = MainWindow::new()?;
     let (windows, monitors, game) = sources();
@@ -168,10 +153,13 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
     window.set_preview(game);
     window.set_what("Glider over Lake Aru".into());
     window.set_since("12:41".into());
-    window.set_code_lines(code_lines(CODE));
+    window.set_code_lines(list(code::lines(CODE).into_iter().map(SharedString::from)));
     window.set_number("442 490".into());
     window.set_friends(friends(screen == "home-many"));
     set_viewers(&window, 2);
+    window.set_later(!screen.starts_with("now"));
+    window.set_friends_only(!screen.starts_with("now"));
+    window.on_types(|text| code::types(&text));
     match screen {
         "home-empty" => window.set_friends(list([])),
         "home-code" => window.set_code(CODE.into()),
@@ -185,8 +173,46 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
             window.set_page(Page::Picker);
             window.set_chosen(4);
         }
-        "waiting" => window.set_page(Page::Waiting),
+        "waiting" | "now-waiting" => window.set_page(Page::Waiting),
+        "now-looking" => {
+            window.set_page(Page::Waiting);
+            window.set_number("".into());
+        }
+        "now-offer" => window.set_offer(true),
+        "now-live" => window.set_live(true),
+        "now-picker" => window.set_page(Page::Picker),
+        "now-picker-none" => {
+            window.set_page(Page::Picker);
+            window.set_windows(list([]));
+            window.set_search("solitaire".into());
+            window.set_chosen(-1);
+        }
+        "now-tune" => {
+            window.set_page(Page::Picker);
+            window.set_tune(true);
+        }
+        "now-instead" => {
+            window.set_page(Page::Picker);
+            window.set_instead(true);
+        }
+        "now-no-route" | "now-window-gone" | "now-other" => {
+            window.set_page(Page::Trouble);
+            window.set_trouble(match screen {
+                "now-no-route" => Trouble::NoRoute,
+                "now-window-gone" => Trouble::WindowGone,
+                _ => Trouble::Other,
+            });
+            window.set_trouble_detail("The graphics driver was restarted while beam was using it. (0x887A0005)".into());
+        }
         _ => {}
+    }
+    if ["now-getting-ready", "now-sharing", "now-exposed", "now-notice"].contains(&screen) {
+        window.set_page(Page::Sharing);
+        window.set_live(true);
+        window.set_open(screen != "now-getting-ready");
+        window.set_exposed(screen == "now-exposed");
+        window.set_notice(if screen == "now-notice" { Notice::SlowRoute } else { Notice::None });
+        set_viewers(&window, if screen == "now-notice" { 3 } else { 0 });
     }
     if screen.starts_with("sharing") || screen == "paused" {
         window.set_page(Page::Sharing);
@@ -195,6 +221,7 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
             "sharing" => set_viewers(&window, 1),
             "sharing-full" => {
                 window.set_code_hidden(true);
+                window.set_notice(Notice::Complete);
                 set_viewers(&window, 4);
             }
             "sharing-many" => {
@@ -205,7 +232,7 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
             _ => {}
         }
     }
-    note(&window, &window.get_code());
+    explain(&window, &window.get_code(), None);
 
     // Enough behind the buttons to walk through it.
     let on = |act: fn(&MainWindow)| {
@@ -231,6 +258,9 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         w.set_page(Page::Sharing);
     }));
     window.on_join(on(|w| w.set_page(Page::Waiting)));
+    window.on_cancel(on(|w| w.set_page(Page::Home)));
+    window.on_help(|_| ());
+    window.on_copy(on(|w| w.set_copied(true)));
     window.on_pause(on(|w| w.global::<Theme>().set_paused(!w.global::<Theme>().get_paused())));
     window.on_stop(on(|w| {
         w.global::<Theme>().set_paused(false);
@@ -240,13 +270,13 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
     let weak = window.as_weak();
     window.on_remove(move |row| remove(&weak.unwrap(), row as usize));
     let weak = window.as_weak();
-    window.on_code_edited(move |text| note(&weak.unwrap(), &text));
+    window.on_code_edited(move |text| explain(&weak.unwrap(), &text, None));
     let open: std::rc::Rc<std::cell::RefCell<Option<WatchWindow>>> = Default::default();
     window.on_watch(move |name| {
         if let Ok(watch) = watch_window("watching") {
             watch.set_who(name);
             watch.set_hides(true);
-            motion.allow(&watch, |_| false);
+            motion.allow(&watch, Some(false), |_| false);
             _ = watch.show();
             *open.borrow_mut() = Some(watch);
         }
@@ -278,6 +308,14 @@ fn watch_window(screen: &str) -> Result<WatchWindow> {
     Ok(window)
 }
 
+fn controls_window(screen: &str) -> Result<ControlsWindow> {
+    let window = ControlsWindow::new()?;
+    window.set_who(window.global::<Say>().invoke_screen());
+    window.set_leaving(screen == "controls-leaving");
+    window.set_shown(true);
+    Ok(window)
+}
+
 /// Walks through the app by itself and measures how evenly it moves.
 pub fn frames() -> Result<()> {
     let window = main_window("home", Motion::Always)?;
@@ -306,7 +344,7 @@ pub fn run(screen: &str, dark: bool, motion: Motion, picture: Option<PathBuf>) -
             let window = $window;
             // Pictures show how things look once they have come to rest.
             if picture.is_none() {
-                motion.allow(&window, $calm);
+                motion.allow(&window, Some(!dark), $calm);
             }
             window.global::<Theme>().set_dark(dark);
             window.global::<Theme>().set_paused(screen == "paused" || screen == "bar-paused");
@@ -326,6 +364,7 @@ pub fn run(screen: &str, dark: bool, motion: Motion, picture: Option<PathBuf>) -
             window.set_left(41);
             show!(window, |_| true)
         }
+        s if s.starts_with("controls") => show!(controls_window(s)?, |_| false),
         s if s.starts_with("watching") => {
             let window = watch_window(s)?;
             window.set_hides(picture.is_none() && s == "watching");
@@ -537,6 +576,7 @@ mod tests {
                 "bar" | "bar-paused" => check_controls(screen, &BarWindow::new().unwrap()),
                 "question" => check_controls(screen, &QuestionWindow::new().unwrap()),
                 "watching-plain" | "watching-trouble" => continue,
+                s if s.starts_with("controls") => check_controls(s, &controls_window(s).unwrap()),
                 s if s.starts_with("watching") => check_controls(s, &watch_window(s).unwrap()),
                 s => {
                     let window = main_window(s, Motion::Never).unwrap();

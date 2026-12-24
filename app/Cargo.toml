@@ -1,4 +1,4 @@
-# The app's window. So far only its look, with made-up data: it does not use the engine yet.
+# beam with a window. Everything but the window is done by the engine, the library next door.
 
 [package]
 name = "beam-app"
@@ -8,13 +8,29 @@ description = "beam, with a window"
 
 [dependencies]
 anyhow = "1"
+beam = { path = ".." }
 clap = { version = "4", features = ["derive"] }
 png = "0.18"
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "accessibility", "unstable-winit-030"] }
 # The inside of Slint, in it anyway. Only its core can be told to move when Windows is set not to.
 i-slint-core = { version = "=1.19.1", default-features = false }
-# Slint brings it along anyway. Here only to ask Windows whether things should move.
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+# Slint brings it along anyway. For the few things that only Windows knows, see native.rs.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Memory",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [dev-dependencies]
 # Presses keys and reads names in the tests, without a window.

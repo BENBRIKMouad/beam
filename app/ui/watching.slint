@@ -2,6 +2,40 @@ import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Words, Small, Button, IconButton, Slider, Tip } from "widgets.slint";
 
+// Everything there is to do while watching. Always dark, in both themes, because it lies on a picture.
+export component Controls inherits Rectangle {
+    in property <string> who;
+    in-out property <bool> muted;
+    in-out property <float> volume: 1;
+    in-out property <bool> show-figures;
+    in-out property <bool> on-top;
+    // Esc was pressed once.
+    in property <bool> leaving;
+    in property <bool> later;
+    callback leave;
+    callback mini;
+    callback fullscreen;
+    property <color> ink: #f4f4f5;
+    property <color> under: #3a3a41;
+    height: 56px;
+    border-radius: 12px;
+    background: #131316f2;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 4px;
+        VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: root.muted ? Icons.muted : Icons.speaker; ink: root.ink; under: root.under; name: root.muted ? @tr("Sound on (M)") : @tr("Mute (M)"); clicked => { root.muted = !root.muted; } } }
+        VerticalLayout { alignment: center; Slider { name: @tr("Volume"); ink: root.muted ? #8a8a93 : root.ink; under: root.under; value <=> root.volume; } }
+        Rectangle { width: 12px; }
+        Words { accessible-live-region: AccessibleLiveness.polite; text: root.leaving ? @tr("Press Esc again to stop watching") : root.who; color: root.ink; horizontal-stretch: 1; overflow: elide; }
+        VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: Icons.figures; on: root.show-figures; ink: root.ink; under: root.under; name: @tr("Figures (S)"); clicked => { root.show-figures = !root.show-figures; } } }
+        VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: Icons.pin; on: root.on-top; ink: root.ink; under: root.under; name: @tr("Always on top"); clicked => { root.on-top = !root.on-top; } } }
+        if root.later: VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: Icons.mini; ink: root.ink; under: root.under; name: @tr("Mini player"); clicked => { root.mini(); } } }
+        VerticalLayout { alignment: center; IconButton { tip: Tip.above; room: 92px; icon: Icons.full; ink: root.ink; under: root.under; name: @tr("Full screen (F11)"); clicked => { root.fullscreen(); } } }
+        VerticalLayout { alignment: center; IconButton { tip: Tip.above; room: 48px; icon: Icons.leave; ink: root.ink; under: root.under; name: @tr("Stop watching"); clicked => { root.leave(); } } }
+    }
+}
+
 // Always dark, in both themes, because it lies on a picture.
 export component Watching inherits Rectangle {
     in property <image> picture;
@@ -18,7 +52,6 @@ export component Watching inherits Rectangle {
     callback mini;
     callback fullscreen;
     property <color> ink: #f4f4f5;
-    property <color> under: #3a3a41;
     property <color> plate: #131316f2;
     background: #000000;
     property <float> there: controls ? 1 : 0;
@@ -85,27 +118,19 @@ export component Watching inherits Rectangle {
         numbers := Text { text: root.figures; font-family: Theme.mono; font-size: Theme.small; color: root.ink; }
     }
 
-    if !root.quiet: Rectangle {
+    if !root.quiet: Controls {
         opacity: root.there;
         y: parent.height - self.height - 16px + 12px * (1 - root.there);
         x: 16px;
         width: parent.width - 32px;
-        height: 56px;
-        border-radius: 12px;
-        background: root.plate;
-        HorizontalLayout {
-            padding-left: 8px;
-            padding-right: 8px;
-            spacing: 4px;
-            VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: root.muted ? Icons.muted : Icons.speaker; ink: root.ink; under: root.under; name: root.muted ? @tr("Sound on (M)") : @tr("Mute (M)"); clicked => { root.muted = !root.muted; } } }
-            VerticalLayout { alignment: center; Slider { name: @tr("Volume"); ink: root.muted ? #8a8a93 : root.ink; under: root.under; value <=> root.volume; } }
-            Rectangle { width: 12px; }
-            Words { text: root.who; color: root.ink; horizontal-stretch: 1; overflow: elide; }
-            VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: Icons.figures; on: root.show-figures; ink: root.ink; under: root.under; name: @tr("Figures (S)"); clicked => { root.show-figures = !root.show-figures; } } }
-            VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: Icons.pin; on: root.on-top; ink: root.ink; under: root.under; name: @tr("Always on top"); clicked => { root.on-top = !root.on-top; } } }
-            VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: Icons.mini; ink: root.ink; under: root.under; name: @tr("Mini player"); clicked => { root.mini(); } } }
-            VerticalLayout { alignment: center; IconButton { tip: Tip.above; room: 92px; icon: Icons.full; ink: root.ink; under: root.under; name: @tr("Full screen (F11)"); clicked => { root.fullscreen(); } } }
-            VerticalLayout { alignment: center; IconButton { tip: Tip.above; room: 48px; icon: Icons.leave; ink: root.ink; under: root.under; name: @tr("Stop watching"); clicked => { root.leave(); } } }
-        }
+        who: root.who;
+        later: true;
+        muted <=> root.muted;
+        volume <=> root.volume;
+        show-figures <=> root.show-figures;
+        on-top <=> root.on-top;
+        leave => { root.leave(); }
+        mini => { root.mini(); }
+        fullscreen => { root.fullscreen(); }
     }
 }

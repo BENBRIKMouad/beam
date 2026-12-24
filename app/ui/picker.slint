@@ -2,7 +2,7 @@ import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Cover, Words, Silent, Small, Title, Button, IconButton, Kind, Field, Press, Choice, Switch } from "widgets.slint";
 
-export struct Source { name: string, program: string, size: string, picture: image, monitor: bool }
+export struct Source { id: string, name: string, program: string, size: string, picture: image, icon: image, monitor: bool }
 
 component Card inherits Press {
     in property <Source> source;
@@ -61,7 +61,14 @@ component Card inherits Press {
         VerticalLayout {
             spacing: 1px;
             Silent { text: root.source.name; font-size: Theme.small; font-weight: 600; overflow: elide; accessible-role: none; }
-            Silent { font-size: Theme.small; color: Theme.quiet; text: root.source.monitor ? root.source.size : root.source.program; overflow: elide; accessible-role: none; }
+            HorizontalLayout {
+                spacing: 6px;
+                if root.source.icon.width > 0: VerticalLayout {
+                    alignment: center;
+                    Image { source: root.source.icon; width: 16px; height: 16px; accessible-role: none; }
+                }
+                Silent { font-size: Theme.small; color: Theme.quiet; text: root.source.monitor ? root.source.size : root.source.program; overflow: elide; horizontal-stretch: 1; accessible-role: none; }
+            }
         }
     }
     Cover { there: root.there; }
@@ -75,6 +82,23 @@ component Section inherits VerticalLayout {
     @children
 }
 
+// A number with a smaller and a larger one next to it.
+component Stepper inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> value;
+    callback step(int);
+    height: 36px;
+    Small { text: root.name; horizontal-stretch: 1; }
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            IconButton { width: 32px; height: 32px; icon: Icons.minus; name: @tr("Less"); said: @tr("{}: less, now {}", root.name, root.value); clicked => { root.step(-1); } }
+            Silent { width: 92px; horizontal-alignment: center; font-size: Theme.small; text: root.value; accessible-role: none; }
+            IconButton { width: 32px; height: 32px; icon: Icons.plus; name: @tr("More"); said: @tr("{}: more, now {}", root.name, root.value); clicked => { root.step(1); } }
+        }
+    }
+}
+
 export component Picker inherits Rectangle {
     in property <[Source]> windows;
     in property <[Source]> monitors;
@@ -85,15 +109,47 @@ export component Picker inherits Rectangle {
     in-out property <bool> sound: true;
     in-out property <int> quality: 0;
     in property <int> rate: 35;
+    // The real numbers behind the quality, and whether they are shown and can be changed.
+    in-out property <bool> tune;
+    in property <string> tune-size;
+    in property <int> tune-fps;
+    callback step(int, int);
     in property <int> friend-count: 3;
+    // Something else during a share, for the same people and with the same code.
+    in property <bool> instead;
+    in property <bool> later;
+    in-out property <string> search;
+    callback searched(string);
+    // Whether a key makes a letter or a digit.
+    pure callback types(string) -> bool;
     callback back;
     callback go;
+    property <bool> any: chosen >= 0 && chosen < windows.length + monitors.length;
     property <bool> monitor: chosen >= windows.length;
     property <string> what: monitor ? monitors[chosen - windows.length].name : windows[chosen].name;
     property <int> viewers: friends-only ? friend-count : people;
     property <length> card: (list.width - 32px) / 3;
-    property <length> step: card * 9 / 16 + 62px;
+    property <length> pitch: card * 9 / 16 + 62px;
 
+    // Typing searches, wherever the keyboard is.
+    keys := FocusScope {
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.back();
+                return accept;
+            }
+            if event.modifiers.control || event.modifiers.alt || event.modifiers.meta || !root.types(event.text) {
+                return reject;
+            }
+            root.search += event.text;
+            root.searched(root.search);
+            find.go-on();
+            accept
+        }
+    }
     HorizontalLayout {
         VerticalLayout {
             padding: 32px;
@@ -106,8 +162,8 @@ export component Picker inherits Rectangle {
                 height: 40px;
                 spacing: 8px;
                 IconButton { icon: Icons.back; name: @tr("Back"); clicked => { root.back(); } }
-                Title { text: @tr("Share what?"); horizontal-stretch: 1; }
-                Field { width: 200px; icon: Icons.search; name: @tr("Search"); placeholder: @tr("Search"); }
+                Title { text: root.instead ? @tr("Share what instead?") : @tr("Share what?"); horizontal-stretch: 1; }
+                find := Field { width: 200px; icon: Icons.search; name: @tr("Search"); placeholder: @tr("Search"); text <=> root.search; edited => { root.searched(self.text); } }
             }
             list := Flickable {
                 vertical-stretch: 1;
@@ -116,13 +172,14 @@ export component Picker inherits Rectangle {
                     alignment: start;
                     spacing: 12px;
                     Words { text: @tr("Windows"); font-weight: 600; height: 20px; }
+                    if root.windows.length == 0: Small { height: 32px; text: root.search == "" ? @tr("No window is open. Minimized ones cannot be shared.") : @tr("Nothing is called that."); }
                     Rectangle {
-                        height: ceil(root.windows.length / 3) * root.step;
+                        height: ceil(root.windows.length / 3) * root.pitch;
                         for source[i] in root.windows: Card {
                             x: mod(i, 3) * (root.card + 16px);
-                            y: floor(i / 3) * root.step;
+                            y: floor(i / 3) * root.pitch;
                             width: root.card;
-                            height: root.step - 16px;
+                            height: root.pitch - 16px;
                             source: source;
                             after: min(i, 8) * Theme.step;
                             chosen: root.chosen == i;
@@ -137,12 +194,12 @@ export component Picker inherits Rectangle {
                         Small { text: @tr("Everyone sees everything on it, also messages that pop up."); }
                     }
                     Rectangle {
-                        height: ceil(root.monitors.length / 3) * root.step;
+                        height: ceil(root.monitors.length / 3) * root.pitch;
                         for source[i] in root.monitors: Card {
                             x: mod(i, 3) * (root.card + 16px);
-                            y: floor(i / 3) * root.step;
+                            y: floor(i / 3) * root.pitch;
                             width: root.card;
-                            height: root.step - 16px;
+                            height: root.pitch - 16px;
                             source: source;
                             after: min(root.windows.length + i, 8) * Theme.step;
                             chosen: root.chosen == root.windows.length + i;
@@ -161,23 +218,29 @@ export component Picker inherits Rectangle {
             VerticalLayout {
                 padding: 24px;
                 spacing: 22px;
-                Section {
+                if root.instead: Words {
+                    text: @tr("Those who watch stay, and the code stays the same. They see the new picture at once.");
+                    wrap: word-wrap;
+                    color: Theme.quiet;
+                }
+                if !root.instead: Section {
                     name: @tr("Who can watch");
                     VerticalLayout {
-                        Choice {
+                        if root.later: Choice {
                             name: @tr("My paired friends");
                             note: @tr("They join without a code.");
                             on: root.friends-only;
                             clicked => { root.friends-only = true; }
                         }
-                        Choice {
+                        if !root.later: Small { text: @tr("Anyone you let in, with a code. You are asked about each of them."); wrap: word-wrap; }
+                        if root.later: Choice {
                             name: @tr("Anyone I let in, with a code");
                             note: @tr("You are asked about each of them.");
                             on: !root.friends-only;
                             clicked => { root.friends-only = false; }
                         }
                         if !root.friends-only: HorizontalLayout {
-                            padding-left: 26px;
+                            padding-left: root.later ? 26px : 0px;
                             property <float> there: 0;
                             init => { there = 1; }
                             animate there { duration: Theme.quick; easing: ease-out; }
@@ -195,7 +258,7 @@ export component Picker inherits Rectangle {
                         }
                     }
                 }
-                HorizontalLayout {
+                if !root.instead: HorizontalLayout {
                     spacing: 12px;
                     VerticalLayout {
                         horizontal-stretch: 1;
@@ -209,24 +272,31 @@ export component Picker inherits Rectangle {
                     }
                     VerticalLayout { alignment: start; Switch { name: @tr("Sound"); on <=> root.sound; } }
                 }
-                Section {
+                if !root.instead: Section {
                     name: @tr("Quality");
-                    VerticalLayout {
+                    if root.tune: VerticalLayout {
+                        Stepper { name: @tr("Pictures"); value: @tr("{} a second", root.tune-fps); step(by) => { root.step(0, by); } }
+                        Stepper { name: @tr("Size"); value: root.tune-size; step(by) => { root.step(1, by); } }
+                        Stepper { name: @tr("Highest rate"); value: @tr("{} Mbps", root.rate); step(by) => { root.step(2, by); } }
+                        HorizontalLayout { alignment: start; Button { text: @tr("Simple again"); kind: Kind.bare; clicked => { root.tune = false; } } }
+                    }
+                    if !root.tune: VerticalLayout {
                         for name[i] in [@tr("Automatic"), @tr("Save upload"), @tr("Best motion"), @tr("Sharpest text")]: Choice {
                             name: name;
                             on: root.quality == i;
                             clicked => { root.quality = i; }
                         }
+                        HorizontalLayout { alignment: start; Button { text: @tr("Fine-tune"); kind: Kind.bare; clicked => { root.tune = true; } } }
                     }
                 }
                 Rectangle { vertical-stretch: 1; }
                 VerticalLayout {
                     spacing: 12px;
-                    Small {
+                    if !root.instead: Small {
                         text: @tr("Up to {} Mbps of your upload, or {} with {} watching.", root.rate, root.rate * root.viewers, root.viewers);
                         wrap: word-wrap;
                     }
-                    Button { text: @tr("Share"); about: root.what; kind: Kind.main; large: true; clicked => { root.go(); } }
+                    Button { text: root.instead ? @tr("Share this instead") : @tr("Share"); about: root.what; enabled: root.any; kind: Kind.main; large: true; clicked => { root.go(); } }
                 }
             }
         }

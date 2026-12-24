@@ -285,6 +285,16 @@ export component Field inherits Rectangle {
     in property <bool> wrong: false;
     callback accepted <=> input.accepted;
     callback edited <=> input.edited;
+    out property <bool> focused: input.has-focus;
+    public function paste-in() {
+        input.focus();
+        input.paste();
+    }
+    // Puts the cursor behind the text.
+    public function go-on() {
+        input.focus();
+        input.set-selection-offsets(1000000, 1000000);
+    }
     forward-focus: input;
     height: 40px;
     border-radius: Theme.round;
@@ -328,7 +338,7 @@ export component Field inherits Rectangle {
 }
 
 export component Slider inherits Rectangle {
-    in-out property <float> value: 0.7;
+    in-out property <float> value: 1;
     in property <string> name;
     in property <color> ink: Theme.text;
     in property <color> under: Theme.line;

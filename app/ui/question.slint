@@ -35,7 +35,7 @@ component Answer inherits Press {
                 VerticalLayout { alignment: center; Icon { shape: root.icon; ink: Theme.text; size: 18px; } }
                 Silent { text: root.name; font-weight: 600; accessible-role: none; }
             }
-            Small { text: root.keys; horizontal-alignment: center; }
+            if root.keys != "": Small { text: root.keys; horizontal-alignment: center; }
         }
     }
 }
@@ -47,6 +47,8 @@ export component Question inherits Rectangle {
     in property <int> most: 60;
     // Too soon to have been read.
     in property <bool> ready: true;
+    // Holding these keys answers too.
+    in property <bool> keys: true;
     callback answer(bool);
     background: Theme.raised;
     // The time runs out along the top edge.
@@ -61,7 +63,7 @@ export component Question inherits Rectangle {
                 Title { text: @tr("Let them watch?"); horizontal-stretch: 1; }
                 Small { text: @tr("{} s left", root.left); }
             }
-            Small { text: @tr("Someone at {} has your code.", root.address); }
+            Small { text: root.address == "" ? @tr("Someone has your code. beam cannot see from where.") : @tr("Someone at {} has your code.", root.address); wrap: word-wrap; }
         }
         Rectangle {
             height: 84px;
@@ -74,8 +76,8 @@ export component Question inherits Rectangle {
         Rectangle { vertical-stretch: 1; }
         HorizontalLayout {
             spacing: 12px;
-            Answer { name: @tr("Refuse"); icon: Icons.cross; keys: @tr("Hold Ctrl+Alt+N"); enabled: root.ready; clicked => { root.answer(false); } }
-            Answer { name: @tr("Let in"); icon: Icons.check; keys: @tr("Hold Ctrl+Alt+Y"); enabled: root.ready; clicked => { root.answer(true); } }
+            Answer { name: @tr("Refuse"); icon: Icons.cross; keys: root.keys ? @tr("Hold Ctrl+Alt+N") : ""; enabled: root.ready; clicked => { root.answer(false); } }
+            Answer { name: @tr("Let in"); icon: Icons.check; keys: root.keys ? @tr("Hold Ctrl+Alt+Y") : ""; enabled: root.ready; clicked => { root.answer(true); } }
         }
     }
 }
@@ -84,12 +86,29 @@ export component Question inherits Rectangle {
 export component Waiting inherits Rectangle {
     in property <string> number;
     callback cancel;
+    keys := FocusScope {
+        focus-on-tab-navigation: false;
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.cancel();
+                return accept;
+            }
+            reject
+        }
+    }
     VerticalLayout {
         alignment: center;
         spacing: 20px;
-        Title { text: @tr("Read this number to your friend"); horizontal-alignment: center; }
-        Digits { text: root.number; height: 72px; accessible-label: @tr("Your number is {}", root.number); }
-        Words {
+        if root.number == "": Title { text: @tr("Looking for your friend"); horizontal-alignment: center; }
+        if root.number == "": Words {
+            text: @tr("This can take up to 20 seconds.");
+            color: Theme.quiet;
+            horizontal-alignment: center;
+        }
+        if root.number != "": Title { text: @tr("Read this number to your friend"); horizontal-alignment: center; }
+        if root.number != "": Digits { text: root.number; height: 72px; accessible-label: @tr("Your number is {}", root.number); }
+        if root.number != "": Words {
             text: @tr("They see the same one, and let you in when it matches.");
             color: Theme.quiet;
             horizontal-alignment: center;

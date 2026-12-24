@@ -1,0 +1,384 @@
+//! What the app needs from Windows itself.
+use slint::winit_030::{
+    WinitWindowAccessor, winit::raw_window_handle::HasWindowHandle, winit::raw_window_handle::RawWindowHandle,
+};
+use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, mpsc::channel};
+use std::time::{Duration, Instant};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, POINT, RECT};
+use windows_sys::Win32::Globalization::{GetTimeFormatEx, TIME_NOSECONDS};
+use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
+use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+use windows_sys::Win32::System::Threading::*;
+use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+use windows_sys::Win32::UI::Shell::*;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use windows_sys::core::w;
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+/// The handle of one of our windows, if Windows has it already.
+pub fn handle(window: &slint::Window) -> Option<isize> {
+    let raw = |w: &slint::winit_030::winit::window::Window| match w.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        _ => None,
+    };
+    window.with_winit_window(raw).flatten()
+}
+
+/// The same once Windows has it, which is before anybody can see the window.
+pub async fn made(window: &slint::Window) -> Option<isize> {
+    window.winit_window().await.ok()?;
+    handle(window)
+}
+
+/// Keeps a window out of everything that captures the screen, or at least black there, which is all that older
+/// versions of Windows can do. False if neither works.
+pub fn hide_from_capture(window: isize) -> bool {
+    [WDA_EXCLUDEFROMCAPTURE, WDA_MONITOR].into_iter().any(|how| unsafe { SetWindowDisplayAffinity(window as HWND, how) } != 0)
+}
+
+/// Clicks on it do not take the keyboard away from the program in front.
+pub fn never_activate(window: isize) {
+    unsafe {
+        let style = GetWindowLongPtrW(window as HWND, GWL_EXSTYLE);
+        SetWindowLongPtrW(window as HWND, GWL_EXSTYLE, style | (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) as isize);
+    }
+}
+
+/// Not in the taskbar or among the windows that Alt+Tab shows.
+pub fn keep_aside(window: isize) {
+    unsafe {
+        let style = GetWindowLongPtrW(window as HWND, GWL_EXSTYLE);
+        SetWindowLongPtrW(window as HWND, GWL_EXSTYLE, style | WS_EX_TOOLWINDOW as isize);
+    }
+}
+
+/// Where the upper left corner of a window of this size has to be, so that it sits in the lower right corner of the
+/// monitor that is in use.
+pub fn corner(width: f32, height: f32) -> (i32, i32) {
+    unsafe {
+        let monitor = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetMonitorInfoW(monitor, &mut info);
+        let (mut dpi, mut same) = (96, 96);
+        GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
+        let far = |length: f32| ((length + 16.0) * dpi as f32 / 96.0) as i32;
+        (info.rcWork.right - far(width), info.rcWork.bottom - far(height))
+    }
+}
+
+pub fn move_to(window: isize, (x, y): (i32, i32)) {
+    unsafe { SetWindowPos(window as HWND, null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+}
+
+/// Puts a window over the lower edge of another one, and directly in front of it. It never waits for the thread of
+/// the other one.
+pub fn cover_foot(window: isize, below: isize, height: f32) {
+    unsafe {
+        let (window, below) = (window as HWND, below as HWND);
+        let (mut area, mut origin) = (RECT::default(), POINT::default());
+        GetClientRect(below, &mut area);
+        ClientToScreen(below, &mut origin);
+        let height = (height * GetDpiForWindow(below) as f32 / 96.0) as i32;
+        let before = GetWindow(below, GW_HWNDPREV);
+        let (after, keep) = if before == window {
+            (null_mut(), SWP_NOZORDER)
+        } else if before.is_null() {
+            (if is_on_top(below as isize) { HWND_TOPMOST } else { HWND_TOP }, 0)
+        } else {
+            (before, 0)
+        };
+        let flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | keep;
+        SetWindowPos(window, after, origin.x, origin.y + area.bottom - height, area.right, height, flags);
+    }
+}
+
+pub fn set_visible(window: isize, visible: bool) {
+    unsafe { ShowWindow(window as HWND, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
+}
+
+pub fn is_minimized(window: isize) -> bool {
+    unsafe { IsIconic(window as HWND) != 0 }
+}
+
+pub fn is_on_top(window: isize) -> bool {
+    unsafe { GetWindowLongPtrW(window as HWND, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 }
+}
+
+/// Without waiting, because the video has better things to do.
+pub fn set_on_top(window: isize, on: bool) {
+    let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+    unsafe { SetWindowPos(window as HWND, after, 0, 0, 0, 0, flags) };
+}
+
+/// The video window has no frame then.
+pub fn is_full_screen(video: isize) -> bool {
+    unsafe { GetWindowLongPtrW(video as HWND, GWL_STYLE) as u32 & WS_CAPTION != WS_CAPTION }
+}
+
+/// Presses F11 in the video window, which knows what to do.
+pub fn toggle_full_screen(video: isize) {
+    unsafe { PostMessageW(video as HWND, WM_KEYDOWN, VK_F11 as usize, 0) };
+}
+
+pub fn is_front(window: isize) -> bool {
+    unsafe { GetForegroundWindow() as isize == window }
+}
+
+/// Whether one of our windows is in front.
+pub fn in_front() -> bool {
+    let mut process = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut process) };
+    process == std::process::id()
+}
+
+/// Works only while one of our windows is in front.
+pub fn to_front(window: isize) {
+    unsafe { SetForegroundWindow(window as HWND) };
+}
+
+/// Whether the mouse is over the lowest part of a window, of this height.
+pub fn mouse_over_foot(window: isize, height: f32) -> bool {
+    unsafe {
+        let (mut mouse, mut area) = (POINT::default(), RECT::default());
+        let found = GetCursorPos(&mut mouse) != 0 && GetWindowRect(window as HWND, &mut area) != 0;
+        let top = area.bottom - (height * GetDpiForWindow(window as HWND) as f32 / 96.0) as i32;
+        found && (area.left..area.right).contains(&mouse.x) && (top..area.bottom).contains(&mouse.y)
+    }
+}
+
+/// Text on the clipboard, if it is short enough to be about a code.
+pub fn clipboard() -> Option<String> {
+    const CF_UNICODETEXT: u32 = 13;
+    unsafe {
+        if OpenClipboard(null_mut()) == 0 {
+            return None;
+        }
+        let memory = GetClipboardData(CF_UNICODETEXT);
+        let text = (!memory.is_null() && GlobalSize(memory) <= 4000).then(|| {
+            let start = GlobalLock(memory) as *const u16;
+            let all = if start.is_null() { &[] } else { std::slice::from_raw_parts(start, GlobalSize(memory) / 2) };
+            let text = String::from_utf16_lossy(all.split(|c| *c == 0).next().unwrap_or_default());
+            GlobalUnlock(memory);
+            text
+        });
+        CloseClipboard();
+        text
+    }
+}
+
+/// The time of day, as this user writes it.
+pub fn time_of_day() -> String {
+    let mut text = [0u16; 40];
+    let length = unsafe { GetTimeFormatEx(null(), TIME_NOSECONDS, null(), null(), text.as_mut_ptr(), text.len() as i32) };
+    String::from_utf16_lossy(&text[..(length.max(1) - 1) as usize])
+}
+
+pub fn ring() {
+    unsafe { MessageBeep(MB_ICONEXCLAMATION) };
+}
+
+/// The one page that the app opens, and only when somebody clicks for it.
+pub fn open_tailscale() {
+    unsafe { ShellExecuteW(null_mut(), w!("open"), w!("https://tailscale.com"), null(), null(), SW_SHOWNORMAL) };
+}
+
+/// For when there is no window to say it in.
+pub fn complain(text: &str) {
+    unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), w!("beam"), MB_ICONERROR | MB_SETFOREGROUND) };
+}
+
+/// False if the app runs already. That one hears of it, and comes to the front.
+pub fn is_first(called: impl Fn() + Send + 'static) -> bool {
+    unsafe {
+        // Its name exists for as long as a program has it open.
+        let call = CreateEventW(null(), 0, 0, w!("Local\\beam app"));
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            AllowSetForegroundWindow(ASFW_ANY);
+            SetEvent(call);
+            return false;
+        }
+        let call = call as isize;
+        std::thread::spawn(move || {
+            while WaitForSingleObject(call as _, INFINITE) == 0 {
+                called();
+            }
+        });
+        true
+    }
+}
+
+/// Lets a question be answered by holding Ctrl+Alt+Y or Ctrl+Alt+N for a second, also in a game. The keys belong to
+/// us only for as long as this exists.
+pub struct Keys {
+    thread: u32,
+    over: Arc<AtomicBool>,
+    /// False if another program has one of them.
+    pub work: bool,
+}
+
+impl Keys {
+    pub fn new(held: impl Fn(bool) + Send + 'static) -> Self {
+        let (tell, ready) = channel();
+        let over = Arc::new(AtomicBool::new(false));
+        let ended = over.clone();
+        std::thread::spawn(move || unsafe {
+            let keys = [(0, VK_N), (1, VK_Y)];
+            let ours =
+                |(id, key): (i32, u16)| RegisterHotKey(null_mut(), id, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, key as u32) != 0;
+            let work = keys.into_iter().all(ours);
+            _ = tell.send((GetCurrentThreadId(), work));
+            let mut message = MSG::default();
+            while work && GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
+                let Some((yes, key)) = keys.into_iter().find(|k| message.message == WM_HOTKEY && message.wParam == k.0 as usize)
+                else {
+                    continue;
+                };
+                if for_a_second(key, &ended) {
+                    held(yes == 1);
+                }
+            }
+        });
+        let (thread, work) = ready.recv().unwrap_or_default();
+        Self { thread, over, work }
+    }
+}
+
+impl Drop for Keys {
+    fn drop(&mut self) {
+        self.over.store(true, Relaxed);
+        unsafe { PostThreadMessageW(self.thread, WM_QUIT, 0, 0) };
+    }
+}
+
+fn for_a_second(key: u16, over: &AtomicBool) -> bool {
+    let begun = Instant::now();
+    while begun.elapsed() < Duration::from_secs(1) {
+        let down = |key: u16| unsafe { GetAsyncKeyState(key as i32) } < 0;
+        // The right Alt key counts as Ctrl and Alt on many keyboards, and people type letters with it.
+        if over.load(Relaxed) || !down(VK_CONTROL) || !down(VK_LMENU) || down(VK_RMENU) || !down(key) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
+}
+
+/// What people know a program by.
+#[derive(Clone, Default)]
+pub struct Program {
+    pub name: String,
+    /// The length of a side, and four bytes for each pixel.
+    pub icon: Option<(u32, Vec<u8>)>,
+}
+
+pub fn program(process: u32) -> Program {
+    let Some(path) = path_of(process) else { return Program::default() };
+    let file = std::path::Path::new(&path).file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // Apps from the store all run in this one, whose name and icon say nothing.
+    if file.eq_ignore_ascii_case("ApplicationFrameHost") {
+        return Program::default();
+    }
+    let path = wide(&path);
+    Program { name: described(&path).unwrap_or(file), icon: icon(&path) }
+}
+
+fn path_of(process: u32) -> Option<String> {
+    let mut path = [0u16; 1024];
+    let mut length = path.len() as u32;
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process);
+        if process.is_null() {
+            return None;
+        }
+        let found = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length) != 0;
+        CloseHandle(process);
+        found.then(|| String::from_utf16_lossy(&path[..length as usize]))
+    }
+}
+
+/// What the program calls itself, in the first language it knows.
+fn described(path: &[u16]) -> Option<String> {
+    unsafe {
+        let mut info = vec![0u8; GetFileVersionInfoSizeW(path.as_ptr(), null_mut()) as usize];
+        if info.is_empty() || GetFileVersionInfoW(path.as_ptr(), 0, info.len() as u32, info.as_mut_ptr().cast()) == 0 {
+            return None;
+        }
+        let ask = |what: &str| {
+            let (mut found, mut length) = (null_mut(), 0u32);
+            let there = VerQueryValueW(info.as_ptr().cast(), wide(what).as_ptr(), &mut found, &mut length) != 0;
+            (there && length > 0).then(|| std::slice::from_raw_parts(found as *const u16, length as usize))
+        };
+        let language = ask("\\VarFileInfo\\Translation").filter(|l| l.len() >= 2)?;
+        let name = ask(&format!("\\StringFileInfo\\{:04x}{:04x}\\FileDescription", language[0], language[1]))?;
+        let name = String::from_utf16_lossy(name.split(|c| *c == 0).next()?);
+        Some(name.trim().to_string()).filter(|n| !n.is_empty())
+    }
+}
+
+fn icon(path: &[u16]) -> Option<(u32, Vec<u8>)> {
+    const SIDE: i32 = 32;
+    unsafe {
+        let mut info = SHFILEINFOW::default();
+        SHGetFileInfoW(path.as_ptr(), 0, &mut info, size_of::<SHFILEINFOW>() as u32, SHGFI_ICON | SHGFI_LARGEICON);
+        if info.hIcon.is_null() {
+            return None;
+        }
+        let header = BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: SIDE,
+            // From the top down.
+            biHeight: -SIDE,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        };
+        let (dc, mut pixels) = (CreateCompatibleDC(null_mut()), null_mut());
+        let wanted = BITMAPINFO { bmiHeader: header, ..Default::default() };
+        let bitmap = CreateDIBSection(dc, &wanted, DIB_RGB_COLORS, &mut pixels, null_mut(), 0);
+        let before = SelectObject(dc, bitmap);
+        let drawn = !bitmap.is_null() && DrawIconEx(dc, 0, 0, info.hIcon, SIDE, SIDE, 0, null_mut(), DI_NORMAL) != 0;
+        GdiFlush();
+        let rgba = drawn.then(|| {
+            let bgra = std::slice::from_raw_parts(pixels as *const [u8; 4], (SIDE * SIDE) as usize);
+            // Very old icons know nothing of transparency.
+            let opaque = bgra.iter().all(|p| p[3] == 0);
+            bgra.iter().flat_map(|p| [p[2], p[1], p[0], if opaque { 255 } else { p[3] }]).collect()
+        });
+        SelectObject(dc, before);
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+        DestroyIcon(info.hIcon);
+        Some((SIDE as u32, rgba?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn programs_have_names_and_icons() {
+        let path = wide(&format!("{}\\explorer.exe", std::env::var("SystemRoot").unwrap()));
+        assert!(described(&path).is_some_and(|n| n.contains("Explorer") || n.len() > 3));
+        let (side, rgba) = icon(&path).unwrap();
+        assert_eq!(rgba.len() as u32, side * side * 4);
+        assert!(rgba.chunks(4).any(|p| p[3] == 255) && rgba.chunks(4).any(|p| p[3] == 0));
+        assert!(path_of(std::process::id()).is_some_and(|p| p.contains("beam")));
+    }
+
+    #[test]
+    fn the_time_of_day_is_short() {
+        let time = time_of_day();
+        assert!((4..12).contains(&time.len()) && time.contains(|c: char| c.is_ascii_digit()), "{time}");
+    }
+}

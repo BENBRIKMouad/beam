@@ -4,9 +4,12 @@ use i_slint_core::{MotionPreference, window::WindowInner};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
 use slint::{ComponentHandle, Global, RenderingState, Timer, TimerMode};
 use std::cell::RefCell;
+use std::ptr::null_mut;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
+use windows_sys::core::w;
 
 /// Whether things may move at all.
 #[derive(Clone, Copy, PartialEq, clap::ValueEnum)]
@@ -18,7 +21,7 @@ pub enum Motion {
 }
 
 impl Motion {
-    fn wanted(self) -> bool {
+    pub fn wanted(self) -> bool {
         match self {
             Motion::Windows => {
                 let mut on = 1i32;
@@ -37,14 +40,18 @@ impl Motion {
     }
 
     /// Lets a window move, unless `calm` says no while another window is used: then somebody shares, and all of
-    /// the graphics card belongs to what they do there.
-    pub fn allow<T: ComponentHandle + 'static>(self, window: &T, calm: impl Fn(&T) -> bool + 'static)
+    /// the graphics card belongs to what they do there. It is as `light` as this says, or as Windows is.
+    pub fn allow<T: ComponentHandle + 'static>(self, window: &T, light: Option<bool>, calm: impl Fn(&T) -> bool + 'static)
     where
         for<'a> Theme<'a>: Global<'a, T>,
     {
         let calm = Rc::new(calm);
         let weak = window.as_weak();
+        window.global::<Theme>().set_dark(!light.unwrap_or_else(windows_is_light));
         window.window().on_winit_window_event(move |_, event| {
+            if let (WindowEvent::ThemeChanged(_), None, Some(window)) = (event, light, weak.upgrade()) {
+                window.global::<Theme>().set_dark(!windows_is_light());
+            }
             if let WindowEvent::Focused(used) = *event {
                 let (weak, calm) = (weak.clone(), calm.clone());
                 Timer::single_shot(Duration::ZERO, move || {
@@ -57,6 +64,16 @@ impl Motion {
             EventResult::Propagate
         });
     }
+}
+
+/// What is set under "Choose your mode" for programs. Light if nobody ever chose.
+fn windows_is_light() -> bool {
+    let (mut light, mut size) = (1u32, 4u32);
+    let place = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    let name = w!("AppsUseLightTheme");
+    let into = (&raw mut light).cast();
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, place, name, RRF_RT_REG_DWORD, null_mut(), into, &mut size) };
+    light != 0
 }
 
 /// Calls `act` every 300 ms, and says how long the pictures took that were drawn while something moved.

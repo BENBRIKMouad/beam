@@ -81,6 +81,15 @@ export component Home inherits Rectangle {
     in property <string> code-note;
     in property <bool> code-wrong;
     in property <bool> code-ready;
+    // There is a code on the clipboard.
+    in property <bool> offer;
+    // Also what is not built yet.
+    in property <bool> later;
+    // A share is running, and this is what it shows.
+    in property <bool> live;
+    in property <string> what;
+    callback code-reached;
+    callback use-offer;
     callback share;
     callback join;
     callback watch(string);
@@ -88,6 +97,19 @@ export component Home inherits Rectangle {
     callback settings;
     callback code-edited(string);
 
+    // A code can be pasted without looking for the field first.
+    FocusScope {
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if event.modifiers.control && !event.modifiers.alt && (event.text == "v" || event.text == "V") {
+                field.paste-in();
+                return accept;
+            }
+            reject
+        }
+    }
     VerticalLayout {
         padding: 32px;
         padding-top: 24px;
@@ -100,7 +122,7 @@ export component Home inherits Rectangle {
             VerticalLayout { alignment: center; Mark { } }
             Title { text: "beam"; }
             Rectangle { horizontal-stretch: 1; }
-            Button { icon: Icons.settings; text: @tr("Settings"); kind: Kind.bare; clicked => { root.settings(); } }
+            if root.later: Button { icon: Icons.settings; text: @tr("Settings"); kind: Kind.bare; clicked => { root.settings(); } }
         }
 
         HorizontalLayout {
@@ -109,7 +131,7 @@ export component Home inherits Rectangle {
 
             main := Press {
                 width: (root.width - 80px) / 2;
-                name: @tr("Share my screen");
+                name: root.live ? @tr("Back to your share") : @tr("Share my screen");
                 clicked => { root.share(); }
                 Rectangle {
                     transform-scale-x: 50% + main.give * 50%;
@@ -124,7 +146,7 @@ export component Home inherits Rectangle {
                         spacing: 4px;
                         alignment: end;
                         Silent { font-size: Theme.title; font-weight: 600; text: main.name; color: Theme.on-rose; accessible-role: none; }
-                        Words { text: @tr("A window or a whole monitor"); color: Theme.on-rose; }
+                        Words { text: root.live ? @tr("You are live: {}", root.what) : @tr("A window or a whole monitor"); color: Theme.on-rose; overflow: elide; }
                     }
                 }
             }
@@ -153,15 +175,16 @@ export component Home inherits Rectangle {
                             text <=> root.code;
                             wrong: root.code-wrong;
                             edited => { root.code-edited(self.text); }
-                            accepted => { if root.code-ready { root.join(); } }
+                            accepted => { if root.code-ready { root.join(); } else if root.offer { root.use-offer(); } }
+                            changed focused => { if self.focused { root.code-reached(); } }
                         }
                         Button {
-                            text: @tr("Watch");
-                            said: @tr("Watch with this code");
+                            text: root.offer ? @tr("Paste and watch") : @tr("Watch");
+                            said: root.offer ? self.text : @tr("Watch with this code");
                             min-height: 40px;
-                            enabled: root.code-ready;
-                            kind: root.code-ready ? Kind.main : Kind.plain;
-                            clicked => { root.join(); }
+                            enabled: root.code-ready || root.offer;
+                            kind: self.enabled ? Kind.main : Kind.plain;
+                            clicked => { if root.offer { root.use-offer(); } else { root.join(); } }
                         }
                     }
                     Small {
@@ -175,7 +198,8 @@ export component Home inherits Rectangle {
             }
         }
 
-        VerticalLayout {
+        if !root.later: Rectangle { vertical-stretch: 1; }
+        if root.later: VerticalLayout {
             vertical-stretch: 1;
             spacing: 12px;
             HorizontalLayout {

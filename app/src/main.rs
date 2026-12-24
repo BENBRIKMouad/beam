@@ -1,9 +1,14 @@
-//! The app's window. So far a demo with made-up data, to decide about the look.
+//! beam in a window. It shows and asks, and the engine in the library `beam` does the work.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod art;
 mod code;
 mod demo;
+mod live;
 mod motion;
+mod native;
+mod overlay;
+mod picks;
+mod state;
 
 slint::include_modules!();
 
@@ -14,12 +19,14 @@ use slint::winit_030::winit::{
     platform::windows::{IconExtWindows, WindowAttributesExtWindows},
     window::Icon,
 };
+use std::cell::Cell;
+use std::panic::catch_unwind;
 
 #[derive(Parser)]
 struct Args {
     /// Shows a screen with made-up data. One of those that --demo list prints
-    #[arg(long, hide = true, default_value = "home")]
-    demo: String,
+    #[arg(long, hide = true, num_args = 0..=1, default_missing_value = "home")]
+    demo: Option<String>,
     /// Light instead of dark
     #[arg(long, hide = true)]
     light: bool,
@@ -29,18 +36,42 @@ struct Args {
     /// Keeps the window out of sight, for checks by other programs
     #[arg(long, hide = true)]
     aside: bool,
-    /// Whether things move. Here always, so that it can be looked at
-    #[arg(long, hide = true, value_enum, default_value = "always")]
-    motion: motion::Motion,
+    /// Whether things move. As Windows is set, but always in the demo
+    #[arg(long, hide = true, value_enum)]
+    motion: Option<motion::Motion>,
     /// Walks through the app by itself, for ten seconds, and measures how evenly it moves
     #[arg(long, hide = true)]
     frames: bool,
 }
 
-fn main() -> Result<()> {
+thread_local!(static QUIET: Cell<bool> = const { Cell::new(false) });
+
+/// The next window that is made never takes the keyboard when it comes up, and is not in the taskbar.
+pub fn quiet_window() {
+    QUIET.set(true);
+}
+
+fn main() {
+    beam::begin();
     let args = Args::parse();
-    if args.demo == "list" {
+    let result = catch_unwind(|| start(args));
+    let why = match result {
+        Ok(Ok(())) => return,
+        Ok(Err(error)) => format!("{error:#}"),
+        Err(_) => "beam made a mistake.".into(),
+    };
+    // Whatever was shared ends with this program.
+    native::complain(&format!("beam had to stop. If you were sharing, nobody sees anything any more.\n\n{why}"));
+    std::process::exit(1);
+}
+
+fn start(args: Args) -> Result<()> {
+    if args.demo.as_deref() == Some("list") {
         println!("{}", demo::SCREENS.join("\n"));
+        return Ok(());
+    }
+    let real = args.demo.is_none() && !args.frames;
+    if real && !native::is_first(live::come_forward) {
         return Ok(());
     }
     let aside = args.aside || args.picture.is_some();
@@ -52,6 +83,8 @@ fn main() -> Result<()> {
             } else {
                 attributes
             };
+            let quiet = QUIET.replace(false);
+            let attributes = if quiet { attributes.with_active(false).with_skip_taskbar(true) } else { attributes };
             // The sharpest version for each place, out of the program itself.
             let icon = |size| Icon::from_resource(1, Some(PhysicalSize::new(size, size))).ok();
             attributes.with_window_icon(icon(32)).with_taskbar_icon(icon(48))
@@ -60,5 +93,8 @@ fn main() -> Result<()> {
     if args.frames {
         return demo::frames();
     }
-    demo::run(&args.demo, !args.light, args.motion, args.picture)
+    match args.demo {
+        Some(screen) => demo::run(&screen, !args.light, args.motion.unwrap_or(motion::Motion::Always), args.picture),
+        None => live::run(args.motion.unwrap_or(motion::Motion::Windows), args.light.then_some(true)),
+    }
 }

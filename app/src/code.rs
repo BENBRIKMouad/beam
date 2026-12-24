@@ -1,5 +1,7 @@
 //! Reads a code while it is being typed or pasted.
 
+use std::net::SocketAddr;
+
 /// The list that the engine makes codes from.
 const WORDS: &str = include_str!("../../src/words.txt");
 const LENGTH: usize = 5;
@@ -46,6 +48,28 @@ pub fn read(text: &str) -> Typed {
     }
 }
 
+/// The address of a private share, if a whole command was pasted.
+pub fn address(text: &str) -> Option<SocketAddr> {
+    text.split_whitespace().find_map(|word| beam::private::address(word.strip_prefix("--private=")?).ok())
+}
+
+/// Broken after a hyphen, so that even the longest words fit at the size in which a code is shown.
+pub fn lines(code: &str) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in code.split_inclusive('-') {
+        if lines.last().unwrap().len() + word.len() > 22 {
+            lines.push(String::new());
+        }
+        lines.last_mut().unwrap().push_str(word);
+    }
+    lines
+}
+
+/// Whether a key makes a letter or a digit, and so belongs into a search.
+pub fn types(key: &str) -> bool {
+    !key.is_empty() && key.chars().all(char::is_alphanumeric)
+}
+
 /// A word that is one or two slips away.
 fn closest(word: &str) -> Option<&'static str> {
     WORDS.lines().map(|w| (slips(word, w), w)).min().filter(|(n, _)| *n <= 2).map(|(_, w)| w)
@@ -88,6 +112,15 @@ mod tests {
         ] {
             assert_eq!(read(text), Typed::Whole(CODE.into()), "{text}");
         }
+    }
+
+    #[test]
+    fn a_whole_command_leads_to_a_private_share() {
+        let command = format!("beam {CODE} --private=100.101.102.103:51234");
+        assert_eq!(read(&command), Typed::Whole(CODE.into()));
+        assert_eq!(address(&command), Some("100.101.102.103:51234".parse().unwrap()));
+        assert_eq!(address(CODE), None);
+        assert_eq!(address("--private=nonsense"), None);
     }
 
     #[test]

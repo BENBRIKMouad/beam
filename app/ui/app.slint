@@ -3,12 +3,13 @@ import { Home, Friend } from "home.slint";
 import { Picker, Source } from "picker.slint";
 import { Sharing, SmallBar, Viewer } from "sharing.slint";
 import { Question, Waiting } from "question.slint";
-import { Watching } from "watching.slint";
+import { Watching, Controls } from "watching.slint";
+import { Say, Notice, Trouble, Help, TroublePage } from "trouble.slint";
 import { Words, Small, Title, Arrive } from "widgets.slint";
 
-export { Theme }
+export { Theme, Say, Notice, Trouble, Help }
 
-export enum Page { home, picker, sharing, waiting }
+export enum Page { home, picker, sharing, waiting, trouble }
 
 export component MainWindow inherits Window {
     title: "beam";
@@ -22,18 +23,45 @@ export component MainWindow inherits Window {
     in-out property <Page> page: Page.home;
     // Nothing has been left yet, so there is no direction to come from.
     property <bool> first: true;
-    changed page => { root.first = false; }
+    changed page => {
+        root.first = false;
+        root.went(root.page);
+    }
+    callback went(Page);
+    // Shows also what is not built yet.
+    in property <bool> later;
 
     in property <[Friend]> friends;
     in-out property <string> code;
     in property <string> code-note;
     in property <bool> code-wrong;
     in property <bool> code-ready;
+    in property <bool> offer;
+    callback code-reached;
+    callback use-offer;
     in property <[Source]> windows;
     in property <[Source]> monitors;
     in-out property <int> chosen;
+    // Something else during a share.
+    in-out property <bool> instead;
+    in-out property <string> search;
+    callback searched(string);
+    pure callback types(string) -> bool;
+    in-out property <int> people: 4;
+    in-out property <int> quality;
+    in-out property <bool> tune;
+    in property <string> tune-size: "3440 x 1440";
+    in property <int> tune-fps: 120;
+    in property <int> rate: 35;
+    callback step(int, int);
+    // What it would take has to be worked out again.
+    callback weigh;
+    changed chosen => { root.weigh(); }
+    changed quality => { root.weigh(); }
+    changed tune => { root.weigh(); }
     in-out property <bool> friends-only: true;
     in-out property <bool> sound: true;
+    in property <bool> live;
     in property <string> what;
     in property <string> since;
     in property <[string]> code-lines;
@@ -44,6 +72,16 @@ export component MainWindow inherits Window {
     in property <image> preview;
     in property <string> number;
     in-out property <bool> copied;
+    in property <bool> open: true;
+    in property <Notice> notice;
+    in property <bool> exposed;
+    in property <string> pause-key: "Ctrl+Alt+P";
+    in property <Trouble> trouble;
+    in property <string> trouble-detail;
+    callback help(Help);
+    callback copy;
+    callback tailscale;
+    callback cancel;
 
     callback go;
     callback join;
@@ -63,7 +101,16 @@ export component MainWindow inherits Window {
             code-note: root.code-note;
             code-wrong: root.code-wrong;
             code-ready: root.code-ready;
-            share => { root.page = Page.picker; }
+            offer: root.offer;
+            later: root.later;
+            live: root.live;
+            what: root.what;
+            code-reached => { root.code-reached(); }
+            use-offer => { root.use-offer(); }
+            share => {
+                root.instead = false;
+                root.page = root.live ? Page.sharing : Page.picker;
+            }
             join => { root.join(); }
             watch(name) => { root.watch(name); }
             code-edited(text) => { root.code-edited(text); }
@@ -78,7 +125,19 @@ export component MainWindow inherits Window {
             friends-only <=> root.friends-only;
             sound <=> root.sound;
             friend-count: root.friends.length;
-            back => { root.page = Page.home; }
+            later: root.later;
+            instead: root.instead;
+            search <=> root.search;
+            searched(text) => { root.searched(text); }
+            types(text) => { root.types(text) }
+            people <=> root.people;
+            quality <=> root.quality;
+            tune <=> root.tune;
+            tune-size: root.tune-size;
+            tune-fps: root.tune-fps;
+            rate: root.rate;
+            step(which, by) => { root.step(which, by); }
+            back => { root.page = root.instead ? Page.sharing : Page.home; }
             go => { root.go(); }
         }
     }
@@ -96,18 +155,36 @@ export component MainWindow inherits Window {
             remove(i) => { root.remove(i); }
             preview: root.preview;
             copied: root.copied;
-            copy => { root.copied = true; }
+            open: root.open;
+            notice: root.notice;
+            exposed: root.exposed;
+            key: root.pause-key;
+            later: root.later;
+            tailscale => { root.tailscale(); }
+            copy => { root.copy(); }
             pause => { root.pause(); }
-            change => { root.page = Page.picker; }
+            change => {
+                root.instead = true;
+                root.page = Page.picker;
+            }
             stop => { root.stop(); }
             shrink => { root.shrink(); }
+            away => { root.page = Page.home; }
         }
     }
     if page == Page.waiting: Arrive {
         from-x: 24px;
         Waiting {
             number: root.number;
-            cancel => { root.page = Page.home; }
+            cancel => { root.cancel(); }
+        }
+    }
+    if page == Page.trouble: Arrive {
+        from-y: 16px;
+        TroublePage {
+            trouble: root.trouble;
+            detail: root.trouble-detail;
+            help(way) => { root.help(way); }
         }
     }
 }
@@ -144,6 +221,8 @@ export component QuestionWindow inherits Window {
     in property <string> number <=> question.number;
     in property <int> left <=> question.left;
     in property <bool> ready <=> question.ready;
+    in property <bool> keys <=> question.keys;
+    in property <int> most <=> question.most;
     callback answer <=> question.answer;
     Arrive {
         from-y: 16px;
@@ -192,5 +271,77 @@ export component WatchWindow inherits Window {
             reject
         }
         watching := Watching { }
+    }
+}
+
+// The controls for the real video, which has a window of its own. They float above its lower edge.
+export component ControlsWindow inherits Window {
+    title: @tr("beam controls");
+    no-frame: true;
+    background: transparent;
+    default-font-family: Theme.face;
+    preferred-width: 1000px;
+    // With room for the labels above.
+    height: 128px;
+    in property <string> who <=> controls.who;
+    in-out property <bool> muted <=> controls.muted;
+    in-out property <float> volume <=> controls.volume;
+    in-out property <bool> show-figures <=> controls.show-figures;
+    in-out property <bool> on-top <=> controls.on-top;
+    in property <bool> leaving <=> controls.leaving;
+    in property <bool> shown;
+    property <float> there: shown ? 1 : 0;
+    animate there { duration: Theme.travel; easing: ease-out; }
+    callback leave <=> controls.leave;
+    callback fullscreen <=> controls.fullscreen;
+    callback escape;
+    // Somebody is using them, so they stay.
+    callback used;
+    callback changed-muted(bool);
+    callback changed-volume(float);
+    callback changed-figures(bool);
+    callback changed-on-top(bool);
+    changed muted => { root.changed-muted(root.muted); }
+    changed volume => { root.changed-volume(root.volume); }
+    changed show-figures => { root.changed-figures(root.show-figures); }
+    changed on-top => { root.changed-on-top(root.on-top); }
+    forward-focus: keys;
+    keys := FocusScope {
+        focus-on-tab-navigation: false;
+        capture-key-pressed(event) => {
+            root.used();
+            reject
+        }
+        key-pressed(event) => {
+            if event.text == "m" || event.text == "M" {
+                root.muted = !root.muted;
+                return accept;
+            }
+            if event.text == "s" || event.text == "S" {
+                root.show-figures = !root.show-figures;
+                return accept;
+            }
+            if event.text == Key.F11 {
+                root.fullscreen();
+                return accept;
+            }
+            if event.text == Key.Escape {
+                root.escape();
+                return accept;
+            }
+            reject
+        }
+        // What is empty here belongs to the picture below.
+        TouchArea {
+            moved => { root.used(); }
+            double-clicked => { root.fullscreen(); }
+        }
+        controls := Controls {
+            x: 16px;
+            y: parent.height - self.height - 16px;
+            width: parent.width - 32px;
+            opacity: root.there;
+            TouchArea { moved => { root.used(); } }
+        }
     }
 }

@@ -609,6 +609,7 @@ name = "beam-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "beam",
  "clap",
  "i-slint-backend-testing",
  "i-slint-core",
