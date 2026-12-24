@@ -159,6 +159,7 @@ After changing FFmpeg, touch `build.rs`, because Cargo does not notice by itself
   Without a connection, `-AllowOffline` goes on without a new list.
 - To release, raise the version in `app/Cargo.toml`, say what is new in [CHANGES.md](CHANGES.md), push, and run `.\publish.ps1`. GitHub builds it, and
   the PC with the key signs it and makes it public. It stops while a backup of the key lies next to the key, and while there is no spare key.
+- What is out stays as it is: GitHub lets nobody change the files of a release from 0.3.0 on, or move or delete a version tag. A mistake is put right with a new version.
 
 ### The two keys
 
