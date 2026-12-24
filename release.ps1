@@ -38,10 +38,10 @@ New-Item -ItemType Directory $out | Out-Null
 # does not notice when the folder is swapped.
 $dlls = 'avcodec', 'avutil', 'swresample' | ForEach-Object { "third_party\ffmpeg\bin\$_-*.dll" }
 Copy-Item (@('target\release\beam-app.exe', 'target\release\beam.exe', 'app\START HERE.txt') + $dlls) $out
-Copy-Item README.md, LICENSE, licences\* $out
+Copy-Item README.md, GUIDE.md, LICENSE, licences\* $out
 # The pictures in README.md.
 New-Item -ItemType Directory "$out\assets" | Out-Null
-Copy-Item assets\app-*.png, assets\night.svg "$out\assets"
+Copy-Item assets\app-*.png, assets\*.svg "$out\assets"
 Copy-Item third_party\ffmpeg\LICENSE.txt "$out\LGPL-3.0.txt"
 
 # The text of every licence, once, with the crates it covers.

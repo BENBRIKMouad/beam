@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 420" role="img" aria-labelledby="t d" font-family="'Segoe UI Variable','Segoe UI',system-ui,-apple-system,Helvetica,Arial,sans-serif">
+<title id="t">How beam works</title>
+<desc id="d">Your PC sends picture and sound, encrypted, straight to your friend's PC. Share and send five words, compare the number on both screens, then watch.</desc>
+<defs><linearGradient id="b" x1="0" x2="1"><stop offset="0" stop-color="#e11d48"/><stop offset="1" stop-color="#e11d48" stop-opacity=".35"/></linearGradient></defs>
+<rect width="1000" height="420" rx="16" fill="#0d0d0f"/>
+<path d="M254 104 746 64V204L254 164Z" fill="url(#b)"/>
+<g fill="#18181b" stroke="#f4f4f5" stroke-width="4"><rect x="94" y="64" width="160" height="104" rx="10" fill="#e11d48"/><rect x="746" y="48" width="184" height="120" rx="10"/></g>
+<g stroke="#f4f4f5" stroke-width="4" stroke-linecap="round"><path d="M174 170v20M142 192h64M838 170v20M806 192h64"/></g>
+<path d="M750 142 790 104 822 132 862 92 926 146V158a6 6 0 0 1-6 6H756a6 6 0 0 1-6-6Z" fill="#e11d48"/><circle cx="790" cy="78" r="10" fill="#ffefcf"/>
+<g fill="#f4f4f5" text-anchor="middle"><text x="174" y="224" font-size="20" font-weight="600">Your PC</text><text x="838" y="224" font-size="20" font-weight="600">Your friend's PC</text>
+<text x="500" y="129" font-size="22" font-weight="600">Picture and sound, encrypted</text><text x="500" y="156" font-size="17">straight between your PCs</text></g>
+<g fill="#18181b"><rect x="32" y="256" width="300" height="132" rx="12"/><rect x="350" y="256" width="300" height="132" rx="12"/><rect x="668" y="256" width="300" height="132" rx="12"/></g>
+<g fill="#e11d48"><circle cx="64" cy="290" r="15"/><circle cx="382" cy="290" r="15"/><circle cx="700" cy="290" r="15"/></g>
+<g fill="#fff" font-size="17" font-weight="600" text-anchor="middle"><text x="64" y="296">1</text><text x="382" y="296">2</text><text x="700" y="296">3</text></g>
+<g fill="#f4f4f5" font-size="20" font-weight="600"><text x="92" y="297">Send five words</text><text x="410" y="297">Compare the number</text><text x="728" y="297">Watch</text></g>
+<g fill="#f4f4f5" font-family="Consolas,ui-monospace,Menlo,monospace"><text x="50" y="336" font-size="17">copper-otter-lantern-</text><text x="50" y="360" font-size="17">walnut-quill</text><text x="368" y="345" font-size="26">482 913</text></g>
+<g fill="#a9a9b2" font-size="16"><text x="368" y="371">Same on both screens? Let them in.</text><text x="686" y="337">Up to 5120x2160 at 120 fps,</text><text x="686" y="361">with sound.</text></g>
+</svg>
