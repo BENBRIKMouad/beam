@@ -145,9 +145,17 @@ pub struct Adapt {
     capacity: Option<(u64, Instant)>,
     /// How much more than that to try, for each second since. Less after it turned out to be true.
     hope: f64,
+    /// When the picture last needed more than the link took.
+    missed: Option<Instant>,
 }
 
 impl Adapt {
+    /// Whether the picture is worse than it could be because of this link. A low rate alone does not say so, since a
+    /// calm picture needs no more, and it only rises when needed.
+    pub fn is_held_back(&self, now: Instant) -> bool {
+        self.missed.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(5))
+    }
+
     const HOPE: f64 = 0.03;
 
     /// The best and the lowest useful rate can change with the size of the picture.
@@ -175,6 +183,7 @@ impl Adapt {
             rose: None,
             capacity: None,
             hope: Self::HOPE,
+            missed: None,
         }
     }
 
@@ -278,6 +287,7 @@ impl Adapt {
             let mistake = since(self.rose) < Duration::from_secs(3);
             self.hope = if mistake { (self.hope / 2.0).max(Self::HOPE / 3.0) } else { Self::HOPE };
             (self.cut, self.cut_rtt) = (Some(s.at), s.rtt);
+            self.missed = Some(s.at);
             // Either start over with an empty queue, or go low enough for it to drain.
             let start_over = late || losing || long;
             self.want = (carries * if start_over { 85 } else { 70 } / 100).clamp(self.floor, self.max);
@@ -295,6 +305,9 @@ impl Adapt {
         let pause = if fresh { (quiet * 3).max(Duration::from_millis(500)) } else { Duration::from_millis(1500) };
         // The first moment counts as a rise.
         self.rose.get_or_insert(s.at);
+        if !fresh && sent > self.want * 6 / 10 && self.want < self.max {
+            self.missed = Some(s.at);
+        }
         if sent > self.want * 6 / 10 && self.want < self.max && since(self.cut) > pause && since(self.rose) > pause {
             // It has carried more than the old limit for a while, so that is history.
             self.capacity = self.capacity.filter(|(capacity, _)| *capacity > self.want);
@@ -370,6 +383,24 @@ mod tests {
             }
         }
         assert_eq!(log.last().unwrap().1, 36_000_000);
+    }
+
+    #[test]
+    fn only_a_link_that_fell_short_holds_the_picture_back() {
+        let mut calm = Adapt::new(36_000_000, 9_000_000, 300_000);
+        let start = Instant::now();
+        for step in 0..200u64 {
+            let (at, sent) = (start + Duration::from_millis(step * 50), step * 3_000);
+            let rtt = Duration::from_millis(15);
+            calm.update(Sample { at, rtt, oldest: rtt, sent, lost: 0, arrived: sent, burst: false, waiting: 0 });
+        }
+        assert_eq!(calm.want, 9_000_000);
+        assert!(!calm.is_held_back(start + Duration::from_secs(10)));
+
+        let mut short = Adapt::new(36_000_000, 18_000_000, 300_000);
+        let start = Instant::now();
+        settle(&mut short, |_| 13e6, 0.0, 10.0);
+        assert!(short.is_held_back(start + Duration::from_secs(10)));
     }
 
     #[test]

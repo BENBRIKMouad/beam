@@ -127,6 +127,7 @@ struct Member {
     want: Option<u64>,
     /// When this link last filled up.
     full: Option<Instant>,
+    held_back: bool,
 }
 
 impl Room {
@@ -202,6 +203,7 @@ impl Room {
             viewer: Viewer { id: m.id, friend: m.friend.clone() },
             route: Route::of(&m.connection),
             rate: m.want,
+            held_back: m.held_back,
         };
         members.iter().map(watcher).collect()
     }
@@ -255,7 +257,7 @@ impl Room {
         let (connection, flow) = (connection.clone(), flow.clone());
         let friend = guest.name.clone();
         let viewer = Viewer { id, friend: friend.clone() };
-        members.push(Member { id, guest: guest.id, friend, packets, connection, flow, av1, want: None, full: None });
+        members.push(Member { id, guest: guest.id, friend, packets, connection, flow, av1, want: None, full: None, held_back: false });
         Some((Seat { room: self, viewer }, receiver))
     }
 
@@ -597,6 +599,7 @@ impl Room {
                         Some(full) => seat.want(adapt.want, full),
                         None => self.settle(),
                     }
+                    seat.held_back(adapt.is_held_back(sample.at) || self.most(&route) < self.format().bitrate);
                 }
             }
         }
@@ -687,6 +690,12 @@ impl Seat<'_> {
             }
         }
         self.room.settle();
+    }
+
+    fn held_back(&self, by_the_link: bool) {
+        if let Some(member) = self.room.members.lock().unwrap().iter_mut().find(|m| m.id == self.viewer.id) {
+            member.held_back = by_the_link;
+        }
     }
 }
 

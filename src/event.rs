@@ -178,8 +178,10 @@ pub struct Watcher {
     pub viewer: Viewer,
     /// None for a moment while it changes.
     pub route: Option<Route>,
-    /// Bits per second that their link takes. None until that is known.
+    /// Bits per second that their link takes, as far as that was needed. None until that is known.
     pub rate: Option<u64>,
+    /// Whether the picture would be better with a better link.
+    pub held_back: bool,
 }
 
 /// How watching goes, updated every second.

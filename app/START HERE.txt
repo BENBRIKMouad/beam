@@ -1,6 +1,6 @@
 beam: share your screen with a friend
 
-Both of you need Windows 11 and this same version. Unpack the whole zip first, then open beam-app.exe.
+Both of you need Windows 11 and this same version, 0.2 or newer. Unpack the whole zip first, then open beam-app.exe.
 If Windows warns about an unknown app: More info, then Run anyway. If the firewall asks: Allow.
 
 SHARE
@@ -9,10 +9,11 @@ SHARE
   3. When they join, compare the number on both screens. If it matches, click "Let in".
   4. Click "Stop sharing" when you are done.
   Ctrl+Alt+P pauses: viewers see black and hear nothing.
+  Close the window, and a small bar stays on top with pause and stop.
 
 WATCH
   1. Paste the code and click "Watch".
-  2. F11 is fullscreen, M mutes, Esc twice stops.
+  2. F11 is fullscreen, M mutes, P makes a small player that you can drag, Esc twice stops.
 
 PAIR (once for each friend, then neither of you needs a code again)
   1. Both open beam and click "Pair a friend".
@@ -21,10 +22,21 @@ PAIR (once for each friend, then neither of you needs a code again)
   4. Both type a name for the other one.
   To watch: click your friend's name. They have to be sharing with "My paired friends" at that moment.
 
+  To hear of it by yourself: Settings > "Tell me when a friend shares" on your PC, "Tell my friends when I share" on theirs.
+
+CLOSING
+  The window closes, but beam stays beside the clock. Click its icon to open it, or right-click it and choose Quit.
+  Settings > "Keep running when I close the window" changes that.
+
 If it says "Detour", there was no direct way between your PCs, and the picture will be small and choppy.
 Being on the same network, or both using Tailscale, helps.
 
 If you control this PC through Parsec or something like it, beam vanishes there while you share a whole monitor, so that
 viewers do not see your code. To keep it, first turn on Settings > "Keep beam visible while I share a monitor".
+
+Deutsch, Español, Français: Settings > Language.
+
+A game in exclusive full screen covers the bar, and the question whether to let someone in waits until you leave the game.
+beam rings meanwhile. Choose borderless full screen in the game, and both show over it.
 
 beam.exe is the same thing for a terminal. README.md is about that one.
