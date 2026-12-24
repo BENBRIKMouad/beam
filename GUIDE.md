@@ -168,6 +168,7 @@ Keep the spare on a USB stick, and the backup of the first key somewhere else, s
 
 ```powershell
 .\publish.ps1 -NewSpare E:\                      # makes the spare, straight onto the stick
+.\publish.ps1 -NewSpare -Here                    # without a stick: into a folder on this PC, to be moved away at once
 .\publish.ps1 -CheckKey "E:\the file.txt"        # says which key a file holds, and that it can be read
 .\publish.ps1 -CheckKey                          # the same for a key from a password manager, which you paste
 ```

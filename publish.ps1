@@ -8,6 +8,8 @@ param(
     [switch]$NewKey,
     # Makes the spare key and writes it straight to a USB stick: .\publish.ps1 -NewSpare E:\
     [switch]$NewSpare,
+    # Without a stick at hand: .\publish.ps1 -NewSpare -Here lays it into a folder on this PC, to be moved away at once.
+    [switch]$Here,
     # Says which key a saved one is, and so whether it can still be read: .\publish.ps1 -CheckKey "E:\the file.txt"
     # Without a file it asks for the key, and does not show it.
     [switch]$CheckKey,
@@ -22,6 +24,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $repo = 'BENBRIKMouad/beam'
 $keys = "$HOME\.beam-release"
+$waiting = "$HOME\beam-spare-key"
 function Invoke-Sign { $input | cargo run --quiet --release --locked --example sign -- @args; if ($LASTEXITCODE) { throw 'the signature failed' } }
 
 # The public halves, which are built into beam.
@@ -60,12 +63,13 @@ if ($NewKey) {
 }
 
 if ($NewSpare) {
+    if ($Here) { $Place = (New-Item -ItemType Directory -Force $waiting).FullName }
     if (-not $Place) { $Place = Read-Host 'Where to? A USB stick, for example E:\' }
     if (-not (Test-Path -LiteralPath $Place -PathType Container)) { throw "there is no folder $Place" }
     $folder = (Get-Item -LiteralPath $Place).FullName
     # A spare on the same PC would be stolen or lost together with the first key.
-    foreach ($here in $HOME, $PSScriptRoot, $env:SystemRoot) {
-        if ((Split-Path -Qualifier $here) -eq [IO.Path]::GetPathRoot($folder).TrimEnd('\')) { throw 'that is on this PC. Take a USB stick' }
+    foreach ($own in $HOME, $PSScriptRoot, $env:SystemRoot) {
+        if (-not $Here -and (Split-Path -Qualifier $own) -eq [IO.Path]::GetPathRoot($folder).TrimEnd('\')) { throw 'that is on this PC. Take a USB stick, or -Here if there is none' }
     }
     if (Test-Path "$folder\BACKUP, move me*") { throw 'the backup of the first key lies there. Take another place, so that both cannot be lost at once' }
     if ((Get-Known)[1] -and (Read-Host 'There is a spare already. A new one takes its place in the next version. Type yes to go on') -ne 'yes') { return }
@@ -93,6 +97,7 @@ if ($NewSpare) {
         throw "the spare could not be saved, and nothing has changed: $_"
     }
     Set-Content $known[1] $public
+    if ($Here) { return "The spare is in $file, and could be read back. Move it to a safe place: nothing is published while it lies there." }
     "The spare is in $file, and could be read back. Only its public half is on this PC, in $($known[1])."
     "Now take the stick out, put it in again, and run: .\publish.ps1 -CheckKey `"$file`""
     return
@@ -130,6 +135,7 @@ if (-not (Test-Path "$keys\key.txt")) { throw "the key is not on this PC. It bel
 if (Test-Path "$keys\BACKUP*") {
     throw "the backup of the key still lies in plain text in $keys. Move it to a password manager or a USB stick first"
 }
+if (Test-Path "$waiting\*") { throw "the spare key still lies in plain text in $waiting. Move it to a USB stick or a password manager first" }
 $first, $spare = Get-Known
 if (-not $spare) { throw 'there is no spare key yet. Make one with .\publish.ps1 -NewSpare' }
 if ((Read-Key | Invoke-Sign public) -ne $first) { throw "the key in $keys is not the one that beam knows" }
