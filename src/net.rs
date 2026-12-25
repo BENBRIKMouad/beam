@@ -355,8 +355,8 @@ pub async fn reachable(net: &Net, connection: &Connection) -> Result<Endpoint> {
         _ => None,
     });
     let short = async {
-        if let (Net::Internet { relay: None }, Some(relay)) = (net, relay)
-            && let Ok((endpoint, true)) = open(Net::Internet { relay: Some(relay) }).await
+        if let (Net::Internet { relay: None, ports }, Some(relay)) = (net, relay)
+            && let Ok((endpoint, true)) = open(Net::Internet { relay: Some(relay), ports: *ports }).await
         {
             return endpoint;
         }

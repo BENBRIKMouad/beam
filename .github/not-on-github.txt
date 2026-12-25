@@ -6,10 +6,12 @@ sound::tests::our_own_sounds_stay_out_of_a_shared_monitor
 tests::a_different_shape_gets_black_bars
 tests::a_gpu_without_video_gets_a_plain_answer
 tests::a_late_viewer_can_start_at_a_forced_keyframe
+tests::a_still_picture_keeps_full_colour
 tests::a_viewer_follows_a_new_size_and_a_new_codec
 tests::a_window_is_captured_with_the_cursor_until_it_closes
 tests::colours_survive_the_trip
 tests::frame_check_accepts_right_and_rejects_wrong_numbers
+tests::full_colour_keeps_what_is_thin
 tests::hdr_desktops_look_the_way_they_do_without_hdr
 tests::keyframes_stay_small_when_bits_are_scarce
 tests::nothing_shows_during_a_pause
