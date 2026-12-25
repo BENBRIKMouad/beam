@@ -1,6 +1,6 @@
 //! "Tell my friends when I share." Whoever wants to hear of it can be reached by their paired friends all the time, see
 //! line.rs, and whoever shares calls them. The call stays open for as long as the share runs, so its end says something
-//! too. Nothing else goes over it. Versions before 0.4.0 know only this.
+//! too. Nothing else goes over it. Versions before 0.3.0 know only this.
 use crate::friends::{Friend, today};
 use crate::net::{self, Net};
 use crate::pace::Flow;

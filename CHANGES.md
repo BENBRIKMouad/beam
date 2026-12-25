@@ -1,6 +1,6 @@
 # What is new
 
-## Next version
+## 0.3.0
 
 - **Your friends see a GIF while your PC is locked**, instead of your lock screen, and hear nothing. The share goes on by itself when you are back within an
   hour. After that, it takes a click. The same goes for a PC that sleeps, and for when somebody else uses Windows. It is on at first.
@@ -19,9 +19,6 @@
   Paired friends can play them too, until you switch that off, for all or for one. People who came with a code cannot until you let them.
 - **Friends can bring a sound of their own.** It waits quietly until you have listened to it and allowed it.
 - A monitor is shared without the sounds that beam itself plays, so watching a friend at the same time should make no echo.
-
-## 0.3.0
-
 - **Settings have tabs and a search.** Just type, or press Ctrl+F. It knows other words for the same thing, such as "hotkey" or "dark mode", forgives a typo, and what it finds can be changed right there.
 - The theme is chosen by a picture of it, and a click on the name of a switch switches it too.
 - **Private shares get through the firewall by themselves.** Over Tailscale, beam sends a small packet to your friend's PC first, so that the firewall of

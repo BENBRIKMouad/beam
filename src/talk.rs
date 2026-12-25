@@ -1,6 +1,6 @@
 //! What the two sides tell each other next to the picture, on the stream that a viewer opened to get in.
 //!
-//! A viewer first says that it understands this. Versions before 0.4.0 neither say so nor expect anything here, so they
+//! A viewer first says that it understands this. Versions before 0.3.0 neither say so nor expect anything here, so they
 //! are told nothing, and all they ever hear from a viewer is that it needs a keyframe.
 use crate::clip::{self, Clip, Label};
 use crate::event::{Button, Buttons, By, Offer, Played};

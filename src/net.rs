@@ -271,7 +271,7 @@ impl Welcome {
 }
 
 /// Number, the number it builds on, when it was made, its size, and whether it is a keyframe, AV1, a pause, and one because
-/// nobody is there. Versions before 0.4.0 do not look at the last.
+/// nobody is there. Versions before 0.3.0 do not look at the last.
 const HEADER: usize = 21;
 
 pub fn frame_header(packet: &Packet) -> Bytes {
