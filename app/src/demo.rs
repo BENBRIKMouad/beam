@@ -1388,6 +1388,7 @@ mod tests {
                 let on = [
                     ("visible", wish.get_visible()),
                     ("private", wish.get_private()),
+                    ("no ports", !wish.get_ports()),
                     ("without asking", !wish.get_ask_all()),
                     ("tell", wish.get_tell()),
                     ("hear", wish.get_hear()),
@@ -1703,7 +1704,7 @@ mod tests {
             &["without asking", "tell", "hear", "asks", "no corner", "corner sound", "not in games"],
         );
         has(&space("now-settings-shortcuts", 11), &["listen Pause", "listen Swap", "listen Open", "without Open", "listen Mute"]);
-        has(&space("now-settings-connection", 9), &["private"]);
+        has(&space("now-settings-connection", 9), &["private", "no ports"]);
         has(&space("now-settings-about", 9), &["updates off", "page Update", "visit Beam"]);
         // What was found works right there, and nothing else is on the page.
         has(&space("now-settings-found", 9), &["visible", "tell", "hear"]);
@@ -1752,7 +1753,7 @@ mod tests {
             ("now-settings-sharing", vec!["upload 6", "voice 8", "visible", "usual 3", "usually silent"]),
             ("now-settings-friends", vec!["without asking", "tell", "hear", "asks", "no corner", "corner sound", "not in games"]),
             ("now-settings-shortcuts", vec!["listen Pause", "without Open"]),
-            ("now-settings-connection", vec!["private"]),
+            ("now-settings-connection", vec!["private", "no ports"]),
             ("now-settings-about", vec!["updates off", "page Update", "visit Beam"]),
             ("now-settings-nothing", vec!["tab 0"]),
         ] {

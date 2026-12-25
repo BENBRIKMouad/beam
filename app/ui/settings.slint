@@ -953,7 +953,7 @@ export component Settings inherits Rectangle {
                                 if root.has(Index.corner-games): OnOff {
                                     name: Index.corner-games.name;
                                     about: Index.corner-games.about;
-                                    warning: Wish.corner ? "" : @tr("Questions do not come to the corner now, so this changes nothing.");
+                                    warning: Wish.corner ? "" : @tr("Request notifications are off, so this changes nothing.");
                                     on <=> Wish.corner-games;
                                     changed on => { Wish.chosen(); }
                                     wanted: root.wanted == Index.corner-games.n;
@@ -999,6 +999,14 @@ export component Settings inherits Rectangle {
                                     on <=> Wish.private;
                                     changed on => { Wish.chosen(); }
                                     wanted: root.wanted == Index.private.n;
+                                    reached => { root.show(self.y, self.height); }
+                                }
+                                if root.has(Index.ports): OnOff {
+                                    name: Index.ports.name;
+                                    about: Index.ports.about;
+                                    on <=> Wish.ports;
+                                    changed on => { Wish.chosen(); }
+                                    wanted: root.wanted == Index.ports.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
                                 if root.has(Index.relay): relay := Card {

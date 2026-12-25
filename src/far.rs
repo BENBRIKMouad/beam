@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
 
-const NET: Net = Net::Internet { relay: None };
+const NET: Net = Net::Internet { relay: None, ports: true };
 
 fn quantiles(name: &str, mut v: Vec<f64>) {
     if v.is_empty() {

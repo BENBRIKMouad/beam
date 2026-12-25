@@ -113,15 +113,15 @@ export global Index {
         about: @tr("And you can ask them, if they have it on too. You pick what to show each time, or say not now. It rests in private mode."),
         words: @tr("question request show watch") };
     out property <Entry> corner: { n: 21, tab: 2,
-        name: @tr("Show questions in the corner"),
-        about: @tr("A small window, when somebody wants to join, to see your screen or to test the connection. Without it, they wait in beam."),
+        name: @tr("Show notifications for requests"),
+        about: @tr("A small window opens in the corner when somebody wants to join, see your screen or test the connection. When this is off, requests wait in beam."),
         words: @tr("notification popup overlay message") };
     out property <Entry> corner-sound: { n: 22, tab: 2,
-        name: @tr("Questions make a sound"),
-        about: @tr("Only you hear it, not those who watch."),
+        name: @tr("Play a sound for request notifications"),
+        about: @tr("Only you hear it, not those who watch. It still plays when request notifications are off."),
         words: @tr("notification ring silent audio") };
     out property <Entry> corner-games: { n: 23, tab: 2,
-        name: @tr("Show questions during full-screen games"),
+        name: @tr("Show notifications during full-screen games"),
         about: @tr("The game keeps the mouse and the keyboard. A few games may still hide it."),
         words: @tr("notification overlay full screen fullscreen game") };
 
@@ -146,21 +146,25 @@ export global Index {
         name: @tr("Private mode"),
         about: @tr("Asks no public server at all, not even to find your friend. You do not need this for Tailscale: without private mode, beam takes the fastest way it finds, Tailscale or another. In private mode a code alone is not enough: beam also gives your friend an address, and you need theirs. Counts from the next share on."),
         words: @tr("Tailscale VPN LAN local network privacy direct") };
-    out property <Entry> relay: { n: 29, tab: 4,
+    out property <Entry> ports: { n: 29, tab: 4,
+        name: @tr("Let beam open a port on your router"),
+        about: @tr("Friends connect faster and more often directly, without a relay. The port leads only to beam and closes when beam no longer needs it. When this is off, beam never asks your router. This applies from the next share."),
+        words: @tr("port forwarding UPnP router firewall NAT open security") };
+    out property <Entry> relay: { n: 30, tab: 4,
         name: @tr("Relay of your own"),
         about: @tr("A relay connects two PCs that cannot reach each other directly. It never sees the picture, but the addresses of both. If you have a server for iroh relays, type its address here, and your friend does the same. Empty means the public ones."),
         words: @tr("server detour address iroh") };
 
-    out property <Entry> updates: { n: 30, tab: 5,
+    out property <Entry> updates: { n: 31, tab: 5,
         name: @tr("Look for new versions"),
         about: @tr("Once a day, beam asks GitHub for the number of the newest version. GitHub sees the address of this PC then. Nothing is downloaded before you click."),
         words: @tr("update upgrade new version automatically") };
-    out property <Entry> about: { n: 31, tab: 5,
+    out property <Entry> about: { n: 32, tab: 5,
         name: @tr("beam {}", Wish.here),
         about: @tr("No account, no ads, and nothing is counted. Made with Rust, Slint, iroh and FFmpeg. Their licences lie next to beam-app.exe."),
         words: @tr("update upgrade new version automatically") + " " + @tr("licence license GitHub about credits") };
 
     out property <[Entry]> all: [
-        theme, language, start, tray, usual, remember, upload, voice, away, gif, choose, board, friends-play, hear-board, sounds, gifts, visible, ask, tell, hear, asks, corner, corner-sound, corner-games, pause, swap, open, mute, private, relay, updates, about
+        theme, language, start, tray, usual, remember, upload, voice, away, gif, choose, board, friends-play, hear-board, sounds, gifts, visible, ask, tell, hear, asks, corner, corner-sound, corner-games, pause, swap, open, mute, private, ports, relay, updates, about
     ];
 }

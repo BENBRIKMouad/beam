@@ -1831,26 +1831,26 @@ msgstr "Und du kannst sie fragen, wenn es bei ihnen auch an ist. Du wählst jede
 msgid "question request show watch"
 msgstr "Frage Anfrage bitten zeigen zuschauen"
 
-msgid "Show questions in the corner"
-msgstr "Fragen in der Ecke zeigen"
+msgid "Show notifications for requests"
+msgstr "Benachrichtigungen für Anfragen zeigen"
 
-msgid "A small window, when somebody wants to join, to see your screen or to test the connection. Without it, they wait in beam."
-msgstr "Ein kleines Fenster, wenn jemand zuschauen, deinen Bildschirm sehen oder die Verbindung testen möchte. Ohne es warten die Fragen in beam."
+msgid "A small window opens in the corner when somebody wants to join, see your screen or test the connection. When this is off, requests wait in beam."
+msgstr "In der Ecke öffnet sich ein kleines Fenster, wenn jemand zuschauen, deinen Bildschirm sehen oder die Verbindung testen möchte. Wenn das aus ist, warten Anfragen in beam."
 
 msgid "notification popup overlay message"
 msgstr "Benachrichtigung Meldung Fenster einblenden"
 
-msgid "Questions make a sound"
-msgstr "Fragen machen einen Ton"
+msgid "Play a sound for request notifications"
+msgstr "Ton bei Anfragen abspielen"
 
-msgid "Only you hear it, not those who watch."
-msgstr "Nur du hörst ihn, nicht die, die zuschauen."
+msgid "Only you hear it, not those who watch. It still plays when request notifications are off."
+msgstr "Nur du hörst ihn, nicht die, die zuschauen. Er kommt auch, wenn die Benachrichtigungen für Anfragen aus sind."
 
 msgid "notification ring silent audio"
 msgstr "Benachrichtigung klingeln still leise Audio"
 
-msgid "Show questions during full-screen games"
-msgstr "Fragen auch über Spielen im Vollbild zeigen"
+msgid "Show notifications during full-screen games"
+msgstr "Benachrichtigungen über Spielen im Vollbild zeigen"
 
 msgid "The game keeps the mouse and the keyboard. A few games may still hide it."
 msgstr "Maus und Tastatur bleiben beim Spiel. Manche Spiele verdecken das Fenster trotzdem."
@@ -1870,8 +1870,8 @@ msgstr "{} wird jetzt gefragt"
 msgid "You see their screen as soon as they let you in."
 msgstr "Du siehst den Bildschirm, sobald du hereingelassen wirst."
 
-msgid "Questions do not come to the corner now, so this changes nothing."
-msgstr "Fragen kommen im Moment nicht in die Ecke, also ändert das nichts."
+msgid "Request notifications are off, so this changes nothing."
+msgstr "Benachrichtigungen für Anfragen sind aus, also ändert das nichts."
 
 msgid "Only for {}, who can join now. Nobody else can."
 msgstr "Nur für {}. Zuschauen geht ab jetzt, und für niemand anderen."
@@ -2625,3 +2625,12 @@ msgstr "Noch keine."
 
 msgid "The soundboard is off, so this changes nothing."
 msgstr "Das Soundboard ist aus, deshalb ändert das nichts."
+
+msgid "Let beam open a port on your router"
+msgstr "beam darf einen Port am Router öffnen"
+
+msgid "Friends connect faster and more often directly, without a relay. The port leads only to beam and closes when beam no longer needs it. When this is off, beam never asks your router. This applies from the next share."
+msgstr "Freunde verbinden sich schneller und öfter direkt, ohne Relay. Der Port führt nur zu beam und schließt sich, wenn beam ihn nicht mehr braucht. Wenn das aus ist, fragt beam deinen Router nie. Gilt ab dem nächsten Teilen."
+
+msgid "port forwarding UPnP router firewall NAT open security"
+msgstr "Port Portfreigabe Weiterleitung UPnP Router Firewall NAT offen Sicherheit"
