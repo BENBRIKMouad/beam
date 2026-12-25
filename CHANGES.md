@@ -1,5 +1,10 @@
 # What is new
 
+## 0.3.1
+
+- **beam finds the next version after an update, too.** It stayed at "beam is now version ..." and offered nothing newer until it was closed and opened again.
+- **The four sounds of the soundboard are real recordings now**: an airhorn, applause, a snare drum with a cymbal, and a trombone.
+
 ## 0.3.0
 
 - **Your friends see a GIF while your PC is locked**, instead of your lock screen, and hear nothing. The share goes on by itself when you are back within an

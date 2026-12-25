@@ -126,7 +126,9 @@ impl Shelf {
             "mine" => {
                 let (key, rest) = split(rest)?;
                 let (starter, rest) = split(rest)?;
-                let starter = starter.parse().ok().filter(|n| *n < Starter::ALL.len());
+                let starter = starter.parse().ok().filter(|n: &usize| *n < Starter::ALL.len());
+                // An older beam may have kept another one there.
+                let clip = starter.and_then(|n| Starter::ALL[n].clip().ok()).unwrap_or(clip);
                 self.mine.push(Mine { id, starter, label: label(rest)?, clip, key: key.parse().ok(), gone: false });
             }
             "theirs" => {
@@ -403,6 +405,15 @@ mod tests {
         assert!(shelf.mine.is_empty() && shelf.theirs.is_empty() && folder.sounds() == 0);
         shelf.bring_back();
         assert_eq!(folder.open().mine.len(), 4);
+    }
+
+    #[test]
+    fn those_from_beam_are_always_the_ones_of_this_version() {
+        let folder = Folder::new("older");
+        drop(folder.open());
+        std::fs::write(folder.0.join("1.sound"), clip().to_bytes()).unwrap();
+        let mine = folder.open().mine;
+        assert_eq!((mine.len(), &mine[0].clip), (4, &Starter::Airhorn.clip().unwrap()));
     }
 
     #[test]

@@ -30,8 +30,9 @@ impl App {
         if self.is_shut() {
             return wish.set_version(Version::Unasked);
         }
-        // What is under way goes on with the version that it began with.
-        if wish.get_version() == Version::Asking || !matches!(wish.get_stage(), Stage::None | Stage::Failed) {
+        // What is under way goes on with the version that it began with. An update that is done is not under way.
+        let idle = matches!(wish.get_stage(), Stage::None | Stage::Failed | Stage::Done);
+        if wish.get_version() == Version::Asking || !idle {
             return;
         }
         wish.set_version(Version::Asking);
@@ -69,6 +70,15 @@ impl App {
             self.look();
         }
         self.show_busy();
+    }
+
+    /// The news of an update that worked has been read. It would hide the next version.
+    pub(super) fn left_update(&self) {
+        let wish = self.window.global::<Wish>();
+        wish.set_outside(false);
+        if wish.get_stage() == Stage::Done {
+            wish.set_stage(Stage::None);
+        }
     }
 
     /// Whether a restart would end something that others take part in.

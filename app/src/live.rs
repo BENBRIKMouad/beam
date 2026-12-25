@@ -550,7 +550,7 @@ impl App {
         if page == Page::Update {
             self.update_page();
         } else {
-            self.window.global::<Wish>().set_outside(false);
+            self.left_update();
         }
         if page == Page::Home {
             self.hang_line();

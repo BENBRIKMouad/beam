@@ -392,8 +392,7 @@ fn resample(samples: &[Sample], rate: u32) -> Vec<Sample> {
     (0..count).map(make).collect()
 }
 
-/// The four that beam brings along, by what they are. They come out of the few lines below, so nobody else has a right to
-/// them.
+/// The four that beam brings along, by what they are. They are recordings that anybody may use, see licences/NOTICE.txt.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Starter {
     Airhorn,
@@ -409,144 +408,14 @@ impl Starter {
         ["📢", "👏", "🥁", "🎺"][self as usize]
     }
 
-    /// Takes a moment the first time.
+    /// Each is what `to_bytes` has made of the recording.
     pub fn clip(self) -> Result<Clip> {
-        static MADE: [OnceLock<Clip>; 4] = [const { OnceLock::new() }; 4];
-        let made = &MADE[self as usize];
-        if made.get().is_none() {
-            let samples: Vec<Sample> = tones::make(self).into_iter().map(|v| [v; 2]).collect();
-            _ = made.set(Clip::new(&resample(&samples, tones::RATE as u32))?);
-        }
-        made.get().cloned().context("no sound")
-    }
-}
-
-mod tones {
-    use super::Starter;
-    use std::f32::consts::TAU;
-
-    pub const RATE: f32 = 24_000.0;
-
-    /// Always the same noise, so that the sounds are always the same.
-    struct Noise(u64);
-
-    impl Noise {
-        fn next(&mut self) -> f32 {
-            self.0 = self.0 * 16807 % 0x7fff_ffff;
-            (self.0 as f64 / 1_073_741_823.5 - 1.0) as f32
-        }
-    }
-
-    /// One turn for each whole number.
-    fn saw(turns: f32) -> f32 {
-        2.0 * (turns - (turns + 0.5).floor())
-    }
-
-    /// Comes and goes within `length` seconds.
-    fn swell(time: f32, length: f32, come: f32, go: f32) -> f32 {
-        if (0.0..=length).contains(&time) { (time / come).min((length - time) / go).min(1.0) } else { 0.0 }
-    }
-
-    /// Takes away what is higher than this.
-    fn dull(sound: &mut [f32], pitch: f32) {
-        let part = 1.0 - (-TAU * pitch / RATE).exp();
-        let mut now = 0.0;
-        for value in sound {
-            now += part * (*value - now);
-            *value = now;
-        }
-    }
-
-    pub fn make(what: Starter) -> Vec<f32> {
-        match what {
-            Starter::Airhorn => airhorn(),
-            Starter::Applause => applause(),
-            Starter::DrumRoll => drum_roll(),
-            Starter::SadTrombone => sad_trombone(),
-        }
-    }
-
-    fn silence(seconds: f32) -> Vec<f32> {
-        vec![0.0; (seconds * RATE) as usize]
-    }
-
-    /// Two short blasts and a long one, of four horns.
-    fn airhorn() -> Vec<f32> {
-        let mut out = silence(1.6);
-        for (n, value) in out.iter_mut().enumerate() {
-            let t = n as f32 / RATE;
-            let loud = swell(t, 0.2, 0.012, 0.05) + swell(t - 0.27, 0.13, 0.012, 0.05) + swell(t - 0.45, 1.1, 0.012, 0.18);
-            let bend = 1.0 + 0.012 * (-(t % 0.45) * 30.0).exp();
-            let horns = [(466.0, 1.0), (470.0, 1.0), (587.0, 0.8), (702.0, 0.5)];
-            *value = loud * horns.iter().map(|(pitch, part)| part * saw(t * pitch * bend)).sum::<f32>();
-        }
-        dull(&mut out, 2100.0);
-        dull(&mut out, 3200.0);
-        out
-    }
-
-    /// 420 claps, most of them in the middle.
-    fn applause() -> Vec<f32> {
-        let (mut out, mut noise) = (silence(2.7), Noise(7));
-        let length = out.len() as f32 / RATE;
-        for _ in 0..420 {
-            let t = noise.next().abs() * length;
-            let loud = (t / 0.35).min(1.0) * ((length - t) / 1.1).min(1.0) * (0.35 + 0.65 * noise.next().abs());
-            let ring = RATE * (0.006 + 0.006 * noise.next().abs());
-            for (n, value) in out.iter_mut().skip((t * RATE) as usize).take((ring * 5.0) as usize).enumerate() {
-                *value += loud * noise.next() * (-(n as f32) / ring).exp();
-            }
-        }
-        let mut low = out.clone();
-        dull(&mut low, 700.0);
-        out.iter_mut().zip(low).for_each(|(value, low)| *value -= low);
-        dull(&mut out, 2600.0);
-        out
-    }
-
-    /// Faster than anybody can count, then one hit and a cymbal.
-    fn drum_roll() -> Vec<f32> {
-        let (mut out, mut noise) = (silence(2.7), Noise(7));
-        let mut hit = |at: f32, loud: f32, ring: f32| {
-            for (n, value) in out.iter_mut().skip((at * RATE) as usize).take((RATE * ring * 6.0) as usize).enumerate() {
-                let u = n as f32 / RATE;
-                *value += loud * (0.7 * noise.next() * (-u / ring).exp() + 0.6 * (TAU * 185.0 * u).sin() * (-u / 0.05).exp());
-            }
-        };
-        for n in 0..43 {
-            let at = n as f32 * 0.046;
-            hit(at, (0.18 + 0.5 * (at / 1.95).powf(1.6)) * if n % 2 == 1 { 1.0 } else { 0.85 }, 0.028);
-        }
-        hit(2.0, 1.1, 0.05);
-        let from = (2.0 * RATE) as usize;
-        let (count, mut before) = (out.len() - from, 0.0);
-        for (n, value) in out[from..].iter_mut().enumerate() {
-            let now = noise.next();
-            *value += 0.4 * (now - before) * (-(n as f32) / RATE / 0.22).exp() * ((count - n) as f32 / 2000.0).min(1.0);
-            before = now;
-        }
-        dull(&mut out, 5200.0);
-        out
-    }
-
-    /// Three notes down, and a long one that sinks.
-    fn sad_trombone() -> Vec<f32> {
-        const NOTES: [(f32, f32, f32); 4] = [(0.0, 0.36, 294.0), (0.42, 0.36, 277.0), (0.84, 0.36, 262.0), (1.26, 1.6, 247.0)];
-        let mut out = silence(2.9);
-        let (mut now, mut turns) = (0.0f32, 0.0f32);
-        for (n, value) in out.iter_mut().enumerate() {
-            let t = n as f32 / RATE;
-            let (at, length, pitch) = NOTES.into_iter().rfind(|(at, ..)| t >= *at).unwrap_or(NOTES[0]);
-            let (u, long) = (t - at, length > 1.0);
-            let loud = swell(u, length, 0.04, if long { 0.5 } else { 0.09 });
-            let sink = 1.0 - 0.05 * (u - 0.5).max(0.0) + 0.018 * (TAU * 5.5 * u).sin() * (u * 2.0).min(1.0);
-            turns = (turns + pitch * if long { sink } else { 1.0 } / RATE).fract();
-            // The hand in front of it, which makes the "wah".
-            let wah = if long { 0.65 + 0.35 * (TAU * 2.75 * u + 1.0).sin() } else { ((u / 0.3).min(1.0) * TAU / 2.0).sin() };
-            now += (1.0 - (-TAU * (350.0 + 1500.0 * loud * wah) / RATE).exp()) * (saw(turns) - now);
-            *value = now * loud;
-        }
-        out
+        Clip::from_bytes(match self {
+            Self::Airhorn => include_bytes!("sounds/airhorn.sound"),
+            Self::Applause => include_bytes!("sounds/applause.sound"),
+            Self::DrumRoll => include_bytes!("sounds/drum-roll.sound"),
+            Self::SadTrombone => include_bytes!("sounds/sad-trombone.sound"),
+        })
     }
 }
 
@@ -619,7 +488,7 @@ mod tests {
         for starter in Starter::ALL {
             let clip = starter.clip().unwrap();
             let samples = clip.samples().unwrap();
-            assert!((Duration::from_secs(1)..Duration::from_secs(4)).contains(&clip.length()), "{starter:?}");
+            assert!((Duration::from_secs(1)..Duration::from_secs(5)).contains(&clip.length()), "{starter:?}");
             assert!((0.06..0.15).contains(&loudest(&samples)), "{starter:?}: {}", loudest(&samples));
             assert_eq!(Label::new("x", starter.sign()).sign, starter.sign());
         }

@@ -31,6 +31,15 @@ EFF large word list
   (https://creativecommons.org/licenses/by/4.0/).
   https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases
 
+The sounds of the soundboard
+  Recordings from https://freesound.org published there under CC0 1.0
+  (https://creativecommons.org/publicdomain/zero/1.0/). They were cut, brought to the same volume, and made smaller. The
+  airhorn is played a little faster and with a softer tone.
+  Airhorn       "Airhorn" by jacksonacademyashmore, https://freesound.org/s/414208/
+  Applause      "cheering and clapping crowd 2" by AlaskaRobotics, https://freesound.org/s/221567/
+  Drum roll     "snare roll hit crash.flac" by zemidlo, https://freesound.org/s/165523/
+  Sad trombone  "wah wah sad trombone.wav" by kirbydx, https://freesound.org/s/175409/
+
 --------------------------------------------------------------------------------
 
 Opus
