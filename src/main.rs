@@ -316,7 +316,7 @@ fn typed(words: &[String]) -> Result<String> {
 /// Where to look for the other side, and for a private share its address.
 fn network(relay: Option<RelayUrl>, private: Option<Option<String>>, watching: bool) -> Result<(Net, Option<SocketAddr>)> {
     match (private, watching) {
-        (None, _) => Ok((Net::Internet { relay }, None)),
+        (None, _) => Ok((Net::Internet { relay, ports: true }, None)),
         (Some(None), false) => Ok((private::host()?, None)),
         (Some(None), true) => bail!(
             "For the private mode, this side needs an address too. Use the whole command that the other side sees. It ends\n\

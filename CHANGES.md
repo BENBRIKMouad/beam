@@ -8,7 +8,8 @@
   high, if the PCs and the connection are fast enough, and is a switch under Fine-tune, too. Everyone who watches needs this version.
 - **Sharing and joining start sooner.** The code is there right after the click, and a direct way through a strict router is found about three seconds faster.
 - **The router opens a port for your friends on more PCs.** beam asked for that before, but the question could leave through the wrong network adapter. The port closes when the share ends.
-  Between two homes, a friend was in after 3.5 seconds instead of 6.
+  Between two homes, a friend was in after 3.5 seconds instead of 6. If you do not want an open port, switch it off in the settings under Connection.
+- The settings for the small window in the corner speak of notifications for requests now, instead of questions.
 
 ## 0.3.0
 

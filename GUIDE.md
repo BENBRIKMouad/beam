@@ -40,7 +40,8 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
   "Not now" you wait until the 15 minutes are over.
 - The question stands in the corner of the screen for 15 seconds, and waits in beam for the rest of the 15 minutes. That corner is also for friends who want to join or to test
   the connection, and those have a minute.
-- The settings can switch the window in the corner off, let it ring, or keep it away during full-screen games. A few games hide it in any case.
+- That window is a notification. In the settings under Friends, **Show notifications for requests** switches it off, **Play a sound for request notifications** lets it ring, and
+  **Show notifications during full-screen games** can keep it away from games. A few games hide it in any case.
 
 ### Testing the connection to a friend
 
@@ -123,6 +124,8 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
   is used. It cannot read anything, but it is slow: about 10 small pictures per second.
 - To make a direct way more likely, beam asks your router to open ports, while you share or watch and while the app is connected to paired friends. It closes them afterwards.
   If beam or the PC crashes, the router closes them after two hours at most. Many routers do that (it is called UPnP), some have it switched off, and then nothing changes.
+- If you do not want that, switch off **Let beam open a port on your router**, in the settings under Connection. Then beam never asks the router. Everything else works as before, but
+  connecting can take a few seconds longer, and with some routers a friend comes through a relay. A share that runs already keeps its port until it ends.
 - Two ways out: [Tailscale](https://tailscale.com) on both PCs, which beam finds by itself once one of you shares their PC with the other, or your own iroh relay.
 - Watchers whose connection drops return by themselves within a minute. If the other PC was locked or went to sleep before, they wait for up to an hour.
 
@@ -227,7 +230,7 @@ For this, beam gives the decoder the right to read `beam.exe` and the FFmpeg fil
   public servers see the address of your PC for as long as beam is open, and friends can tell that it is. In private mode this goes over Tailscale only.
 - **Telling friends that you share** is off until you switch it on, and so is hearing of it. Only paired friends can reach you for it. The public servers see the address of that PC,
   but not whose it is.
-- **Your router** is asked for its public address and to open ports, except in private mode. Its list of open ports shows them as "beam" or "iroh-portmap".
+- **Your router** is asked for its public address and to open ports, except in private mode or if you switched that off. Its list of open ports shows them as "beam" or "iroh-portmap".
 - **Looking for new versions** happens only if you agree. The app then asks GitHub when it starts and once a day, and GitHub sees your IP address. Nothing is
   downloaded before you click. In private mode it never asks by itself, but says how old this version is, and asks once if you click for it.
 - **Updates** are accepted only if they are newer and signed with one of the maker's two keys, which are not kept on GitHub. The first zip, which you download by hand, is not checked like that: you

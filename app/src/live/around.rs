@@ -251,23 +251,23 @@ impl App {
     pub(super) fn hang_line(&self) {
         let wanted = {
             let settings = &self.settings.borrow();
-            (settings.private, settings.relay.clone(), settings.hear && !settings.private)
+            (settings.private, settings.ports, settings.relay.clone(), settings.hear && !settings.private)
         };
         if self.line.borrow().as_ref().is_some_and(|(is, _)| *is == wanted) {
             return;
         }
         // It says goodbye, which may take a moment.
         self.line.take().map(|old| std::thread::spawn(move || drop(old)));
-        let (private, relay, hear) = &wanted;
-        let net = if *private {
+        let (private, hear) = (wanted.0, wanted.3);
+        let net = if private {
             let networks: Vec<_> = beam::private::networks().into_iter().filter(|n| n.tailscale).collect();
             (!networks.is_empty()).then(|| Net::Private(networks.into()))
         } else {
-            Some(settings::through(relay))
+            Some(self.internet())
         };
         if let Some(net) = net {
             let tell = |name, word| later(move |app| app.heard(name, word));
-            let line = Book::open().and_then(|book| Phone::open(net, book, *hear, tell));
+            let line = Book::open().and_then(|book| Phone::open(net, book, hear, tell));
             self.line.replace(line.ok().map(|line| (wanted, line)));
         }
         if self.line.borrow().is_none() {

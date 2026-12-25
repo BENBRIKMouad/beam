@@ -86,6 +86,8 @@ export global Wish {
     // As Windows, and then one of these.
     in-out property <int> language;
     in property <[string]> languages: ["English"];
+    // The router may be asked to open a port.
+    in-out property <bool> ports: true;
     // The address of a relay, as it is typed and as it is used.
     in-out property <string> relay;
     in property <string> relay-used;

@@ -472,7 +472,7 @@ impl Share {
             Who::Code { .. } => 4,
             Who::Paired(friends) => friends.len(),
         });
-        let own_relay = matches!(net, Net::Internet { relay: Some(_) });
+        let own_relay = matches!(net, Net::Internet { relay: Some(_), .. });
         let guests = match who {
             Who::Code { ask: true, .. } => Guests::ask(most),
             Who::Code { ask: false, .. } => Guests::anyone(most),

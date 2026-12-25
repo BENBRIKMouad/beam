@@ -515,7 +515,7 @@ async fn call(net: Net, own: Endpoint, book: Book, post: Arc<Post>, all: Arc<All
 
 /// How fast a test may be. Public relays are there for everyone, and are used only a little.
 fn most(net: &Net) -> impl Fn(&Connection) -> u64 + use<> {
-    let own = matches!(net, Net::Internet { relay: Some(_) });
+    let own = matches!(net, Net::Internet { relay: Some(_), .. });
     move |connection| {
         let relayed = Route::of(connection).is_some_and(|r| r.relayed);
         if relayed && !own { 8_000_000 } else { speed::MOST }

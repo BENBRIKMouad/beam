@@ -110,7 +110,7 @@ impl App {
         self.window.set_page(Page::Pair);
         self.last.replace(Some(Goal::Pair));
 
-        let (id, private, relay) = (self.next(), self.is_private(), self.relay());
+        let (id, private, internet) = (self.next(), self.is_private(), self.internet());
         let (partner, whom) = (Partner::default(), self.whom());
         let tell: Tell = Arc::new(move |event| {
             if let Event::Invitation(Invitation::Code { places, .. }) = event {
@@ -124,7 +124,7 @@ impl App {
                     let net = match (visiting, address) {
                         (true, Some(address)) => private::viewer(address)?,
                         (false, _) if private => private::host()?,
-                        _ => settings::through(&relay),
+                        _ => internet,
                     };
                     let show = move |number: String| later(move |app| app.compare(id, number));
                     Pairing::open(net, &code, visiting, address, whom, tell)?.follow(&partner, show)

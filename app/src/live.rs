@@ -21,6 +21,7 @@ use beam::firewall::Door;
 use beam::friends::Book;
 use beam::gifs::Gif;
 use beam::line::Line as Phone;
+use beam::net::Net;
 use beam::nudge::Hello as Whom;
 use beam::pause::Pause;
 use beam::peek::Small;
@@ -112,6 +113,7 @@ pub fn show_settings(window: &MainWindow, settings: &Settings) {
         _ => wish.set_languages(ModelRc::new(VecModel::from_iter([first].into_iter().chain(languages)))),
     }
     wish.set_language(settings.language.map_or(0, |n| n as i32 + 1));
+    wish.set_ports(settings.ports);
     wish.set_relay(settings.relay.as_str().into());
     wish.set_relay_used(settings.relay.as_str().into());
     wish.set_updates(settings.updates == Some(true));
@@ -160,7 +162,7 @@ enum Goal {
 }
 
 /// The lines to paired friends, and how they were set up.
-type Hung = ((bool, String, bool), Phone);
+type Hung = ((bool, bool, String, bool), Phone);
 
 struct App {
     window: MainWindow,
@@ -211,7 +213,7 @@ struct App {
     bar: RefCell<Option<BarWindow>>,
     /// The window is hidden, and the app is only beside the clock or in the small bar.
     away: Cell<bool>,
-    /// The lines to paired friends, and how they are set up: private, the relay, and whether friends may tell that they share.
+    /// The lines to paired friends, and how they are set up: private, with ports, the relay, and whether friends may tell that they share.
     line: RefCell<Option<Hung>>,
     /// All paired friends, with what stands for them in the settings.
     friends: RefCell<Vec<(String, String)>>,
@@ -570,8 +572,8 @@ impl App {
         explain(&self.window, text, self.share.borrow().as_ref().map(|s| s.code.as_str()), self.is_private());
     }
 
-    fn relay(&self) -> String {
-        self.settings.borrow().relay.clone()
+    fn internet(&self) -> Net {
+        self.settings.borrow().internet()
     }
 
     fn is_private(&self) -> bool {
@@ -837,7 +839,7 @@ impl App {
         }
         let before = std::mem::take(&mut *self.leaving.borrow_mut());
         let running = Arc::new(Running::default());
-        let (private, relay) = (self.is_private() && !self.window.get_apart(), self.relay());
+        let (private, internet) = (self.is_private() && !self.window.get_apart(), self.internet());
         let tell: Tell = Arc::new(move |event| later(move |app| app.share_told(id, event)));
         let thread = std::thread::spawn({
             let running = running.clone();
@@ -848,7 +850,7 @@ impl App {
                     if running.stopped.load(SeqCst) {
                         return Ok(());
                     }
-                    let net = if private { private::host()? } else { settings::through(&relay) };
+                    let net = if private { private::host()? } else { internet };
                     let share = Share::open(net, options, tell)?;
                     _ = running.control.set(share.control());
                     if running.stopped.load(SeqCst) {
@@ -1106,7 +1108,7 @@ impl App {
         let say = self.window.global::<Say>();
         let title = say.invoke_screen().to_string();
         let tell: Tell = Arc::new(move |event| later(move |app| app.watch_told(id, event)));
-        let relay = self.relay();
+        let internet = self.internet();
         let thread = std::thread::spawn({
             let (remote, friend) = (remote.clone(), friend.clone());
             move || {
@@ -1115,7 +1117,7 @@ impl App {
                         Some(name) => Host::friend(&Book::open()?.find(&name)?),
                         None => Host::code(&code),
                     };
-                    let net = address.map_or_else(|| Ok(settings::through(&relay)), private::viewer)?;
+                    let net = address.map_or(Ok(internet), private::viewer)?;
                     // Always locked down: whatever a friend's PC sends is decoded where it can do no harm.
                     Watch::join(net, address, host, true, &remote, tell)?.run(Some(Led { title }))
                 }));
@@ -1349,6 +1351,7 @@ impl App {
             (now.visible, now.private, now.light) = (wish.get_visible(), wish.get_private(), light);
             now.upload = UPLOADS.get(wish.get_upload() as usize).copied().unwrap_or(0);
             now.voice = (wish.get_voice() as usize).min(VOICES.len() - 1);
+            now.ports = wish.get_ports();
             now.ask_all = wish.get_ask_all();
             now.remember = wish.get_remember();
             now.away = wish.get_away();

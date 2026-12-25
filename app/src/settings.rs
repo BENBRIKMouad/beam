@@ -35,12 +35,7 @@ const ANSWERS: [Key; 2] = [
 
 /// Whether this can be the address of a relay.
 pub fn is_relay(text: &str) -> bool {
-    text.starts_with("https://") && text.len() < 200 && matches!(through(text), Net::Internet { relay: Some(_) })
-}
-
-/// The internet, through this relay where there is no direct way. Without one, through n0's.
-pub fn through(relay: &str) -> Net {
-    Net::Internet { relay: relay.parse().ok() }
+    text.starts_with("https://") && text.len() < 200 && matches!(Net::through(text, true), Net::Internet { relay: Some(_), .. })
 }
 
 pub fn is_answer(key: Key) -> bool {
@@ -107,6 +102,8 @@ pub struct Settings {
     pub corner: bool,
     pub corner_sound: bool,
     pub corner_games: bool,
+    /// The router may be asked to open a port.
+    pub ports: bool,
     /// Empty for n0's.
     pub relay: String,
     /// Asks now and then whether there is a newer version. None is before the first page has asked about it.
@@ -154,6 +151,7 @@ impl Default for Settings {
             corner: true,
             corner_sound: false,
             corner_games: true,
+            ports: true,
             relay: String::new(),
             updates: None,
             language: None,
@@ -199,6 +197,11 @@ impl Settings {
         Self::file().and_then(|f| std::fs::read_to_string(f).ok()).map_or_else(Self::default, |text| Self::read_all(&text))
     }
 
+    /// The internet, through the relay where there is no direct way.
+    pub fn internet(&self) -> Net {
+        Net::through(&self.relay, self.ports)
+    }
+
     /// Losing them would do no harm.
     pub fn save(&self) -> Result<()> {
         let Some(file) = Self::file() else { return Ok(()) };
@@ -217,7 +220,7 @@ impl Settings {
         text += &format!("away {}\ngif {}\nchoose {}\nswap {}\n", self.away, self.gif, self.choose, self.swap);
         text += &format!("board {}\nboard-friends {}\near {}\n", self.board, self.friends_play, self.ear);
         text += &format!("hear-board {}\nboard-volume {}\n", self.hear_board, self.board_volume);
-        text += &format!("asks {}\noffered {}\n", self.asks, self.offered);
+        text += &format!("asks {}\noffered {}\nports {}\n", self.asks, self.offered, self.ports);
         text += &format!("corner {}\ncorner-sound {}\ncorner-games {}\n", self.corner, self.corner_sound, self.corner_games);
         let updates = self.updates.map(|on| format!("updates {on}\n"));
         let language = self.language.map(|n| format!("language {}\n", LANGUAGES[n].0));
@@ -293,6 +296,7 @@ impl Settings {
             "corner-games" => self.corner_games = value != "false",
             "updates" => self.updates = Some(value == "true"),
             "language" => self.language = LANGUAGES.iter().position(|l| l.0 == value),
+            "ports" => self.ports = value != "false",
             "relay" if is_relay(value) => self.relay = value.into(),
             "open" => self.open_key = value.parse().ok().filter(|k| !is_answer(*k)),
             "mute" => self.mute_key = value.parse().ok().filter(|k| !is_answer(*k)),
@@ -376,6 +380,7 @@ mod tests {
                 corner: voice % 2 == 0,
                 corner_sound: voice % 2 == 1,
                 corner_games: voice % 2 == 0,
+                ports: voice % 2 == 1,
                 relay: "https://relay.example.org/".into(),
                 updates: Some(voice % 2 == 0),
                 language: Some(voice % LANGUAGES.len()),
@@ -404,6 +409,7 @@ mod tests {
             "private",
             "private 1",
             "language Klingon",
+            "ports maybe",
             "relay http://a.example",
             "relay https://",
             "open Ctrl+Alt+N",

@@ -24,14 +24,21 @@ const MAX_FRAME: u32 = 16 << 20;
 
 #[derive(Clone)]
 pub enum Net {
-    /// n0's address lookup, with n0's relays or one of the user's own.
-    Internet { relay: Option<RelayUrl> },
+    /// n0's address lookup, with n0's relays or one of the user's own. `ports` is whether the router may be asked to open some.
+    Internet { relay: Option<RelayUrl>, ports: bool },
     /// Only through a public relay, for the bench.
     Relay,
     /// Only these networks, and no server at all.
     Private(Arc<[Near]>),
     /// Only this address of this PC, for the bench and tests.
     Loopback(SocketAddr),
+}
+
+impl Net {
+    /// The internet, through this relay where there is no direct way. Without one, through n0's.
+    pub fn through(relay: &str, ports: bool) -> Self {
+        Self::Internet { relay: relay.parse().ok(), ports }
+    }
 }
 
 /// Why the host closed a connection.
@@ -119,8 +126,14 @@ pub async fn endpoint_at(net: &Net, identity: SecretKey, port: u16) -> Result<En
     // can hang for good.
     crate::capture::com();
     let builder = match net {
-        Net::Internet { relay: None } => Endpoint::builder(presets::N0),
-        Net::Internet { relay: Some(url) } => Endpoint::builder(presets::N0).relay_mode(RelayMode::custom([url.clone()])),
+        Net::Internet { relay, ports } => {
+            let mut builder = Endpoint::builder(presets::N0);
+            if let Some(url) = relay {
+                builder = builder.relay_mode(RelayMode::custom([url.clone()]));
+            }
+            // iroh asks for one by itself, besides router.rs.
+            if *ports { builder } else { builder.portmapper_config(PortmapperConfig::Disabled) }
+        }
         Net::Relay => Endpoint::builder(presets::N0).clear_ip_transports(),
         Net::Private(networks) => {
             // Without relays and lookups there is nobody to ask. The rest makes sure of it: the router is not

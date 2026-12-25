@@ -1392,7 +1392,7 @@ pub async fn open(net: &net::Net, room: &Arc<Room>, entry: Entry) -> Result<Endp
     ensure!(room.max_viewers > 0, Failure::NobodyExpected);
     let endpoint = net::endpoint(net, entry.secrets.host.clone()).await?;
     room.entries.lock().unwrap().push(endpoint.clone());
-    if matches!(net, net::Net::Internet { .. }) {
+    if matches!(net, net::Net::Internet { ports: true, .. }) {
         room.ports.lock().unwrap().spawn(router::keep_open(endpoint.clone()));
     }
     tokio::spawn(room.clone().serve(net.clone(), endpoint.clone(), entry.into()));
