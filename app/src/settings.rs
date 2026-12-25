@@ -196,14 +196,19 @@ impl Settings {
     }
 
     pub fn load() -> Self {
-        Self::file().and_then(|f| std::fs::read_to_string(f).ok()).map_or_else(Self::default, |text| Self::read_all(&text))
+        let bytes = Self::file().and_then(|f| std::fs::read(f).ok());
+        // One damaged letter costs only the line that it is in.
+        bytes.map_or_else(Self::default, |bytes| Self::read_all(&String::from_utf8_lossy(&bytes)))
     }
 
     /// Losing them would do no harm.
     pub fn save(&self) -> Result<()> {
         let Some(file) = Self::file() else { return Ok(()) };
         std::fs::create_dir_all(file.parent().unwrap_or(&file))?;
-        Ok(std::fs::write(file, self.write())?)
+        // All of them or nothing, whatever happens to the PC meanwhile.
+        let new = file.with_extension("new");
+        std::fs::write(&new, self.write())?;
+        Ok(std::fs::rename(new, file)?)
     }
 
     fn write(&self) -> String {
@@ -309,8 +314,70 @@ impl Settings {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+    use beam::friends::{Book, Friend};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    static ONE: Mutex<()> = Mutex::new(());
+
+    /// A folder of its own for whatever beam keeps, so that a test never gets at that of the user. For one test at a time.
+    pub struct Own(PathBuf, #[expect(dead_code)] MutexGuard<'static, ()>);
+
+    impl Own {
+        pub fn new() -> Self {
+            let turn = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+            let folder = std::env::temp_dir().join(format!("beam-own-{}", std::process::id()));
+            _ = std::fs::remove_dir_all(&folder);
+            // Nothing is unsafe about it on Windows.
+            unsafe { std::env::set_var("LOCALAPPDATA", &folder) };
+            Self(folder, turn)
+        }
+
+        pub fn befriend(&self, names: &[&str]) {
+            for (n, name) in names.iter().enumerate() {
+                let friend = Friend { name: name.to_string(), secret: [n as u8 + 1; 32], first: true, ask: true };
+                Book::open().unwrap().add(friend).unwrap();
+            }
+        }
+    }
+
+    impl Drop for Own {
+        fn drop(&mut self) {
+            _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_damaged_letter_costs_only_its_line() {
+        let _own = Own::new();
+        let settings = Settings { private: true, tray: false, relay: "https://a.example/".into(), ..Default::default() };
+        settings.save().unwrap();
+        let file = Settings::file().unwrap();
+        let mut bytes = std::fs::read(&file).unwrap();
+        let place = bytes.windows(9).position(|w| w == b"a.example").unwrap();
+        bytes[place] = 0xff;
+        std::fs::write(&file, bytes).unwrap();
+        assert_eq!(Settings::load(), Settings { relay: String::new(), ..settings });
+    }
+
+    #[test]
+    fn settings_that_cannot_be_written_stay_as_they_were() {
+        let own = Own::new();
+        assert_eq!(Settings::load(), Settings::default());
+        let (one, two) = (Settings { upload: 20, ..Default::default() }, Settings { upload: 40, ..Default::default() });
+        one.save().unwrap();
+        assert_eq!(Settings::load(), one);
+        // The new ones have no place to go to, and that is seen before the old ones are touched.
+        let new = own.0.join("beam").join("app.new");
+        std::fs::create_dir(&new).unwrap();
+        assert!(two.save().is_err());
+        assert_eq!(Settings::load(), one);
+        std::fs::remove_dir(&new).unwrap();
+        two.save().unwrap();
+        assert_eq!(Settings::load(), two);
+        assert!(!new.exists());
+    }
 
     fn read(text: &str) -> Settings {
         Settings::read_all(text)
