@@ -243,7 +243,7 @@ const NVIDIA: Make = Make {
     intel: false,
 };
 
-/// Never run yet, for want of an AMD GPU.
+/// Measured on one laptop only, with graphics built into the processor. See BENCHMARKS.md.
 const AMD: Make = Make {
     hevc: c"hevc_amf",
     av1: c"av1_amf",
