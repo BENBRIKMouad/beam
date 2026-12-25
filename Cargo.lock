@@ -591,6 +591,7 @@ dependencies = [
  "bytes",
  "clap",
  "ffmpeg-sys-next",
+ "gif",
  "hkdf",
  "hmac",
  "iroh",

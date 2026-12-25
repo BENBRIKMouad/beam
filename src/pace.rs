@@ -26,6 +26,10 @@ impl Flow {
         Arc::new(Self { rate: rate.into(), pace: (rate * 4).into(), delivered: 0.into() })
     }
 
+    pub fn rate(&self) -> u64 {
+        self.rate.load(Relaxed)
+    }
+
     /// Sending each frame quickly keeps delay down, but a link that just filled up needs to drain.
     pub fn set(&self, rate: u64, draining: bool) {
         self.rate.store(rate, Relaxed);

@@ -1,15 +1,20 @@
 //! The host's network side: lets viewers in, sends each one every frame, and watches their links.
+use crate::clip::{self, Clip};
 use crate::code::{self, Secrets};
 use crate::codec::{Format, Packet};
-use crate::event::{Event, Failure, Viewer, Watcher};
+use crate::event::{Brought, Buttons, By, Event, Failure, Offer, Played, Viewer, Watcher};
 use crate::friends::Friend;
 use crate::guest::{Answer, Guests};
 use crate::host::Orders;
+use crate::jukebox::{Begun, Jukebox, Sounds, State};
 use crate::net::{self, Bye, Net, Route, WANT_KEY, Welcome, frame_header};
 use crate::pace::{Adapt, Flow, Sample, Verdict};
+use crate::pause::Pausing;
 use crate::private;
-use crate::sound::Quality;
+use crate::sound::{self, Quality};
 use crate::strangers::Strangers;
+use crate::talk::{self, Ear, Mouth, Pieces};
+use crate::telemetry::{micros, now};
 use anyhow::{Context, Result, bail, ensure};
 use bytes::Bytes;
 use iroh::endpoint::{ConnectOptions, Connection, RecvStream, SendStream, VarInt};
@@ -17,7 +22,7 @@ use iroh::{Endpoint, PublicKey, SecretKey};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
 use std::sync::atomic::{
-    AtomicBool, AtomicU64,
+    AtomicBool, AtomicU64, AtomicUsize,
     Ordering::{Relaxed, Release},
 };
 use std::sync::{Arc, Mutex};
@@ -49,6 +54,8 @@ pub struct Entry {
 /// The one friend that a way in is for.
 struct Known {
     name: String,
+    /// See `Friend::tag`.
+    tag: String,
     /// What we know them by. They come with a new network identity each time, so that the public servers cannot
     /// recognise them. Knowing the secret proves who they are.
     id: PublicKey,
@@ -63,15 +70,16 @@ impl Entry {
 
     pub fn friend(friend: &Friend, day: u64) -> Self {
         let secrets = friend.secrets(true, day);
-        let known = Known { name: friend.name.clone(), id: secrets.host.public(), ask: Arc::new(friend.ask.into()) };
+        let known =
+            Known { name: friend.name.clone(), tag: friend.tag(), id: secrets.host.public(), ask: Arc::new(friend.ask.into()) };
         Self { secrets, friend: Some(known) }
     }
 
     /// Someone who came in here.
     fn someone(&self, identity: PublicKey) -> Guest {
         match &self.friend {
-            Some(known) => Guest { id: known.id, name: Some(known.name.clone()) },
-            None => Guest { id: identity, name: None },
+            Some(known) => Guest { id: known.id, friend: Some((known.name.clone(), known.tag.clone())) },
+            None => Guest { id: identity, friend: None },
         }
     }
 
@@ -84,13 +92,14 @@ impl Entry {
 /// Who a yes is about. They may come in through another connection than the one that asked.
 struct Guest {
     id: PublicKey,
-    /// Known for paired friends.
-    name: Option<String>,
+    /// The name and the tag of a paired friend.
+    friend: Option<(String, String)>,
 }
 
 /// A paired friend who may come with the code.
 struct Face {
     name: String,
+    tag: String,
     /// What we know them by, wherever they come from.
     id: PublicKey,
     ask: bool,
@@ -100,8 +109,17 @@ struct Face {
 /// From this rate on, sound is so little that it may come on top.
 const SPACIOUS: u64 = 3_000_000;
 
+/// Two things can be shared at once, so there are two places. What stands in both is made only while somebody watches
+/// each of them.
 pub struct Room {
-    pub orders: Orders,
+    pub orders: [Orders; 2],
+    pub pausing: Arc<Pausing>,
+    /// What the things are called. None if there is nothing in that place.
+    names: Mutex<[Option<String>; 2]>,
+    /// The place of what everybody sees who did not choose. It changes only while `members` is locked.
+    shown: AtomicUsize,
+    /// Whether viewers may choose. The same goes for it.
+    choose: AtomicBool,
     /// Who may come in.
     pub guests: Guests,
     max_viewers: usize,
@@ -118,13 +136,19 @@ pub struct Room {
     removed: Mutex<HashSet<PublicKey>>,
     /// The paired friends whom we recognise if they come with the code.
     faces: Mutex<Vec<Face>>,
-    /// Who of those who came is one of them, by their network identity: what we know them by, and their name.
-    met: Mutex<HashMap<PublicKey, (PublicKey, String)>>,
+    /// Who of those who came is one of them, by their network identity: what we know them by, their name and their tag.
+    met: Mutex<HashMap<PublicKey, (PublicKey, String, String)>>,
     /// Asks about every paired friend, whatever is set for them.
     ask_all: AtomicBool,
+    /// Friends for whom this share is, so that nobody has to be asked about them.
+    expected: Mutex<HashSet<PublicKey>>,
     /// PCs in our Tailscale of people for whom this share is not, even if they have the code.
     others: Mutex<HashSet<IpAddr>>,
     count: AtomicU64,
+    /// What viewers see during a pause. None for the GIF that everybody has.
+    gif: Mutex<Option<Arc<[u8]>>>,
+    /// Locked last of all.
+    jukebox: Mutex<Jukebox>,
     /// Friends, watching or still finding a way in.
     friends: Arc<Semaphore>,
     /// People the host has yet to decide about. They cannot take the places of friends who come back.
@@ -135,10 +159,19 @@ struct Member {
     id: u64,
     /// The identity that the host said yes to.
     guest: PublicKey,
-    /// The name of a paired friend.
-    friend: Option<String>,
-    packets: mpsc::Sender<Packet>,
+    /// The name and the tag of a paired friend.
+    friend: Option<(String, String)>,
+    /// With the place that they come from.
+    packets: mpsc::Sender<(usize, Packet)>,
     connection: Connection,
+    /// What they have chosen to see.
+    pick: Option<usize>,
+    /// Tells them more than pictures and sound, if they understand it.
+    mouth: Option<Mouth>,
+    /// What they know about the things to see.
+    told: Option<Offer>,
+    /// The same about the soundboard.
+    buttons: Buttons,
     flow: Arc<Flow>,
     /// Can decode AV1.
     av1: bool,
@@ -149,10 +182,25 @@ struct Member {
     held_back: bool,
 }
 
+impl Member {
+    fn name(&self) -> Option<String> {
+        self.friend.as_ref().map(|(name, _)| name.clone())
+    }
+
+    fn tag(&self) -> Option<&str> {
+        self.friend.as_ref().map(|(_, tag)| tag.as_str())
+    }
+}
+
 impl Room {
     pub fn new(format: Format, max_viewers: usize, own_relay: bool, guests: Guests) -> Arc<Self> {
+        let pausing = Arc::new(Pausing::default());
         Arc::new(Self {
-            orders: Orders::new(format, false),
+            orders: [0; 2].map(|_| Orders::new(format, false, pausing.clone())),
+            pausing,
+            names: Mutex::new([None, None]),
+            shown: 0.into(),
+            choose: false.into(),
             guests,
             max_viewers,
             own_relay,
@@ -164,8 +212,11 @@ impl Room {
             faces: Mutex::new(Vec::new()),
             met: Mutex::new(HashMap::new()),
             ask_all: false.into(),
+            expected: Default::default(),
             others: Mutex::new(HashSet::new()),
             count: AtomicU64::new(0),
+            gif: Mutex::new(None),
+            jukebox: Default::default(),
             // A friend who comes back takes another place while the old connection times out.
             friends: Arc::new(Semaphore::new(2 * max_viewers + SPARE)),
             undecided: Arc::new(Semaphore::new(2 * max_viewers + SPARE)),
@@ -176,25 +227,354 @@ impl Room {
         self.upload.store(most.unwrap_or(u64::MAX), Relaxed);
     }
 
-    fn format(&self) -> Format {
-        *self.orders.format.lock().unwrap()
+    fn format(&self, place: usize) -> Format {
+        *self.orders[place].format.lock().unwrap()
     }
 
-    /// Hands a frame to every viewer. One that has fallen behind misses it, and notices.
-    pub fn send(&self, packet: &Packet) {
-        for member in self.members.lock().unwrap().iter().filter(|m| m.want.is_some()) {
-            _ = member.packets.try_send(packet.clone());
+    /// The place of what this viewer sees.
+    fn seen(&self, member: &Member) -> usize {
+        member.pick.filter(|_| self.choose.load(Relaxed)).unwrap_or(self.shown.load(Relaxed))
+    }
+
+    fn seen_by(&self, viewer: u64) -> usize {
+        let members = self.members.lock().unwrap();
+        members.iter().find(|m| m.id == viewer).map_or(self.shown.load(Relaxed), |m| self.seen(m))
+    }
+
+    /// Hands a frame to everyone who sees what is in this place. One that has fallen behind misses it, and notices.
+    pub fn send(&self, place: usize, packet: &Packet) {
+        for member in self.members.lock().unwrap().iter().filter(|m| m.want.is_some() && self.seen(m) == place) {
+            _ = member.packets.try_send((place, packet.clone()));
         }
     }
 
-    /// Sends a piece of sound to every viewer who gets frames. If it gets lost, it is not missed.
-    pub fn send_sound(&self, piece: Bytes) {
-        if self.orders.is_paused() {
+    /// Sends a piece of sound to everyone who gets the frames that belong to it. If it gets lost, it is not missed.
+    pub fn send_sound(&self, place: usize, piece: Bytes) {
+        if self.pausing.is_paused() {
             return;
         }
-        for member in self.members.lock().unwrap().iter().filter(|m| m.want.is_some()) {
+        for member in self.members.lock().unwrap().iter().filter(|m| m.want.is_some() && self.seen(m) == place) {
             _ = member.connection.send_datagram(piece.clone());
         }
+    }
+
+    pub fn names(&self) -> [Option<String>; 2] {
+        self.names.lock().unwrap().clone()
+    }
+
+    pub fn shown(&self) -> usize {
+        self.shown.load(Relaxed)
+    }
+
+    /// Something stands in this place from now on, or something else.
+    pub fn put(&self, place: usize, name: String) {
+        let mut members = self.members.lock().unwrap();
+        let mut names = self.names.lock().unwrap();
+        names[place] = Some(name);
+        if names[1 - place].is_none() {
+            self.shown.store(place, Relaxed);
+        }
+        self.offer(&mut members, &names, false);
+    }
+
+    /// Nothing stands in this place any more. Whoever saw it sees the other thing at once. Returns its name, and that of
+    /// the other one if there is one, with whether everybody sees that only now.
+    pub fn clear(&self, place: usize) -> Option<(String, Option<(String, bool)>)> {
+        let mut members = self.members.lock().unwrap();
+        let mut names = self.names.lock().unwrap();
+        let gone = names[place].take()?;
+        let left = names[1 - place].clone().map(|name| {
+            members.iter_mut().filter(|m| m.pick == Some(place)).for_each(|m| m.pick = None);
+            (name, self.shown.swap(1 - place, Relaxed) == place)
+        });
+        if left.is_some() {
+            self.moved(&members, 1 - place);
+            self.offer(&mut members, &names, true);
+        }
+        Some((gone, left))
+    }
+
+    /// Shows the other thing to everybody who did not choose. Returns its name, or None if there is only one.
+    pub fn swap(&self) -> Option<String> {
+        let mut members = self.members.lock().unwrap();
+        let names = self.names.lock().unwrap();
+        let other = 1 - self.shown.load(Relaxed);
+        let name = names[other].clone().filter(|_| names[1 - other].is_some())?;
+        self.shown.store(other, Relaxed);
+        self.moved(&members, other);
+        self.offer(&mut members, &names, true);
+        Some(name)
+    }
+
+    /// Whether each viewer may choose what to see. As soon as they may not, all see the same.
+    pub fn let_choose(&self, choose: bool) {
+        let mut members = self.members.lock().unwrap();
+        if self.choose.swap(choose, Relaxed) == choose {
+            return;
+        }
+        if !choose {
+            members.iter_mut().for_each(|m| m.pick = None);
+        }
+        self.moved(&members, self.shown.load(Relaxed));
+        self.offer(&mut members, &self.names.lock().unwrap(), false);
+    }
+
+    pub fn may_choose(&self) -> bool {
+        self.choose.load(Relaxed)
+    }
+
+    /// A viewer wants to see what is in this place, or whatever everybody sees. They are told what became of it.
+    fn pick(&self, viewer: u64, pick: Option<usize>) {
+        let mut members = self.members.lock().unwrap();
+        let names = self.names.lock().unwrap();
+        let there = names.iter().all(Option::is_some) && self.choose.load(Relaxed);
+        if let Some(member) = members.iter_mut().find(|m| m.id == viewer) {
+            let before = self.seen(member);
+            member.pick = pick.filter(|_| there);
+            let now = self.seen(member);
+            if now != before {
+                self.moved(&members, now);
+            }
+        }
+        self.offer(&mut members, &names, false);
+    }
+
+    /// Somebody sees what is in this place from now on.
+    fn moved(&self, members: &[Member], place: usize) {
+        // They cannot build on what they do not have.
+        self.orders[place].key.store(true, Relaxed);
+        self.settle(members);
+    }
+
+    /// Tells everybody what there is to see. Of what they cannot choose, they do not even learn that it is there, so
+    /// whoever never had a choice only hears of it if what they see `changed`.
+    fn offer(&self, members: &mut [Member], names: &[Option<String>; 2], changed: bool) {
+        let (shown, choose) = (self.shown.load(Relaxed), self.choose.load(Relaxed));
+        let two = names.iter().all(Option::is_some);
+        let known = |place: usize| names[place].clone().filter(|_| place == shown || choose);
+        for member in members {
+            let offer = Offer { names: [known(0), known(1)], shown, pick: member.pick, choose };
+            if let Some(mouth) = member.mouth.as_ref().filter(|_| changed || two && choose || member.told.is_some())
+                && member.told.as_ref() != Some(&offer)
+            {
+                mouth.say(talk::OFFER, &talk::write_offer(&offer));
+                member.told = Some(offer);
+            }
+        }
+    }
+
+    /// Whether this PC keeps up with two pictures. If not, there are fewer of the one that fewer friends watch. Goes on
+    /// for as long as the share.
+    pub async fn balance(&self) {
+        /// How long to look, and how often in a row it has to go wrong. Whatever changes makes it stumble once.
+        const LOOK: Duration = Duration::from_secs(2);
+        const OFTEN: u32 = 2;
+        let mut bad = 0;
+        loop {
+            tokio::time::sleep(LOOK).await;
+            let two = self.orders.iter().all(|o| o.watched.load(Relaxed));
+            let slow = self.orders.iter().any(Orders::was_slow);
+            bad = if two && slow { bad + 1 } else { 0 };
+            self.weigh(two, bad >= OFTEN);
+        }
+    }
+
+    /// `two` pictures are made at once, and that is `too_much` or not.
+    fn weigh(&self, two: bool, too_much: bool) {
+        let calm = self.orders.iter().position(|o| o.calm.load(Relaxed));
+        let next = match calm {
+            Some(_) if !two => None,
+            None if two && too_much => Some(self.least_watched()),
+            same => same,
+        };
+        if next != calm {
+            self.orders.iter().enumerate().for_each(|(place, o)| o.calm.store(next == Some(place), Relaxed));
+            let name = next.and_then(|place| self.names()[place].clone());
+            self.tell(Event::Calmer(name));
+        }
+    }
+
+    /// The place of what fewer viewers see, or of what is not on show if it is the same.
+    fn least_watched(&self) -> usize {
+        let members = self.members.lock().unwrap();
+        let shown = self.shown.load(Relaxed);
+        let see = |place| members.iter().filter(|m| m.want.is_some() && self.seen(m) == place).count();
+        if see(shown) < see(1 - shown) { shown } else { 1 - shown }
+    }
+
+    /// What viewers see during a pause from now on. Those who watch get it at once, because it may be too late when it
+    /// is needed.
+    pub fn set_gif(&self, gif: Option<Arc<[u8]>>) {
+        *self.gif.lock().unwrap() = gif.clone();
+        let gif = gif.unwrap_or_default();
+        self.members.lock().unwrap().iter().filter_map(|m| m.mouth.as_ref()).for_each(|m| m.give(talk::GIF, gif.clone()));
+    }
+
+    /// A viewer who understands more is told more.
+    fn converse(&self, viewer: u64, say: SendStream, flow: Arc<Flow>) {
+        // A tenth of what their link takes, so that the picture does not suffer.
+        let mouth = Mouth::new(say, move || flow.rate() / 10);
+        // The lock is held, so that nobody gets the old one after the new one.
+        let gif = self.gif.lock().unwrap();
+        if let Some(member) = self.members.lock().unwrap().iter_mut().find(|m| m.id == viewer) {
+            mouth.give(talk::GIF, gif.clone().unwrap_or_default());
+            member.mouth = Some(mouth);
+            self.offer(std::slice::from_mut(member), &self.names.lock().unwrap(), false);
+            Self::deal(std::slice::from_mut(member), &self.jukebox.lock().unwrap());
+        }
+    }
+
+    /// Tells everybody what they can do with the soundboard, if that is something new.
+    fn deal(members: &mut [Member], jukebox: &Jukebox) {
+        for member in members {
+            let Some(mouth) = &member.mouth else { continue };
+            let buttons = jukebox.buttons(member.guest, member.tag());
+            if buttons != member.buttons {
+                mouth.say(talk::BUTTONS, &talk::write_buttons(&buttons));
+                member.buttons = buttons;
+            }
+        }
+    }
+
+    /// Changes something about the soundboard. `change` says whether what plays now has to end.
+    fn tune(&self, change: impl FnOnce(&mut Jukebox, &[Member]) -> bool) {
+        let mut members = self.members.lock().unwrap();
+        let mut jukebox = self.jukebox.lock().unwrap();
+        let end = change(&mut jukebox, &members);
+        Self::deal(&mut members, &jukebox);
+        drop((members, jukebox));
+        if end {
+            self.hush();
+        }
+    }
+
+    pub fn sounds(&self, sounds: Sounds) {
+        self.tune(|jukebox, _| jukebox.set(sounds));
+    }
+
+    /// Whether a viewer may play sounds, or everybody. It counts at once, and until the end of this share.
+    pub fn let_play(&self, viewer: Option<u64>, yes: bool) {
+        self.tune(|jukebox, members| match (viewer, viewer.and_then(|id| members.iter().find(|m| m.id == id))) {
+            (Some(_), None) => false,
+            (_, member) => jukebox.let_play(member.map(|m| m.guest), yes),
+        });
+    }
+
+    /// Whether a viewer hears the sounds, or everybody.
+    pub fn let_hear(&self, viewer: Option<u64>, yes: bool) {
+        self.tune(|jukebox, members| {
+            match (viewer, viewer.and_then(|id| members.iter().find(|m| m.id == id))) {
+                (Some(_), None) => {}
+                (_, member) => jukebox.let_hear(member.map(|m| m.guest), yes),
+            }
+            false
+        });
+    }
+
+    pub fn soundboard(&self) -> State {
+        self.jukebox.lock().unwrap().state()
+    }
+
+    /// Plays a sound for everybody who hears them, if this viewer may. None is the person who shares. If it is what they
+    /// play already, it ends.
+    pub fn play(self: &Arc<Self>, viewer: Option<u64>, id: u32) {
+        let begun = {
+            let members = self.members.lock().unwrap();
+            let member = members.iter().find(|m| Some(m.id) == viewer);
+            if viewer.is_some() && member.is_none() || self.pausing.is_paused() {
+                return;
+            }
+            let (who, tag) = (member.map(|m| m.guest), member.and_then(Member::tag));
+            let by = match member {
+                None => By::You,
+                Some(member) => member.friend.as_ref().map_or(By::Someone, |(name, _)| By::Friend(name.clone())),
+            };
+            let mut jukebox = self.jukebox.lock().unwrap();
+            if jukebox.is_theirs(who, id) {
+                None
+            } else {
+                let Some(begun) = jukebox.begin(who, tag, viewer, by, id) else { return };
+                Some(begun)
+            }
+        };
+        let Some(Begun { number, now, clip }) = begun else { return self.hush() };
+        let played = Played { id, label: now.label, by: now.by, length: now.length };
+        self.tell(Event::Played(played.clone()));
+        let room = self.clone();
+        std::thread::spawn(move || room.perform(number, viewer, played, &clip));
+    }
+
+    /// Sends a sound, piece by piece, for as long as it may go on.
+    fn perform(&self, turn: u32, viewer: Option<u64>, played: Played, clip: &Clip) {
+        /// How much earlier than it is due each piece is sent, so that it is there in time.
+        const AHEAD: Duration = Duration::from_millis(60);
+        /// Below this rate, each piece is sent only once.
+        const NARROW: u64 = 1_000_000;
+        let hearing = |member: &&Member| {
+            member.mouth.is_some() && member.want.is_some() && self.jukebox.lock().unwrap().hears(member.guest)
+        };
+        for member in self.members.lock().unwrap().iter().filter(hearing) {
+            let by = match (&played.by, viewer == Some(member.id)) {
+                (_, true) => By::You,
+                (By::You, false) => By::Host,
+                (by, false) => by.clone(),
+            };
+            let played = Played { by, ..played.clone() };
+            member.mouth.iter().for_each(|m| m.say(talk::PLAYED, &talk::write_played(turn, &played)));
+        }
+        if let Ok(samples) = clip.samples() {
+            self.jukebox.lock().unwrap().hear_here(turn, samples);
+        }
+        let (begun, first) = (Instant::now(), micros(now()) + AHEAD.as_micros() as i64);
+        for at in 0..clip.pieces().len() {
+            let due = Duration::from_millis(10) * at as u32;
+            std::thread::sleep(due.saturating_sub(begun.elapsed()));
+            // Nothing is heard during a pause.
+            if self.pausing.is_paused() {
+                return self.hush();
+            }
+            if !self.jukebox.lock().unwrap().goes_on(turn) {
+                return;
+            }
+            let [with_before, alone] = sound::write_clip(turn, at, first + due.as_micros() as i64, clip.pieces());
+            for member in self.members.lock().unwrap().iter().filter(hearing) {
+                let piece = if member.want.is_some_and(|w| w < NARROW) { &alone } else { &with_before };
+                _ = member.connection.send_datagram(piece.clone());
+            }
+        }
+        std::thread::sleep(AHEAD);
+        if self.jukebox.lock().unwrap().goes_on(turn) {
+            self.jukebox.lock().unwrap().end();
+            self.tell(Event::Hushed);
+        }
+    }
+
+    /// Cuts off what plays now, for everybody.
+    pub fn hush(&self) {
+        let Some(turn) = self.jukebox.lock().unwrap().end() else { return };
+        for mouth in self.members.lock().unwrap().iter().filter_map(|m| m.mouth.as_ref()) {
+            mouth.say(talk::HUSHED, &turn.to_be_bytes());
+        }
+        self.tell(Event::Hushed);
+    }
+
+    /// A viewer sent a sound of their own. Only paired friends can, so that a yes counts for somebody.
+    fn unwrap_gift(self: &Arc<Self>, viewer: u64, sent: Vec<u8>) {
+        let members = self.members.lock().unwrap();
+        let Some(member) = members.iter().find(|m| m.id == viewer) else { return };
+        let Some((friend, tag)) = member.friend.clone() else { return };
+        if !self.jukebox.lock().unwrap().buttons(member.guest, Some(&tag)).brings {
+            return;
+        }
+        let room = self.clone();
+        std::thread::spawn(move || {
+            // One after the other, because each takes a process of its own.
+            static ONE: Mutex<()> = Mutex::new(());
+            let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+            let Ok((label, bytes)) = talk::read_gift(&sent) else { return };
+            let Ok(clip) = Clip::from_stranger(bytes) else { return };
+            room.tell(Event::Brought(Brought { tag, friend, label, print: clip::print(bytes), clip }));
+        });
     }
 
     /// Ends the share for everyone, and waits until they know.
@@ -222,11 +602,16 @@ impl Room {
     /// Who is watching right now, and how it goes.
     pub fn watchers(&self) -> Vec<Watcher> {
         let members = self.members.lock().unwrap();
+        let jukebox = self.jukebox.lock().unwrap();
         let watcher = |m: &Member| Watcher {
-            viewer: Viewer { id: m.id, friend: m.friend.clone(), from: Route::origin(&m.connection) },
+            viewer: Viewer { id: m.id, friend: m.name(), from: Route::origin(&m.connection) },
             route: Route::of(&m.connection),
             rate: m.want,
             held_back: m.held_back,
+            sees: self.seen(m),
+            picked: m.pick.is_some(),
+            hears: jukebox.hears(m.guest),
+            plays: jukebox.plays(m.guest, m.tag()),
         };
         members.iter().map(watcher).collect()
     }
@@ -242,15 +627,25 @@ impl Room {
         self.ask_all.store(all, Relaxed);
     }
 
+    /// Lets a friend in without a question, whatever is set for them.
+    pub fn expect(&self, friend: PublicKey) {
+        self.expected.lock().unwrap().insert(friend);
+    }
+
+    fn asks_about(&self, friend: PublicKey, ask: bool) -> bool {
+        (ask || self.ask_all.load(Relaxed)) && !self.expected.lock().unwrap().contains(&friend)
+    }
+
     /// Recognises these friends when they come with the code. Those who are not friends any more have to go.
     pub fn recognise(&self, friends: &[Friend]) {
         let face = |f: &Friend| {
             let secrets = f.known(true);
-            Face { name: f.name.clone(), id: secrets.host.public(), ask: f.ask, secrets }
+            Face { name: f.name.clone(), tag: f.tag(), id: secrets.host.public(), ask: f.ask, secrets }
         };
         let faces: Vec<_> = friends.iter().map(face).collect();
-        let gone = |(id, _): &(PublicKey, String)| !faces.iter().any(|f| f.id == *id);
-        let gone: HashMap<_, _> = self.met.lock().unwrap().values().filter(|m| gone(m)).cloned().collect();
+        let gone = |(id, ..): &(PublicKey, String, String)| !faces.iter().any(|f| f.id == *id);
+        let gone: HashMap<_, _> =
+            self.met.lock().unwrap().values().filter(|m| gone(m)).map(|(id, name, _)| (*id, name.clone())).collect();
         *self.faces.lock().unwrap() = faces;
         for (id, name) in gone {
             if !self.is_removed(id) {
@@ -265,13 +660,13 @@ impl Room {
     fn meet(&self, connection: &Connection, pairs: &[u8]) -> Option<(PublicKey, String, bool)> {
         let faces = self.faces.lock().unwrap();
         let face = faces.iter().find(|f| f.secrets.accepts_one(connection, pairs))?;
-        self.met.lock().unwrap().insert(connection.remote_id(), (face.id, face.name.clone()));
-        Some((face.id, face.name.clone(), face.ask || self.ask_all.load(Relaxed)))
+        self.met.lock().unwrap().insert(connection.remote_id(), (face.id, face.name.clone(), face.tag.clone()));
+        Some((face.id, face.name.clone(), self.asks_about(face.id, face.ask)))
     }
 
     /// Other network identities with which the same friend has come.
     fn others_of(&self, friend: PublicKey, now: PublicKey) -> Vec<PublicKey> {
-        self.met.lock().unwrap().iter().filter(|(who, (id, _))| *id == friend && **who != now).map(|(who, _)| *who).collect()
+        self.met.lock().unwrap().iter().filter(|(who, (id, ..))| *id == friend && **who != now).map(|(who, _)| *who).collect()
     }
 
     /// As many watch as can.
@@ -304,6 +699,10 @@ impl Room {
         for member in self.members.lock().unwrap().extract_if(.., |m| m.guest == friend) {
             Bye::Refused.say(&member.connection);
         }
+        let theirs = self.jukebox.lock().unwrap().is_by(friend);
+        if theirs {
+            self.hush();
+        }
     }
 
     pub fn is_removed(&self, friend: PublicKey) -> bool {
@@ -314,7 +713,7 @@ impl Room {
         for member in self.members.lock().unwrap().drain(..) {
             Bye::Ended.say(&member.connection);
         }
-        self.orders.watched.store(false, Relaxed);
+        self.orders.iter().for_each(|o| o.watched.store(false, Relaxed));
     }
 
     /// Each guest has one seat, so whoever comes back gives up the old one.
@@ -324,29 +723,35 @@ impl Room {
         connection: &Connection,
         flow: &Arc<Flow>,
         av1: bool,
-    ) -> Option<(Seat<'_>, mpsc::Receiver<Packet>)> {
+    ) -> Option<(Seat<'_>, mpsc::Receiver<(usize, Packet)>)> {
         let mut members = self.members.lock().unwrap();
         if self.removed.lock().unwrap().contains(&guest.id) {
             return None;
         }
+        let mut pick = None;
         for old in members.extract_if(.., |m| m.guest == guest.id) {
             Bye::Again.say(&old.connection);
+            pick = old.pick;
         }
         if members.len() >= self.max_viewers {
             return None;
         }
 
-        let (packets, receiver) = mpsc::channel(self.format().fps as usize);
+        let (packets, receiver) = mpsc::channel(self.format(self.shown()).fps as usize);
         let id = self.count.fetch_add(1, Relaxed) + 1;
         let (connection, flow) = (connection.clone(), flow.clone());
-        let friend = guest.name.clone();
-        let viewer = Viewer { id, friend: friend.clone(), from: Route::origin(&connection) };
+        let friend = guest.friend.clone();
+        let viewer = Viewer { id, friend: friend.as_ref().map(|(name, _)| name.clone()), from: Route::origin(&connection) };
         members.push(Member {
             id,
             guest: guest.id,
             friend,
             packets,
             connection,
+            pick,
+            told: None,
+            buttons: Buttons::default(),
+            mouth: None,
             flow,
             av1,
             want: None,
@@ -356,19 +761,24 @@ impl Room {
         Some((Seat { room: self, viewer }, receiver))
     }
 
-    /// Everyone gets the same stream, so the slowest link sets its rate.
-    fn settle(&self) {
-        let members = self.members.lock().unwrap();
-        let Some(target) = members.iter().filter_map(|m| m.want).min() else { return };
-        for member in members.iter() {
-            member.flow.set(target, member.full.is_some_and(|t| t.elapsed() < Duration::from_secs(1)));
+    /// Everyone who sees the same gets the same stream, so the slowest link sets its rate.
+    fn settle(&self, members: &[Member]) {
+        for (place, orders) in self.orders.iter().enumerate() {
+            let here = || members.iter().filter(|m| self.seen(m) == place);
+            let Some(target) = here().filter_map(|m| m.want).min() else {
+                orders.watched.store(false, Relaxed);
+                continue;
+            };
+            for member in here() {
+                member.flow.set(target, member.full.is_some_and(|t| t.elapsed() < Duration::from_secs(1)));
+            }
+            // Sound comes first where there is little room, because it is worse to miss.
+            let video = target.saturating_sub(Quality::suits(target).cost());
+            orders.bitrate.store(if target < SPACIOUS { video.max(100_000) } else { target }, Relaxed);
+            orders.av1.store(here().filter(|m| m.want.is_some()).all(|m| m.av1), Relaxed);
+            // Last, because the encoder starts with what it finds then.
+            orders.watched.store(true, Release);
         }
-        // Sound comes first where there is little room, because it is worse to miss.
-        let video = target.saturating_sub(Quality::suits(target).cost());
-        self.orders.bitrate.store(if target < SPACIOUS { video.max(100_000) } else { target }, Relaxed);
-        self.orders.av1.store(members.iter().filter(|m| m.want.is_some()).all(|m| m.av1), Relaxed);
-        // Last, because the encoder starts with what it finds then.
-        self.orders.watched.store(true, Release);
     }
 
     /// Lets viewers in until the endpoint closes.
@@ -384,7 +794,7 @@ impl Room {
             let Some((incoming, place)) = strangers.admit(incoming) else { continue };
             let (room, net, entry, own) = (self.clone(), net.clone(), entry.clone(), own.clone());
             // Each viewer has a link of their own, so a speed of their own.
-            let flow = Flow::new(self.orders.bitrate.load(Relaxed));
+            let flow = Flow::new(self.orders[self.shown()].bitrate.load(Relaxed));
             let config = endpoint.create_server_config_builder(vec![net::ALPN.to_vec()]);
             let config = Arc::new(config.set_transport_config(net::transport(flow.clone(), true)).build());
             tokio::spawn(async move {
@@ -404,7 +814,7 @@ impl Room {
                     None => room.guests.known(connection.remote_id()),
                     Some(friend) if room.removed.lock().unwrap().contains(&friend.id) => Some(Answer::No),
                     // Whoever lost the connection has the same identity as before, and may come back without a question.
-                    Some(friend) if friend.ask.load(Relaxed) || room.ask_all.load(Relaxed) => {
+                    Some(friend) if room.asks_about(friend.id, friend.ask.load(Relaxed)) => {
                         room.guests.known(connection.remote_id())
                     }
                     Some(_) => Some(Answer::Yes),
@@ -457,7 +867,7 @@ impl Room {
         self.callers.lock().unwrap().push(endpoint.clone());
         tokio::spawn(net::refuse(endpoint.clone()));
         let result = async {
-            let flow = Flow::new(self.orders.bitrate.load(Relaxed));
+            let flow = Flow::new(self.orders[self.shown()].bitrate.load(Relaxed));
             let options = ConnectOptions::new().with_transport_config(net::transport(flow.clone(), true));
             let checked = async {
                 say.write_all(id.as_bytes()).await?;
@@ -514,7 +924,7 @@ impl Room {
             tokio::spawn(async move {
                 let friend = entry.friend.as_ref();
                 let answer = self.introduce(&connection, friend, number).await.unwrap_or(Answer::Silence);
-                let met = self.met.lock().unwrap().get(&connection.remote_id()).map(|(id, _)| *id);
+                let met = self.met.lock().unwrap().get(&connection.remote_id()).map(|(id, ..)| *id);
                 // With a new identity they could go on asking.
                 if let (Answer::No, Some(friend)) = (answer, friend.map(|f| f.id).or(met)) {
                     self.remove(friend);
@@ -582,7 +992,7 @@ impl Room {
     }
 
     async fn attend(
-        &self,
+        self: &Arc<Self>,
         mut guest: Guest,
         connection: &Connection,
         flow: Arc<Flow>,
@@ -602,18 +1012,17 @@ impl Room {
             return Self::turn_away(answer, connection);
         }
         // Only now it is known whether a code has brought a friend.
-        if let Some((id, name)) = self.met.lock().unwrap().get(&guest.id) {
-            guest = Guest { id: *id, name: Some(name.clone()) };
+        if let Some((id, name, tag)) = self.met.lock().unwrap().get(&guest.id) {
+            guest = Guest { id: *id, friend: Some((name.clone(), tag.clone())) };
         }
         let Some((seat, packets)) = self.join(&guest, connection, &flow, av1) else {
             let removed = self.removed.lock().unwrap().contains(&guest.id);
             return if removed { Bye::Refused } else { Bye::Full }.say(connection);
         };
-        let Format { width, height, fps, .. } = self.format();
+        let Format { width, height, fps, .. } = self.format(self.seen_by(seat.viewer.id));
         let welcome = [&[net::ENTER][..], &Welcome { width, height, fps }.to_bytes()].concat();
         if say.write_all(&welcome).await.is_ok() {
-            // Held open: it ends when the connection does.
-            let result = self.stream(connection, &flow, &seat, packets, &mut hear).await;
+            let result = self.stream(connection, &flow, &seat, packets, say, &mut hear).await;
             let too_slow = match (result, Bye::from(connection)) {
                 (Ok(Verdict::TooSlow), _) => {
                     let relayed = Route::of(connection).is_some_and(|r| r.relayed);
@@ -628,36 +1037,48 @@ impl Room {
     }
 
     async fn stream(
-        &self,
+        self: &Arc<Self>,
         connection: &Connection,
-        flow: &Flow,
+        flow: &Arc<Flow>,
         seat: &Seat<'_>,
-        mut packets: mpsc::Receiver<Packet>,
+        mut packets: mpsc::Receiver<(usize, Packet)>,
+        say: SendStream,
         hear: &mut RecvStream,
     ) -> Result<Verdict> {
-        let mut route = self.settled(connection).await?;
+        // The place of what they see.
+        let mut seen = self.seen_by(seat.viewer.id);
+        let mut route = self.settled(connection, seen).await?;
         self.announce(&seat.viewer, &route, true);
         // Unless others already watch.
-        let start = if self.orders.watched.load(Relaxed) { self.orders.bitrate.load(Relaxed) } else { self.start(&route) };
-        let mut adapt = self.adapt(&route, start);
+        let orders = &self.orders[seen];
+        let start = if orders.watched.load(Relaxed) { orders.bitrate.load(Relaxed) } else { self.start(&route, seen) };
+        let mut adapt = self.adapt(&route, start, seen);
         // What arrived is counted for all routes together, so leave out what went by others.
         let elsewhere = |route: &Route| flow.delivered.load(Relaxed).saturating_sub(route.sent.saturating_sub(route.lost));
         let mut others = elsewhere(&route);
         let mut tick = tokio::time::interval(Duration::from_millis(50));
         let mut line = Line::default();
-        let mut asked = [0; 16];
+        let mut asked = [0; 1 << 10];
+        // Held open: it ends when the connection does. Whoever does not understand more is told nothing with it.
+        let mut say = Some(say);
+        let (mut ear, mut gift) = (Ear::default(), Pieces::default());
         // Until when to send nothing, and whether a new rate, lower or not, has yet to take effect.
         let mut hold = Some(Instant::now());
         let mut news = Some(false);
         loop {
             tokio::select! {
                 packet = packets.recv() => {
-                    let packet = packet.context("the share ended")?;
+                    let (place, packet) = packet.context("the share ended")?;
+                    if place != seen {
+                        // What is still under way shows something that they should not see any more.
+                        line.clear();
+                        seen = place;
+                    }
                     if hold.is_some() {
                         continue;
                     }
                     if line.send(connection, packet).await? {
-                        self.orders.key.store(true, Relaxed);
+                        self.orders[seen].key.store(true, Relaxed);
                     }
                 }
                 Some(arrived) = line.arrivals.join_next() => {
@@ -666,16 +1087,38 @@ impl Room {
                     }
                 }
                 read = hear.read(&mut asked) => {
-                    let n = read?.context("the viewer left")?;
-                    if asked[..n].contains(&WANT_KEY) {
-                        self.orders.key.store(true, Relaxed);
+                    let mut said = &asked[..read?.context("the viewer left")?];
+                    if let (Some(&talk::UNDERSTAND), Some(say)) = (said.first(), say.take_if(|_| said[0] == talk::UNDERSTAND)) {
+                        said = &said[1..];
+                        self.converse(seat.viewer.id, say, flow.clone());
+                    }
+                    if say.is_some() {
+                        if said.contains(&WANT_KEY) {
+                            self.orders[seen].key.store(true, Relaxed);
+                        }
+                        continue;
+                    }
+                    ear.hear(said);
+                    while let Some((kind, what)) = ear.next()? {
+                        match kind {
+                            WANT_KEY => self.orders[seen].key.store(true, Relaxed),
+                            talk::PICK => self.pick(seat.viewer.id, talk::read_pick(&what)?),
+                            talk::PLAY => self.play(Some(seat.viewer.id), talk::read_number(&what)?),
+                            talk::GIFT => {
+                                if let Some(whole) = gift.take(&what, talk::HEAVIEST_GIFT)? {
+                                    self.unwrap_gift(seat.viewer.id, whole);
+                                }
+                            }
+                            // Others may come from a newer version.
+                            _ => {}
+                        }
                     }
                 }
                 _ = tick.tick() => {
                     let Some(now) = Route::of(connection) else { continue };
                     if now.id != route.id {
                         let other = now.relayed != route.relayed;
-                        adapt = self.adapt(&now, if other { self.start(&now) } else { adapt.want });
+                        adapt = self.adapt(&now, if other { self.start(&now, seen) } else { adapt.want }, seen);
                         if other {
                             self.announce(&seat.viewer, &now, false);
                         }
@@ -684,7 +1127,7 @@ impl Room {
                     }
                     route = now;
                     let before = adapt.want;
-                    adapt.limit(self.most(&route).min(self.part()), self.least());
+                    adapt.limit(self.most(&route, seen).min(self.part()), self.least(seen));
                     // No more can have arrived here than was sent. What was under way at the switch counted wrong.
                     others = others.max(elsewhere(&route));
                     let oldest = line.overdue(adapt.want);
@@ -709,13 +1152,13 @@ impl Room {
                         continue;
                     }
                     if hold.take().is_some() {
-                        self.orders.key.store(true, Relaxed);
+                        self.orders[seen].key.store(true, Relaxed);
                     }
                     match news.take() {
                         Some(full) => seat.want(adapt.want, full),
-                        None => self.settle(),
+                        None => self.settle(&self.members.lock().unwrap()),
                     }
-                    seat.held_back(adapt.is_held_back(sample.at) || self.most(&route) < self.format().bitrate);
+                    seat.held_back(adapt.is_held_back(sample.at) || self.most(&route, seen) < self.format(seen).bitrate);
                 }
             }
         }
@@ -723,14 +1166,16 @@ impl Room {
 
     /// Waits a moment for a direct connection. The viewer comes in when it sees one, which can be a bit
     /// before this side does, and until then the relay's limit would slow everyone down.
-    async fn settled(&self, connection: &Connection) -> Result<Route> {
+    async fn settled(&self, connection: &Connection, seen: usize) -> Result<Route> {
         let joined = Instant::now();
         loop {
             if let Some(reason) = connection.close_reason() {
                 return Err(reason.into());
             }
             match Route::of(connection) {
-                Some(route) if self.most(&route) == self.format().bitrate || joined.elapsed() > Duration::from_secs(1) => {
+                Some(route)
+                    if self.most(&route, seen) == self.format(seen).bitrate || joined.elapsed() > Duration::from_secs(1) =>
+                {
                     return Ok(route);
                 }
                 _ => tokio::time::sleep(Duration::from_millis(20)).await,
@@ -738,26 +1183,26 @@ impl Room {
         }
     }
 
-    fn adapt(&self, route: &Route, start: u64) -> Adapt {
-        Adapt::new(self.most(route).min(self.part()), start, self.least())
+    fn adapt(&self, route: &Route, start: u64, seen: usize) -> Adapt {
+        Adapt::new(self.most(route, seen).min(self.part()), start, self.least(seen))
     }
 
-    /// The lowest rate worth sending. A single viewer can go very low. But everyone gets the same stream, so
-    /// one bad link may not take the others below about a twelfth of the full rate.
-    fn least(&self) -> u64 {
-        let company = self.members.lock().unwrap().len() > 1;
-        if company { (self.format().bitrate / 12).max(1_000_000) } else { 300_000 }
+    /// The lowest rate worth sending. A single viewer can go very low. But everyone who sees the same gets the same
+    /// stream, so one bad link may not take the others below about a twelfth of the full rate.
+    fn least(&self, seen: usize) -> u64 {
+        let company = self.members.lock().unwrap().iter().filter(|m| self.seen(m) == seen).count() > 1;
+        if company { (self.format(seen).bitrate / 12).max(1_000_000) } else { 300_000 }
     }
 
     /// Low at first, because the link is unknown. A good one has everything after a second.
-    fn start(&self, route: &Route) -> u64 {
-        if route.relayed && !self.own_relay { 400_000 } else { self.most(route) / 4 }
+    fn start(&self, route: &Route, seen: usize) -> u64 {
+        if route.relayed && !self.own_relay { 400_000 } else { self.most(route, seen) / 4 }
     }
 
     /// The highest rate for this route.
-    fn most(&self, route: &Route) -> u64 {
+    fn most(&self, route: &Route, seen: usize) -> u64 {
         let cap = if route.relayed && !self.own_relay { PUBLIC_RELAY_RATE } else { u64::MAX };
-        self.format().bitrate.min(cap)
+        self.format(seen).bitrate.min(cap)
     }
 
     /// What each viewer may get of the upload, if that is limited. Everyone has a copy of their own.
@@ -776,7 +1221,8 @@ impl Room {
     }
 
     fn announce(&self, viewer: &Viewer, route: &Route, new: bool) {
-        let (viewer, route, format, most) = (viewer.clone(), route.clone(), self.format(), self.most(route));
+        let seen = self.seen_by(viewer.id);
+        let (viewer, route, format, most) = (viewer.clone(), route.clone(), self.format(seen), self.most(route, seen));
         self.tell(if new { Event::Joined { viewer, route, format, most } } else { Event::Moved { viewer, route, format, most } });
     }
 }
@@ -799,13 +1245,14 @@ struct Seat<'a> {
 
 impl Seat<'_> {
     fn want(&self, rate: u64, full: bool) {
-        if let Some(member) = self.room.members.lock().unwrap().iter_mut().find(|m| m.id == self.viewer.id) {
+        let mut members = self.room.members.lock().unwrap();
+        if let Some(member) = members.iter_mut().find(|m| m.id == self.viewer.id) {
             member.want = Some(rate);
             if full {
                 member.full = Some(Instant::now());
             }
         }
-        self.room.settle();
+        self.room.settle(&members);
     }
 
     fn held_back(&self, by_the_link: bool) {
@@ -819,9 +1266,7 @@ impl Drop for Seat<'_> {
     fn drop(&mut self) {
         let mut members = self.room.members.lock().unwrap();
         members.retain(|m| m.id != self.viewer.id);
-        self.room.orders.watched.store(members.iter().any(|m| m.want.is_some()), Relaxed);
-        drop(members);
-        self.room.settle();
+        self.room.settle(&members);
     }
 }
 
@@ -832,6 +1277,10 @@ struct Line {
     arrivals: JoinSet<u32>,
     /// The last frame sent, while the viewer can still build on it.
     last: Option<u32>,
+    /// The highest number that a viewer has seen, and what to add to those of the frames. Each thing counts its own, and
+    /// viewers take only what comes later.
+    highest: Option<u32>,
+    ahead: u32,
     /// The last keyframe's size, and when it was sent.
     key: Option<(usize, Instant)>,
 }
@@ -845,7 +1294,11 @@ struct UnderWay {
 
 impl Line {
     /// Sends a frame if the viewer can use it. True when only a keyframe can help them.
-    async fn send(&mut self, connection: &Connection, packet: Packet) -> Result<bool> {
+    async fn send(&mut self, connection: &Connection, mut packet: Packet) -> Result<bool> {
+        if packet.key {
+            self.ahead = self.highest.map_or(0, |h| (h + 1).saturating_sub(packet.number));
+        }
+        (packet.number, packet.after) = (packet.number + self.ahead, packet.after + self.ahead);
         if !packet.key && self.last != Some(packet.after) {
             return Ok(true);
         }
@@ -869,7 +1322,7 @@ impl Line {
             number
         });
         self.under_way.push_back(UnderWay { size, number, since: Instant::now(), stream });
-        self.last = Some(number);
+        (self.last, self.highest) = (Some(number), Some(number));
         Ok(false)
     }
 
@@ -985,6 +1438,7 @@ mod tests {
             key,
             coding: Coding::Hevc,
             paused: false,
+            away: false,
             size: (1280, 720),
             made: 0,
             arrived: 0,
@@ -1015,7 +1469,7 @@ mod tests {
         assert_eq!(extra.downcast_ref(), Some(&Bye::Full));
 
         rig.settled().await;
-        rig.room.send_sound(Bytes::from_static(b"sound"));
+        rig.room.send_sound(0, Bytes::from_static(b"sound"));
         for session in &sessions {
             assert_eq!(session.connection.read_datagram().await.unwrap(), &b"sound"[..]);
         }
@@ -1028,7 +1482,7 @@ mod tests {
             ));
         }
         for number in 0..60 {
-            rig.room.send(&packet(number, number == 0));
+            rig.room.send(0, &packet(number, number == 0));
             tokio::time::sleep(Duration::from_millis(8)).await;
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -1039,6 +1493,356 @@ mod tests {
             assert_eq!(got.iter().map(|p| p.number).collect::<Vec<_>>(), (0..60).collect::<Vec<_>>());
             assert!(got.iter().all(|p| p.data == packet(p.number, false).data));
         }
+    }
+
+    /// Someone who watches, with what they got.
+    struct Seer {
+        shared: Shared,
+        offers: std::sync::mpsc::Receiver<Offer>,
+        frames: std::sync::mpsc::Receiver<Packet>,
+        offer: Offer,
+    }
+
+    impl Seer {
+        async fn new(rig: &Rig) -> Self {
+            let mut session = rig.door(CODE, false).await.join().await.unwrap();
+            let ((tell, offers), (give, frames)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+            let tell = Mutex::new(tell);
+            let tell = Arc::new(move |event| {
+                if let Event::Offered(offer) = event {
+                    _ = tell.lock().unwrap().send(offer);
+                }
+            });
+            let shared = Shared::new(false, tell);
+            tokio::spawn({
+                let shared = shared.clone();
+                async move { watch::receive(&mut session, &give, &shared).await }
+            });
+            rig.settled().await;
+            Self { shared, offers, frames, offer: Offer::default() }
+        }
+
+        /// What they know once it has got through.
+        fn told(&mut self) -> &Offer {
+            self.offer = self.offers.try_iter().last().unwrap_or(std::mem::take(&mut self.offer));
+            &self.offer
+        }
+
+        /// From which place the frames came since the last time. Their sizes tell.
+        fn saw(&self) -> Vec<u32> {
+            let mut seen: Vec<_> = self.frames.try_iter().map(|p| p.size.0).collect();
+            seen.dedup();
+            seen
+        }
+    }
+
+    impl Rig {
+        /// Sends some frames from both places, and with a keyframe wherever one is wanted.
+        async fn play(&self) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            for step in 0..12 {
+                for place in 0..2 {
+                    // Each one counts from somewhere else.
+                    let number = self.room.count.fetch_add(1, Relaxed) as u32 + [5000, 0][place];
+                    let key = self.room.orders[place].key.swap(false, Relaxed) || step == 0;
+                    let size = (place as u32, 720);
+                    self.room.send(place, &Packet { size, after: number.saturating_sub(2), ..packet(number, key) });
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+
+        fn sees(&self) -> Vec<(usize, bool)> {
+            self.room.watchers().iter().map(|w| (w.sees, w.picked)).collect()
+        }
+
+        fn watched(&self) -> [bool; 2] {
+            self.room.orders.each_ref().map(|o| o.watched.load(Relaxed))
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn everyone_sees_what_is_shown_and_only_what_they_picked_otherwise() {
+        let rig = Rig::new(4).await;
+        rig.room.put(0, "Glider".into());
+        let (mut tom, mut anna) = (Seer::new(&rig).await, Seer::new(&rig).await);
+        rig.play().await;
+        assert_eq!((tom.saw(), anna.saw()), (vec![0], vec![0]));
+        // With one thing there is nothing to say, and nothing to swap.
+        assert!(rig.room.swap().is_none() && *tom.told() == Offer::default());
+
+        // The other one is not made while nobody sees it, and they do not learn that it is there.
+        rig.room.put(1, "Browser".into());
+        rig.play().await;
+        assert_eq!((tom.saw(), rig.watched()), (vec![0], [true, false]));
+        assert_eq!(*tom.told(), Offer::default());
+        // Choosing is off, so nothing comes of it.
+        tom.shared.choose(Some(1));
+        rig.play().await;
+        assert_eq!((tom.saw(), rig.sees()), (vec![0], vec![(0, false); 2]));
+
+        assert_eq!(anna.saw(), [0]);
+        assert_eq!(rig.room.swap().unwrap(), "Browser");
+        rig.play().await;
+        assert_eq!((tom.saw(), anna.saw(), rig.watched()), (vec![1], vec![1], [false, true]));
+        assert_eq!((tom.told().names.clone(), tom.offer.shown), ([None, Some("Browser".into())], 1));
+
+        // Now they may. The sound goes with the picture.
+        rig.room.let_choose(true);
+        rig.play().await;
+        assert!(tom.told().is_open());
+        anna.shared.choose(Some(0));
+        rig.play().await;
+        anna.saw();
+        rig.play().await;
+        assert_eq!((tom.saw(), anna.saw(), rig.watched()), (vec![1], vec![0], [true, true]));
+        assert_eq!((anna.told().pick, rig.sees()), (Some(0), vec![(1, false), (0, true)]));
+        // Swapping does not move whoever picked.
+        rig.room.swap().unwrap();
+        rig.room.swap().unwrap();
+        rig.play().await;
+        assert_eq!((tom.saw(), anna.saw()), (vec![1], vec![0]));
+        // They can go back to following.
+        anna.shared.choose(None);
+        rig.play().await;
+        anna.saw();
+        rig.play().await;
+        assert_eq!((anna.saw(), rig.watched()), (vec![1], [false, true]));
+
+        // Switched off, everybody sees the same at once.
+        anna.shared.choose(Some(0));
+        rig.play().await;
+        assert_eq!(rig.sees(), [(1, false), (0, true)]);
+        rig.room.let_choose(false);
+        assert_eq!((rig.sees(), rig.watched()), (vec![(1, false); 2], [false, true]));
+        rig.play().await;
+        assert!(!anna.told().is_open());
+        assert_eq!(anna.offer.names[0], None);
+
+        // What is on show closes, and the other one takes over. It goes on even if it is the last one.
+        rig.room.let_choose(true);
+        anna.shared.choose(Some(1));
+        rig.play().await;
+        tom.saw();
+        assert_eq!(rig.room.clear(1).unwrap(), ("Browser".into(), Some(("Glider".into(), true))));
+        rig.play().await;
+        assert_eq!((tom.saw(), rig.sees()), (vec![0], vec![(0, false); 2]));
+        assert_eq!(rig.room.clear(0).unwrap(), ("Glider".into(), None));
+        assert!(rig.room.clear(0).is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sound_goes_only_to_those_who_see_what_it_belongs_to() {
+        let rig = Rig::new(2).await;
+        rig.room.put(0, "Glider".into());
+        rig.room.put(1, "Browser".into());
+        let session = rig.door(CODE, false).await.join().await.unwrap();
+        rig.settled().await;
+        rig.room.send_sound(1, Bytes::from_static(b"secret"));
+        rig.room.send_sound(0, Bytes::from_static(b"glider"));
+        assert_eq!(session.connection.read_datagram().await.unwrap(), &b"glider"[..]);
+        rig.room.swap().unwrap();
+        rig.room.send_sound(0, Bytes::from_static(b"old"));
+        rig.room.send_sound(1, Bytes::from_static(b"browser"));
+        assert_eq!(session.connection.read_datagram().await.unwrap(), &b"browser"[..]);
+        assert!(rig.room.orders[0].sound().is_none() && rig.room.orders[1].sound().is_some());
+    }
+
+    /// A soundboard, with what each viewer is told about it.
+    struct Listener {
+        shared: Shared,
+        heard: std::sync::mpsc::Receiver<Event>,
+        viewer: u64,
+        _frames: std::sync::mpsc::Receiver<Packet>,
+    }
+
+    impl Listener {
+        /// Comes with the code, or as this friend.
+        async fn new(rig: &Rig, friend: Option<&Friend>) -> Self {
+            let pairs = friend.map(|f| [f.known(false)].into());
+            let mut session = rig.door(CODE, false).await.paired(pairs).join().await.unwrap();
+            let ((tell, heard), (give, frames)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+            let tell = Mutex::new(tell);
+            let shared = Shared::new(false, Arc::new(move |event| _ = tell.lock().unwrap().send(event)));
+            tokio::spawn({
+                let shared = shared.clone();
+                async move { watch::receive(&mut session, &give, &shared).await }
+            });
+            rig.settled().await;
+            let viewer = rig.room.members.lock().unwrap().last().unwrap().id;
+            Self { shared, heard, viewer, _frames: frames }
+        }
+
+        /// What came about sounds since the last time.
+        async fn news(&self) -> Vec<String> {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let words = |event| match event {
+                Event::Buttons(b) => {
+                    let all = b.all.iter().map(|b| format!("{}{}", b.label.name, if b.waits { "?" } else { "" }));
+                    let can = [b.on, b.hears, b.plays, b.brings].map(|yes| if yes { "1" } else { "0" }).concat();
+                    Some(format!("{can} {:?}", all.collect::<Vec<_>>()))
+                }
+                Event::Played(p) => Some(format!("{} by {:?}", p.label.name, p.by)),
+                Event::Hushed => Some("hushed".into()),
+                _ => None,
+            };
+            self.heard.try_iter().filter_map(words).collect()
+        }
+    }
+
+    fn some_sounds() -> Sounds {
+        let tone = |seconds: usize| Clip::new(&vec![[0.5; 2]; 48_000 * seconds]).unwrap();
+        let own =
+            |id, name: &str, seconds| crate::jukebox::Own { id, label: clip::Label::new(name, "📢"), clip: tone(seconds) };
+        Sounds { on: true, friends_play: true, own: vec![own(1, "Long", 5), own(2, "Short", 1)], gifts: vec![], volume: 0 }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn everybody_hears_a_sound_and_who_played_it_until_it_is_cut_off() {
+        let (tell, events) = std::sync::mpsc::channel();
+        let tell = Mutex::new(tell);
+        let rig = Rig::with(4, Guests::ask(4).telling(Arc::new(move |event| _ = tell.lock().unwrap().send(event)))).await;
+        let friend = friend("anna");
+        rig.room.recognise(std::slice::from_ref(&Friend { ask: false, ..friend.clone() }));
+        rig.room.sounds(some_sounds());
+        let theirs = Friend { first: !friend.first, ..friend.clone() };
+        let anna = Listener::new(&rig, Some(&theirs)).await;
+        let (ben, ()) = tokio::join!(Listener::new(&rig, None), rig.answer(true));
+        assert_eq!(anna.news().await, [r#"1111 ["Long", "Short"]"#]);
+        // Ben has the code and nothing else.
+        assert_eq!(ben.news().await, ["1100 []"]);
+        ben.shared.play(1);
+        assert!(ben.news().await.is_empty());
+
+        anna.shared.play(1);
+        assert_eq!(
+            (anna.news().await, ben.news().await),
+            (vec!["Long by You".into()], vec!["Long by Friend(\"anna\")".to_string()])
+        );
+        assert_eq!(rig.room.soundboard().now.unwrap().viewer, Some(anna.viewer));
+        // Nothing else plays meanwhile, and Ben cannot end it.
+        rig.room.play(None, 2);
+        ben.shared.play(1);
+        assert!(ben.news().await.is_empty());
+        rig.room.let_play(Some(anna.viewer), false);
+        assert_eq!(anna.news().await, ["1100 []", "hushed"]);
+        assert_eq!(ben.news().await, ["hushed"]);
+        assert!(rig.room.soundboard().now.is_none());
+
+        // Only one of them hears the next one. It ends by itself.
+        rig.room.let_hear(Some(anna.viewer), false);
+        rig.room.play(None, 2);
+        assert_eq!((anna.news().await, ben.news().await), (vec!["1000 []".to_string()], vec!["Short by Host".to_string()]));
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(rig.room.soundboard().now.is_none() && !rig.room.soundboard().wait.is_zero());
+
+        // Off is off, at once.
+        rig.room.let_play(Some(ben.viewer), true);
+        assert_eq!(ben.news().await, [r#"1110 ["Long", "Short"]"#]);
+        ben.shared.play(1);
+        assert_eq!(ben.news().await, ["Long by You"]);
+        rig.room.sounds(Sounds { on: false, ..some_sounds() });
+        assert_eq!(ben.news().await, ["0000 []", "hushed"]);
+        ben.shared.play(1);
+        rig.room.play(None, 1);
+        assert!(ben.news().await.is_empty() && rig.room.soundboard().now.is_none());
+        // Whoever shares is told each time.
+        let told = events.try_iter().filter(|e| matches!(e, Event::Played(_) | Event::Hushed)).count();
+        assert_eq!(told, 6);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_pause_ends_a_sound_and_none_begins_during_one() {
+        let rig = Rig::new(1).await;
+        rig.room.sounds(some_sounds());
+        let ben = Listener::new(&rig, None).await;
+        ben.news().await;
+        rig.room.play(None, 1);
+        assert_eq!(ben.news().await, ["Long by Host"]);
+        rig.room.pausing.pause();
+        assert_eq!(ben.news().await, ["hushed"]);
+        rig.room.let_play(None, true);
+        ben.news().await;
+        ben.shared.play(2);
+        assert!(ben.news().await.is_empty());
+        rig.room.pausing.pause();
+        ben.shared.play(2);
+        assert_eq!(ben.news().await, ["Short by You"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn only_paired_friends_can_bring_a_sound_and_somebody_has_to_allow_it() {
+        let (tell, events) = std::sync::mpsc::channel();
+        let tell = Mutex::new(tell);
+        let tell = Arc::new(move |event| {
+            if let Event::Brought(gift) = event {
+                _ = tell.lock().unwrap().send(gift);
+            }
+        });
+        let rig = Rig::with(4, Guests::anyone(100).telling(tell)).await;
+        rig.room.sounds(some_sounds());
+        let (label, clip) = (clip::Label::new("Door bell", "🔔"), some_sounds().own[1].clip.clone());
+        let ben = Listener::new(&rig, None).await;
+        rig.room.let_play(Some(ben.viewer), true);
+        ben.shared.bring(&label, &clip);
+        ben.news().await;
+        assert!(events.try_recv().is_err());
+
+        // Whoever is recognised as a friend later in the share is one from the next time they come.
+        rig.room.members.lock().unwrap()[0].friend = Some(("ben".into(), "tag of ben".into()));
+        rig.room.let_play(None, true);
+        assert_eq!(ben.news().await, [r#"1111 ["Long", "Short"]"#]);
+        ben.shared.bring(&label, &clip);
+        let gift = events.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert_eq!((gift.tag.as_str(), &gift.label, gift.clip.length()), ("tag of ben", &label, clip.length()));
+        assert_eq!(gift.print, clip::print(&clip.to_bytes()));
+        let with = |allowed| {
+            let (friend, label, clip) = (gift.tag.clone(), gift.label.clone(), gift.clip.clone());
+            Sounds { gifts: vec![crate::jukebox::Gift { id: 9, friend, label, clip, allowed }], ..some_sounds() }
+        };
+        rig.room.sounds(with(false));
+        assert_eq!(ben.news().await, [r#"1111 ["Door bell?", "Long", "Short"]"#]);
+        ben.shared.play(9);
+        assert!(ben.news().await.is_empty());
+        rig.room.sounds(with(true));
+        assert_eq!(ben.news().await, [r#"1111 ["Door bell", "Long", "Short"]"#]);
+        ben.shared.play(9);
+        assert_eq!(ben.news().await, ["Door bell by You"]);
+        rig.room.sounds(some_sounds());
+        assert_eq!(ben.news().await, [r#"1111 ["Long", "Short"]"#, "hushed"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_slow_pc_makes_fewer_pictures_of_what_fewer_friends_watch() {
+        let (tell, events) = std::sync::mpsc::channel();
+        let tell = Mutex::new(tell);
+        let tell = Arc::new(move |event| {
+            if let Event::Calmer(what) = event {
+                _ = tell.lock().unwrap().send(what);
+            }
+        });
+        let rig = Rig::with(4, Guests::anyone(100).telling(tell)).await;
+        rig.room.put(0, "Glider".into());
+        rig.room.put(1, "Browser".into());
+        rig.room.let_choose(true);
+        let watching = [Seer::new(&rig).await, Seer::new(&rig).await, Seer::new(&rig).await];
+        let calm = || rig.room.orders.each_ref().map(|o| o.calm.load(Relaxed));
+        watching[0].shared.choose(Some(1));
+        rig.play().await;
+        rig.room.weigh(true, false);
+        assert_eq!((calm(), events.try_recv().ok()), ([false, false], None));
+        rig.room.weigh(true, true);
+        assert_eq!((calm(), events.recv().unwrap()), ([false, true], Some("Browser".into())));
+        // It stays like that, also when more friends want it. Going back and forth would be worse.
+        watching[1].shared.choose(Some(1));
+        rig.play().await;
+        rig.room.weigh(true, true);
+        assert_eq!((calm(), events.try_recv().ok()), ([false, true], None));
+        rig.room.weigh(false, false);
+        assert_eq!((calm(), events.recv().unwrap()), ([false, false], None));
+        rig.room.weigh(true, true);
+        assert_eq!((calm(), events.recv().unwrap()), ([true, false], Some("Glider".into())));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1053,11 +1857,11 @@ mod tests {
         rig.settled().await;
         let each = rig.room.part();
         assert!(2 * (each + Quality::suits(each).cost()) < 12_000_000);
-        assert!(rig.room.orders.bitrate.load(Relaxed) <= each);
+        assert!(rig.room.orders[0].bitrate.load(Relaxed) <= each);
         // So little that sound has to fit in as well.
         rig.room.limit_upload(Some(4_000_000));
         tokio::time::sleep(Duration::from_millis(300)).await;
-        assert!(rig.room.orders.bitrate.load(Relaxed) < 2_000_000);
+        assert!(rig.room.orders[0].bitrate.load(Relaxed) < 2_000_000);
         assert!(rig.room.members.lock().unwrap().iter().all(|m| m.want.unwrap() < 2_000_000));
         second.connection.close(VarInt::from_u32(0), b"");
         rig.room.limit_upload(None);
@@ -1070,13 +1874,13 @@ mod tests {
         let (can, cannot) = (rig.door(CODE, true).await, rig.door(CODE, false).await);
         let _first = can.join().await.unwrap();
         rig.settled().await;
-        assert!(rig.room.orders.av1.load(Relaxed));
+        assert!(rig.room.orders[0].av1.load(Relaxed));
         let second = cannot.join().await.unwrap();
         rig.settled().await;
-        assert!(!rig.room.orders.av1.load(Relaxed));
+        assert!(!rig.room.orders[0].av1.load(Relaxed));
         second.connection.close(VarInt::from_u32(0), b"");
         tokio::time::sleep(Duration::from_millis(200)).await;
-        assert!(rig.room.orders.av1.load(Relaxed));
+        assert!(rig.room.orders[0].av1.load(Relaxed));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1144,9 +1948,9 @@ mod tests {
         while rig.room.guests.question().is_none() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        rig.room.send(&packet(1, true));
-        rig.room.send_sound(Bytes::from_static(b"sound"));
-        assert!(rig.room.members.lock().unwrap().is_empty() && !rig.room.orders.watched.load(Relaxed));
+        rig.room.send(0, &packet(1, true));
+        rig.room.send_sound(0, Bytes::from_static(b"sound"));
+        assert!(rig.room.members.lock().unwrap().is_empty() && !rig.room.orders[0].watched.load(Relaxed));
         tokio::select! {
             _ = connection.accept_uni() => panic!("got a picture"),
             _ = connection.read_datagram() => panic!("got sound"),
@@ -1325,12 +2129,12 @@ mod tests {
         let rig = Rig::new(1).await;
         let session = rig.door(CODE, false).await.join().await.unwrap();
         rig.settled().await;
-        assert!(rig.room.orders.sound().is_some());
-        rig.room.orders.pause();
-        assert!(rig.room.orders.sound().is_none());
-        rig.room.send_sound(Bytes::from_static(b"secret"));
-        rig.room.orders.pause();
-        rig.room.send_sound(Bytes::from_static(b"fine"));
+        assert!(rig.room.orders[0].sound().is_some());
+        rig.room.pausing.pause();
+        assert!(rig.room.orders[0].sound().is_none());
+        rig.room.send_sound(0, Bytes::from_static(b"secret"));
+        rig.room.pausing.pause();
+        rig.room.send_sound(0, Bytes::from_static(b"fine"));
         assert_eq!(session.connection.read_datagram().await.unwrap(), &b"fine"[..]);
     }
 
@@ -1374,8 +2178,8 @@ mod tests {
         // Only one of the two takes a seat, and leaving the other does not end the share.
         first.close(VarInt::from_u32(0), b"");
         rig.settled().await;
-        assert!(rig.room.orders.av1.load(Relaxed));
-        rig.room.send_sound(Bytes::from_static(b"sound"));
+        assert!(rig.room.orders[0].av1.load(Relaxed));
+        rig.room.send_sound(0, Bytes::from_static(b"sound"));
         assert_eq!(session.connection.read_datagram().await.unwrap(), &b"sound"[..]);
     }
 
@@ -1421,6 +2225,31 @@ mod tests {
         assert_eq!(Bye::from(&session.connection), Some(Bye::Again));
         assert_eq!(room.members.lock().unwrap().len(), 2);
         assert!(room.guests.question().is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn whoever_the_share_is_for_gets_in_without_a_question_and_nobody_else_does() {
+        let (anna, ben) = (friend("anna"), friend("ben"));
+        let room = Room::new(FORMAT, 2, false, Guests::ask(2));
+        room.ask_about_all(true);
+        let (at_anna, id) = paired(&anna, &room).await;
+        let (at_ben, _) = paired(&ben, &room).await;
+        room.expect(id);
+        let session = paired_door(&anna, &at_anna).await.join().await.unwrap();
+        assert!(room.guests.question().is_none());
+        let door = paired_door(&ben, &at_ben).await;
+        let waits = tokio::spawn(async move { door.join().await.is_ok() });
+        let asked = async {
+            while room.guests.question().is_none() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        timeout(Duration::from_secs(5), asked).await.expect("a question about Ben");
+        waits.abort();
+        // Removed is removed, also for them.
+        room.remove(id);
+        session.connection.closed().await;
+        assert!(paired_door(&anna, &at_anna).await.join().await.is_err());
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1680,8 +2509,8 @@ mod tests {
         say.write_all(&rig.secrets.proof(&silent).unwrap()).await.unwrap();
         say.write_all(&[1]).await.unwrap();
 
-        rig.room.orders.watched.store(true, Relaxed);
-        rig.room.send(&packet(0, true));
+        rig.room.orders[0].watched.store(true, Relaxed);
+        rig.room.send(0, &packet(0, true));
         for connection in [&empty, &short, &replay, &silent] {
             timeout(PATIENCE * 2, got_nothing(connection)).await.expect("the host never hung up");
         }

@@ -1,9 +1,12 @@
-//! What is set once and kept, whatever is shared. Each share has choices of its own, see picks.rs.
+//! What is set once and kept, whatever is shared. Each share has choices of its own, see manner.rs.
+use crate::manner::{Kept, Manner, Thing};
+use anyhow::Result;
 use beam::engine::{App, DISCORD};
 use beam::net::Net;
 use beam::nudge::Hello;
 use beam::pause::Key;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 /// The programs that friends talk in, and what their files are called. Whatever they start belongs to them.
 pub const VOICES: [(&str, App); 9] = [
@@ -44,6 +47,11 @@ pub fn is_answer(key: Key) -> bool {
     ANSWERS.contains(&key)
 }
 
+/// What stands for a friend, see `Friend::tag`.
+fn is_tag(text: &str) -> bool {
+    text.len() == 16 && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     /// Our windows stay visible to whatever captures the screen, also while a monitor is shared.
@@ -55,9 +63,29 @@ pub struct Settings {
     /// Who hears of a private share. By what Tailscale calls them, and without their names.
     pub hello: Hello,
     pub upload: u32,
+    /// How things are shared of which nothing else is known.
+    pub usual: Manner,
+    /// Programs come back with what was chosen for them the last time, which is in `kept`.
+    pub remember: bool,
+    pub kept: Kept,
     /// One of `VOICES`.
     pub voice: usize,
+    /// Pauses while nobody is at this PC.
+    pub away: bool,
+    /// Viewers see a GIF of one's own during a pause, see live/rest.rs.
+    pub gif: bool,
+    /// Friends may choose which of two things to see.
+    pub choose: bool,
+    /// The soundboard: whether there is one, whether paired friends may play it, and how loud it is here, in percent.
+    pub board: bool,
+    pub friends_play: bool,
+    pub ear: u32,
+    /// Whether we hear that of a friend, and how loud.
+    pub hear_board: bool,
+    pub board_volume: u32,
     pub pause: Key,
+    /// Swaps two things.
+    pub swap: Key,
     /// None is as Windows.
     pub light: Option<bool>,
     /// Closing the window leaves the app beside the clock.
@@ -70,6 +98,15 @@ pub struct Settings {
     pub tell: bool,
     /// We want to be told.
     pub hear: bool,
+    /// Friends can ask to see this screen, and we can ask them. `offered` is whether the first page has said so.
+    pub asks: bool,
+    pub offered: bool,
+    /// Those who cannot ask all the same. By their tags, like `volumes`.
+    pub not_from: BTreeSet<String>,
+    /// How questions from friends come: in the corner of the screen, with a sound, and over full-screen games too.
+    pub corner: bool,
+    pub corner_sound: bool,
+    pub corner_games: bool,
     /// Empty for n0's.
     pub relay: String,
     /// Asks now and then whether there is a newer version. None is before the first page has asked about it.
@@ -91,14 +128,32 @@ impl Default for Settings {
             ask_all: true,
             hello: Hello::Everyone,
             upload: 0,
+            usual: Manner::default(),
+            remember: true,
+            kept: Kept::default(),
             voice: 0,
+            away: true,
+            gif: false,
+            choose: false,
+            board: true,
+            friends_play: true,
+            ear: 30,
+            hear_board: true,
+            board_volume: 60,
             pause: Key::USUAL,
+            swap: Key::SWAP,
             light: None,
             tray: true,
             explained: false,
             start: false,
             tell: false,
             hear: false,
+            asks: false,
+            offered: false,
+            not_from: BTreeSet::new(),
+            corner: true,
+            corner_sound: false,
+            corner_games: true,
             relay: String::new(),
             updates: None,
             language: None,
@@ -119,7 +174,39 @@ impl Settings {
         (self.upload > 0).then_some(self.upload as u64 * 1_000_000)
     }
 
-    pub fn write(&self) -> String {
+    /// What this was shared with the last time, unless nothing is to be remembered.
+    pub fn last(&self, thing: &Thing) -> Option<Manner> {
+        self.kept.of(thing).filter(|_| self.remember)
+    }
+
+    /// It is shared like this now.
+    pub fn note(&mut self, thing: &Thing, manner: Manner) {
+        if self.remember {
+            self.kept.note(thing, manner, &self.usual);
+        }
+    }
+
+    /// Where the app keeps what is this user's.
+    pub fn place(name: &str) -> Option<PathBuf> {
+        Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("beam").join(name))
+    }
+
+    fn file() -> Option<PathBuf> {
+        Self::place("app.txt")
+    }
+
+    pub fn load() -> Self {
+        Self::file().and_then(|f| std::fs::read_to_string(f).ok()).map_or_else(Self::default, |text| Self::read_all(&text))
+    }
+
+    /// Losing them would do no harm.
+    pub fn save(&self) -> Result<()> {
+        let Some(file) = Self::file() else { return Ok(()) };
+        std::fs::create_dir_all(file.parent().unwrap_or(&file))?;
+        Ok(std::fs::write(file, self.write())?)
+    }
+
+    fn write(&self) -> String {
         let Self { visible, private, ask_all, upload, voice, pause, light, tray, explained, start, tell, hear, relay, .. } = self;
         let theme = light.map_or("windows", |l| if l { "light" } else { "dark" });
         let voice = VOICES[*voice].0;
@@ -127,23 +214,39 @@ impl Settings {
             "visible {visible}\nprivate {private}\nask {ask_all}\nupload {upload}\nvoice {voice}\npause {pause}\ntheme {theme}\n"
         );
         text += &format!("tray {tray}\nexplained {explained}\nstart {start}\ntell {tell}\nhear {hear}\n");
+        text += &format!("away {}\ngif {}\nchoose {}\nswap {}\n", self.away, self.gif, self.choose, self.swap);
+        text += &format!("board {}\nboard-friends {}\near {}\n", self.board, self.friends_play, self.ear);
+        text += &format!("hear-board {}\nboard-volume {}\n", self.hear_board, self.board_volume);
+        text += &format!("asks {}\noffered {}\n", self.asks, self.offered);
+        text += &format!("corner {}\ncorner-sound {}\ncorner-games {}\n", self.corner, self.corner_sound, self.corner_games);
         let updates = self.updates.map(|on| format!("updates {on}\n"));
         let language = self.language.map(|n| format!("language {}\n", LANGUAGES[n].0));
         let relay = (!relay.is_empty()).then(|| format!("relay {relay}\n"));
         let keys = [("open", self.open_key), ("mute", self.mute_key)];
         let keys = keys.into_iter().filter_map(|(name, key)| Some(format!("{name} {}\n", key?)));
         let volumes = self.volumes.iter().map(|(tag, percent)| format!("volume {tag} {percent}\n"));
+        let not_from = self.not_from.iter().map(|tag| format!("not-from {tag}\n"));
         let hello = match &self.hello {
             Hello::Everyone => "all".into(),
             Hello::Only(ids) => format!("only {}", ids.join(" ")),
         };
-        text += &format!("hello {}\n", hello.trim_end());
-        text.extend(updates.into_iter().chain(language).chain(relay).chain(keys).chain(volumes));
-        text
+        text += &format!("hello {}\nremember {}\nusual {}\n", hello.trim_end(), self.remember, self.usual.write());
+        text.extend(updates.into_iter().chain(language).chain(relay).chain(keys).chain(volumes).chain(not_from));
+        text + &self.kept.write()
+    }
+
+    fn read_all(text: &str) -> Self {
+        let mut all = Self::default();
+        text.lines().for_each(|line| all.read(line));
+        // Somebody may have had these keys for something else before there was anything to swap.
+        if [Some(all.pause), all.open_key, all.mute_key].contains(&Some(all.swap)) {
+            all.swap = Key { shift: true, ..Key::SWAP };
+        }
+        all
     }
 
     /// Takes over one line, if it makes sense.
-    pub fn read(&mut self, line: &str) {
+    fn read(&mut self, line: &str) {
         let Some((name, value)) = line.split_once(' ') else { return };
         match name {
             "visible" => self.visible = value == "true",
@@ -158,14 +261,36 @@ impl Settings {
                     _ => Hello::Everyone,
                 }
             }
+            "usual" => {
+                let how = value.split_once(' ').and_then(|(sound, how)| Manner::read(sound, how));
+                self.usual = how.unwrap_or_default();
+            }
+            "remember" => self.remember = value != "false",
+            "kept" => self.kept.read(value),
             "upload" => self.upload = value.parse().ok().filter(|u| UPLOADS.contains(u)).unwrap_or(0),
             "voice" => self.voice = VOICES.iter().position(|v| v.0 == value).unwrap_or(0),
             "pause" => self.pause = value.parse().ok().filter(|k| !is_answer(*k)).unwrap_or(Key::USUAL),
+            "swap" => self.swap = value.parse().ok().filter(|k| !is_answer(*k)).unwrap_or(Key::SWAP),
+            "choose" => self.choose = value == "true",
+            "board" => self.board = value != "false",
+            // Only a clear yes lets others do something here.
+            "board-friends" => self.friends_play = value == "true",
+            "ear" => self.ear = value.parse().ok().filter(|v| *v <= 100).unwrap_or(30),
+            "hear-board" => self.hear_board = value != "false",
+            "board-volume" => self.board_volume = value.parse().ok().filter(|v| *v <= 100).unwrap_or(60),
             "tray" => self.tray = value != "false",
+            "away" => self.away = value != "false",
+            "gif" => self.gif = value == "true",
             "explained" => self.explained = value == "true",
             "start" => self.start = value == "true",
             "tell" => self.tell = value == "true",
             "hear" => self.hear = value == "true",
+            "asks" => self.asks = value == "true",
+            "offered" => self.offered = value == "true",
+            "not-from" if is_tag(value) => _ = self.not_from.insert(value.into()),
+            "corner" => self.corner = value != "false",
+            "corner-sound" => self.corner_sound = value == "true",
+            "corner-games" => self.corner_games = value != "false",
             "updates" => self.updates = Some(value == "true"),
             "language" => self.language = LANGUAGES.iter().position(|l| l.0 == value),
             "relay" if is_relay(value) => self.relay = value.into(),
@@ -173,7 +298,6 @@ impl Settings {
             "mute" => self.mute_key = value.parse().ok().filter(|k| !is_answer(*k)),
             "volume" => {
                 let one = value.split_once(' ').and_then(|(tag, percent)| Some((tag, percent.parse().ok()?)));
-                let is_tag = |tag: &str| tag.len() == 16 && tag.bytes().all(|b| b.is_ascii_hexdigit());
                 if let Some((tag, percent @ 0..=100)) = one.filter(|(tag, _)| is_tag(tag)) {
                     self.volumes.insert(tag.into(), percent);
                 }
@@ -189,9 +313,30 @@ mod tests {
     use super::*;
 
     fn read(text: &str) -> Settings {
+        Settings::read_all(text)
+    }
+
+    #[test]
+    fn nothing_is_remembered_while_that_is_off() {
+        let (editor, quiet) = (Thing::program("Editor"), Manner { sound: false, ..Default::default() });
         let mut settings = Settings::default();
-        text.lines().for_each(|line| settings.read(line));
-        settings
+        settings.note(&editor, quiet);
+        assert_eq!(settings.last(&editor), Some(quiet));
+        settings.remember = false;
+        assert_eq!(settings.last(&editor), None, "it starts as usual");
+        settings.note(&editor, Manner::default());
+        settings.note(&Thing::Monitor(1), quiet);
+        assert_eq!(settings.kept.all().len(), 1, "nothing new is kept, and nothing is lost");
+        settings.remember = true;
+        assert_eq!(settings.last(&editor), Some(quiet));
+    }
+
+    #[test]
+    fn who_can_watch_is_never_written_down() {
+        let text = Settings { visible: true, ..Default::default() }.write();
+        assert!(!text.lines().any(|l| l.starts_with("friends") || l.starts_with("people")), "{text}");
+        // An older beam did, and also kept whatever was shared last.
+        assert_eq!(read("friends true\npeople 7\nsound false\nquality 2\ntune 60 0 16"), Settings::default());
     }
 
     #[test]
@@ -205,14 +350,32 @@ mod tests {
                 ask_all: voice % 2 == 0,
                 hello: Hello::Only(["17", "4132091516275892"].iter().take(voice % 3).map(|id| id.to_string()).collect()),
                 upload: 20,
+                usual: Manner { sound: voice % 2 == 0, quality: voice % 4, tune: None },
+                remember: voice % 2 == 0,
+                kept: Kept::default(),
                 voice,
+                away: voice % 2 == 0,
+                gif: voice % 2 == 1,
+                choose: voice % 2 == 0,
+                board: voice % 2 == 1,
+                friends_play: voice % 2 == 0,
+                ear: voice as u32,
+                hear_board: voice % 2 == 0,
+                board_volume: 100 - voice as u32,
                 pause,
+                swap: "Ctrl+Shift+F8".parse().unwrap(),
                 light: Some(voice % 2 == 0),
                 tray: false,
                 explained: true,
                 start: true,
                 tell: true,
                 hear: true,
+                asks: voice % 2 == 1,
+                offered: voice % 2 == 0,
+                not_from: ["fedcba9876543210".to_string()].into(),
+                corner: voice % 2 == 0,
+                corner_sound: voice % 2 == 1,
+                corner_games: voice % 2 == 0,
                 relay: "https://relay.example.org/".into(),
                 updates: Some(voice % 2 == 0),
                 language: Some(voice % LANGUAGES.len()),
@@ -229,6 +392,14 @@ mod tests {
             "voice nothing",
             "pause P",
             "pause Ctrl+Alt+Y",
+            "swap S",
+            "swap Ctrl+Alt+N",
+            "choose maybe",
+            "board maybe",
+            "ear 101",
+            "ear loud",
+            "hear-board maybe",
+            "board-volume -1",
             "theme pink",
             "private",
             "private 1",
@@ -241,12 +412,28 @@ mod tests {
             "volume 0123456789abcdef 900",
             "volume 0123456789abcdef",
             "tray maybe",
+            "asks maybe",
+            "not-from Anna",
+            "corner maybe",
+            "corner-sound maybe",
+            "corner-games maybe",
+            "usual",
+            "usual on 7",
+            "remember maybe",
+            "kept on 0 window Mail",
             "hello",
             "hello anna",
             "hello all 17",
         ] {
             assert_eq!(read(text), Settings::default(), "{text}");
         }
+    }
+
+    #[test]
+    fn keys_that_somebody_has_chosen_already_stay_theirs() {
+        let settings = read("mute Ctrl+Alt+S");
+        assert_eq!((settings.mute_key, settings.swap), (Some(Key::SWAP), "Ctrl+Alt+Shift+S".parse().unwrap()));
+        assert_eq!(read("mute Ctrl+Alt+S\nswap Ctrl+Shift+F8").swap, "Ctrl+Shift+F8".parse().unwrap());
     }
 
     /// What stands between the quotes behind each of these, as it is written there.

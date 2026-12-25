@@ -1,5 +1,7 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
+import { Both, Offers } from "two.slint";
+import { Board } from "board.slint";
 import { Words, Small, Button, IconButton, Slider, Tip } from "widgets.slint";
 
 // Everything there is to do while watching. Always dark, in both themes, because it lies on a picture.
@@ -13,6 +15,8 @@ export component Controls inherits Rectangle {
     in property <bool> leaving;
     // The video is in its small window. That is on top anyway, and has no room for everything.
     in property <bool> small;
+    // The sounds are above it.
+    in-out property <bool> tray;
     callback leave;
     callback mini;
     callback fullscreen;
@@ -27,8 +31,10 @@ export component Controls inherits Rectangle {
         spacing: 4px;
         VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: root.muted ? Icons.muted : Icons.speaker; ink: root.ink; under: root.under; name: root.muted ? @tr("Sound on (M)") : @tr("Mute (M)"); clicked => { root.muted = !root.muted; } } }
         if !root.small: VerticalLayout { alignment: center; Slider { name: @tr("Volume"); ink: root.muted ? #8a8a93 : root.ink; under: root.under; value <=> root.volume; } }
+        if !root.small && Board.on: VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: Icons.sounds; on: root.tray; ink: root.ink; under: root.under; name: @tr("Sounds"); clicked => { root.tray = !root.tray; } } }
         Rectangle { width: root.small ? 4px : 12px; }
         Words { accessible-live-region: AccessibleLiveness.polite; text: root.leaving ? @tr("Press Esc again to stop watching") : root.who; color: root.ink; horizontal-stretch: 1; overflow: elide; }
+        if !root.small && Both.offered.length > 0: Offers { ink: root.ink; under: root.under; narrow: root.width < 900px; }
         if !root.small: VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: Icons.figures; on: root.show-figures; ink: root.ink; under: root.under; name: @tr("Figures (S)"); clicked => { root.show-figures = !root.show-figures; } } }
         if !root.small: VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: Icons.pin; on: root.on-top; ink: root.ink; under: root.under; name: @tr("Always on top"); clicked => { root.on-top = !root.on-top; } } }
         VerticalLayout { alignment: center; IconButton { tip: Tip.above; room: 132px; icon: root.small ? Icons.expand : Icons.mini; ink: root.ink; under: root.under; name: root.small ? @tr("Normal window (P)") : @tr("Mini player (P)"); clicked => { root.mini(); } } }

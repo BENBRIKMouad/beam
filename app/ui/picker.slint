@@ -2,19 +2,28 @@ import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Crew, Hello } from "hello.slint";
 import { Wish } from "settings.slint";
+import { Say } from "trouble.slint";
+import { Both, Pair, Badge } from "two.slint";
+import { Board } from "board.slint";
 import { Cover, Words, Silent, Small, Title, Button, IconButton, Kind, Field, Press, Choice, Switch, Along } from "widgets.slint";
 
-export struct Source { id: string, name: string, program: string, size: string, picture: image, icon: image, monitor: bool }
+export struct Source { id: string, name: string, program: string, size: string, picture: image, icon: image, monitor: bool, taken: int }
+
+// How sound and quality stand to what is remembered: nothing to say, as the last time, new, or as usual again.
+export enum Before { plain, last, new, usual }
 
 component Card inherits Press {
     in property <Source> source;
     in property <bool> chosen;
+    // The first or the second of two things.
+    in property <int> number;
     in property <duration> after;
     property <float> there: 0;
     init => { there = 1; }
     animate there { duration: Theme.travel; delay: root.after; easing: ease-out; }
     name: source.name;
-    about: source.monitor ? @tr("Monitor, {}", source.size) : source.program;
+    about: source.taken > 0 ? @tr("Shared already") : source.monitor ? @tr("Monitor, {}", source.size) : source.program;
+    enabled: source.taken == 0;
     accessible-role: radio-button;
     accessible-checkable: true;
     accessible-checked: chosen;
@@ -41,11 +50,18 @@ component Card inherits Press {
             }
             Rectangle {
                 border-radius: Theme.round;
-                border-width: root.chosen ? 3px : root.hover ? 1px : 0px;
+                border-width: root.chosen || root.number > 0 ? 3px : root.hover ? 1px : 0px;
                 border-color: Theme.text;
                 animate border-width { duration: Theme.quick; easing: ease-out; }
             }
-            if root.chosen: Rectangle {
+            if root.number > 0 || root.source.taken > 0: Badge {
+                x: parent.width - 34px;
+                y: 10px;
+                number: root.number > 0 ? root.number : root.source.taken;
+                loud: self.number == 1;
+            }
+            if root.source.taken > 0: Rectangle { background: Theme.ground.with-alpha(0.5); }
+            if root.chosen && root.number == 0: Rectangle {
                 x: parent.width - 34px;
                 y: 10px;
                 width: 24px;
@@ -108,12 +124,20 @@ export component Picker inherits Rectangle {
     // Over all of them, windows first.
     in-out property <int> chosen: 0;
     in-out property <bool> friends-only;
+    // A paired friend who asked, and whether it is only for them.
+    in property <string> only;
+    in-out property <bool> only-them;
+    in property <bool> only-asked;
     in-out property <int> people: 4;
     // Without it, everyone who has the code gets in. That is for one share only, and takes a second click.
     in-out property <bool> ask: true;
     in-out property <bool> sure;
     in-out property <bool> sound: true;
     in-out property <int> quality: 0;
+    in property <bool> remembers;
+    in property <Before> past;
+    in property <string> program;
+    callback as-usual;
     in property <int> rate: 35;
     // The real numbers behind the quality, and whether they are shown and can be changed.
     in-out property <bool> tune;
@@ -140,23 +164,33 @@ export component Picker inherits Rectangle {
     pure callback types(string) -> bool;
     callback back;
     callback go;
-    property <bool> any: chosen >= 0 && chosen < windows.length + monitors.length;
+    // The first of two can be one that the search does not show now.
+    property <bool> any: Both.first.name != "" || (chosen >= 0 && chosen < windows.length + monitors.length);
+    property <bool> pair: Both.next.name != "";
     property <bool> monitor: chosen >= windows.length;
-    property <string> what: monitor ? monitors[chosen - windows.length].name : windows[chosen].name;
-    property <int> viewers: friends-only ? friend-count : people;
+    property <string> what: pair ? Both.first.name + ", " + Both.next.name : monitor ? monitors[chosen - windows.length].name : windows[chosen].name;
+    property <int> viewers: friends-only ? (only-them ? 1 : friend-count) : people;
     property <int> limit: Wish.uploads[Wish.upload];
     property <length> card: (list.width - 32px) / 3;
     property <length> pitch: card * 9 / 16 + 62px;
 
+    function take(i: int) {
+        if Both.adding {
+            if i != root.chosen { Both.add(i); }
+        } else if i != Both.second {
+            root.chosen = i;
+        }
+    }
+
     function share() {
-        if root.any && (!root.crew || (Hello.usable && (root.friends-only || Hello.ready))) {
+        if root.any && !Both.adding && (!root.crew || (Hello.usable && (root.friends-only || Hello.ready))) {
             if !root.instead && !root.friends-only && !root.ask { root.sure = true; } else { root.go(); }
         }
     }
 
     // Without Tailscale, somebody in the same network can still come.
     function share-near() {
-        if root.any {
+        if root.any && !Both.adding {
             if !root.friends-only && !root.ask { root.sure = true; } else { root.go(); }
         }
     }
@@ -168,7 +202,7 @@ export component Picker inherits Rectangle {
         init => { self.focus(); }
         key-pressed(event) => {
             if event.text == Key.Escape {
-                if root.sure { root.sure = false; } else if Hello.more { root.turn(false, false); } else { root.back(); }
+                if root.sure { root.sure = false; } else if Both.adding { Both.begin(false); } else if Hello.more { root.turn(false, false); } else { root.back(); }
                 return accept;
             }
             if event.modifiers.control || event.modifiers.alt || event.modifiers.meta || !root.types(event.text) {
@@ -192,7 +226,7 @@ export component Picker inherits Rectangle {
                 height: 40px;
                 spacing: 8px;
                 IconButton { icon: Icons.back; name: @tr("Back"); clicked => { root.back(); } }
-                Title { text: root.instead ? @tr("Share what instead?") : @tr("Share what?"); horizontal-stretch: 1; }
+                Title { text: Both.adding || (root.instead && Both.more) ? @tr("And what else?") : root.instead ? @tr("Share what instead?") : @tr("Share what?"); horizontal-stretch: 1; }
                 find := Field { width: 200px; icon: Icons.search; name: @tr("Search"); placeholder: @tr("Search"); text <=> root.search; edited => { root.searched(self.text); } }
             }
             list := Flickable {
@@ -213,9 +247,10 @@ export component Picker inherits Rectangle {
                             source: source;
                             after: min(i, 8) * Theme.step;
                             chosen: root.chosen == i;
-                            clicked => { root.chosen = i; }
+                            number: Both.second == i ? 2 : (root.pair || Both.adding) && root.chosen == i ? 1 : 0;
+                            clicked => { root.take(i); }
                             reached => { list.content-y = Theme.seen(list.content-y, list.height, self.absolute-position.y - body.absolute-position.y, self.height); }
-                            double-clicked => { root.share(); }
+                            double-clicked => { if root.chosen == i { root.share(); } }
                         }
                     }
                     VerticalLayout {
@@ -232,13 +267,19 @@ export component Picker inherits Rectangle {
                             height: root.pitch - 16px;
                             source: source;
                             after: min(root.windows.length + i, 8) * Theme.step;
-                            chosen: root.chosen == root.windows.length + i;
-                            clicked => { root.chosen = root.windows.length + i; }
+                            property <int> place: root.windows.length + i;
+                            chosen: root.chosen == self.place;
+                            number: Both.second == self.place ? 2 : (root.pair || Both.adding) && root.chosen == self.place ? 1 : 0;
+                            clicked => { root.take(self.place); }
                             reached => { list.content-y = Theme.seen(list.content-y, list.height, self.absolute-position.y - body.absolute-position.y, self.height); }
-                            double-clicked => { root.share(); }
+                            double-clicked => { if root.chosen == self.place { root.share(); } }
                         }
                     }
                 }
+            }
+            if !root.instead: VerticalLayout {
+                padding-bottom: 20px;
+                Pair { any: root.any; }
             }
         }
 
@@ -277,8 +318,8 @@ export component Picker inherits Rectangle {
                         horizontal-stretch: 1;
                         wrap: word-wrap;
                         text: (root.sound ? @tr("Sound on") : @tr("Sound off")) + ", "
-                            + (root.tune ? @tr("fine-tuned quality") : root.quality == 0 ? @tr("automatic quality") : root.quality == 1 ? @tr("saves upload")
-                                : root.quality == 2 ? @tr("best motion") : @tr("sharpest text"));
+                            + (root.tune ? @tr("fine-tuned quality") : Say.quality(root.quality))
+                            + (root.past == Before.last ? ", " + @tr("as last time") : "");
                     }
                     VerticalLayout {
                         alignment: center;
@@ -288,7 +329,7 @@ export component Picker inherits Rectangle {
                 if Hello.usable: Button {
                     text: root.friends-only ? @tr("Share with paired friends") : Hello.button();
                     about: root.what;
-                    enabled: root.any && (root.friends-only || Hello.ready);
+                    enabled: root.any && !Both.adding && (root.friends-only || Hello.ready);
                     kind: Kind.main;
                     large: true;
                     clicked => { root.share(); }
@@ -318,18 +359,32 @@ export component Picker inherits Rectangle {
                                 wrap: word-wrap;
                             }
                             if root.instead: Words {
-                                text: @tr("Those who watch stay, and the code stays the same. They see the new picture at once.");
+                                text: !Both.more ? @tr("Those who watch stay, and the code stays the same. They see the new picture at once.")
+                                    : Both.choose ? @tr("Those who watch stay, and the code stays the same. They keep seeing {}, and can choose the new one.", Both.name)
+                                    : @tr("Those who watch stay, and the code stays the same. They keep seeing {}, and do not learn that there is something else until you swap.", Both.name);
+                                wrap: word-wrap;
+                                color: Theme.quiet;
+                            }
+                            if root.instead && !Both.more && Both.there: Words {
+                                text: @tr("{} stays ready.", Both.other.name);
                                 wrap: word-wrap;
                                 color: Theme.quiet;
                             }
                             if !root.instead: Section {
                                 name: @tr("Who can watch");
                                 VerticalLayout {
+                                    if root.only != "": Choice {
+                                        name: @tr("Only {}", root.only);
+                                        note: root.only-asked ? @tr("They asked to see your screen, and get in without a code or a question.") : @tr("They join without a code.");
+                                        on: root.friends-only && root.only-them;
+                                        clicked => { root.friends-only = true; root.only-them = true; }
+                                        reached => { side.show(self.absolute-position.y, self.height); }
+                                    }
                                     if root.friend-count > 0: Choice {
                                         name: @tr("My paired friends");
                                         note: root.crew ? @tr("They join without a code. Each needs an address of their own.") : @tr("They join without a code.");
-                                        on: root.friends-only;
-                                        clicked => { root.friends-only = true; }
+                                        on: root.friends-only && !root.only-them;
+                                        clicked => { root.friends-only = true; root.only-them = false; }
                                         reached => { side.show(self.absolute-position.y, self.height); }
                                     }
                                     if root.friend-count == 0: Small { text: root.ask ? @tr("Anyone you let in, with a code.") : @tr("Anyone who has the code."); wrap: word-wrap; }
@@ -367,6 +422,29 @@ export component Picker inherits Rectangle {
                                     }
                                 }
                             }
+                            // Its place stays, so that nothing moves away under the mouse.
+                            if !root.instead && root.remembers: HorizontalLayout {
+                                height: 24px;
+                                spacing: 8px;
+                                padding-right: -14px;
+                                Small {
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                    text: root.past == Before.last ? @tr("As last time with {}", root.program) : root.past == Before.new ? @tr("Kept once you share") : root.past == Before.usual ? @tr("My usual") : "";
+                                    accessible-live-region: AccessibleLiveness.polite;
+                                }
+                                if root.past != Before.plain: Rectangle {
+                                    width: past.preferred-width;
+                                    past := Button {
+                                        y: (parent.height - self.height) / 2;
+                                        text: root.past == Before.usual ? @tr("As last time") : @tr("My usual");
+                                        said: root.past == Before.usual ? @tr("Sound and quality as last time") : @tr("Sound and quality as usual");
+                                        kind: Kind.bare;
+                                        clicked => { root.as-usual(); }
+                                        reached => { side.show(self.absolute-position.y, self.height); }
+                                    }
+                                }
+                            }
                             if !root.instead: HorizontalLayout {
                                 spacing: 12px;
                                 VerticalLayout {
@@ -375,11 +453,22 @@ export component Picker inherits Rectangle {
                                     Words { text: @tr("Sound"); font-weight: 600; }
                                     Small {
                                         text: !root.sound ? @tr("Nobody hears anything.")
+                                            : root.pair ? @tr("Only of the one on show.")
                                             : root.monitor ? @tr("Everything you hear, except {}.", Wish.voices[Wish.voice]) : @tr("Only this program.");
                                         wrap: word-wrap;
                                     }
                                 }
                                 VerticalLayout { alignment: start; Switch { name: @tr("Sound"); on <=> root.sound; reached => { side.show(self.absolute-position.y, self.height); } } }
+                            }
+                            if !root.instead && Wish.board: HorizontalLayout {
+                                spacing: 12px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+                                    Words { text: @tr("Friends can play sounds"); font-weight: 600; }
+                                    Small { text: @tr("Only paired ones. For this share."); wrap: word-wrap; }
+                                }
+                                VerticalLayout { alignment: start; Switch { name: @tr("Friends can play sounds"); on <=> Board.friends-play; reached => { side.show(self.absolute-position.y, self.height); } } }
                             }
                             if !root.instead: Section {
                                 name: @tr("Quality");
@@ -413,11 +502,12 @@ export component Picker inherits Rectangle {
                     spacing: 12px;
                     if !root.instead: Small {
                         text: root.limit > 0 && root.rate * root.viewers > root.limit ? @tr("Up to {} Mbps of your upload, however many watch. That is the limit in the settings.", root.limit)
+                            : root.pair ? @tr("Two things need no more upload than one: up to {} Mbps, or {} with {} watching.", root.rate, root.rate * root.viewers, root.viewers)
                             : @tr("Up to {} Mbps of your upload, or {} with {} watching.", root.rate, root.rate * root.viewers, root.viewers);
                         wrap: word-wrap;
                     }
                     if root.crew: Button { text: @tr("Done"); large: true; clicked => { root.turn(false, self.focused); } }
-                    if !root.crew: Button { text: root.instead ? @tr("Share this instead") : @tr("Share"); about: root.what; enabled: root.any; kind: Kind.main; large: true; clicked => { root.share(); } }
+                    if !root.crew: Button { text: root.instead && Both.more ? @tr("Add this") : root.instead ? @tr("Share this instead") : root.friends-only && root.only-them ? @tr("Share with {}", root.only) : @tr("Share"); about: root.what; enabled: root.any && !Both.adding; kind: Kind.main; large: true; clicked => { root.share(); } }
                 }
             }
         }

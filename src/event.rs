@@ -1,4 +1,5 @@
 //! What the engine has to say. Whoever uses it finds their own words for it. Those here are for the command line.
+use crate::clip::{Clip, Label};
 use crate::code::LENGTH;
 use crate::codec::Format;
 use crate::net::{Bye, Route, Welcome};
@@ -59,12 +60,37 @@ pub enum Event {
         name: String,
     },
     Paused(bool),
+    /// This PC was locked, sleeps soon, or belongs to somebody else for now, so the share is paused.
+    Away,
+    /// Somebody is back at this PC after that time.
+    Returned(Duration, Back),
     /// The key was pressed with the right Alt key, which does not end a pause.
     StillPaused,
     /// It is tried again.
     SoundStopped(anyhow::Error),
     /// Something else could not be shared, so the old one still is.
     NotSwitched(anyhow::Error),
+    /// The second thing could not be shared.
+    NotAdded(anyhow::Error),
+    /// Everybody who did not pick for themselves sees this one of the two things now.
+    Swapped {
+        to: String,
+    },
+    /// One of the two things was closed. Friends see the other one, and `now` is its name if they did not before.
+    Closed {
+        name: String,
+        now: Option<String>,
+    },
+    /// This PC is too slow for two pictures, so there are fewer of this one. None once that is over.
+    Calmer(Option<String>),
+    /// A paired friend brought a sound. Nobody can play it before `Control::sounds` says so.
+    Brought(Brought),
+
+    // While sharing and while watching.
+    /// A sound of the soundboard begins.
+    Played(Played),
+    /// It was cut off. While sharing, this also says that it is over. While watching, it is over after its `length`.
+    Hushed,
 
     // While watching.
     Connecting,
@@ -77,7 +103,11 @@ pub enum Event {
     Watching(Welcome),
     /// Someone may be sitting in between, so the connection was cut.
     Tampered,
-    HostPaused(bool),
+    HostPaused(Rest),
+    /// There are two things to see, or not any more, or we see another one.
+    Offered(Offer),
+    /// These sounds can be played here, or other ones than before.
+    Buttons(Buttons),
     /// The connection is lost, and we try to come back.
     Lost,
     Back,
@@ -89,6 +119,111 @@ pub enum Event {
     Window(Act),
     /// Why it is over, if not by our choice.
     Over(anyhow::Error),
+}
+
+/// What a host shares, as far as a viewer may know. There are two places for it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Offer {
+    /// What the things are called. None if there is nothing in that place, or if viewers cannot choose it.
+    pub names: [Option<String>; 2],
+    /// The place of what everybody sees who did not choose.
+    pub shown: usize,
+    /// What this viewer has chosen. None if they follow the host.
+    pub pick: Option<usize>,
+    /// Whether viewers may choose.
+    pub choose: bool,
+}
+
+impl Offer {
+    /// The place of what this viewer sees.
+    pub fn seen(&self) -> usize {
+        self.pick.unwrap_or(self.shown)
+    }
+
+    /// Whether there is something to choose from.
+    pub fn is_open(&self) -> bool {
+        self.choose && self.names.iter().all(Option::is_some)
+    }
+
+    /// What the C key picks: the other thing, or again whatever the host shows. None if there is nothing to choose from.
+    pub fn other(&self) -> Option<Option<usize>> {
+        self.is_open().then(|| if self.pick.is_some() { None } else { Some(1 - self.shown) })
+    }
+}
+
+/// Who played a sound.
+#[derive(Clone, Debug, PartialEq)]
+pub enum By {
+    /// Whoever is told about it.
+    You,
+    /// The person who shares.
+    Host,
+    /// A paired friend of the person who shares, by the name that they have there.
+    Friend(String),
+    /// Somebody who came with a code.
+    Someone,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Played {
+    pub id: u32,
+    pub label: Label,
+    pub by: By,
+    pub length: Duration,
+}
+
+/// A sound that a friend brought.
+pub struct Brought {
+    /// See `Friend::tag`.
+    pub tag: String,
+    pub friend: String,
+    pub label: Label,
+    /// Stands for exactly what they sent. See `clip::print`.
+    pub print: String,
+    pub clip: Clip,
+}
+
+/// What someone who watches can do with the soundboard of the person who shares.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Buttons {
+    /// There is one.
+    pub on: bool,
+    pub hears: bool,
+    pub plays: bool,
+    /// Can bring sounds of their own.
+    pub brings: bool,
+    pub all: Vec<Button>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Button {
+    pub id: u32,
+    pub label: Label,
+    /// For a yes of the person who shares.
+    pub waits: bool,
+}
+
+/// Why there is no picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Rest {
+    /// There is one.
+    #[default]
+    None,
+    /// The person who shares wanted that.
+    ByHand,
+    /// Nobody is at their PC.
+    Away,
+}
+
+/// What becomes of a pause when somebody is back at the PC that shares.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Back {
+    /// It is over by itself.
+    GoesOn,
+    /// It took so long that they should say so.
+    Waits,
+    /// They had paused it themselves before.
+    Stays,
 }
 
 /// What people do with a window whose controls are not its own.
@@ -104,6 +239,8 @@ pub enum Act {
     Escape,
     Tab,
     Figures,
+    /// C, which chooses what to see.
+    Choose,
     /// M was pressed, and this is how it is now.
     Muted(bool),
 }
@@ -184,6 +321,13 @@ pub struct Watcher {
     pub rate: Option<u64>,
     /// Whether the picture would be better with a better link.
     pub held_back: bool,
+    /// The place of the thing they see.
+    pub sees: usize,
+    /// They have chosen it.
+    pub picked: bool,
+    /// Whether they hear the soundboard, and whether they may play sounds.
+    pub hears: bool,
+    pub plays: bool,
 }
 
 /// How watching goes, updated every second.
@@ -243,6 +387,8 @@ pub enum Failure {
     Suspicious,
     /// The connection was lost, and this is why we could not come back.
     LostFor(anyhow::Error),
+    /// Nobody was at the PC that shares, and nobody has come back.
+    NotBack,
     /// Told to stop before it had begun.
     Stopped,
 
@@ -319,6 +465,7 @@ impl Display for Failure {
                 "The connection broke off three times just before you were announced. The host may be busy with others, or \
                  someone may be sitting in between. Ask them, and try again.",
             ),
+            Self::NotBack => f.write_str("Your friend did not come back within an hour. Join again when they are there."),
             Self::LostFor(why) => write!(f, "The connection was lost. {why}"),
             Self::Stopped => f.write_str("Stopped."),
             Self::NoOwnNetwork => {

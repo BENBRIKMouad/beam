@@ -1,0 +1,171 @@
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Say } from "trouble.slint";
+import { Words, Small, Silent, Button, IconButton, Press, Kind, Tip } from "widgets.slint";
+
+// One of two things that can be shared. The name is the one that friends may see.
+export struct Part { name: string, picture: image }
+
+// Two things to share, of which friends see one until somebody swaps them. All of it is empty with only one.
+export global Both {
+    // In the picker. The first is on show first, and `second` is the number of the other one in the lists there, or -1.
+    in property <Part> first;
+    in property <Part> next;
+    in property <int> second: -1;
+    // The next click chooses the second one.
+    in property <bool> adding;
+    // It goes next to what is shared already.
+    in-out property <bool> more;
+    callback begin(bool);
+    callback add(int);
+    callback turn;
+
+    // In a share. `shown` is the number of what friends see who did not choose, and `other` is the one that waits.
+    in property <bool> there;
+    in property <int> shown: 1;
+    in property <string> name;
+    in property <Part> other;
+    in property <string> who;
+    // Each friend may choose, in this share.
+    in-out property <bool> choose;
+    in property <string> key;
+    // Something to know about them.
+    in property <string> note;
+    callback swap;
+    callback take-away;
+    callback let-choose;
+
+    // For whoever watches: whatever the friend shows, and then both things. Empty if there is nothing to choose.
+    in property <[string]> offered;
+    in property <int> picked;
+    callback pick(int);
+    callback pick-other;
+}
+
+export component Badge inherits Rectangle {
+    in property <int> number;
+    in property <bool> loud;
+    width: 24px;
+    height: 24px;
+    border-radius: 12px;
+    background: loud ? #f4f4f5 : #131316;
+    border-width: loud ? 0px : 1.5px;
+    border-color: #f4f4f5;
+    Silent { text: root.number; font-size: Theme.small; font-weight: 700; color: root.loud ? #17171a : #f4f4f5; accessible-role: none; }
+}
+
+component Small-picture inherits Rectangle {
+    in property <image> picture;
+    width: 64px;
+    height: 40px;
+    border-radius: 6px;
+    background: #000000;
+    clip: true;
+    Image { source: root.picture; width: 100%; height: 100%; image-fit: cover; accessible-role: none; }
+}
+
+component Named inherits HorizontalLayout {
+    in property <Part> part;
+    in property <int> number;
+    in property <string> about;
+    spacing: 10px;
+    horizontal-stretch: 1;
+    VerticalLayout { alignment: center; Small-picture { picture: root.part.picture; } }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Words { text: root.number + "  " + root.part.name; font-size: Theme.small; font-weight: 600; overflow: elide; }
+        Small { text: root.about; overflow: elide; }
+    }
+}
+
+// Under the pictures of the picker.
+export component Pair inherits Rectangle {
+    in property <bool> any;
+    height: 60px;
+    border-radius: Theme.round;
+    background: Theme.raised;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 6px;
+        if Both.adding: VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Words { text: @tr("Click the second one"); font-size: Theme.small; font-weight: 600; overflow: elide; accessible-live-region: AccessibleLiveness.polite; }
+            Small { text: @tr("Nobody sees it until you swap."); overflow: elide; }
+        }
+        if Both.adding: VerticalLayout { alignment: center; Button { text: @tr("Cancel"); clicked => { Both.begin(false); } } }
+        if !Both.adding && Both.next.name != "": Named { part: Both.first; number: 1; about: @tr("On show first"); }
+        if !Both.adding && Both.next.name != "": VerticalLayout { alignment: center; IconButton { icon: Icons.swap; name: @tr("Show the other one first"); clicked => { Both.turn(); } } }
+        if !Both.adding && Both.next.name != "": Named { part: Both.next; number: 2; about: Both.choose ? @tr("Friends can choose it") : @tr("Not seen yet"); }
+        if !Both.adding && Both.next.name != "": VerticalLayout { alignment: center; IconButton { icon: Icons.cross; name: @tr("Share only one"); clicked => { Both.add(-1); } } }
+        if !Both.adding && Both.next.name == "": Small { text: @tr("Want to swap between two?"); horizontal-stretch: 1; overflow: elide; }
+        if !Both.adding && Both.next.name == "": VerticalLayout { alignment: center; Button { text: @tr("Add a second thing"); icon: Icons.plus; enabled: root.any; clicked => { Both.begin(true); } } }
+    }
+}
+
+// The thing that waits, on the page of a share.
+export component Waits inherits Rectangle {
+    callback reached;
+    height: 56px;
+    border-radius: Theme.round;
+    background: Theme.raised;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 6px;
+        spacing: 6px;
+        Named { part: Both.other; number: 3 - Both.shown; about: Both.who; }
+        VerticalLayout { alignment: center; IconButton { icon: Icons.cross; name: @tr("Take away"); said: @tr("Take {} away", Both.other.name); tip: Tip.left; clicked => { Both.take-away(); } reached => { root.reached(); } } }
+    }
+}
+
+component One inherits Press {
+    in property <bool> on;
+    in property <color> ink;
+    in property <color> under;
+    height: 40px;
+    width: min(150px, words.preferred-width + 24px);
+    accessible-role: radio-button;
+    accessible-checkable: true;
+    accessible-checked: on;
+    Rectangle {
+        border-radius: Theme.round;
+        background: root.on || root.hover ? root.under : transparent;
+        animate background { duration: Theme.quick; }
+        words := Silent {
+            width: min(self.preferred-width, parent.width - 16px);
+            text: root.name;
+            font-size: Theme.small;
+            font-weight: 600;
+            color: root.ink;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+}
+
+// What there is to see, over the video. Only one button where there is little room.
+export component Offers inherits HorizontalLayout {
+    in property <color> ink;
+    in property <color> under;
+    in property <bool> narrow;
+    if !root.narrow: VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            for name[i] in Both.offered: One { name: name; on: Both.picked == i; ink: root.ink; under: root.under; clicked => { Both.pick(i); } }
+        }
+    }
+    if root.narrow: VerticalLayout {
+        alignment: center;
+        IconButton {
+            tip: Tip.above;
+            icon: Icons.swap;
+            ink: root.ink;
+            under: root.under;
+            on: Both.picked > 0;
+            name: Both.picked > 0 ? @tr("{} (C)", Both.offered[0]) : @tr("See {} (C)", Both.other.name);
+            clicked => { Both.pick-other(); }
+        }
+    }
+}

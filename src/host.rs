@@ -1,16 +1,18 @@
 //! The sharing side: a steady clock pulls pictures from the source and encodes them.
 use crate::codec::{Coding, Encoder, Format, Packet};
+use crate::event::Rest;
 use crate::gpu::{Gpu, Pass, ToNv12, go_first, texture_desc};
 use crate::ladder::{self, Ladder};
+use crate::pause::Pausing;
 use crate::peek::{Peeker, Small};
 use crate::sound;
 use crate::telemetry::{Stage, micros, now};
 use anyhow::Result;
-use std::sync::Mutex;
 use std::sync::atomic::{
-    AtomicBool, AtomicU64,
+    AtomicBool, AtomicU32, AtomicU64,
     Ordering::{Acquire, Relaxed},
 };
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Graphics::Direct3D11::*;
@@ -88,12 +90,17 @@ pub struct Orders {
     pub watched: AtomicBool,
     /// Someone cannot continue without a keyframe.
     pub key: AtomicBool,
-    /// Viewers get a black picture and no sound.
-    pub paused: AtomicBool,
-    /// The share is over.
+    /// Then viewers get a black picture and no sound.
+    pub pausing: Arc<Pausing>,
+    /// This is not shared any more.
     pub stopped: AtomicBool,
     /// Everyone watching can decode AV1.
     pub av1: AtomicBool,
+    /// Send fewer pictures, because this PC is too slow for all of them.
+    pub calm: AtomicBool,
+    /// How many pictures were made, and how many are missing because this PC was too slow.
+    pub made: AtomicU32,
+    pub missed: AtomicU32,
     /// Someone here wants to see what viewers get. Small, and twice a second.
     pub peek: AtomicBool,
     pub seen: Mutex<Option<Small>>,
@@ -102,23 +109,32 @@ pub struct Orders {
 }
 
 impl Orders {
-    pub fn new(format: Format, watched: bool) -> Self {
+    pub fn new(format: Format, watched: bool, pausing: Arc<Pausing>) -> Self {
         Self {
             bitrate: format.bitrate.into(),
             watched: watched.into(),
             key: false.into(),
-            paused: false.into(),
+            pausing,
             stopped: false.into(),
             av1: false.into(),
+            calm: false.into(),
+            made: 0.into(),
+            missed: 0.into(),
             peek: false.into(),
             seen: None.into(),
             format: format.into(),
         }
     }
 
+    /// Whether too many pictures were missing since the last time that somebody asked.
+    pub fn was_slow(&self) -> bool {
+        let (made, missed) = (self.made.swap(0, Relaxed), self.missed.swap(0, Relaxed));
+        made + missed > 10 && missed * 4 > made + missed
+    }
+
     /// How to send sound. None while nobody listens.
     pub fn sound(&self) -> Option<sound::Quality> {
-        (self.watched.load(Relaxed) && !self.is_paused()).then(|| sound::Quality::suits(self.bitrate.load(Relaxed)))
+        (self.watched.load(Relaxed) && !self.pausing.is_paused()).then(|| sound::Quality::suits(self.bitrate.load(Relaxed)))
     }
 }
 
@@ -171,7 +187,7 @@ pub fn run(
     let mut full = *orders.format.lock().unwrap();
     let mut ladder = Ladder::new(full, Instant::now());
     let mut format = full;
-    let (mut stepped, mut idle) = (false, true);
+    let (mut stepped, mut idle, mut resting) = (false, true, false);
     let mut av1 = orders.av1.load(Relaxed);
     let open = |format, av1, frugal| Encoder::best(gpu, Format { bitrate: orders.bitrate.load(Relaxed), ..format }, av1, frugal);
     let mut encoder = open(format, av1, false)?;
@@ -193,7 +209,7 @@ pub fn run(
             idle = true;
             // Still look now and then, to notice if the source is gone.
             if let Some(picture) = source.next(gpu, number)? {
-                aside.pass(gpu, orders, &shown(picture, orders.is_paused()));
+                aside.pass(gpu, orders, &shown(picture, orders.pausing.is_paused()));
             }
             std::thread::sleep(Duration::from_millis(50));
             number = (start.elapsed().as_secs_f64() * full.fps as f64) as u32;
@@ -203,10 +219,12 @@ pub fn run(
             // Whoever comes now has another link than those before.
             stepped |= ladder.reduced();
             ladder = Ladder::new(full, Instant::now());
+            ladder.calm(orders.calm.load(Relaxed));
             ladder.begin(orders.bitrate.load(Relaxed));
-            stepped |= ladder.reduced();
+            stepped |= ladder.reduced() || ladder.format() != format;
             excess = 0.0;
         }
+        stepped |= ladder.calm(orders.calm.load(Relaxed));
         let due = Duration::from_secs(1) * number / full.fps;
         clock.sleep(due.saturating_sub(start.elapsed()));
 
@@ -219,8 +237,13 @@ pub fn run(
         if over {
             ladder.skipped();
         } else if let Some(picture) = source.next(gpu, number)? {
-            let paused = orders.is_paused();
-            let picture = shown(picture, paused);
+            let rest = orders.pausing.rest();
+            if resting != (rest != Rest::None) {
+                resting = !resting;
+                // Whoever missed a frame would keep the last picture otherwise.
+                orders.key.store(true, Relaxed);
+            }
+            let picture = shown(picture, resting);
             if picture.fresh {
                 mark(number, Stage::Made, picture.at);
             }
@@ -263,7 +286,7 @@ pub fn run(
                 orders.key.store(false, Relaxed);
             }
             let mut packet = encoder.encode(frame, number, key, micros(taken))?;
-            packet.paused = paused;
+            (packet.paused, packet.away) = (resting, rest == Rest::Away);
             excess += packet.data.len() as f64;
             let coarse = encoder.coarse.unwrap_or_else(|| ladder::guess(format, bitrate, packet.data.len()));
             stepped = ladder.encoded(Instant::now(), coarse, packet.key, bitrate);
@@ -278,7 +301,10 @@ pub fn run(
         }
         // After a stall, continue from the present: the pictures in between are lost.
         let current = (start.elapsed().as_secs_f64() * full.fps as f64) as u32;
-        number = current.max(number + 1).next_multiple_of(ladder.every());
+        let next = current.max(number + 1).next_multiple_of(ladder.every());
+        orders.made.fetch_add(1, Relaxed);
+        orders.missed.fetch_add(((next - number) / ladder.every()).saturating_sub(1), Relaxed);
+        number = next;
     }
     Ok(())
 }

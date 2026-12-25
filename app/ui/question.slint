@@ -1,6 +1,7 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { Words, Silent, Small, Title, Button, Press } from "widgets.slint";
+import { Words, Silent, Small, Title, Button, Press, Face, Kind } from "widgets.slint";
+import { Say, Wants } from "trouble.slint";
 
 export component Digits inherits Text {
     font-family: Theme.mono;
@@ -12,6 +13,10 @@ export component Digits inherits Text {
     vertical-alignment: center;
 }
 
+// What somebody asks: to see this screen, to join as a paired friend, to join with a code, or to test the connection.
+// `line` is a second line of small words. A number belongs only to somebody whom nobody knows for sure.
+export struct Ask { id: string, wants: Wants, name: string, letter: string, hue: int, line: string, number: string }
+
 // Both answers look the same, none is chosen beforehand, and Enter does nothing.
 export component Answer inherits Press {
     in property <string> icon;
@@ -19,7 +24,7 @@ export component Answer inherits Press {
     only-space: true;
     horizontal-stretch: 1;
     preferred-width: 0px;
-    height: 72px;
+    height: 56px;
     Rectangle {
         transform-scale-x: root.give * 100%;
         transform-scale-y: root.give * 100%;
@@ -28,27 +33,42 @@ export component Answer inherits Press {
         animate background { duration: Theme.quick; }
         VerticalLayout {
             alignment: center;
-            spacing: 4px;
+            spacing: 2px;
             HorizontalLayout {
                 alignment: center;
                 spacing: 8px;
-                VerticalLayout { alignment: center; Icon { shape: root.icon; ink: Theme.text; size: 18px; } }
-                Silent { text: root.name; font-weight: 600; accessible-role: none; }
+                VerticalLayout { alignment: center; Icon { shape: root.icon; ink: Theme.text; size: 16px; } }
+                Silent { text: root.name; font-weight: 600; font-size: Theme.small; accessible-role: none; }
             }
             if root.keys != "": Small { text: root.keys; horizontal-alignment: center; }
         }
     }
 }
 
+component Who inherits HorizontalLayout {
+    in property <Ask> ask;
+    spacing: 14px;
+    VerticalLayout {
+        alignment: center;
+        Face { letter: root.ask.letter; hue: root.ask.hue; grey: root.ask.wants == Wants.guest; size: 40px; }
+    }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Words { text: Say.asks(root.ask.wants, root.ask.name); font-weight: 600; overflow: elide; accessible-live-region: AccessibleLiveness.polite; }
+        Small { text: root.ask.line; overflow: elide; }
+    }
+}
+
+component Compare inherits Words {
+    text: @tr("Ask your friend for the number on their screen. Let them in only if it is the same.") + " " + @tr("If they already see a picture, refuse: it is not yours.");
+    wrap: word-wrap;
+    font-size: Theme.small;
+}
+
+// A question in the corner of the screen. It looks the same whatever is asked.
 export component Question inherits Rectangle {
-    // A paired friend. That is certain, however they came.
-    in property <string> friend;
-    // beam asks about every paired friend, and not because of what their page says.
-    in property <bool> all;
-    in property <string> address;
-    // Whose PC that is, as Tailscale says.
-    in property <string> owner;
-    in property <string> number;
+    in property <Ask> ask;
     in property <int> left;
     in property <int> most: 60;
     // Too soon to have been read.
@@ -57,40 +77,67 @@ export component Question inherits Rectangle {
     in property <bool> keys: true;
     callback answer(bool);
     background: Theme.raised;
+    border-width: 1px;
+    border-color: Theme.line;
     // The time runs out along the top edge.
-    Rectangle { x: 0; y: 0; height: 4px; background: Theme.line; }
-    Rectangle { x: 0; y: 0; height: 4px; width: parent.width * root.left / root.most; background: Theme.text; }
+    Rectangle { x: 0; y: 0; height: 3px; width: parent.width * min(1, root.left / max(1, root.most)); background: Theme.text; }
     VerticalLayout {
-        padding: 24px;
-        spacing: 16px;
-        VerticalLayout {
-            spacing: 4px;
-            HorizontalLayout {
-                Title { text: root.friend == "" ? @tr("Let them watch?") : @tr("Let {} watch?", root.friend); horizontal-stretch: 1; overflow: elide; }
-                Small { text: @tr("{} s left", root.left); }
-            }
-            Small {
-                text: root.friend != "" && root.all ? @tr("Your paired friend. beam asks about everyone, as the settings say.")
-                    : root.friend != "" ? @tr("Your paired friend. beam asks until you switch that off on their page.")
-                    : root.owner != "" ? @tr("From a PC of {}, as Tailscale says. The number shows whether that is right.", root.owner)
-                    : root.address == "" ? @tr("Someone has your code. beam cannot see from where.") : @tr("Someone at {} has your code.", root.address);
-                wrap: word-wrap;
-            }
-        }
-        Rectangle {
-            height: 84px;
-            Digits { text: root.number; accessible-label: @tr("Your number is {}", root.number); }
-        }
-        Words {
-            text: @tr("Ask your friend for the number on their screen. Let them in only if it is the same.")
-                + (root.friend == "" ? " " + @tr("If they already see a picture, refuse: it is not yours.") : "");
-            wrap: word-wrap;
-        }
+        padding: 16px;
+        spacing: 14px;
+        Who { ask: root.ask; }
+        if root.ask.number != "": Digits { text: root.ask.number; height: 56px; accessible-label: @tr("Your number is {}", root.ask.number); }
+        if root.ask.number != "": Compare { }
         Rectangle { vertical-stretch: 1; }
         HorizontalLayout {
+            spacing: 10px;
+            Answer { name: Say.no(root.ask.wants); icon: Icons.cross; keys: root.keys ? @tr("Hold Ctrl+Alt+N") : ""; enabled: root.ready; clicked => { root.answer(false); } }
+            if root.ask.wants != Wants.runs: Answer { name: Say.yes(root.ask.wants); icon: Icons.check; keys: root.keys ? @tr("Hold Ctrl+Alt+Y") : ""; enabled: root.ready; clicked => { root.answer(true); } }
+        }
+    }
+}
+
+component Both inherits HorizontalLayout {
+    in property <Ask> ask;
+    callback answer(bool);
+    // About a stranger, neither answer looks like the right one.
+    property <bool> unknown: root.ask.wants == Wants.guest;
+    spacing: 8px;
+    alignment: end;
+    VerticalLayout {
+        alignment: center;
+        Button { text: Say.no(root.ask.wants); said: @tr("{}: {}", Say.asks(root.ask.wants, root.ask.name), self.text); kind: root.unknown ? Kind.plain : Kind.bare; only-space: true; clicked => { root.answer(false); } }
+    }
+    if root.ask.wants != Wants.runs: VerticalLayout {
+        alignment: center;
+        Button { text: Say.yes(root.ask.wants); said: @tr("{}: {}", Say.asks(root.ask.wants, root.ask.name), self.text); kind: root.unknown ? Kind.plain : Kind.light; only-space: true; clicked => { root.answer(true); } }
+    }
+}
+
+// The same questions on a page, where they wait for as long as they are open.
+export component Asks inherits VerticalLayout {
+    in property <[Ask]> asks;
+    // There is little room.
+    in property <bool> narrow;
+    in property <int> most: 2;
+    callback answer(string, bool);
+    spacing: 12px;
+    // The others move up once these are answered.
+    for ask[i] in root.asks: Rectangle {
+        visible: i < root.most;
+        height: i < root.most ? row.preferred-height : 0px;
+        border-radius: Theme.round;
+        background: Theme.raised;
+        row := VerticalLayout {
+            padding: 16px;
             spacing: 12px;
-            Answer { name: @tr("Refuse"); icon: Icons.cross; keys: root.keys ? @tr("Hold Ctrl+Alt+N") : ""; enabled: root.ready; clicked => { root.answer(false); } }
-            Answer { name: @tr("Let in"); icon: Icons.check; keys: root.keys ? @tr("Hold Ctrl+Alt+Y") : ""; enabled: root.ready; clicked => { root.answer(true); } }
+            HorizontalLayout {
+                spacing: 12px;
+                Who { ask: ask; }
+                if ask.number != "": Text { text: ask.number; font-family: Theme.mono; font-size: Theme.title; font-weight: 700; color: Theme.text; vertical-alignment: center; accessible-label: @tr("Your number is {}", ask.number); }
+                if i < root.most && !root.narrow: Both { ask: ask; answer(yes) => { root.answer(ask.id, yes); } }
+            }
+            if ask.number != "": Compare { }
+            if i < root.most && root.narrow: Both { ask: ask; answer(yes) => { root.answer(ask.id, yes); } }
         }
     }
 }
@@ -121,10 +168,10 @@ export component Waiting inherits Rectangle {
             color: Theme.quiet;
             horizontal-alignment: center;
         }
-        if root.number != "": Title { text: @tr("Read this number to your friend"); horizontal-alignment: center; }
-        if root.number != "": Digits { text: root.number; height: 72px; accessible-label: @tr("Your number is {}", root.number); }
+        if root.number != "": Title { text: root.who == "" ? @tr("Read this number to your friend") : @tr("{} is asked now", root.who); horizontal-alignment: center; }
+        if root.number != "" && root.who == "": Digits { text: root.number; height: 72px; accessible-label: @tr("Your number is {}", root.number); }
         if root.number != "": Words {
-            text: @tr("They see the same one, and let you in when it matches.");
+            text: root.who == "" ? @tr("They see the same one, and let you in when it matches.") : @tr("You see their screen as soon as they let you in.");
             color: Theme.quiet;
             horizontal-alignment: center;
         }

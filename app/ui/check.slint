@@ -1,0 +1,357 @@
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Words, Small, Title, Button, IconButton, Kind, Face, Along } from "widgets.slint";
+import { Card } from "settings.slint";
+
+// How far a test of the connection is, or why there is no result.
+export enum Testing { none, asking, running, done, refused, unanswered, busy, stopped, broke, gone }
+// What helps most when the result is weak.
+export enum Tip { none, cable, tailscale }
+// A picture, how many Mbps it needs, and whether that gets through.
+export struct Fit { name: string, size: string, needs: int, fits: bool }
+
+export global Trial {
+    in property <string> friend;
+    in property <string> letter;
+    in property <int> hue;
+    // Their beam is open, and this is how it is reached now.
+    in property <bool> here;
+    in property <bool> relayed;
+    in property <int> ping;
+    // Somebody shares or watches here, which a test would disturb.
+    in property <bool> busy;
+
+    in property <Testing> now;
+    // Seconds.
+    in property <float> ran;
+    // Mbps from us to them and from them to us, as text and for the bars. Empty if that is not known yet.
+    in property <string> there;
+    in property <string> back;
+    in property <float> there-part;
+    in property <float> back-part;
+    in property <int> usual-ping;
+    in property <int> worst-ping;
+    // The ping five times a second, from 0 at the upper edge to 1, and what that edge stands for.
+    in property <[float]> pings;
+    in property <int> top: 40;
+    // Megabytes, and the time of day.
+    in property <int> used;
+    in property <string> at;
+    in property <[Fit]> fits;
+    // The best of them that fits. Empty if none does.
+    in property <string> best;
+    in property <Tip> tip;
+    callback test;
+    callback stop;
+    // Shows the last result once more.
+    callback show;
+    callback share;
+    callback get-tailscale;
+
+    pure public function verdict(best: string) -> string { best == "" ? @tr("Sound and a small picture only") : @tr("Good for {}", best) }
+    pure public function way(relayed: bool) -> string { relayed ? @tr("Detour") : @tr("Direct") }
+}
+
+// On the page of a friend.
+export component Connection inherits Card {
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 32px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+                Words { text: @tr("The connection to {}", Trial.friend); font-weight: 600; overflow: elide; }
+                Small {
+                    text: !Trial.here ? @tr("Their beam is not open, or one of you is offline. beam connects by itself as soon as it can.")
+                        : @tr("{}, {} ms. A speed test takes ten seconds and up to 80 MB of data. {} is asked first.", Trial.way(Trial.relayed), Trial.ping, Trial.friend);
+                    wrap: word-wrap;
+                }
+                if Trial.here && Trial.busy: Small { text: @tr("Not while you share or watch, because it would take speed from the picture."); color: Theme.text; wrap: word-wrap; }
+                if Trial.at != "": Small { text: @tr("Tested at {}: {}", Trial.at, Trial.verdict(Trial.best)); color: Theme.text; wrap: word-wrap; }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+                if Trial.at != "": Button { text: @tr("See the result"); kind: Kind.bare; clicked => { Trial.show(); } }
+                Button { text: Trial.at == "" ? @tr("Test the speed") : @tr("Test again"); enabled: Trial.here && !Trial.busy; clicked => { Trial.test(); } }
+            }
+        }
+    }
+}
+
+// One of the three parts of the ten seconds.
+component Part inherits VerticalLayout {
+    in property <string> name;
+    in property <float> from;
+    in property <float> long;
+    property <bool> on: Trial.ran >= from && Trial.ran < from + long;
+    spacing: 6px;
+    horizontal-stretch: long;
+    preferred-width: 0px;
+    Rectangle {
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.high;
+        Rectangle {
+            x: 0;
+            width: parent.width * max(0, min(1, (Trial.ran - root.from) / root.long));
+            border-radius: 3px;
+            background: Theme.text;
+        }
+    }
+    Small { text: root.name; color: root.on ? Theme.text : Theme.quiet; overflow: elide; }
+}
+
+component Speed inherits VerticalLayout {
+    in property <string> name;
+    in property <string> note;
+    in property <string> mbps;
+    in property <float> part;
+    spacing: 6px;
+    HorizontalLayout {
+        Words { text: root.name; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+        if root.mbps != "": Text { text: root.mbps; font-size: Theme.title; font-weight: 600; color: Theme.text; vertical-alignment: center; }
+        Small { text: root.mbps == "" ? @tr("not yet") : " " + @tr("Mbps"); vertical-alignment: center; }
+    }
+    Rectangle {
+        height: 10px;
+        border-radius: 4px;
+        background: Theme.high;
+        Rectangle { x: 0; width: parent.width * root.part; border-radius: 4px; background: Theme.text; animate width { duration: Theme.travel; } }
+    }
+    Small { text: root.note; overflow: elide; }
+}
+
+component Middle inherits VerticalLayout {
+    in property <string> title;
+    in property <string> about;
+    in property <bool> face;
+    alignment: center;
+    spacing: 16px;
+    if root.face: HorizontalLayout { alignment: center; Face { letter: Trial.letter; hue: Trial.hue; size: 64px; } }
+    Title { text: root.title; horizontal-alignment: center; accessible-live-region: AccessibleLiveness.polite; }
+    HorizontalLayout {
+        alignment: center;
+        Words { width: 480px; text: root.about; color: Theme.quiet; wrap: word-wrap; horizontal-alignment: center; }
+    }
+    HorizontalLayout { alignment: center; spacing: 12px; @children }
+}
+
+component Results inherits Rectangle {
+    property <bool> done: Trial.now == Testing.done;
+    property <length> left: (root.width - 28px) * 0.6;
+    page := Flickable {
+        x: 0;
+        width: parent.width - 16px;
+        content-height: all.preferred-height + 24px;
+        all := VerticalLayout {
+            width: page.width;
+            spacing: 16px;
+            alignment: start;
+            HorizontalLayout {
+                spacing: 24px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 8px;
+                    Title {
+                        text: root.done ? Trial.verdict(Trial.best) : Trial.ran < 2 ? @tr("Measuring the ping") : Trial.ran < 6 ? @tr("Sending from you to {}", Trial.friend) : @tr("Sending from {} to you", Trial.friend);
+                        overflow: elide;
+                        accessible-live-region: AccessibleLiveness.polite;
+                    }
+                    if root.done: Words {
+                        text: Trial.fits.length > 1 && Trial.fits[1].fits ? @tr("{} gets a whole monitor, sharp and smooth.", Trial.friend)
+                            : Trial.best != "" ? @tr("Fine for calm things. A fast game gets a little blurry.") : @tr("Fine for reading something together. Not for a game or a film.");
+                        color: Theme.quiet;
+                        wrap: word-wrap;
+                    }
+                    if !root.done: HorizontalLayout {
+                        spacing: 8px;
+                        Part { name: @tr("Ping"); from: 0; long: 2; }
+                        Part { name: @tr("You to {}", Trial.friend); from: 2; long: 4; }
+                        Part { name: @tr("{} to you", Trial.friend); from: 6; long: 4; }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    if root.done: Button { text: @tr("Share with {}", Trial.friend); kind: Kind.main; clicked => { Trial.share(); } }
+                    if root.done: Button { text: @tr("Test again"); kind: Kind.bare; enabled: Trial.here && !Trial.busy; clicked => { Trial.test(); } }
+                    if !root.done: Button { text: @tr("Stop"); icon: Icons.stop; large: true; clicked => { Trial.stop(); } }
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                Card {
+                    width: root.left;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            Words { text: @tr("What fits when you share with {}", Trial.friend); font-weight: 600; overflow: elide; }
+                            Small { text: @tr("What each picture needs, in Mbps"); overflow: elide; }
+                        }
+                        for fit in Trial.fits: HorizontalLayout {
+                            spacing: 12px;
+                            VerticalLayout {
+                                width: 96px;
+                                Text { text: fit.name; font-size: Theme.small; font-weight: 600; color: Theme.text; }
+                                Small { text: fit.size; font-size: 12px; }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                Rectangle {
+                                    height: 12px;
+                                    Rectangle { x: 0; width: parent.width * min(1, fit.needs / 80); border-radius: 3px; background: root.done && !fit.fits ? Theme.line : Theme.text; }
+                                    // How much gets through.
+                                    if Trial.there != "": Rectangle { x: parent.width * Trial.there-part; y: -9px; width: 2px; height: parent.height + 18px; background: Theme.quiet; }
+                                }
+                            }
+                            Small { width: 24px; text: fit.needs; horizontal-alignment: right; vertical-alignment: center; }
+                            Small { width: 84px; text: !root.done ? "" : fit.fits ? @tr("Fits") : @tr("Too much"); color: fit.fits ? Theme.text : Theme.quiet; vertical-alignment: center; }
+                        }
+                        Small { text: @tr("The line shows how much reaches {}, and a little of it should stay free. Two friends who watch need twice as much.", Trial.friend); wrap: word-wrap; }
+                    }
+                }
+                Card {
+                    horizontal-stretch: 1;
+                    preferred-width: 0px;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 18px;
+                        alignment: start;
+                        Words { text: @tr("Speed both ways"); font-weight: 600; }
+                        Speed { name: @tr("You to {}", Trial.friend); mbps: Trial.there; part: Trial.there-part; note: @tr("Counts when you share"); }
+                        Speed { name: @tr("{} to you", Trial.friend); mbps: Trial.back; part: Trial.back-part; note: @tr("Counts when {} shares", Trial.friend); }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                Card {
+                    width: root.left;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 12px;
+                        alignment: start;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Words { text: @tr("Ping: {} ms there and back", Trial.usual-ping); font-weight: 600; }
+                            Small { text: @tr("At most {} ms", Trial.worst-ping); vertical-alignment: center; }
+                        }
+                        Rectangle {
+                            height: 88px;
+                            Small { x: 0; y: 0; text: Trial.top; font-size: 12px; }
+                            Small { x: 0; y: parent.height - self.height; text: "0"; font-size: 12px; }
+                            plot := Rectangle {
+                                x: 32px;
+                                y: 8px;
+                                width: parent.width - 32px;
+                                height: parent.height - 16px;
+                                for i in 3: Rectangle { y: i * (parent.height - 1px) / 2; height: 1px; background: Theme.high; }
+                                // One Path would keep its shape, and not get as wide as the window.
+                                for y[i] in Trial.pings: Path {
+                                    width: 100%;
+                                    height: 100%;
+                                    viewbox-width: self.width / 1px;
+                                    viewbox-height: self.height / 1px;
+                                    stroke: Theme.text;
+                                    stroke-width: 2px;
+                                    stroke-line-cap: round;
+                                    MoveTo { x: max(0, i - 1) * plot.width / 50px; y: Trial.pings[max(0, i - 1)] * plot.height / 1px; }
+                                    LineTo { x: i * plot.width / 50px; y: y * plot.height / 1px; }
+                                }
+                            }
+                        }
+                    }
+                }
+                Card {
+                    horizontal-stretch: 1;
+                    preferred-width: 0px;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 8px;
+                        alignment: start;
+                        Words { text: @tr("The way to {}: {}", Trial.friend, Trial.way(Trial.relayed)); font-weight: 600; overflow: elide; }
+                        Small {
+                            text: root.done && Trial.tip == Tip.cable ? @tr("Your PC is on Wi-Fi, and that often makes the speed drop and the ping jump. A network cable helps most, or a place closer to the router.")
+                                : Trial.relayed ? @tr("The two PCs cannot reach each other directly, so everything takes a detour. Tailscale on both of them is free and connects them. beam finds it by itself.")
+                                : @tr("Straight from PC to PC. That is the best way.");
+                            wrap: word-wrap;
+                        }
+                        if root.done && Trial.tip == Tip.tailscale: HorizontalLayout { alignment: start; Button { text: @tr("Open tailscale.com"); clicked => { Trial.get-tailscale(); } } }
+                    }
+                }
+            }
+        }
+    }
+    Along {
+        x: parent.width - self.width;
+        height: parent.height;
+        at <=> page.content-y;
+        seen: page.height;
+        all: page.content-height;
+    }
+}
+
+export component TestPage inherits Rectangle {
+    callback back;
+    property <bool> shown: Trial.now == Testing.running || Trial.now == Testing.done;
+    FocusScope {
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.back();
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            padding: 32px;
+            padding-top: 24px;
+            padding-right: 16px;
+            padding-bottom: 0px;
+            spacing: 16px;
+            HorizontalLayout {
+                height: 40px;
+                spacing: 8px;
+                padding-right: 16px;
+                IconButton { icon: Icons.back; name: @tr("Back"); clicked => { root.back(); } }
+                Title { text: root.shown ? @tr("Connection to {}", Trial.friend) : Trial.friend; horizontal-stretch: 1; overflow: elide; }
+                if root.shown: Small { text: Trial.now == Testing.done ? @tr("Tested at {}, {} MB used", Trial.at, Trial.used) : @tr("{} MB used so far", Trial.used); vertical-alignment: center; }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                if root.shown: Results { width: 100%; height: 100%; }
+                if Trial.now == Testing.asking: Middle {
+                    width: 100%;
+                    height: 100%;
+                    face: true;
+                    title: @tr("Asking {}", Trial.friend);
+                    about: @tr("They have a minute to answer. The test starts by itself when they allow it.");
+                    Button { text: @tr("Cancel"); clicked => { root.back(); } }
+                }
+                if !root.shown && Trial.now != Testing.asking: Middle {
+                    width: 100%;
+                    height: 100%;
+                    title: Trial.now == Testing.refused ? @tr("{} says not now", Trial.friend)
+                        : Trial.now == Testing.unanswered ? @tr("{} did not answer", Trial.friend)
+                        : Trial.now == Testing.busy ? @tr("{} is sharing, watching or testing", Trial.friend)
+                        : Trial.now == Testing.broke ? @tr("The connection to {} is gone", Trial.friend)
+                        : Trial.now == Testing.stopped ? @tr("The test was stopped") : @tr("{} cannot be reached", Trial.friend);
+                    about: Trial.now == Testing.broke ? @tr("Half a test gives no result. Their PC may have gone to sleep, or lost the internet.")
+                        : Trial.now == Testing.stopped ? @tr("There is no result, because the ten seconds were not over.")
+                        : Trial.now == Testing.busy ? @tr("A test would take speed from their picture. Try again when they are done.")
+                        : Trial.now == Testing.gone ? @tr("Ask them to start beam, then try again.")
+                        : @tr("You can still share. beam then finds the best picture by itself.");
+                    Button { text: @tr("Share without a test"); clicked => { Trial.share(); } }
+                    Button { text: @tr("Test again"); kind: Kind.light; enabled: Trial.here && !Trial.busy; clicked => { Trial.test(); } }
+                }
+            }
+        }
+    }
+}

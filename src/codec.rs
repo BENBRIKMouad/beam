@@ -39,6 +39,8 @@ pub struct Packet {
     pub coding: Coding,
     /// The host made a pause, so the picture is black.
     pub paused: bool,
+    /// Nobody is at the PC that shares, which may fall asleep at any moment.
+    pub away: bool,
     pub size: (u32, u32),
     /// When the picture was picked up for encoding, by the host's clock in microseconds.
     pub made: i64,
@@ -387,6 +389,7 @@ impl Encoder {
                 key: p.flags & AV_PKT_FLAG_KEY as c_int != 0,
                 coding: self.coding,
                 paused: false,
+                away: false,
                 size: ((*ctx).width as u32, (*ctx).height as u32),
                 made,
                 arrived: 0,

@@ -1,10 +1,14 @@
 //! The viewer's network side: gets in, puts frames in order, and decides when each is due.
+use crate::clip::{Clip, Label};
 use crate::code::{self, Secrets};
 use crate::codec::Packet;
-use crate::event::{Event, Failure, Figures, Tell, silent};
+use crate::event::{Buttons, Event, Failure, Figures, Offer, Rest, Tell, silent};
+use crate::gifs;
 use crate::net::{self, Bye, MOST_ARRIVING, Net, Route, WANT_KEY, Welcome, read_frame};
+use crate::pause::LONG;
 use crate::private;
 use crate::sound;
+use crate::talk::{self, Ear, Mouth, Pieces};
 use crate::telemetry::{micros, now};
 use crate::viewer::{Board, Notice};
 use anyhow::{Context, Result, bail, ensure};
@@ -22,12 +26,14 @@ use tokio::time::timeout;
 
 /// How often a connection may break off between the two halves of a number.
 pub const TRIES: u32 = 3;
+/// How long to look for a host who was there a moment ago.
+const MINUTE: Duration = Duration::from_secs(60);
 
 pub struct Session {
     pub connection: Connection,
     pub welcome: Welcome,
-    say: SendStream,
-    _hear: RecvStream,
+    /// Until `receive` takes them.
+    talk: Option<(SendStream, RecvStream)>,
 }
 
 /// The way to a host.
@@ -148,7 +154,7 @@ impl Door {
         // Others may be asked about first, for up to a minute each.
         let result = timeout(Duration::from_secs(300), talk).await.context("the host did not answer")?;
         let welcome = result.map_err(told)?;
-        Ok(Session { connection, welcome, say, _hear: hear })
+        Ok(Session { connection, welcome, talk: Some((say, hear)) })
     }
 
     /// Asks the host to connect to us instead, and waits until that is direct.
@@ -207,7 +213,8 @@ impl Door {
                 Err(e) if begun.elapsed() > patience => {
                     return Err(if e.is::<Bye>() { e } else { self.unreachable().into() });
                 }
-                Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
+                // Nobody has to ask every second for an hour.
+                Err(_) => tokio::time::sleep(Duration::from_secs(if begun.elapsed() > MINUTE { 5 } else { 1 })).await,
             }
         }
     }
@@ -220,9 +227,18 @@ impl Door {
                 End::Closed => return None,
                 End::Lost => {}
             }
+            // A PC that nobody is at may sleep. That is no news, and it may take a while.
+            if shared.board.rest() == Rest::Away {
+                match self.persist(LONG).await {
+                    Ok(again) => session = again,
+                    Err(e) if e.is::<Bye>() => return Some(Failure::LostFor(e).into()),
+                    Err(_) => return Some(Failure::NotBack.into()),
+                }
+                continue;
+            }
             shared.board.say(Notice::Lost);
             (shared.tell)(Event::Lost);
-            match self.persist(Duration::from_secs(60)).await {
+            match self.persist(MINUTE).await {
                 Ok(again) => session = again,
                 Err(e) => return Some(Failure::LostFor(e).into()),
             }
@@ -274,10 +290,22 @@ pub struct Shared {
     pub volume: Arc<AtomicU32>,
     /// The decoder cannot continue without a keyframe.
     pub want_key: Arc<Notify>,
+    /// Which of two things we want to see, and that this is new. None for what the host shows.
+    pick: Arc<(Mutex<Option<usize>>, Notify)>,
+    /// How the soundboard is heard here, what we can do with it, and what we want from it.
+    pub clips: Arc<sound::Ear>,
+    buttons: Arc<Mutex<Buttons>>,
+    wishes: Arc<(Mutex<Vec<Wish>>, Notify)>,
     /// Bytes of video that wait to be decoded.
     pub waiting: Arc<AtomicUsize>,
     /// Who hears what happens.
     pub tell: Tell,
+}
+
+/// What somebody wants from the soundboard of the host.
+enum Wish {
+    Play(u32),
+    Bring(Vec<u8>),
 }
 
 /// Several seconds of the highest rate.
@@ -300,9 +328,10 @@ impl Shared {
         let (sound, pieces) = sync_channel(200);
         let (playout, muted) = (Arc::new(Mutex::new(Playout::new())), Arc::new(AtomicBool::new(false)));
         let volume = Arc::new(AtomicU32::new(100));
+        let clips = Arc::new(sound::Ear::default());
         std::thread::spawn({
-            let (playout, muted, volume) = (playout.clone(), muted.clone(), volume.clone());
-            move || sound::play(pieces, playout, muted, volume, caged)
+            let (playout, muted, volume, clips) = (playout.clone(), muted.clone(), volume.clone(), clips.clone());
+            move || sound::play(pieces, playout, muted, volume, clips, caged)
         });
         Self {
             board: Default::default(),
@@ -311,8 +340,44 @@ impl Shared {
             muted,
             volume,
             want_key: Default::default(),
+            pick: Default::default(),
+            clips,
+            buttons: Default::default(),
+            wishes: Default::default(),
             waiting: Default::default(),
             tell,
+        }
+    }
+
+    pub fn choose(&self, pick: Option<usize>) {
+        *self.pick.0.lock().unwrap() = pick;
+        self.pick.1.notify_one();
+    }
+
+    /// Asks the host to play one of its sounds, or to end it if it is ours.
+    pub fn play(&self, id: u32) {
+        self.wish(Wish::Play(id));
+    }
+
+    /// Sends a sound of our own, which the host may allow.
+    pub fn bring(&self, label: &Label, clip: &Clip) {
+        self.wish(Wish::Bring(talk::write_gift(label, clip)));
+    }
+
+    fn wish(&self, wish: Wish) {
+        self.wishes.0.lock().unwrap().push(wish);
+        self.wishes.1.notify_one();
+    }
+
+    fn dealt(&self, buttons: Buttons) {
+        if std::mem::replace(&mut *self.buttons.lock().unwrap(), buttons.clone()) != buttons {
+            (self.tell)(Event::Buttons(buttons));
+        }
+    }
+
+    fn offered(&self, offer: Offer) {
+        if self.board.set_offer(offer.clone()) {
+            (self.tell)(Event::Offered(offer));
         }
     }
 }
@@ -324,7 +389,22 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
     let mut reading = JoinSet::new();
     let room = Arc::new(Semaphore::new(MOST_ARRIVING));
     let mut tick = tokio::time::interval(Duration::from_secs(1));
-    let mut paused = false;
+    let mut newest = None;
+    let Some((mut say, mut hear)) = session.talk.take() else { return End::Lost };
+    // Versions that do not understand it take no notice.
+    if say.write_all(&[talk::UNDERSTAND]).await.is_err() {
+        return Bye::from(&connection).map_or(End::Lost, End::Told);
+    }
+    let mouth = Mouth::new(say, || 1_000_000);
+    // This host does not know yet what we chose, and we do not know what there is now.
+    shared.offered(Offer::default());
+    shared.dealt(Buttons::default());
+    shared.wishes.0.lock().unwrap().clear();
+    let mut chosen = *shared.pick.0.lock().unwrap();
+    if chosen.is_some() {
+        mouth.say(talk::PICK, &talk::write_pick(chosen));
+    }
+    let (mut ear, mut gif, mut heard, mut listens) = (Ear::default(), Pieces::default(), vec![0; 1 << 13], true);
     let (mut bytes, mut since, mut size) = (0, Instant::now(), (0, 0));
     shared.playout.lock().unwrap().restart();
     loop {
@@ -338,10 +418,17 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
                 let Ok(Ok(packet)) = read else { continue };
                 bytes += packet.data.len();
                 size = packet.size;
-                if packet.paused != paused {
-                    paused = packet.paused;
-                    shared.board.say(if paused { Notice::Paused } else { Notice::None });
-                    (shared.tell)(Event::HostPaused(paused));
+                // They can overtake each other.
+                if newest.is_none_or(|n| packet.number > n) {
+                    newest = Some(packet.number);
+                    let rest = match (packet.paused, packet.away) {
+                        (false, _) => Rest::None,
+                        (true, false) => Rest::ByHand,
+                        (true, true) => Rest::Away,
+                    };
+                    if shared.board.set_rest(rest) {
+                        (shared.tell)(Event::HostPaused(rest));
+                    }
                 }
                 let (ready, jumped) = order.add(packet);
                 if order.overflowing() {
@@ -365,7 +452,29 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
                 }
             }
             Ok(piece) = connection.read_datagram() => { _ = shared.sound.try_send(piece); }
-            _ = shared.want_key.notified() => { _ = session.say.write_all(&[WANT_KEY]).await; }
+            read = hear.read(&mut heard), if listens => {
+                let Ok(Some(n)) = read else {
+                    listens = false;
+                    continue;
+                };
+                ear.hear(&heard[..n]);
+                listens = attend(&mut ear, &mut gif, &mut chosen, shared).is_ok();
+            }
+            _ = shared.want_key.notified() => mouth.say(WANT_KEY, &[]),
+            _ = shared.pick.1.notified() => {
+                let wanted = *shared.pick.0.lock().unwrap();
+                if std::mem::replace(&mut chosen, wanted) != wanted {
+                    mouth.say(talk::PICK, &talk::write_pick(wanted));
+                }
+            }
+            _ = shared.wishes.1.notified() => {
+                for wish in std::mem::take(&mut *shared.wishes.0.lock().unwrap()) {
+                    match wish {
+                        Wish::Play(id) => mouth.say(talk::PLAY, &id.to_be_bytes()),
+                        Wish::Bring(gift) => mouth.give(talk::GIFT, gift.into()),
+                    }
+                }
+            }
             _ = tick.tick() => {
                 let mbps = bytes as f64 * 8.0 / since.elapsed().as_secs_f64() / 1e6;
                 (bytes, since) = (0, Instant::now());
@@ -380,6 +489,39 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
             }
         }
     }
+}
+
+/// Does what the host has said. Whoever says nonsense is not listened to any more.
+fn attend(ear: &mut Ear, gif: &mut Pieces, chosen: &mut Option<usize>, shared: &Shared) -> Result<()> {
+    while let Some((kind, what)) = ear.next()? {
+        match kind {
+            talk::GIF => {
+                if let Some(whole) = gif.take(&what, gifs::HEAVIEST)? {
+                    shared.board.set_gif((!whole.is_empty()).then(|| whole.into()));
+                }
+            }
+            talk::OFFER => {
+                let offer = talk::read_offer(&what)?;
+                // The host decides, and may have said no. But we may have chosen anew meanwhile.
+                let before = std::mem::replace(chosen, offer.pick);
+                let mut wanted = shared.pick.0.lock().unwrap();
+                if *wanted == before {
+                    *wanted = offer.pick;
+                }
+                drop(wanted);
+                shared.offered(offer);
+            }
+            talk::BUTTONS => shared.dealt(talk::read_buttons(&what)?),
+            talk::PLAYED => (shared.tell)(Event::Played(talk::read_played(&what)?.1)),
+            talk::HUSHED => {
+                shared.clips.cut(talk::read_number(&what)?);
+                (shared.tell)(Event::Hushed);
+            }
+            // Others may come from a newer version.
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Frames can overtake each other. This hands them out so that each builds on the one before.
@@ -522,6 +664,7 @@ mod tests {
             after,
             key,
             paused: false,
+            away: false,
             coding: Coding::Hevc,
             size: (1280, 720),
             made: 0,

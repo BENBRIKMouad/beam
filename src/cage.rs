@@ -294,6 +294,7 @@ const KEY_READ: u32 = 0x20019;
 
 const TEXTURES: u8 = b'T';
 const PACKET: u8 = b'P';
+/// A piece of sound, for one of two decoders. Each needs all pieces of what it decodes, one after the other.
 const SOUND: u8 = b'S';
 /// The answers.
 const DONE: u8 = b'D';
@@ -604,12 +605,17 @@ impl CagedSound {
     }
 
     pub fn decode(&mut self, data: &[u8]) -> Result<Vec<Sample>> {
+        self.decode_with(0, data)
+    }
+
+    /// Two sounds that play at the same time need a decoder each.
+    pub fn decode_with(&mut self, which: usize, data: &[u8]) -> Result<Vec<Sample>> {
         let mut bytes = vec![0; PIECE * size_of::<Sample>()];
         if self.cage.gone && self.again > 0 {
             self.again -= 1;
             self.cage = Cage::start("sound")?;
         }
-        let answer = self.cage.ask(&[&[SOUND], &(data.len() as u32).to_le_bytes(), data], &mut bytes)?;
+        let answer = self.cage.ask(&[&[SOUND, which as u8], &(data.len() as u32).to_le_bytes(), data], &mut bytes)?;
         ensure!(answer == DONE, "the locked-down decoder makes no sense");
         let floats: Vec<f32> = bytes.as_chunks().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
         // Anything else could hurt ears.
@@ -652,11 +658,11 @@ fn child(task: &str) -> Result<()> {
             }
         }
         ["sound"] => {
-            let mut decoder = SoundDecoder::new();
+            let mut decoders = [SoundDecoder::new(), SoundDecoder::new()];
             loop {
-                let [_] = take(&mut ear)?;
+                let [_, which] = take(&mut ear)?;
                 let data = take_data(&mut ear)?;
-                let samples = decoder.as_mut().map_err(|e| anyhow!("{e:#}")).and_then(|d| d.decode(&data));
+                let samples = decoders[which as usize % 2].as_mut().map_err(|e| anyhow!("{e:#}")).and_then(|d| d.decode(&data));
                 answer(samples.map(|s| [DONE].into_iter().chain(s.iter().flatten().flat_map(|v| v.to_le_bytes())).collect()))?;
             }
         }
@@ -727,7 +733,18 @@ fn decode(video: &mut Option<Video>, ear: &mut impl Read) -> Result<Vec<u8>> {
     let data = take_data(ear)?;
     let video = video.as_mut().context("no textures yet")?;
     let coding = if av1 != 0 { Coding::Av1 } else { Coding::Hevc };
-    let packet = Packet { number, size, key: key != 0, coding, data: data.into(), after: 0, paused: false, made: 0, arrived: 0 };
+    let packet = Packet {
+        number,
+        size,
+        key: key != 0,
+        coding,
+        data: data.into(),
+        after: 0,
+        paused: false,
+        away: false,
+        made: 0,
+        arrived: 0,
+    };
     let Some(frame) = video.decoder.decode(&packet)? else { return Ok(vec![NOTHING]) };
     // Some encoders add a few lines, which nobody should see.
     let whole = frame.size().0 >= size.0 && frame.size().1 >= size.1;

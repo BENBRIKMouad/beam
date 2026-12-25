@@ -15,6 +15,7 @@ argon2 = "0.6.0"
 bytes = "1.12.2"
 clap = { version = "4", features = ["derive"] }
 ffmpeg-sys-next = { version = "=9.1.1", default-features = false, features = ["avcodec"] }
+gif = { version = "0.14.2", default-features = false, features = ["std"] }
 hkdf = "0.13.0"
 hmac = "0.13.0"
 iroh = "1.7"
@@ -48,6 +49,7 @@ features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Media_Audio",
+    "Win32_Media_MediaFoundation",
     "Win32_NetworkManagement_WindowsFirewall",
     "Win32_Networking_NetworkListManager",
     "Win32_Security",
@@ -68,6 +70,7 @@ features = [
     "Win32_System_Performance",
     "Win32_System_Power",
     "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_System_Variant",

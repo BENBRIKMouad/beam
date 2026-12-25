@@ -137,7 +137,7 @@ fn pipeline<S: Source>(
     let (host_gpu, viewer_gpu) = (Gpu::new()?, Gpu::new()?);
     let telemetry = Telemetry::new(&viewer_gpu, frames as usize)?;
     let sent = Mutex::new(Sent::default());
-    let orders = Orders::new(format, true);
+    let orders = Orders::new(format, true, Default::default());
     let (tx, rx) = sync_channel::<Packet>(format.fps as usize);
 
     let usage = Usage::start()?;
@@ -385,9 +385,9 @@ pub fn host_process(code: &str, format: Format, seconds: u32, clicker: u32, rela
     let sounding = room.clone();
     std::thread::spawn(move || {
         let what = || Some(Audience::Program(clicker));
-        sound::share(what, || sounding.orders.sound(), |piece| sounding.send_sound(piece), trouble());
+        sound::share(0, what, || sounding.orders[0].sound(), |piece| sounding.send_sound(0, piece), trouble());
     });
-    while !room.orders.watched.load(Relaxed) {
+    while !room.orders[0].watched.load(Relaxed) {
         std::thread::sleep(Duration::from_millis(1));
     }
     let usage = Usage::start()?;
@@ -397,11 +397,11 @@ pub fn host_process(code: &str, format: Format, seconds: u32, clicker: u32, rela
         &mut source,
         |_| format,
         format.fps * seconds,
-        &room.orders,
+        &room.orders[0],
         |number, stage, time| marks.lock().unwrap().push((number, stage as usize, time)),
         |packet| {
             sent.lock().unwrap().push((packet.data.len(), packet.key));
-            room.send(&packet);
+            room.send(0, &packet);
             true
         },
     )?;

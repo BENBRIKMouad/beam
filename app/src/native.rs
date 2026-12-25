@@ -4,28 +4,36 @@ use beam::pause;
 use slint::winit_030::{
     WinitWindowAccessor, winit::raw_window_handle::HasWindowHandle, winit::raw_window_handle::RawWindowHandle,
 };
+use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, mpsc::channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError, HWND, POINT, RECT};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, FILETIME, GetLastError, HWND, LPARAM, POINT, RECT, SYSTEMTIME,
+};
 use windows_sys::Win32::Globalization::{GetTimeFormatEx, GetUserDefaultUILanguage, TIME_NOSECONDS};
 use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::Graphics::Gdi::*;
-use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+use windows_sys::Win32::Storage::FileSystem::{
+    FileTimeToLocalFileTime, GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+};
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
 };
+use windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
 use windows_sys::Win32::System::Threading::*;
+use windows_sys::Win32::System::Time::FileTimeToSystemTime;
+use windows_sys::Win32::UI::Controls::Dialogs::*;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
-use windows_sys::core::w;
+use windows_sys::core::{BOOL, w};
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
@@ -66,10 +74,13 @@ pub fn never_activate(window: isize) {
     }
 }
 
-/// Whether a game is in exclusive full screen, where nothing else can be shown.
-pub fn game_has_the_screen() -> bool {
+/// Whether a game is in exclusive full screen, where nothing else can be shown. With `any`, whether anything fills the
+/// screen at all.
+pub fn screen_is_taken(any: bool) -> bool {
     let mut state = 0;
-    unsafe { SHQueryUserNotificationState(&mut state) == 0 && state == QUNS_RUNNING_D3D_FULL_SCREEN }
+    let known = unsafe { SHQueryUserNotificationState(&mut state) } == 0;
+    let full = [QUNS_BUSY, QUNS_PRESENTATION_MODE].contains(&state);
+    known && (state == QUNS_RUNNING_D3D_FULL_SCREEN || any && full)
 }
 
 /// Not in the taskbar or among the windows that Alt+Tab shows.
@@ -112,6 +123,15 @@ pub fn pull(window: isize, (x, y): (i32, i32)) {
     let mut mouse = POINT::default();
     if unsafe { GetCursorPos(&mut mouse) } != 0 {
         move_to(window, (mouse.x - x, mouse.y - y));
+    }
+}
+
+/// How high the inside of a window is, as Slint measures.
+pub fn height_of(window: isize) -> f32 {
+    unsafe {
+        let mut area = RECT::default();
+        GetClientRect(window as HWND, &mut area);
+        area.bottom as f32 * 96.0 / GetDpiForWindow(window as HWND).max(96) as f32
     }
 }
 
@@ -223,8 +243,21 @@ pub fn clipboard() -> Option<String> {
 
 /// The time of day, as this user writes it.
 pub fn time_of_day() -> String {
+    time_in(Duration::ZERO)
+}
+
+/// The same for a while from now.
+pub fn time_in(after: Duration) -> String {
     let mut text = [0u16; 40];
-    let length = unsafe { GetTimeFormatEx(null(), TIME_NOSECONDS, null(), null(), text.as_mut_ptr(), text.len() as i32) };
+    let length = unsafe {
+        let (mut now, mut local, mut then) = (FILETIME::default(), FILETIME::default(), SYSTEMTIME::default());
+        GetSystemTimeAsFileTime(&mut now);
+        let ticks = ((now.dwHighDateTime as u64) << 32 | now.dwLowDateTime as u64) + after.as_nanos() as u64 / 100;
+        now = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+        FileTimeToLocalFileTime(&now, &mut local);
+        FileTimeToSystemTime(&local, &mut then);
+        GetTimeFormatEx(null(), TIME_NOSECONDS, &then, null(), text.as_mut_ptr(), text.len() as i32)
+    };
     String::from_utf16_lossy(&text[..(length.max(1) - 1) as usize])
 }
 
@@ -242,6 +275,47 @@ pub fn open(site: Site) {
         Site::Releases => w!("https://github.com/BENBRIKMouad/beam/releases"),
     };
     unsafe { ShellExecuteW(null_mut(), w!("open"), address, null(), null(), SW_SHOWNORMAL) };
+}
+
+/// Lets somebody choose a file, without waiting for it. `kind` is what such files are called, and `ending` is like "*.gif".
+/// With `hide` nothing that captures the screen sees the window for it, which shows the names of files.
+pub fn choose_file(owner: isize, kind: &str, ending: &str, hide: bool, chosen: impl FnOnce(PathBuf) + Send + 'static) {
+    let filter: Vec<u16> = [kind, ending, ""].iter().flat_map(|part| wide(part)).collect();
+    std::thread::spawn(move || unsafe {
+        let mut path = [0u16; 2048];
+        let mut ask = OPENFILENAMEW {
+            lStructSize: size_of::<OPENFILENAMEW>() as u32,
+            hwndOwner: owner as HWND,
+            lpstrFilter: filter.as_ptr(),
+            lpstrFile: path.as_mut_ptr(),
+            nMaxFile: path.len() as u32,
+            Flags: OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT,
+            ..Default::default()
+        };
+        let (thread, over) = (GetCurrentThreadId(), Arc::new(AtomicBool::new(false)));
+        let watch = over.clone();
+        // It is made by Windows, but on our thread, so it can be kept out of a share like our own windows.
+        let watcher = hide.then(|| {
+            std::thread::spawn(move || {
+                while !watch.load(Relaxed) {
+                    EnumThreadWindows(thread, Some(keep_out), 0);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            })
+        });
+        let done = GetOpenFileNameW(&mut ask) != 0;
+        over.store(true, Relaxed);
+        _ = watcher.map(JoinHandle::join);
+        if done {
+            let length = path.iter().position(|c| *c == 0).unwrap_or(0);
+            chosen(PathBuf::from(String::from_utf16_lossy(&path[..length])));
+        }
+    });
+}
+
+unsafe extern "system" fn keep_out(window: HWND, _: LPARAM) -> BOOL {
+    hide_from_capture(window as isize, true);
+    1
 }
 
 /// Starts a program that was installed on this PC.

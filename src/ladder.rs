@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 /// Size as a share of the full one, and the most pictures per second.
 const STEPS: [(f64, u32); 6] = [(1.0, u32::MAX), (1.0, 60), (2.0 / 3.0, 60), (1.0 / 2.0, 60), (1.0 / 2.0, 30), (1.0 / 3.0, 30)];
+/// The most pictures per second while this PC has too much to do.
+const CALM: u32 = 30;
 /// Smaller than this, text cannot be read.
 const SMALLEST: f64 = 640.0 * 360.0;
 /// How coarse a picture may get, by HEVC's scale of 0 to 51. Halving the bits adds about 6.
@@ -47,6 +49,8 @@ pub struct Ladder {
     patience: Duration,
     /// The last change was for the better.
     rose: bool,
+    /// This PC has too much to do, whatever the link takes.
+    calm: bool,
 }
 
 impl Ladder {
@@ -67,7 +71,15 @@ impl Ladder {
             room: None,
             patience: PATIENCE,
             rose: false,
+            calm: false,
         }
+    }
+
+    /// Whether this PC has too much to do for all the pictures. True if that changes something.
+    pub fn calm(&mut self, calm: bool) -> bool {
+        let before = self.every();
+        self.calm = calm;
+        self.every() != before
     }
 
     /// Starts small on a link that is known to be very slow. A large keyframe would block it for seconds.
@@ -90,7 +102,7 @@ impl Ladder {
 
     /// Take only one in this many pictures.
     pub fn every(&self) -> u32 {
-        self.full.fps.div_ceil(STEPS[self.step].1)
+        self.full.fps.div_ceil(STEPS[self.step].1.min(if self.calm { CALM } else { u32::MAX }))
     }
 
     pub fn format(&self) -> Format {
@@ -234,6 +246,16 @@ mod tests {
             }
         }
         steps
+    }
+
+    #[test]
+    fn a_pc_with_too_much_to_do_makes_fewer_pictures() {
+        let mut ladder = Ladder::new(FULL, Instant::now());
+        assert!(!ladder.calm(false));
+        assert!(ladder.calm(true) && !ladder.calm(true));
+        assert_eq!((ladder.every(), ladder.format()), (4, Format { fps: 30, ..FULL }));
+        assert!(ladder.calm(false));
+        assert_eq!(ladder.format(), FULL);
     }
 
     #[test]

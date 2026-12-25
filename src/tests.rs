@@ -205,7 +205,7 @@ impl Source for Resizing {
 fn a_viewer_follows_a_new_size_and_a_new_codec() {
     let gpu = Gpu::new().unwrap();
     let sources = [(1280, 720), (1600, 902), (1920, 1080)].map(|(w, h)| Synthetic::new(&gpu, w, h).unwrap());
-    let orders = Orders::new(SMALL, true);
+    let orders = Orders::new(SMALL, true, Default::default());
     let mut packets = Vec::new();
     let suit = |(width, height)| Format { width, height, ..SMALL };
     host::run(
@@ -258,7 +258,7 @@ fn a_viewer_follows_a_new_size_and_a_new_codec() {
 fn nothing_shows_during_a_pause() {
     let gpu = Gpu::new().unwrap();
     let mut source = Synthetic::new(&gpu, SMALL.width, SMALL.height).unwrap();
-    let orders = Orders::new(SMALL, true);
+    let orders = Orders::new(SMALL, true, Default::default());
     let mut packets = Vec::new();
     let suit = |(width, height)| Format { width, height, ..SMALL };
     host::run(
@@ -271,7 +271,7 @@ fn nothing_shows_during_a_pause() {
         |packet| {
             // The next picture after 30 or more is the first of the pause.
             if (packets.len() == 30) != (packets.len() == 60) {
-                orders.pause();
+                orders.pausing.pause();
             }
             packets.push(packet);
             true

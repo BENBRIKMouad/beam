@@ -1,10 +1,11 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { Words, Silent, Small, Title, IconButton, Button, Switch, Field, Kind, Tip, Press, Cover, Along } from "widgets.slint";
-import { Wish, Keys, Site, Version, Stage, Broke } from "wish.slint";
+import { Words, Silent, Small, Title, IconButton, Button, Switch, Field, Kind, Tip, Press, Cover, Along, Slider } from "widgets.slint";
+import { Wish, Remembered, Keys, Site, Version, Stage, Broke } from "wish.slint";
 import { Index, Entry, Hits } from "index.slint";
+import { Board, Sound } from "board.slint";
 
-export { Wish, Keys, Site, Version, Stage, Broke }
+export { Wish, Remembered, Keys, Site, Version, Stage, Broke }
 
 export component Card inherits Rectangle {
     border-radius: Theme.round;
@@ -133,6 +134,10 @@ component OneOf inherits Card {
     in property <bool> looks;
     callback picked;
     callback reached;
+    // Along with one switch, which has a name of its own.
+    in property <string> switch-name;
+    in-out property <bool> on;
+    callback switched;
     property <int> across: looks ? 3 : max(1, min(root.all.length, floor((area.width + 8px) / (root.least + 8px))));
     property <length> pitch: looks ? 110px : 44px;
     property <bool> moved;
@@ -144,6 +149,16 @@ component OneOf inherits Card {
         padding: 20px;
         spacing: 14px;
         Told { name: root.entry.name; about: root.entry.about; }
+        if root.switch-name != "": HorizontalLayout {
+            Small { text: root.switch-name; color: Theme.text; horizontal-stretch: 1; }
+            Switch {
+                name: root.switch-name;
+                said: root.entry.name + ": " + root.switch-name;
+                on <=> root.on;
+                changed on => { root.switched(); }
+                reached => { root.reached(); }
+            }
+        }
         area := Rectangle {
             height: ceil(root.all.length / root.across) * root.pitch - 8px;
             accessible-role: radio-group;
@@ -277,6 +292,242 @@ component Shortcut inherits Card {
                     said: @tr("Remove: {}", root.entry.name);
                     clicked => { Wish.without(root.which); }
                     reached => { root.reached(); }
+                }
+            }
+        }
+    }
+}
+
+// The GIF for a pause, and a way to another one.
+component Interval inherits Card {
+    in property <bool> wanted;
+    callback reached;
+    changed wanted => { if root.wanted { choose.focus(); } }
+    HorizontalLayout {
+        padding: 20px;
+        spacing: 24px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 14px;
+            Told { name: Index.gif.name; about: Index.gif.about; warning: Wish.gif-note; }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                choose := Button {
+                    text: Wish.own-gif ? @tr("Choose another GIF") : @tr("Choose my own GIF");
+                    clicked => { Wish.choose-gif(); }
+                    reached => { root.reached(); }
+                }
+                if Wish.own-gif: Button { text: @tr("Use the one from beam"); clicked => { Wish.usual-gif(); } reached => { root.reached(); } }
+            }
+        }
+        VerticalLayout {
+            alignment: start;
+            Rectangle {
+                width: 160px;
+                height: 90px;
+                border-radius: Theme.round;
+                clip: true;
+                background: #000000;
+                Image { source: Wish.gif; width: 100%; height: 100%; image-fit: contain; accessible-role: none; }
+            }
+        }
+    }
+}
+
+// Whether we hear the soundboard of a friend, and how loud.
+component Hearing inherits Card {
+    in property <bool> wanted;
+    callback reached;
+    changed wanted => { if root.wanted { switch.focus(); } }
+    HorizontalLayout {
+        padding: 20px;
+        spacing: 24px;
+        Told { name: Index.hear-board.name; about: Index.hear-board.about; }
+        VerticalLayout {
+            alignment: center;
+            Slider { name: @tr("Volume of the sounds"); ink: Wish.hear-board ? Theme.text : Theme.quiet; value <=> Wish.board-volume; changed value => { Wish.chosen(); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            switch := Switch { name: Index.hear-board.name; about: Index.hear-board.about; on <=> Wish.hear-board; changed on => { Wish.chosen(); } reached => { root.reached(); } }
+        }
+    }
+}
+
+// One of them.
+component Kept inherits Rectangle {
+    in property <Sound> sound;
+    in property <bool> theirs;
+    callback reached;
+    property <bool> listens: Wish.listening == Keys.sound && Wish.listening-to == root.sound.id;
+    property <bool> noted: root.listens || (Wish.keys-noted == Keys.sound && Wish.listening-to == root.sound.id && Wish.keys-note != "");
+    height: root.noted ? 84px : 52px;
+    Rectangle { y: 0; height: 1px; background: Theme.line; }
+    VerticalLayout {
+        HorizontalLayout {
+            height: 52px;
+            spacing: 8px;
+            Silent { text: root.sound.sign; font-size: 20px; width: 28px; horizontal-alignment: center; accessible-role: none; }
+            if root.sound.note != "": Small { text: root.sound.note; color: Theme.text; horizontal-stretch: 1; overflow: elide; accessible-live-region: AccessibleLiveness.polite; }
+            if root.sound.note != "": VerticalLayout { alignment: center; Button { text: @tr("Undo"); said: @tr("Undo: {}", root.sound.note); clicked => { Board.undo(root.sound.id); } reached => { root.reached(); } } }
+            if root.sound.note == "": Words { text: root.sound.name; horizontal-stretch: 1; overflow: elide; }
+            if root.sound.note == "" && root.theirs: Small { text: @tr("From {}", root.sound.by); }
+            if root.sound.note == "" && !root.theirs && !root.listens: HorizontalLayout {
+                spacing: 4px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                for key in Index.caps(root.sound.keys): Cap { key: key; }
+            }
+            if root.sound.note == "" && !root.theirs: VerticalLayout {
+                alignment: center;
+                Button {
+                    text: root.listens ? @tr("Cancel") : root.sound.keys == "" ? @tr("Set keys") : @tr("Change");
+                    said: root.listens ? @tr("Keep it: {}", root.sound.name) : @tr("Change: {}", root.sound.name);
+                    about: root.sound.keys;
+                    clicked => { Board.set-keys(root.sound.id); }
+                    reached => { root.reached(); }
+                }
+            }
+            if root.sound.note == "" && !root.theirs && root.sound.keys != "" && !root.listens: VerticalLayout {
+                alignment: center;
+                IconButton { width: 36px; height: 36px; icon: Icons.cross; ink: Theme.quiet; tip: Tip.above; room: self.width; name: @tr("No keys"); said: @tr("No keys: {}", root.sound.name); clicked => { Board.no-keys(root.sound.id); } reached => { root.reached(); } }
+            }
+            if root.sound.note == "" && !root.theirs: VerticalLayout {
+                alignment: center;
+                IconButton { width: 36px; height: 36px; icon: Icons.bin; ink: Theme.quiet; tip: Tip.above; room: self.width; name: @tr("Throw away"); said: @tr("Throw {} away", root.sound.name); clicked => { Board.throw-away(root.sound.id); } reached => { root.reached(); } }
+            }
+            if root.sound.note == "" && root.theirs: VerticalLayout {
+                alignment: center;
+                Button { text: @tr("Take back"); said: @tr("Take the yes for {} back", root.sound.name); clicked => { Board.throw-away(root.sound.id); } reached => { root.reached(); } }
+            }
+        }
+        if root.noted: Small {
+            height: 28px;
+            text: Wish.keys-note != "" ? Wish.keys-note : @tr("Press the new keys now: two of Ctrl, Alt and Shift with a letter, a digit or an F key.");
+            color: Theme.text;
+            overflow: elide;
+            accessible-live-region: AccessibleLiveness.polite;
+        }
+    }
+}
+
+// One's own sounds, or those from friends that were allowed.
+component Shelf inherits Card {
+    in property <Entry> entry;
+    in property <[Sound]> all;
+    in property <bool> theirs;
+    in property <bool> wanted;
+    callback reached;
+    changed wanted => { if root.wanted { scope.focus(); } }
+    // From here, Tab gets to the first button in it.
+    scope := FocusScope {
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+        changed has-focus => { if self.has-focus { root.reached(); } }
+    }
+    VerticalLayout {
+        padding: 20px;
+        padding-bottom: 12px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 16px;
+            Told { name: root.entry.name; about: root.entry.about; }
+            if !root.theirs: VerticalLayout { alignment: center; Button { text: @tr("Add a sound"); icon: Icons.plus; clicked => { Board.add(); } reached => { root.reached(); } } }
+        }
+        VerticalLayout {
+            if root.all.length == 0: HorizontalLayout {
+                height: 48px;
+                spacing: 8px;
+                Small { text: root.theirs ? @tr("None yet.") : @tr("No sounds here"); horizontal-stretch: 1; }
+                if !root.theirs: VerticalLayout { alignment: center; Button { text: @tr("Bring back the four"); clicked => { Board.bring-back(); } reached => { root.reached(); } } }
+            }
+            for sound in root.all: Kept { sound: sound; theirs: root.theirs; reached => { root.reached(); } }
+        }
+    }
+}
+
+// The programs that beam knows something about, below the switch for that.
+component Memory inherits Card {
+    in property <bool> wanted;
+    callback reached;
+    // Forgetting all of them takes a second click.
+    property <bool> sure;
+    property <int> left: Wish.known.length;
+    background: Theme.raised;
+    VerticalLayout {
+        OnOff {
+            name: Index.remember.name;
+            about: Index.remember.about;
+            on <=> Wish.remember;
+            changed on => { Wish.chosen(); }
+            wanted: root.wanted;
+            reached => { root.reached(); }
+        }
+        VerticalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            padding-bottom: 12px;
+            Rectangle { height: 1px; background: Theme.line; }
+            if !Wish.remember && Wish.known.length > 0: Small { height: 44px; text: @tr("Not used while this is off, and nothing new is added."); }
+            if Wish.known.length == 0: Small {
+                min-height: 56px;
+                wrap: word-wrap;
+                text: Wish.remember ? @tr("Nothing yet. When you share something with other choices than your usual, it is listed here.") : @tr("Nothing is remembered.");
+            }
+            if Wish.all-gone: HorizontalLayout {
+                height: 56px;
+                spacing: 16px;
+                Small { text: @tr("beam has forgotten all of them."); horizontal-stretch: 1; accessible-live-region: AccessibleLiveness.polite; }
+                VerticalLayout { alignment: center; Button { text: @tr("Undo"); said: @tr("Remember all of them again"); clicked => { Wish.undo-forgetting(); } } }
+            }
+            for one[i] in Wish.all-gone ? [] : Wish.known: Rectangle {
+                height: 60px;
+                Rectangle { y: 0; height: 1px; background: Theme.line; visible: i > 0 || !Wish.remember; }
+                HorizontalLayout {
+                    spacing: 16px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        if !one.gone: Words { text: one.name; font-weight: 600; overflow: elide; color: Wish.remember ? Theme.text : Theme.quiet; }
+                        Small { text: one.gone ? @tr("{} is forgotten.", one.name) : one.about; overflow: elide; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: one.gone ? @tr("Undo") : @tr("Forget");
+                            said: one.gone ? @tr("Remember {} again", one.name) : @tr("Forget {}", one.name);
+                            clicked => {
+                                root.sure = false;
+                                Wish.forget(i);
+                            }
+                            reached => { root.reached(); }
+                        }
+                    }
+                }
+            }
+            if !Wish.all-gone && Wish.known.length > 1: Rectangle {
+                height: 60px;
+                Rectangle { y: 0; height: 1px; background: Theme.line; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Small { text: root.sure ? @tr("Forget all of them?") : ""; color: Theme.text; horizontal-stretch: 1; }
+                    VerticalLayout {
+                        alignment: center;
+                        Button { text: root.sure ? @tr("Keep them") : @tr("Forget all"); kind: root.sure ? Kind.plain : Kind.bare; clicked => { root.sure = !root.sure; } reached => { root.reached(); } }
+                    }
+                    if root.sure: VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: @tr("Forget all");
+                            kind: Kind.light;
+                            clicked => {
+                                root.sure = false;
+                                Wish.forget-all();
+                            }
+                            reached => { root.reached(); }
+                        }
+                    }
                 }
             }
         }
@@ -549,6 +800,22 @@ export component Settings inherits Rectangle {
                                 }
 
                                 if root.found.on && root.found.tabs[1] > 0: Heading { text: Index.tabs[1].name; }
+                                if root.has(Index.usual): OneOf {
+                                    entry: Index.usual;
+                                    least: 128px;
+                                    switch-name: @tr("Sound");
+                                    on <=> Wish.usual-sound;
+                                    switched => { Wish.chosen(); }
+                                    all: [@tr("Automatic"), @tr("Save upload"), @tr("Best motion"), @tr("Sharpest text")];
+                                    chosen <=> Wish.usual-quality;
+                                    picked => { Wish.chosen(); }
+                                    wanted: root.wanted == self.entry.n;
+                                    reached => { root.show(self.y, self.height); }
+                                }
+                                if root.has(Index.remember): Memory {
+                                    wanted: root.wanted == Index.remember.n;
+                                    reached => { root.show(self.y, min(self.height, list.height - 16px)); }
+                                }
                                 if root.has(Index.upload): OneOf {
                                     entry: Index.upload;
                                     least: 128px;
@@ -566,6 +833,61 @@ export component Settings inherits Rectangle {
                                     picked => { Wish.chosen(); }
                                     wanted: root.wanted == self.entry.n;
                                     reached => { root.show(self.y, self.height); }
+                                }
+                                if root.has(Index.away): OnOff {
+                                    name: Index.away.name;
+                                    about: Index.away.about;
+                                    warning: Wish.away ? "" : @tr("Viewers keep hearing your PC while it is locked, and may still see it.");
+                                    on <=> Wish.away;
+                                    changed on => { Wish.chosen(); }
+                                    wanted: root.wanted == Index.away.n;
+                                    reached => { root.show(self.y, self.height); }
+                                }
+                                if root.has(Index.gif): Interval {
+                                    wanted: root.wanted == Index.gif.n;
+                                    reached => { root.show(self.y, self.height); }
+                                }
+                                if root.has(Index.choose): OnOff {
+                                    name: Index.choose.name;
+                                    about: Index.choose.about;
+                                    on <=> Wish.choose;
+                                    changed on => { Wish.chosen(); }
+                                    wanted: root.wanted == Index.choose.n;
+                                    reached => { root.show(self.y, self.height); }
+                                }
+                                if root.has(Index.board): OnOff {
+                                    name: Index.board.name;
+                                    about: Index.board.about;
+                                    on <=> Wish.board;
+                                    changed on => { Wish.chosen(); }
+                                    wanted: root.wanted == Index.board.n;
+                                    reached => { root.show(self.y, self.height); }
+                                }
+                                if root.has(Index.friends-play): OnOff {
+                                    name: Index.friends-play.name;
+                                    about: Index.friends-play.about;
+                                    warning: Wish.board ? "" : @tr("The soundboard is off, so this changes nothing.");
+                                    on <=> Wish.friends-play;
+                                    changed on => { Wish.chosen(); }
+                                    wanted: root.wanted == Index.friends-play.n;
+                                    reached => { root.show(self.y, self.height); }
+                                }
+                                if root.has(Index.hear-board): Hearing {
+                                    wanted: root.wanted == Index.hear-board.n;
+                                    reached => { root.show(self.y, self.height); }
+                                }
+                                if root.has(Index.sounds): Shelf {
+                                    entry: Index.sounds;
+                                    all: Board.mine;
+                                    wanted: root.wanted == Index.sounds.n;
+                                    reached => { root.show(self.y, min(self.height, list.height - 16px)); }
+                                }
+                                if root.has(Index.gifts): Shelf {
+                                    entry: Index.gifts;
+                                    all: Board.allowed;
+                                    theirs: true;
+                                    wanted: root.wanted == Index.gifts.n;
+                                    reached => { root.show(self.y, min(self.height, list.height - 16px)); }
                                 }
                                 if root.has(Index.visible): OnOff {
                                     name: Index.visible.name;
@@ -604,12 +926,52 @@ export component Settings inherits Rectangle {
                                     wanted: root.wanted == Index.hear.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
+                                if root.has(Index.asks): OnOff {
+                                    name: Index.asks.name;
+                                    about: Index.asks.about;
+                                    on <=> Wish.asks;
+                                    changed on => { Wish.chosen(); }
+                                    wanted: root.wanted == Index.asks.n;
+                                    reached => { root.show(self.y, self.height); }
+                                }
+                                if root.has(Index.corner): OnOff {
+                                    name: Index.corner.name;
+                                    about: Index.corner.about;
+                                    on <=> Wish.corner;
+                                    changed on => { Wish.chosen(); }
+                                    wanted: root.wanted == Index.corner.n;
+                                    reached => { root.show(self.y, self.height); }
+                                }
+                                if root.has(Index.corner-sound): OnOff {
+                                    name: Index.corner-sound.name;
+                                    about: Index.corner-sound.about;
+                                    on <=> Wish.corner-sound;
+                                    changed on => { Wish.chosen(); }
+                                    wanted: root.wanted == Index.corner-sound.n;
+                                    reached => { root.show(self.y, self.height); }
+                                }
+                                if root.has(Index.corner-games): OnOff {
+                                    name: Index.corner-games.name;
+                                    about: Index.corner-games.about;
+                                    warning: Wish.corner ? "" : @tr("Questions do not come to the corner now, so this changes nothing.");
+                                    on <=> Wish.corner-games;
+                                    changed on => { Wish.chosen(); }
+                                    wanted: root.wanted == Index.corner-games.n;
+                                    reached => { root.show(self.y, self.height); }
+                                }
 
                                 if root.found.on && root.found.tabs[3] > 0: Heading { text: Index.tabs[3].name; }
                                 if root.has(Index.pause): Shortcut {
                                     entry: Index.pause;
                                     keys: Wish.pause;
                                     which: Keys.pause;
+                                    wanted: root.wanted == self.entry.n;
+                                    reached => { root.show(self.y, self.height); }
+                                }
+                                if root.has(Index.swap): Shortcut {
+                                    entry: Index.swap;
+                                    keys: Wish.swap;
+                                    which: Keys.swap;
                                     wanted: root.wanted == self.entry.n;
                                     reached => { root.show(self.y, self.height); }
                                 }

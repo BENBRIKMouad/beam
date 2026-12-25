@@ -4,18 +4,22 @@
 //! never wait for this one.
 use crate::code::{self, Typed};
 use crate::find;
+use crate::jam::Hearing;
+use crate::manner::{Drafts, Manner, Past, Thing, past};
 use crate::motion::{self, Light, Motion};
 use crate::overlay::Overlay;
-use crate::picks::{self, Choices, Found, Looker, Picks, Seen};
+use crate::picks::{self, Found, Looker, Picks, Seen};
 use crate::settings::{self, LANGUAGES, Settings, UPLOADS, VOICES};
 use crate::state::{self, Line, Sharing, Todo, Watching};
 use crate::tray::Tray;
 use crate::*;
 use anyhow::Result;
-use beam::engine::{self, Bell, Control, Host, Led, Options, Remote, Share, Watch, Who};
+use beam::engine::{self, Control, Host, Led, Options, Remote, Share, Signs, Watch, Who};
 use beam::event::{Act, Event, Place, Tell};
 use beam::firewall::Door;
 use beam::friends::Book;
+use beam::gifs::Gif;
+use beam::line::Line as Phone;
 use beam::nudge::Hello as Whom;
 use beam::pause::Pause;
 use beam::peek::Small;
@@ -34,13 +38,22 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 mod around;
+mod asking;
 mod friends;
 mod gate;
 mod hello;
+mod memory;
+mod rest;
+mod sounds;
+mod testing;
+mod two;
 mod updating;
 pub use around::speak;
-pub use friends::show_friends;
+pub use friends::{card, show_friends};
 pub use hello::{Crew, show_people};
+pub use memory::show_known;
+use memory::show_manner;
+pub use testing::{show_outcome, show_test};
 
 thread_local!(static APP: RefCell<Weak<App>> = RefCell::default());
 
@@ -66,14 +79,29 @@ pub fn show_settings(window: &MainWindow, settings: &Settings) {
     wish.set_private(settings.private);
     wish.set_upload(UPLOADS.iter().position(|u| *u == settings.upload).unwrap_or(0) as i32);
     wish.set_voice(settings.voice as i32);
+    wish.set_away(settings.away);
+    wish.set_own_gif(settings.gif);
     wish.set_theme(settings.light.map_or(0, |light| 1 + light as i32));
+    wish.set_choose(settings.choose);
+    wish.set_board(settings.board);
+    wish.set_friends_play(settings.friends_play);
+    wish.set_hear_board(settings.hear_board);
+    wish.set_board_volume(settings.board_volume as f32 / 100.0);
     wish.set_pause(settings.pause.to_string().into());
+    wish.set_swap(settings.swap.to_string().into());
     let keys = |key: Option<beam::pause::Key>| SharedString::from(key.map(|k| k.to_string()).unwrap_or_default());
     wish.set_open(keys(settings.open_key));
     wish.set_mute(keys(settings.mute_key));
     wish.set_ask_all(settings.ask_all);
+    wish.set_usual_sound(settings.usual.sound);
+    wish.set_usual_quality(settings.usual.quality as i32);
+    wish.set_remember(settings.remember);
     wish.set_tell(settings.tell);
     wish.set_hear(settings.hear);
+    wish.set_asks(settings.asks);
+    wish.set_corner(settings.corner);
+    wish.set_corner_sound(settings.corner_sound);
+    wish.set_corner_games(settings.corner_games);
     wish.set_tray(settings.tray);
     wish.set_start(settings.start);
     let languages = LANGUAGES.iter().map(|l| l.0.into());
@@ -130,13 +158,20 @@ enum Goal {
     Pair,
 }
 
+/// The lines to paired friends, and how they were set up.
+type Hung = ((bool, String, bool), Phone);
+
 struct App {
     window: MainWindow,
     motion: Motion,
     light: Light,
     picks: RefCell<Picks>,
     looker: RefCell<Option<Looker>>,
-    choices: RefCell<Choices>,
+    /// What is chosen there, for each of them.
+    drafts: RefCell<Drafts>,
+    settings: RefCell<Settings>,
+    /// The programs on the page of the settings, and which of them have just been forgotten.
+    known: RefCell<Vec<(Thing, Manner, bool)>>,
     share: RefCell<Option<Shared>>,
     watch: RefCell<Option<Watched>>,
     /// Threads of shares that are over, but perhaps still say goodbye.
@@ -175,33 +210,70 @@ struct App {
     bar: RefCell<Option<BarWindow>>,
     /// The window is hidden, and the app is only beside the clock or in the small bar.
     away: Cell<bool>,
-    /// With the relay that it goes through.
-    bell: RefCell<Option<(String, Bell)>>,
+    /// The lines to paired friends, and how they are set up: private, the relay, and whether friends may tell that they share.
+    line: RefCell<Option<Hung>>,
+    /// All paired friends, with what stands for them in the settings.
+    friends: RefCell<Vec<(String, String)>>,
+    // Questions, see asking.rs.
+    pals: RefCell<HashMap<String, asking::Pal>>,
+    wants: RefCell<Vec<asking::Want>>,
+    /// The friend for whom something is chosen now, and whether they asked for it.
+    only: RefCell<Option<(String, bool)>>,
+    /// A test of the connection, the last results, and who was told "Not now" and when, see testing.rs.
+    going: RefCell<Option<testing::Going>>,
+    results: RefCell<HashMap<String, testing::Tested>>,
+    peace: RefCell<Option<(String, Instant)>>,
+    corner: RefCell<Option<asking::Corner>>,
+    /// When a question made a sound last.
+    rang: Cell<Option<Instant>>,
+    tending: Timer,
+    /// Tries again to get a line, as long as there is no Tailscale.
+    again: Timer,
     /// Friends who have told us that they share, when we last popped up something about them, and about whom it was.
     sharing: RefCell<HashSet<String>>,
     noted: RefCell<HashMap<String, Instant>>,
     note: RefCell<Option<String>>,
     shortcuts: RefCell<Option<native::Shortcuts>>,
     daily: Timer,
+    /// A GIF of one's own for a pause, and the one that plays in our window, see rest.rs.
+    gif: RefCell<Option<Arc<[u8]>>>,
+    playing: RefCell<Option<Gif>>,
+    player: Timer,
+    /// The sounds, see sounds.rs.
+    desk: sounds::Desk,
     /// The newer version there is, and a way to stop its download.
     found: RefCell<Option<Release>>,
     getting: RefCell<Option<Arc<AtomicBool>>>,
 }
+
+/// How many are expected to watch, until somebody says otherwise. That is asked anew for each share.
+const PEOPLE: i32 = 4;
+/// Of what nobody has chosen yet.
+const SIZE: (u32, u32) = (1920, 1080);
 
 struct Shared {
     id: u64,
     state: Sharing,
     /// Empty if it is for the paired friends.
     code: String,
-    sound: bool,
-    monitor: bool,
+    manner: Manner,
+    /// The newest pictures of the things in both places.
+    pictures: [Image; 2],
+    /// The place of the one that the page shows large.
+    large: usize,
+    /// Friends may choose which one to see.
+    choose: bool,
     running: Arc<Running>,
     thread: JoinHandle<()>,
-    asking: Option<Asking>,
+    /// The friend who asked for it.
+    asker: Option<String>,
     /// For whom it is, if there is one invite for all of them.
     whom: Option<Whom>,
+    /// Pauses while nobody is at this PC.
+    minds: bool,
     /// When somebody was let in last.
     yes: Option<Instant>,
+    playful: sounds::Playful,
 }
 
 /// What both threads know about a share.
@@ -221,21 +293,6 @@ impl Running {
 /// How long a question is there before it can be answered. The engine takes no answer earlier either.
 const READING: Duration = Duration::from_millis(600);
 
-struct Asking {
-    id: u64,
-    window: QuestionWindow,
-    since: Instant,
-    patience: Duration,
-    /// Since when it can be seen, and the keys that answer it, which work only from then on.
-    seen: Option<(Instant, native::Keys)>,
-}
-
-impl Drop for Asking {
-    fn drop(&mut self) {
-        _ = self.window.hide();
-    }
-}
-
 struct Watched {
     id: u64,
     /// The name, if it is a paired friend, and what stands for them in the settings.
@@ -246,20 +303,25 @@ struct Watched {
     thread: JoinHandle<()>,
     overlay: Option<Rc<Overlay>>,
     figures: bool,
+    /// Their soundboard, and whether we hear nothing of it.
+    jam: Hearing,
+    deaf: bool,
 }
 
 /// Runs the app until somebody ends it. With `aside` it starts beside the clock, without its window. `updated` says how an
 /// update went that has just been made.
 pub fn run(motion: Motion, light: Option<bool>, aside: bool, updated: Option<bool>) -> Result<()> {
-    let choices = Choices::load();
-    let first = choices.settings.updates.is_none() && !aside && updated.is_none();
+    let settings = Settings::load();
+    let first = settings.updates.is_none() && !aside && updated.is_none();
     let app = Rc::new(App {
         window: MainWindow::new()?,
         motion,
-        light: Rc::new(light.or(choices.settings.light).into()),
+        light: Rc::new(light.or(settings.light).into()),
         picks: Default::default(),
         looker: Default::default(),
-        choices: choices.into(),
+        drafts: Default::default(),
+        settings: settings.into(),
+        known: Default::default(),
         share: Default::default(),
         watch: Default::default(),
         leaving: Default::default(),
@@ -282,18 +344,33 @@ pub fn run(motion: Motion, light: Option<bool>, aside: bool, updated: Option<boo
         tray: Default::default(),
         bar: Default::default(),
         away: aside.into(),
-        bell: Default::default(),
+        line: Default::default(),
+        friends: Default::default(),
+        pals: Default::default(),
+        wants: Default::default(),
+        only: Default::default(),
+        going: Default::default(),
+        results: Default::default(),
+        peace: Default::default(),
+        corner: Default::default(),
+        rang: Default::default(),
+        tending: Default::default(),
+        again: Default::default(),
         sharing: Default::default(),
         noted: Default::default(),
         note: Default::default(),
         shortcuts: Default::default(),
         daily: Default::default(),
+        gif: Default::default(),
+        playing: Default::default(),
+        player: Default::default(),
+        desk: Default::default(),
         found: Default::default(),
         getting: Default::default(),
     });
     APP.set(Rc::downgrade(&app));
     // Slint knows of the languages once there is a window.
-    speak(app.choices.borrow().settings.language);
+    speak(app.settings.borrow().language);
     app.connect();
     if first {
         app.welcome();
@@ -365,6 +442,7 @@ impl App {
                 app.show_picks();
             };
             on_weigh() => |app| app.weigh();
+            on_as_usual() => |app| app.as_usual();
             on_step(which, by) => |app, which: i32, by: i32| app.step(which, by);
             on_go() => |app| app.go();
             on_copy() => |app| app.copy();
@@ -378,7 +456,7 @@ impl App {
             on_shrink() => |app| app.shrink();
             on_help(way) => |app, way: Help| app.help(way);
             on_welcomed(look) => |app, look: bool| app.welcomed(look);
-            on_check() => |app| app.check();
+            on_mind() => |app| app.mind();
             on_go_apart() => |app| app.go_apart();
             on_copy_way(row) => |app, row: i32| app.copy_way(row as usize);
         }
@@ -389,6 +467,8 @@ impl App {
         wish.on_without(|which| later(move |app| app.set_keys(which, None)));
         wish.on_use_relay(|| later(App::use_relay));
         wish.on_visit(native::open);
+        wish.on_choose_gif(|| later(App::choose_gif));
+        wish.on_usual_gif(|| later(App::usual_gif));
         wish.on_look(|| later(App::look));
         wish.on_look_outside(|| later(App::look_outside));
         wish.on_update(|| later(App::update));
@@ -399,20 +479,21 @@ impl App {
             later(App::close);
             slint::CloseRequestResponse::KeepWindowShown
         });
-        let choices = self.choices.borrow();
-        w.set_people(choices.people as i32);
-        w.set_expected(choices.people as i32);
-        w.set_sound(choices.sound);
-        w.set_quality(choices.quality as i32);
-        w.set_tune(choices.tune.is_some());
-        show_settings(w, &choices.settings);
+        w.set_people(PEOPLE);
+        w.set_expected(PEOPLE);
+        show_settings(w, &self.settings.borrow());
         wish.set_age(updates::age());
         w.set_windows(ModelRc::new(VecModel::<Source>::default()));
         w.set_monitors(ModelRc::new(VecModel::<Source>::default()));
         w.set_viewers(ModelRc::new(VecModel::<Viewer>::default()));
-        drop(choices);
+        self.connect_asking();
+        self.connect_testing();
         self.connect_friends();
+        self.connect_memory();
+        self.connect_two();
+        self.connect_sounds();
         self.connect_people();
+        self.load_gif();
         self.typed("");
     }
 
@@ -435,6 +516,8 @@ impl App {
         if closed || page == Page::Picker {
             // Nothing old, and nothing chosen from the last time.
             self.picks.take();
+            self.drafts.take();
+            self.open_two();
             self.window.set_search("".into());
             self.show_picks();
         }
@@ -446,16 +529,33 @@ impl App {
             // Nobody gets in without a question because of something that was chosen for another share.
             self.window.set_ask(true);
             self.window.set_sure(false);
+            self.window.global::<Board>().set_friends_play(self.settings.borrow().friends_play);
+        }
+        if page != Page::Picker {
+            self.only.take();
+        }
+        if page != Page::Test {
+            self.left_test();
+        }
+        if matches!(page, Page::Friend | Page::Test) {
+            self.tend();
         }
         self.meet(page);
         self.pair_page(page == Page::Pair);
+        if page == Page::Settings {
+            self.open_memory();
+        }
+        self.play();
+        self.left_sounds();
         if page == Page::Update {
             self.update_page();
         } else {
             self.window.global::<Wish>().set_outside(false);
         }
         if page == Page::Home {
+            self.hang_line();
             self.list_friends();
+            self.tend();
             self.typed(&self.window.get_code());
             self.copied.take();
             self.window.set_offer(false);
@@ -470,11 +570,11 @@ impl App {
     }
 
     fn relay(&self) -> String {
-        self.choices.borrow().settings.relay.clone()
+        self.settings.borrow().relay.clone()
     }
 
     fn is_private(&self) -> bool {
-        self.choices.borrow().settings.private
+        self.settings.borrow().private
     }
 
     /// Only when the field for the code is reached, and only to see whether there is a code.
@@ -519,8 +619,10 @@ impl App {
             name: say.invoke_monitor(n as i32 + 1),
             size: format!("{} x {}", f.size.0, f.size.1).into(),
             monitor: true,
+            taken: picks.taken(f).map_or(0, |place| place as i32 + 1),
             ..Default::default()
         };
+        let source = |f| Source { taken: picks.taken(f).map_or(0, |place| place as i32 + 1), ..source(f) };
         fill(&self.window.get_windows(), windows.into_iter().map(source).collect());
         fill(&self.window.get_monitors(), monitors.into_iter().enumerate().map(whole).collect());
         self.window.set_chosen(picks.place().map_or(-1, |p| p as i32));
@@ -536,6 +638,7 @@ impl App {
                 all.set_row_data(row, source);
             }
         }
+        self.show_pair();
     }
 
     /// Takes over what is chosen in the picker, and shows what that needs.
@@ -544,23 +647,75 @@ impl App {
         if self.looker.borrow().is_none() {
             return;
         }
-        let mut picks = self.picks.borrow_mut();
-        if let Ok(place) = usize::try_from(w.get_chosen()) {
-            picks.choose(place);
-        }
-        let size = picks.chosen().map_or((1920, 1080), |f| f.size);
-        let mut choices = self.choices.borrow_mut();
-        choices.quality = w.get_quality().clamp(0, 3) as usize;
-        choices.fine_tune(w.get_tune(), size);
-        let format = choices.plan(size).1;
+        let (size, thing, second) = {
+            let mut picks = self.picks.borrow_mut();
+            // What is on the page belongs to what was chosen until now.
+            if let Some(draft) = self.drafts.borrow_mut().now() {
+                draft.sound = w.get_sound();
+                draft.quality = w.get_quality().clamp(0, 3) as usize;
+                draft.fine_tune(w.get_tune(), picks.chosen().map_or(SIZE, |f| f.size));
+            }
+            if let Ok(place) = usize::try_from(w.get_chosen()) {
+                picks.choose(place);
+            }
+            (picks.chosen().map_or(SIZE, |f| f.size), picks.thing(), picks.second().map(|f| f.size))
+        };
+        let settings = self.settings.borrow();
+        let last = settings.last(&thing);
+        let manner = match self.running_manner() {
+            Some(manner) => manner,
+            None => {
+                let mut drafts = self.drafts.borrow_mut();
+                let other = drafts.go(&thing, last.unwrap_or(settings.usual));
+                let manner = *drafts.now().expect("just chosen");
+                if other {
+                    show_manner(w, &manner);
+                }
+                manner
+            }
+        };
+        let (format, name) = (manner.plan(size).1, self.called_here(&thing));
         w.set_tune_size(format!("{} x {}", format.width, format.height).into());
         w.set_tune_fps(format.fps as i32);
-        w.set_rate((format.bitrate as f64 / 1e6).round() as i32);
+        // Of two things, only one goes to each viewer.
+        let most = second.map_or(0, |size| manner.plan(size).1.bitrate).max(format.bitrate);
+        w.set_rate((most as f64 / 1e6).round() as i32);
+        w.set_remembers(settings.remember);
+        w.set_past(match past(&manner, last.as_ref(), &settings.usual) {
+            Past::New if thing == Thing::Nameless => Before::Plain,
+            Past::Plain => Before::Plain,
+            Past::Last => Before::Last,
+            Past::New => Before::New,
+            Past::Usual => Before::Usual,
+        });
+        w.set_program(name);
+        self.show_pair();
+    }
+
+    /// Something else in a share goes on in the same manner.
+    fn running_manner(&self) -> Option<Manner> {
+        let share = self.share.borrow();
+        share.as_ref().filter(|_| self.window.get_instead()).map(|s| s.manner)
+    }
+
+    /// Back to what is usual, or from there to how it was the last time.
+    fn as_usual(&self) {
+        self.weigh();
+        let usual = self.settings.borrow().usual;
+        let last = self.settings.borrow().last(&self.picks.borrow().thing());
+        if let Some(draft) = self.drafts.borrow_mut().now() {
+            *draft = last.filter(|_| draft.same(&usual)).unwrap_or(usual);
+            show_manner(&self.window, draft);
+        }
+        self.weigh();
     }
 
     fn step(&self, which: i32, by: i32) {
-        let size = self.picks.borrow().chosen().map_or((1920, 1080), |f| f.size);
-        self.choices.borrow_mut().step(which, by > 0, size);
+        self.weigh();
+        let size = self.picks.borrow().chosen().map_or(SIZE, |f| f.size);
+        if let Some(draft) = self.drafts.borrow_mut().now() {
+            draft.step(which, by > 0, size);
+        }
         self.weigh();
     }
 
@@ -568,50 +723,28 @@ impl App {
         self.weigh();
         let w = &self.window;
         let Some(found) = self.picks.borrow().chosen().cloned() else { return };
-        let monitor = !found.target.is_window();
-        let what = if monitor {
-            let place =
-                self.picks.borrow().shown().filter(|f| !f.target.is_window()).position(|f| f.target.id() == found.target.id());
-            w.global::<Say>().invoke_monitor(place.unwrap_or(0) as i32 + 1).to_string()
-        } else {
-            state::plain(&found.target.name)
-        };
         let (crew, expected) = (self.is_crew(), w.get_people().clamp(1, 16) as usize);
         let whom = if crew { self.chosen_now() } else { Whom::Everyone };
-        let choices = {
-            let mut choices = self.choices.borrow_mut();
-            choices.sound = w.get_sound();
-            // A private share is for those who were chosen, however many are expected otherwise.
-            if !crew {
-                choices.people = expected;
-            }
-            // Without friends there was no choice.
-            if !crew && w.get_friends().row_count() > 0 {
-                choices.friends = w.get_friends_only();
-            }
-            _ = choices.save();
-            choices.clone()
-        };
-        let (limits, format) = choices.plan(found.size);
-        if w.get_instead()
-            && monitor
-            && let Some(id) = self.share.borrow().as_ref().map(|s| s.id)
-        {
-            self.cover_from(id);
-        }
-        if w.get_instead()
-            && let Some(share) = self.share.borrow_mut().as_mut()
-        {
-            if let Some(control) = share.running.control.get() {
-                control.limit(limits);
-                control.switch(found.target);
-                share.state.switch(what, format.bitrate);
-                share.monitor = monitor;
-            }
+        if w.get_instead() && self.share.borrow().is_some() {
+            self.go_on_with(found, w.global::<Both>().get_more());
         } else {
+            let manner = self.drafts.borrow_mut().now().map_or_else(Manner::default, |m| *m);
+            let (limits, format) = manner.plan(found.size);
+            self.settings.borrow_mut().note(&self.picks.borrow().thing(), manner);
+            _ = self.settings.borrow().save();
+            let only = self.only.borrow().clone().filter(|_| w.get_friends_only());
+            let is_only = |name: &str| only.as_ref().is_some_and(|(one, _)| one == name);
+            let asker = only.clone().filter(|(_, asked)| *asked).map(|(name, _)| name);
+            let mut expects = None;
             let (code, people, who) = if w.get_friends_only() {
                 match Book::open().and_then(|b| b.friends()) {
-                    Ok(friends) => (String::new(), friends.len(), Who::Paired(friends)),
+                    Ok(mut friends) => {
+                        expects = friends.iter().find(|f| asker.as_ref() == Some(&f.name)).cloned();
+                        if w.get_only_them() {
+                            friends.retain(|f| is_only(&f.name));
+                        }
+                        (String::new(), friends.len(), Who::Paired(friends))
+                    }
                     Err(error) => return self.complain(state::trouble(&error, false)),
                 }
             } else {
@@ -619,23 +752,42 @@ impl App {
                 (code.clone(), expected, Who::Code { code, ask: w.get_ask(), recognise: true })
             };
             w.set_unasked(matches!(who, Who::Code { ask: false, .. }));
+            let settings = self.settings.borrow().clone();
+            let friends_play = w.global::<Board>().get_friends_play();
+            let part = self.part(&found, &manner, None);
+            let second = self.picks.borrow().second().cloned();
+            let second = second.map(|found| (self.part(&found, &manner, Some(&part.name)), found.target));
+            let pictures = second.as_ref().map(|(part, _)| self.picture_of(part.id)).unwrap_or_default();
             let options = Options {
                 target: found.target,
+                name: part.name.clone(),
+                second: second.clone().map(|(part, target)| (target, part.name)),
+                let_choose: settings.choose,
+                swap_key: settings.swap,
                 limits,
                 fps: format.fps,
-                sound: choices.sound,
+                sound: manner.sound,
                 people: Some(people),
                 who,
-                ask_all: choices.settings.ask_all,
+                ask_all: settings.ask_all,
                 without_key: "Go on in the beam window",
-                pause_key: choices.settings.pause,
-                leave_out: choices.settings.leave_out(),
-                upload: choices.settings.most(),
-                tell_friends: choices.settings.tell,
+                pause_key: settings.pause,
+                when_away: settings.away,
+                gif: self.gif.borrow().clone(),
+                sounds: self.sounds(friends_play, false),
+                leave_out: settings.leave_out(),
+                upload: settings.most(),
+                // Whoever asked hears of it anyway, and there is nobody else.
+                tell_friends: settings.tell && !(asker.is_some() && w.get_only_them()),
                 hello: whom.clone(),
+                expects,
             };
             let whom = (crew && !code.is_empty()).then_some(whom);
-            self.share(options, Sharing::new(what, people, format.bitrate), code, monitor, whom);
+            self.share(options, Sharing::new(part, second.map(|s| s.0), people), code, whom, manner);
+            if let Some(share) = self.share.borrow_mut().as_mut() {
+                share.asker = asker;
+                share.pictures[1] = pictures;
+            }
         }
         self.show_share();
         w.set_page(Page::Sharing);
@@ -652,7 +804,7 @@ impl App {
 
     /// Whether our windows have to be hidden from everything that captures the screen.
     fn covers(&self) -> bool {
-        !self.monitors.borrow().is_empty() && !self.choices.borrow().settings.visible
+        !self.monitors.borrow().is_empty() && !self.settings.borrow().visible
     }
 
     /// Viewers of a monitor must not see codes and questions. The rest of the time our windows are like any others, so
@@ -662,9 +814,7 @@ impl App {
         let done = |window: &slint::Window| native::handle(window).is_some_and(|h| native::hide_from_capture(h, hide));
         self.window.set_exposed(!done(self.window.window()) && hide);
         self.window.set_seen(!hide && !self.monitors.borrow().is_empty());
-        if let Some(asking) = self.share.borrow().as_ref().and_then(|s| s.asking.as_ref()) {
-            done(asking.window.window());
-        }
+        self.corner.borrow().as_ref().inspect(|corner| _ = done(corner.window()));
         self.bar.borrow().as_ref().inspect(|bar| _ = done(bar.window()));
         // The video too. Someone who shares and watches at once would show it to itself without end.
         if let Some(overlay) = self.watch.borrow().as_ref().and_then(|w| w.overlay.as_ref()) {
@@ -672,15 +822,15 @@ impl App {
         }
     }
 
-    fn share(&self, options: Options, state: Sharing, code: String, monitor: bool, whom: Option<Whom>) {
+    fn share(&self, options: Options, state: Sharing, code: String, whom: Option<Whom>, manner: Manner) {
         self.stop_sharing();
-        let id = self.next();
-        if monitor {
+        self.stop_test();
+        let (id, options_play) = (self.next(), options.sounds.friends_play);
+        if state.parts.iter().flatten().any(|p| p.monitor) {
             self.cover_from(id);
         }
         let before = std::mem::take(&mut *self.leaving.borrow_mut());
         let running = Arc::new(Running::default());
-        let sound = options.sound;
         let (private, relay) = (self.is_private() && !self.window.get_apart(), self.relay());
         let tell: Tell = Arc::new(move |event| later(move |app| app.share_told(id, event)));
         let thread = std::thread::spawn({
@@ -708,12 +858,26 @@ impl App {
         self.window.set_copied(false);
         self.window.set_preview(Image::default());
         fill::<Viewer>(&self.window.get_viewers(), Vec::new());
-        self.share.replace(Some(Shared { id, state, code, sound, monitor, running, thread, asking: None, whom, yes: None }));
+        let minds = self.settings.borrow().away;
+        self.window.set_minds(minds);
+        self.window.global::<Board>().set_view(View::Code);
+        let playful = sounds::Playful::new(options_play);
+        let choose = self.settings.borrow().choose;
+        self.window.global::<Both>().set_choose(choose);
+        let (pictures, large, asker) = Default::default();
+        let shared =
+            Shared { id, state, code, manner, pictures, large, choose, running, thread, asker, whom, minds, yes: None, playful };
+        self.share.replace(Some(shared));
+        self.set_shortcuts();
         self.start_clock();
         self.echo();
     }
 
     fn share_told(&self, id: u64, event: Event) {
+        let event = match event {
+            Event::Brought(new) => return later(move |app| app.brought(new)),
+            other => other,
+        };
         let mut share = self.share.borrow_mut();
         let Some(share) = share.as_mut().filter(|s| s.id == id) else { return };
         // Whoever got in with a yes just now is no news.
@@ -732,76 +896,31 @@ impl App {
         if share.whom.is_some() && from.is_some_and(|ip| self.owner(ip).is_none()) {
             later(App::look_for_people);
         }
-        match share.state.hear(event) {
-            Todo::Nothing => {}
-            Todo::StopAsking => share.asking = None,
-            Todo::Ask => {
-                share.asking = share.state.question.clone().and_then(|q| self.ask(q).ok());
-                native::ring();
+        match &event {
+            Event::Played(heard) => {
+                let heard = heard.clone();
+                later(move |app| app.heard_sound(Some(heard)));
             }
+            Event::Hushed => later(|app| app.heard_sound(None)),
+            // What was changed before that reached nobody.
+            Event::Invitation(_) => later(App::deal),
+            _ => {}
         }
+        if matches!(event, Event::Returned(..)) {
+            later(App::tell_bar);
+        }
+        if let Event::Closed { now: Some(name), .. } = &event {
+            let name = name.clone();
+            later(move |app| app.took_over(name));
+        }
+        if let (Event::Invitation(_), Some(asker)) = (&event, share.asker.clone()) {
+            later(move |app| app.shows(&asker));
+        }
+        if share.state.hear(event) == Todo::Ask && self.settings.borrow().corner_sound {
+            native::ring();
+        }
+        later(App::tend);
         later(App::tick);
-    }
-
-    /// Asks in a window that is on top of everything and never takes the keyboard.
-    fn ask(&self, question: beam::event::Question) -> Result<Asking> {
-        crate::quiet_window();
-        let window = QuestionWindow::new()?;
-        let id = question.id;
-        window.set_friend(state::plain(&question.friend.unwrap_or_default()).into());
-        window.set_all(self.choices.borrow().settings.ask_all);
-        window.set_address(question.from.map(|ip| ip.to_string()).unwrap_or_default().into());
-        window.set_owner(question.from.and_then(|ip| self.owner(ip)).map(|p| self.called(&p)).unwrap_or_default());
-        window.set_number(question.number.into());
-        window.set_most(question.patience.as_secs() as i32);
-        window.set_left(question.patience.as_secs() as i32);
-        window.set_ready(false);
-        window.on_answer(move |yes| later(move |app| app.answer(id, yes)));
-        // Only an answer takes the question away.
-        window.window().on_close_requested(|| slint::CloseRequestResponse::KeepWindowShown);
-        self.motion.allow(&window, &self.light, |_| true);
-        let weak = window.as_weak();
-        slint::spawn_local(async move {
-            let Some(window) = weak.upgrade() else { return };
-            let Some(handle) = native::made(window.window()).await else { return };
-            later(move |app| app.show_question(id, handle, 1));
-        })?;
-        Ok(Asking { id, window, since: Instant::now(), patience: question.patience, seen: None })
-    }
-
-    /// Any window would throw a game out of exclusive full screen. The question waits until the player has left it, and
-    /// rings now and then. Nothing can answer it before it was seen.
-    fn show_question(&self, id: u64, handle: isize, tries: u32) {
-        let mut share = self.share.borrow_mut();
-        let Some(asking) = share.as_mut().and_then(|s| s.asking.as_mut()).filter(|a| a.id == id) else { return };
-        if native::game_has_the_screen() {
-            if tries.is_multiple_of(20) {
-                native::ring();
-            }
-            return Timer::single_shot(Duration::from_millis(500), move || {
-                later(move |app| app.show_question(id, handle, tries + 1));
-            });
-        }
-        native::hide_from_capture(handle, self.covers());
-        native::move_to(handle, native::corner(400.0, 420.0, false));
-        let keys = native::Keys::new(move |yes| later(move |app| app.answer(id, yes)));
-        asking.window.set_keys(keys.work);
-        if asking.window.show().is_ok() {
-            native::never_activate(handle);
-        }
-        asking.seen = Some((Instant::now(), keys));
-        Timer::single_shot(READING + Duration::from_millis(10), || later(App::tick));
-    }
-
-    fn answer(&self, id: u64, yes: bool) {
-        let mut share = self.share.borrow_mut();
-        let Some(share) = share.as_mut().filter(|s| s.asking.as_ref().is_some_and(|a| a.id == id)) else { return };
-        let answered = share.running.control.get().map(|c| c.answer(id, yes));
-        // Too quick to have been read. The question stays.
-        if !matches!(answered, Some(Err(beam::event::NoAnswer::TooQuick))) {
-            (share.asking, share.state.question) = (None, None);
-            share.yes = yes.then(Instant::now).or(share.yes);
-        }
     }
 
     fn control(&self, act: impl Fn(&Control)) {
@@ -842,9 +961,15 @@ impl App {
     fn stop_sharing(&self) {
         if let Some(share) = self.share.take() {
             share.running.stop();
+            share.asker.as_ref().inspect(|asker| self.shows_no_more(asker));
+            // Questions about it are over, and others may come now.
+            later(App::tend);
             self.leaving.borrow_mut().push(share.thread);
+            self.set_shortcuts();
+            _ = self.settings.borrow().save();
         }
         self.show_share();
+        self.show_board();
     }
 
     fn share_ended(&self, id: u64, result: Result<()>) {
@@ -854,7 +979,7 @@ impl App {
         if self.share.borrow().as_ref().is_none_or(|s| s.id != id) {
             return;
         }
-        let monitor = self.share.borrow().as_ref().is_some_and(|s| s.monitor);
+        let monitor = self.share.borrow().as_ref().is_some_and(|s| s.state.now().is_some_and(|p| p.monitor));
         self.stop_sharing();
         match result {
             Err(error) => self.complain(state::trouble(&error, monitor)),
@@ -876,14 +1001,21 @@ impl App {
         let Some(share) = share.as_ref() else {
             w.set_code_lines(ModelRc::default());
             w.set_preview(Image::default());
+            let both = w.global::<Both>();
+            both.set_there(false);
+            both.set_note("".into());
             return;
         };
         let state = &share.state;
-        w.set_what(state.what.as_str().into());
+        self.show_both(share);
+        w.set_what(state.now().map(|p| p.title.as_str()).unwrap_or_default().into());
         w.set_open(state.open);
         w.set_expected(state.people as i32);
         w.set_code_hidden(state.shut);
         w.set_notice(state.notice());
+        let (returned, gone) = state.returned();
+        w.set_returned(returned);
+        w.set_gone(gone);
         w.set_pause_key(if state.open && Pause::has_key() { w.global::<Wish>().get_pause() } else { "".into() });
         let lines = if state.open && !state.shut { code::lines(&share.code) } else { Vec::new() };
         if w.get_code_lines().row_count() != lines.len() {
@@ -892,11 +1024,6 @@ impl App {
         if w.get_ways().row_count() != state.places.len() {
             self.show_ways(state);
             self.look_at_doors(state.places.iter().map(|(_, place)| place));
-        }
-        if let Some(asking) = &share.asking {
-            let spent = asking.since.elapsed();
-            asking.window.set_left(asking.patience.saturating_sub(spent).as_secs_f32().ceil() as i32);
-            asking.window.set_ready(asking.seen.as_ref().is_some_and(|(since, _)| since.elapsed() > READING));
         }
     }
 
@@ -912,14 +1039,19 @@ impl App {
         let all = self.window.get_viewers();
         let watchers = control.watchers();
         // Nobody can get more than their part of the upload, so that is good.
-        let part = self.choices.borrow().settings.most().map_or(u64::MAX, |all| all * 8 / 10 / watchers.len().max(1) as u64);
-        let most = share.state.most.min(part);
+        let part = self.settings.borrow().most().map_or(u64::MAX, |all| all * 8 / 10 / watchers.len().max(1) as u64);
+        let sees = |w: &beam::event::Watcher| share.state.parts[w.sees].as_ref();
+        self.show_who(share, &watchers);
         let row = |w: &beam::event::Watcher| Viewer {
             id: w.viewer.id.to_string().into(),
             name: self.name_of(&w.viewer),
             route: w.route.as_ref().map_or_else(Default::default, |r| say.invoke_route(r.relayed)),
             delay: w.route.as_ref().map_or_else(Default::default, |r| format!("{} ms", r.rtt.as_millis()).into()),
-            mark: state::mark(w, most),
+            mark: state::mark(w, sees(w).map_or(0, |p| p.most).min(part)),
+            // Everybody else sees what is on show.
+            about: sees(w)
+                .filter(|_| w.picked)
+                .map_or_else(Default::default, |p| say.invoke_sees(p.name.as_str().into(), "".into())),
             ..Default::default()
         };
         let mut rows: Vec<Viewer> = watchers.iter().map(row).collect();
@@ -959,12 +1091,14 @@ impl App {
         if self.is_private() && address.is_none() {
             return self.window.set_page(Page::Home);
         }
+        self.stop_test();
         let id = self.next();
         self.last.replace(Some(goal));
         let remote = Remote::default();
         self.window.set_who(friend.as_deref().map(state::plain).unwrap_or_default().into());
         // Without a name, because the taskbar shows it, and viewers of a monitor can see that.
-        let title = self.window.global::<Say>().invoke_screen().to_string();
+        let say = self.window.global::<Say>();
+        let title = say.invoke_screen().to_string();
         let tell: Tell = Arc::new(move |event| later(move |app| app.watch_told(id, event)));
         let relay = self.relay();
         let thread = std::thread::spawn({
@@ -993,6 +1127,8 @@ impl App {
             thread,
             overlay: None,
             figures: false,
+            jam: Hearing::default(),
+            deaf: !self.settings.borrow().hear_board,
         }));
         self.window.set_number("".into());
         self.window.set_page(Page::Waiting);
@@ -1003,6 +1139,10 @@ impl App {
         let mut watch = self.watch.borrow_mut();
         let Some(watch) = watch.as_mut().filter(|w| w.id == id) else { return };
         watch.state.hear(&event);
+        watch.jam.hear(&event);
+        if matches!(event, Event::Played(_) | Event::Hushed | Event::Buttons(_)) {
+            later(App::beat);
+        }
         let overlay = watch.overlay.clone();
         match event {
             Event::Announced { number } => self.window.set_number(number.into()),
@@ -1010,6 +1150,13 @@ impl App {
                 watch.state.doubt = watch.friend.is_none().then(|| Instant::now() + engine::DOUBT);
                 let volume = self.volume_of(watch.tag.as_deref());
                 watch.remote.volume((volume * 100.0) as u32);
+                watch.remote.sounds(self.settings.borrow().board_volume, watch.deaf);
+                let (say, name) = (self.window.global::<Say>(), self.window.get_who());
+                watch.remote.sign(Signs {
+                    away: say.invoke_rest_away(name.clone()).into(),
+                    wait: say.invoke_rest_wait().into(),
+                    paused: say.invoke_rest_paused(name).into(),
+                });
                 watch.overlay = self.overlay(video, watch.friend.as_deref(), volume).ok();
                 if native::in_front() {
                     native::to_front(video);
@@ -1025,6 +1172,7 @@ impl App {
                     Act::Tab => overlay.take_keyboard(),
                     Act::Figures => overlay.window.set_show_figures(!overlay.window.get_show_figures()),
                     Act::Muted(muted) => overlay.window.set_muted(muted),
+                    Act::Choose => later(App::pick_other),
                     Act::Escape => later(App::escape),
                     Act::Opened(_) => {}
                 }
@@ -1047,6 +1195,9 @@ impl App {
         window.on_grab(|| later(|app| app.with_overlay(Overlay::grab)));
         window.on_pull(|| later(|app| app.with_overlay(Overlay::pull)));
         window.on_leave(|| later(App::stop_watching));
+        self.connect_offer(&window);
+        self.connect_drawer(&window, friend);
+        window.on_grown(|| later(|app| app.with_overlay(Overlay::follow)));
         window.on_changed_on_top(move |on| native::set_on_top(video, on));
         window.on_changed_muted(|on| later(move |app| app.with_remote(|r| r.mute(on))));
         window.on_changed_figures(|on| {
@@ -1079,13 +1230,13 @@ impl App {
 
     fn volume_of(&self, tag: Option<&str>) -> f32 {
         let Some(tag) = tag else { return self.volume.get() };
-        self.choices.borrow().settings.volumes.get(tag).map_or(1.0, |percent| *percent as f32 / 100.0)
+        self.settings.borrow().volumes.get(tag).map_or(1.0, |percent| *percent as f32 / 100.0)
     }
 
     /// Kept for a friend, and written down when we stop watching.
     fn set_volume(&self, volume: f32) {
         let Some(tag) = self.watch.borrow().as_ref().and_then(|w| w.tag.clone()) else { return self.volume.set(volume) };
-        let volumes = &mut self.choices.borrow_mut().settings.volumes;
+        let volumes = &mut self.settings.borrow_mut().volumes;
         match (volume * 100.0).round() as u32 {
             100 => _ = volumes.remove(&tag),
             percent => _ = volumes.insert(tag, percent),
@@ -1110,7 +1261,7 @@ impl App {
 
     /// Both share with sound, so each may hear themselves from the other's PC.
     fn echo(&self) {
-        let sound = self.share.borrow().as_ref().is_some_and(|s| s.sound);
+        let sound = self.share.borrow().as_ref().is_some_and(|s| s.manner.sound);
         if let Some(watch) = self.watch.borrow_mut().as_mut().filter(|w| sound && w.overlay.is_some())
             && !self.echo_said.replace(true)
         {
@@ -1120,7 +1271,7 @@ impl App {
 
     fn stop_watching(&self) {
         if let Some(watch) = self.watch.take() {
-            _ = self.choices.borrow().save();
+            _ = self.settings.borrow().save();
             watch.remote.stop();
             self.leaving.borrow_mut().push(watch.thread);
         }
@@ -1135,7 +1286,7 @@ impl App {
         let trouble = watch.state.over.clone().or_else(|| result.err().map(|e| state::trouble(&e, false)));
         self.leaving.borrow_mut().push(watch.thread);
         drop(watch.overlay);
-        _ = self.choices.borrow().save();
+        _ = self.settings.borrow().save();
         match trouble {
             Some(trouble) => self.complain(trouble),
             // They closed the video themselves.
@@ -1186,14 +1337,27 @@ impl App {
     fn settle(&self) {
         let wish = self.window.global::<Wish>();
         let light = [None, Some(false), Some(true)][wish.get_theme().clamp(0, 2) as usize];
-        let before = self.choices.borrow().settings.clone();
+        let before = self.settings.borrow().clone();
         {
-            let now = &mut self.choices.borrow_mut().settings;
+            let now = &mut self.settings.borrow_mut();
             (now.visible, now.private, now.light) = (wish.get_visible(), wish.get_private(), light);
             now.upload = UPLOADS.get(wish.get_upload() as usize).copied().unwrap_or(0);
             now.voice = (wish.get_voice() as usize).min(VOICES.len() - 1);
             now.ask_all = wish.get_ask_all();
+            now.remember = wish.get_remember();
+            now.away = wish.get_away();
+            now.choose = wish.get_choose();
+            (now.board, now.friends_play) = (wish.get_board(), wish.get_friends_play());
+            now.hear_board = wish.get_hear_board();
+            now.board_volume = ((wish.get_board_volume() * 100.0).round() as u32).min(100);
+            // The numbers of one's own are only for single programs.
+            now.usual =
+                Manner { sound: wish.get_usual_sound(), quality: wish.get_usual_quality().clamp(0, 3) as usize, tune: None };
             (now.tell, now.hear, now.tray) = (wish.get_tell(), wish.get_hear(), wish.get_tray());
+            (now.asks, now.corner) = (wish.get_asks(), wish.get_corner());
+            (now.corner_sound, now.corner_games) = (wish.get_corner_sound(), wish.get_corner_games());
+            // Whoever has found it needs no offer.
+            now.offered |= now.asks;
             now.updates = Some(wish.get_updates());
             now.language = usize::try_from(wish.get_language() - 1).ok().filter(|n| *n < LANGUAGES.len());
             now.start = wish.get_start();
@@ -1202,13 +1366,13 @@ impl App {
                 wish.set_start(before.start);
             }
         }
-        _ = self.choices.borrow().save();
+        _ = self.settings.borrow().save();
         if self.light.replace(light) != light {
             motion::dress(&self.window, light);
-            self.share.borrow().as_ref().and_then(|s| s.asking.as_ref()).inspect(|a| motion::dress(&a.window, light));
+            self.corner.borrow().as_ref().inspect(|corner| corner.dress(light));
             self.bar.borrow().as_ref().inspect(|bar| motion::dress(*bar, light));
         }
-        let now = self.choices.borrow().settings.clone();
+        let now = self.settings.borrow().clone();
         if now.language != before.language {
             speak(now.language);
             show_settings(&self.window, &now);
@@ -1216,7 +1380,27 @@ impl App {
         if (now.updates, now.private) != (before.updates, before.private) {
             self.look_for_versions();
         }
-        self.hang_bell();
+        // Chosen just now, so it is meant for the share that runs as well.
+        if now.away != before.away {
+            self.window.set_minds(now.away);
+            self.mind();
+        }
+        if now.choose != before.choose {
+            self.window.global::<Both>().set_choose(now.choose);
+            self.let_choose();
+        }
+        if (now.board, now.friends_play) != (before.board, before.friends_play) {
+            if let Some(share) = self.share.borrow_mut().as_mut() {
+                share.playful.friends_play = now.friends_play;
+            }
+            self.changed_shelf();
+        }
+        if (now.hear_board, now.board_volume) != (before.hear_board, before.board_volume) {
+            self.hear_theirs(now.board_volume, !now.hear_board);
+        }
+        self.hang_line();
+        self.allow();
+        self.tend();
         self.cover();
         self.steer();
         self.show_free();
@@ -1225,13 +1409,20 @@ impl App {
 
     /// Tells the share about them. It may not have been open yet the last time.
     fn steer(&self) {
-        let settings = &self.choices.borrow().settings;
+        let settings = &self.settings.borrow();
         self.control(|c| {
             c.upload(settings.most());
             c.leave_out(settings.leave_out());
             c.set_pause_key(settings.pause);
+            c.set_swap_key(settings.swap);
             c.ask_about_all(settings.ask_all);
         });
+        if let Some(share) = self.share.borrow().as_ref() {
+            share.running.control.get().inspect(|c| {
+                c.mind_away(share.minds);
+                c.let_choose(share.choose);
+            });
+        }
     }
 
     /// Takes over the relay that was typed, if it is one.
@@ -1243,9 +1434,9 @@ impl App {
         if fine {
             wish.set_relay(text.as_str().into());
             wish.set_relay_used(text.as_str().into());
-            self.choices.borrow_mut().settings.relay = text;
-            _ = self.choices.borrow().save();
-            self.hang_bell();
+            self.settings.borrow_mut().relay = text;
+            _ = self.settings.borrow().save();
+            self.hang_line();
         }
     }
 
@@ -1268,15 +1459,29 @@ impl App {
             return self.clock.stop();
         }
         self.steer();
-        self.show_viewers();
-        self.show_share();
         let w = &self.window;
         let visible = w.get_page() == Page::Sharing && !w.window().is_minimized() && !self.away.get();
         // While they use another program, every few seconds are enough.
         let wanted = visible && (native::in_front() || ticks % 8 < 2);
-        let small = self.share.borrow().as_ref().and_then(|s| s.running.control.get()).and_then(|c| c.peek(wanted));
-        if let Some(small) = small.filter(|_| visible) {
-            w.set_preview(picture(small.size, &small.rgba));
+        let mut news = None;
+        if let Some(share) = self.share.borrow_mut().as_mut()
+            && let Some(control) = share.running.control.get()
+        {
+            let small = control.peek(wanted).map(|s| s.filter(|_| visible).map(|s| picture(s.size, &s.rgba)));
+            let shown = share.state.shown;
+            let other = std::mem::replace(&mut share.large, shown) != shown;
+            news = small[shown].clone();
+            small.into_iter().enumerate().for_each(|(place, s)| _ = s.map(|s| share.pictures[place] = s));
+            if other {
+                news = Some(share.pictures[shown].clone());
+            }
+        }
+        self.show_viewers();
+        self.show_share();
+        self.show_board();
+        self.play();
+        if let Some(news) = news.filter(|_| !w.global::<Theme>().get_paused()) {
+            w.set_preview(news);
         }
         if let Some(watch) = self.watch.borrow_mut().as_mut() {
             if let Some((figures, _)) = watch.remote.figures() {
@@ -1291,9 +1496,12 @@ impl Watched {
     /// Puts the words over the video.
     fn write(&self, window: &MainWindow) {
         let say = window.global::<Say>();
+        self.show_offer(window);
         let line = self.state.line().map(|line| match line {
+            Line::Two => say.invoke_two_to_see(window.get_who()),
+            Line::Shows => say.invoke_shows_now(window.get_who(), self.state.sees().into()),
+            Line::Sees => say.invoke_sees_now(self.state.sees().into()),
             Line::Doubt => say.invoke_doubt(),
-            Line::Paused => say.invoke_paused(),
             Line::Lost => say.invoke_lost(),
             Line::Slower => say.invoke_slower(),
             Line::Echo => say.invoke_echo(),
@@ -1303,7 +1511,7 @@ impl Watched {
             let size = format!("{} x {}", f.size.0, f.size.1);
             say.invoke_figures(fps as i32, size.into(), format!("{:.1}", f.mbps).into(), relayed, delay, f.buffer as i32)
         });
-        self.remote.write(line.into_iter().chain(figures).collect::<Vec<_>>().join("\n"));
+        self.remote.write(line.into_iter().chain(self.sound_lines(window)).chain(figures).collect::<Vec<_>>().join("\n"));
     }
 }
 

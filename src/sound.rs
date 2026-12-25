@@ -1,6 +1,6 @@
 //! Sound from the host to the viewer: cut into short pieces, sent with their time, and played in
 //! step with the picture.
-use crate::audio::{App, Heard, RATE, Sample, Speaker, Tap, root_of};
+use crate::audio::{App, Heard, RATE, Sample, Speaker, Tap, is_playing, root_of};
 use crate::cage::CagedSound;
 use crate::codec::{SoundDecoder, SoundEncoder};
 use crate::event::{Event, Tell};
@@ -59,8 +59,16 @@ impl Quality {
     }
 }
 
-/// Records and encodes until `what` is None. `wanted` tells how, or that nobody listens.
-pub fn share(what: impl Fn() -> Option<Audience>, wanted: impl Fn() -> Option<Quality>, send: impl Fn(Bytes), tell: Tell) {
+/// Records and encodes until `what` is None. `wanted` tells how, or that nobody listens. Each `place` counts its pieces
+/// from another number, so that a viewer who goes from one to the other does not take the new ones for late.
+pub fn share(
+    place: usize,
+    what: impl Fn() -> Option<Audience>,
+    wanted: impl Fn() -> Option<Quality>,
+    send: impl Fn(Bytes),
+    tell: Tell,
+) {
+    let first = (place as u32) << 31;
     while let Some(audience) = what() {
         if wanted().is_none() {
             std::thread::sleep(Duration::from_millis(50));
@@ -80,7 +88,7 @@ pub fn share(what: impl Fn() -> Option<Audience>, wanted: impl Fn() -> Option<Qu
             }
             true
         };
-        if let Err(e) = record(choice, &wanted, going_on, &send) {
+        if let Err(e) = record(choice, first, &wanted, going_on, &send) {
             tell(Event::SoundStopped(e));
             std::thread::sleep(Duration::from_secs(3));
         }
@@ -97,16 +105,22 @@ fn heard(what: Audience) -> Heard {
 
 fn record(
     heard: Heard,
+    first: u32,
     wanted: impl Fn() -> Option<Quality>,
     mut going_on: impl FnMut() -> bool,
     send: impl Fn(Bytes),
 ) -> Result<()> {
+    // Windows leaves out only one program. Friends get the sounds that we play in another way, or are not meant to. Ours comes
+    // first, so that the other one does not have to wait for it.
+    let ours = std::process::id();
+    let own = matches!(heard, Heard::AllExcept(pid) if pid != ours).then(|| Tap::open(Heard::Only(ours)).ok()).flatten();
+    let mut without = own.map(|own| Without { own, minus: Minus::default() });
     let tap = Tap::open(heard)?;
     let Some(mut quality) = wanted() else { return Ok(()) };
     let mut encoder = SoundEncoder::new(quality.bitrate)?;
     let mut poor = Instant::now();
     let mut cutter = Cutter::default();
-    let (mut number, mut before) = (0u32, Bytes::new());
+    let (mut number, mut before) = (first, Bytes::new());
     while going_on() {
         let Some(suits) = wanted() else { break };
         // Less at once, but more only when it lasts, because every change can be heard.
@@ -119,7 +133,7 @@ fn record(
             before = Bytes::new();
         }
         let mut result = Ok(());
-        tap.read(|time, samples| {
+        let take = |time: i64, samples: &[Sample]| {
             cutter.add(time, samples, |made, piece| match encoder.encode(piece) {
                 Ok(now) => {
                     number += 1;
@@ -130,10 +144,117 @@ fn record(
                 }
                 Err(e) => result = Err(e),
             })
-        })?;
+        };
+        match &mut without {
+            Some(without) => without.read(&tap, take)?,
+            None => tap.read(take)?,
+        }
         result?;
     }
     Ok(())
+}
+
+/// Samples, and when the first of them was heard.
+type Recorded = (i64, Vec<Sample>);
+
+/// Takes what this program plays out of a recording. Windows makes both recordings from the same samples, so nothing of it
+/// is left.
+struct Without {
+    own: Tap,
+    minus: Minus,
+}
+
+impl Without {
+    fn read(&mut self, tap: &Tap, take: impl FnMut(i64, &[Sample])) -> Result<()> {
+        let Self { own, minus } = self;
+        tap.read(|time, samples| minus.all.push_back((time, samples.to_vec())))?;
+        own.read_now(|time, samples| minus.ours.push_back((time, samples.to_vec())))?;
+        minus.go_on(is_playing(), take);
+        Ok(())
+    }
+}
+
+/// One recording less another one. The times that Windows gives them can differ by a piece or two, so it looks for the
+/// shift that leaves the least.
+#[derive(Default)]
+struct Minus {
+    all: VecDeque<Recorded>,
+    ours: VecDeque<Recorded>,
+    /// How many of `all` were given away, and how many were compared.
+    given: usize,
+    compared: usize,
+    /// What each shift has left lately, and the best one. None until there was something to hear.
+    left: [f64; Self::SHIFTS],
+    shift: Option<usize>,
+}
+
+impl Minus {
+    const SHIFTS: usize = 5;
+    /// What is this much newer has to be there soon after, or is not coming.
+    const PATIENCE: i64 = 5 * PIECE_TIME;
+
+    /// `playing` says that there may be something of ours in it, for which it is worth waiting a moment.
+    fn go_on(&mut self, playing: bool, mut take: impl FnMut(i64, &[Sample])) {
+        let newest = self.all.back().map_or(0, |(time, _)| *time);
+        while let Some((time, _)) = self.all.get(self.compared) {
+            let whole =
+                self.ours.back().is_some_and(|(t, _)| *t >= time + (Self::SHIFTS as i64 / 2) * PIECE_TIME - PIECE_TIME / 2);
+            if !whole && playing && newest - time < Self::PATIENCE {
+                break;
+            }
+            self.compare(self.compared);
+            self.compared += 1;
+        }
+        while let Some((time, samples)) = self.all.get(self.given) {
+            let ours = self.shift.and_then(|shift| self.beside(*time, shift));
+            let wait = if self.shift.is_none() { self.given >= self.compared } else { ours.is_none() };
+            if wait && playing && newest - time < Self::PATIENCE {
+                break;
+            }
+            match ours {
+                Some(ours) => take(*time, &less(samples, ours).collect::<Vec<_>>()),
+                None => take(*time, samples),
+            }
+            self.given += 1;
+        }
+        let done = self.given.min(self.compared);
+        self.all.drain(..done);
+        (self.given, self.compared) = (self.given - done, self.compared - done);
+        let oldest = self.all.front().map_or(newest, |(time, _)| *time) - Self::PATIENCE;
+        while self.ours.front().is_some_and(|(time, _)| *time < oldest) {
+            self.ours.pop_front();
+        }
+    }
+
+    /// Ours that belongs to this time after a shift.
+    fn beside(&self, time: i64, shift: usize) -> Option<&[Sample]> {
+        let time = time + (shift as i64 - Self::SHIFTS as i64 / 2) * PIECE_TIME;
+        let found = self.ours.iter().find(|(t, _)| (*t - time).abs() <= PIECE_TIME / 2)?;
+        Some(&found.1)
+    }
+
+    fn compare(&mut self, at: usize) {
+        /// How much of the past counts.
+        const KEEP: f64 = 0.95;
+        let (time, samples) = &self.all[at];
+        let beside: Vec<_> = (0..Self::SHIFTS).filter_map(|shift| self.beside(*time, shift)).collect();
+        if beside.len() < Self::SHIFTS || beside.iter().all(|ours| ours.iter().flatten().all(|v| *v == 0.0)) {
+            return;
+        }
+        let power = |ours: &&[Sample]| less(samples, ours).flatten().map(|v| (v as f64).powi(2)).sum::<f64>();
+        let left: Vec<f64> = beside.iter().map(power).collect();
+        let heard: Vec<bool> = beside.iter().map(|ours| ours.iter().flatten().any(|v| *v != 0.0)).collect();
+        self.left.iter_mut().zip(left).for_each(|(all, now)| *all = *all * KEEP + now);
+        let best = (0..Self::SHIFTS).min_by(|a, b| self.left[*a].total_cmp(&self.left[*b]));
+        // Silence says nothing about where the sound is.
+        self.shift = best.filter(|best| heard[*best]).or(self.shift);
+    }
+}
+
+/// What is left of some samples without others.
+fn less(all: &[Sample], ours: &[Sample]) -> impl Iterator<Item = Sample> {
+    let ours = ours.iter().chain(std::iter::repeat(&[0.0; 2]));
+    all.iter().zip(ours).map(|(a, o)| [a[0] - o[0], a[1] - o[1]])
 }
 
 /// Cuts what Windows hands over into pieces of equal length.
@@ -189,27 +310,90 @@ fn read(data: &[u8]) -> Option<Received<'_>> {
     Some(Received { number: u32::from_be_bytes(*number), made: i64::from_be_bytes(*made), piece, before })
 }
 
-/// Decodes in this process or in one that is locked down.
+/// Decodes in this process or in one that is locked down. What is shared and the soundboard play at the same time.
 enum Decoding {
-    Here(SoundDecoder),
+    Here([SoundDecoder; 2]),
     Caged(CagedSound),
 }
 
 impl Decoding {
     fn new(caged: bool) -> Result<Self> {
-        Ok(if caged { Self::Caged(CagedSound::new()?) } else { Self::Here(SoundDecoder::new()?) })
+        Ok(if caged { Self::Caged(CagedSound::new()?) } else { Self::Here([SoundDecoder::new()?, SoundDecoder::new()?]) })
     }
 
-    fn decode(&mut self, data: &[u8]) -> Result<Vec<Sample>> {
+    fn decode(&mut self, which: usize, data: &[u8]) -> Result<Vec<Sample>> {
         match self {
-            Self::Here(decoder) => decoder.decode(data),
-            Self::Caged(decoder) => decoder.decode(data),
+            Self::Here(decoders) => decoders[which].decode(data),
+            Self::Caged(decoder) => decoder.decode_with(which, data),
         }
     }
 }
 
+/// Marks the number of a piece from the soundboard. The highest bit tells the two places of a share apart.
+const OF_CLIP: u32 = 1 << 30;
+/// How many pieces a clip can have at most, so that each starts with another number.
+const CLIP_PIECES: u32 = 1 << 10;
+
+/// The pieces of a clip, ready to be sent: this piece and the one before it, or only this one.
+pub fn write_clip(turn: u32, at: usize, made: i64, pieces: &[Bytes]) -> [Bytes; 2] {
+    let number = clip_number(turn) + at as u32;
+    let before = at.checked_sub(1).map_or(&[][..], |b| &pieces[b]);
+    [write(number, made, &pieces[at], before), write(number, made, &pieces[at], &[])]
+}
+
+fn clip_number(turn: u32) -> u32 {
+    OF_CLIP | (turn.wrapping_mul(CLIP_PIECES) & (OF_CLIP - 1))
+}
+
+/// How somebody who watches hears the soundboard.
+pub struct Ear {
+    pub muted: AtomicBool,
+    /// From 0 to 100.
+    pub volume: AtomicU32,
+    /// The clip that was cut off last. What still comes of it is not played.
+    cut: AtomicU32,
+}
+
+impl Default for Ear {
+    fn default() -> Self {
+        Self { muted: false.into(), volume: 100.into(), cut: 0.into() }
+    }
+}
+
+impl Ear {
+    pub fn cut(&self, turn: u32) {
+        self.cut.store(clip_number(turn) + CLIP_PIECES - 1, Relaxed);
+    }
+}
+
+/// One of the two things that play at the same time.
+#[derive(Default)]
+struct Voice {
+    mixer: Mixer,
+    last: u32,
+}
+
+impl Voice {
+    fn hear(&mut self, packet: Received, mut decode: impl FnMut(&[u8]) -> Result<Vec<Sample>>) {
+        // Far behind means that the host started counting anew.
+        if packet.number <= self.last && self.last - packet.number < 50 {
+            return;
+        }
+        if packet.number == self.last.wrapping_add(2)
+            && !packet.before.is_empty()
+            && let Ok(samples) = decode(packet.before)
+        {
+            self.mixer.add(packet.made - PIECE_TIME, samples);
+        }
+        if let Ok(samples) = decode(packet.piece) {
+            self.mixer.add(packet.made, samples);
+        }
+        self.last = packet.number;
+    }
+}
+
 /// Ears hear 0 to 100 as even steps like this.
-fn soften(samples: &mut [Sample], volume: u32) {
+pub fn soften(samples: &mut [Sample], volume: u32) {
     if volume < 100 {
         let loud = (volume as f32 / 100.0).powi(2);
         samples.iter_mut().flatten().for_each(|s| *s *= loud);
@@ -217,12 +401,19 @@ fn soften(samples: &mut [Sample], volume: u32) {
 }
 
 /// Plays what arrives until the sender is gone.
-pub fn play(packets: Receiver<Bytes>, playout: Arc<Mutex<Playout>>, muted: Arc<AtomicBool>, volume: Arc<AtomicU32>, caged: bool) {
+pub fn play(
+    packets: Receiver<Bytes>,
+    playout: Arc<Mutex<Playout>>,
+    muted: Arc<AtomicBool>,
+    volume: Arc<AtomicU32>,
+    clips: Arc<Ear>,
+    caged: bool,
+) {
     let mut speaker = Speaker::open().ok();
-    let mut mixer = Mixer::default();
+    let (mut main, mut board, mut mix) = (Voice::default(), Voice::default(), Vec::new());
+    let mut cut = 0;
     _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
     let Ok(mut decoder) = Decoding::new(caged) else { return };
-    let mut last = 0;
     let mut checked = Instant::now();
     loop {
         match &speaker {
@@ -237,20 +428,14 @@ pub fn play(packets: Receiver<Bytes>, playout: Arc<Mutex<Playout>>, muted: Arc<A
                 Err(_) => return,
             };
             let Some(packet) = read(&data) else { continue };
-            // Far behind means that the host started counting anew.
-            if packet.number <= last && last - packet.number < 50 {
-                continue;
+            if packet.number & OF_CLIP == 0 {
+                main.hear(packet, |data| decoder.decode(0, data));
+            } else if clips.cut.load(Relaxed).wrapping_sub(packet.number) >= CLIP_PIECES {
+                board.hear(packet, |data| decoder.decode(1, data));
             }
-            if packet.number == last.wrapping_add(2)
-                && !packet.before.is_empty()
-                && let Ok(samples) = decoder.decode(packet.before)
-            {
-                mixer.add(packet.made - PIECE_TIME, samples);
-            }
-            if let Ok(samples) = decoder.decode(packet.piece) {
-                mixer.add(packet.made, samples);
-            }
-            last = packet.number;
+        }
+        if std::mem::replace(&mut cut, clips.cut.load(Relaxed)) != cut {
+            board.mixer.clear();
         }
 
         if checked.elapsed() > Duration::from_secs(1) {
@@ -262,7 +447,8 @@ pub fn play(packets: Receiver<Bytes>, playout: Arc<Mutex<Playout>>, muted: Arc<A
             speaker = speaker.or_else(|| Speaker::open().ok());
         }
         let Some(out) = &mut speaker else {
-            mixer.clear();
+            main.mixer.clear();
+            board.mixer.clear();
             playout.lock().unwrap().hold = 0;
             continue;
         };
@@ -273,14 +459,22 @@ pub fn play(packets: Receiver<Bytes>, playout: Arc<Mutex<Playout>>, muted: Arc<A
                     let playout = playout.lock().unwrap();
                     (playout.base(), playout.delay())
                 };
-                mixer.fill(samples, time, base, delay);
+                main.mixer.fill(samples, time, base, delay);
+                mix.clear();
+                mix.resize(samples.len(), [0.0; 2]);
+                board.mixer.fill(&mut mix, time, base, delay);
                 let muted = muted.load(Relaxed);
-                playout.lock().unwrap().hold = if muted { 0 } else { mixer.hold() };
+                playout.lock().unwrap().hold = if muted { 0 } else { main.mixer.hold() };
                 let volume = volume.load(Relaxed);
                 if muted {
                     samples.fill([0.0; 2]);
                 } else {
                     soften(samples, volume);
+                    if !clips.muted.load(Relaxed) {
+                        soften(&mut mix, clips.volume.load(Relaxed));
+                        let both = samples.iter_mut().zip(&mix);
+                        both.for_each(|(s, m)| *s = [s[0] + m[0], s[1] + m[1]].map(|v| v.clamp(-1.0, 1.0)));
+                    }
                 }
             },
         );
@@ -510,6 +704,64 @@ mod tests {
     }
 
     #[test]
+    fn what_we_play_is_taken_out_whatever_the_shift() {
+        let noise = |seed: u32| (seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223) >> 12) as f32 / (1 << 20) as f32 - 0.5;
+        // Ours starts after a while, and something else plays all the time.
+        let ours = |n: i64| if n < 40 * PIECE as i64 { 0.0 } else { noise(n as u32) };
+        let others = |n: i64| noise(n as u32 ^ 0x5555_5555) * 0.7;
+        let piece = |at: i64, sound: &dyn Fn(i64) -> f32| {
+            (0..PIECE as i64).map(|n| [sound(at * PIECE as i64 + n); 2]).collect::<Vec<Sample>>()
+        };
+        for shift in -2..=2 {
+            let (mut minus, mut got, mut most) = (Minus::default(), Vec::new(), 0);
+            for at in 0..200i64 {
+                minus.all.push_back((at * PIECE_TIME, piece(at, &|n| ours(n) + others(n))));
+                minus.ours.push_back((at * PIECE_TIME + 900, piece(at - shift, &ours)));
+                minus.go_on(true, |time, samples| got.push((time, samples.to_vec())));
+                most = most.max(if at > 60 { at + 1 - got.len() as i64 } else { 0 });
+            }
+            // Only what has to be waited for is.
+            assert_eq!(most, shift.max(0), "{shift}");
+            for (at, (time, samples)) in got.iter().enumerate() {
+                assert_eq!(*time, at as i64 * PIECE_TIME);
+                let wanted = piece(at as i64, &others);
+                let off = samples.iter().zip(wanted).map(|(a, b)| (a[0] - b[0]).abs()).fold(0.0, f32::max);
+                assert!(off < 1e-6, "{shift}, piece {at}: {off}");
+            }
+        }
+        // Without anything of ours, nothing waits and nothing changes.
+        let (mut minus, mut got) = (Minus::default(), 0);
+        for at in 0..50 {
+            minus.all.push_back((at * PIECE_TIME, vec![[0.5; 2]; PIECE]));
+            minus.go_on(false, |_, samples| got += (samples == [[0.5; 2]; PIECE]) as i64);
+            assert_eq!((got, minus.all.len()), (at + 1, 0));
+        }
+        // It gives up on ours if it does not come.
+        minus.all.extend((50..60).map(|at| (at * PIECE_TIME, vec![[0.5; 2]; PIECE])));
+        minus.go_on(true, |_, _| got += 1);
+        assert_eq!(got, 55);
+    }
+
+    #[test]
+    fn the_soundboard_has_numbers_of_its_own() {
+        let pieces: Vec<Bytes> = [&b"a"[..], b"b", b"c"].map(Bytes::from_static).into();
+        let [both, alone] = write_clip(1, 2, 5, &pieces);
+        let (both, alone) = (read(&both).unwrap(), read(&alone).unwrap());
+        assert_eq!((both.piece, both.before, alone.before, both.made), (&b"c"[..], &b"b"[..], &b""[..], 5));
+        assert_eq!(both.number & OF_CLIP, OF_CLIP);
+        assert!(read(&write_clip(2, 0, 0, &pieces)[0]).unwrap().number > both.number + 900);
+        // Whatever is still under way of the one that was cut off, and nothing of others.
+        let ear = Ear::default();
+        let is_cut = |turn, at| {
+            let number = clip_number(turn) + at;
+            ear.cut.load(Relaxed).wrapping_sub(number) < CLIP_PIECES
+        };
+        assert!(!is_cut(1, 0));
+        ear.cut(2);
+        assert_eq!([is_cut(1, 999), is_cut(2, 0), is_cut(2, 999), is_cut(3, 0)], [false, true, true, false]);
+    }
+
+    #[test]
     fn pieces_keep_their_time() {
         let mut cutter = Cutter::default();
         let mut got = Vec::new();
@@ -620,6 +872,7 @@ mod tests {
         let sent = Mutex::new(Vec::new());
         record(
             heard,
+            0,
             || Some(Quality::BEST),
             || begun.elapsed() < Duration::from_millis(1300),
             |piece| sent.lock().unwrap().push(piece),
@@ -639,6 +892,28 @@ mod tests {
             }
             a.hypot(b) * 2.0 / last.len() as f64
         })
+    }
+
+    /// A friend would hear a sound of the soundboard twice, or one that is only for us.
+    #[test]
+    fn our_own_sounds_stay_out_of_a_shared_monitor() {
+        // Not the tones of the test below, which may run at the same time.
+        let pitches = [1307, 2203];
+        let mut other = play_tone(pitches[1]);
+        std::thread::sleep(Duration::from_millis(3000));
+        let samples =
+            (0..RATE * 5).map(|n| [(n as f32 * pitches[0] as f32 * std::f32::consts::TAU / RATE as f32).sin() * 0.5; 2]);
+        // As quiet as the other tone.
+        let ours = crate::clip::play(samples.collect(), Arc::new(9.into()));
+        std::thread::sleep(Duration::from_millis(300));
+        let without_a_third = loudness(Heard::AllExcept(other.id()), pitches);
+        assert!(!ours.is_over());
+        // It is there if nobody takes it out.
+        let alone = loudness(Heard::Only(std::process::id()), pitches);
+        drop(ours);
+        other.wait().unwrap();
+        println!("shared: {without_a_third:?}, ours alone: {alone:?}");
+        assert!(alone[0] > 0.002 && without_a_third[0] < alone[0] / 1000.0, "{without_a_third:?}, {alone:?}");
     }
 
     #[test]

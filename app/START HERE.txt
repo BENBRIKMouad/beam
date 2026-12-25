@@ -9,8 +9,10 @@ SHARE
   2. Click "Copy code" and send the five words to your friend, privately.
   3. When they join, compare the number on both screens. If it matches, click "Let in".
   4. Click "Stop sharing" when you are done.
-  Ctrl+Alt+P pauses: viewers see black and hear nothing.
+  Ctrl+Alt+P pauses: viewers see a GIF and hear nothing.
   Close the window, and a small bar stays on top with pause and stop.
+  You can pick two things. Ctrl+Alt+S swaps what friends see.
+  The sounds below play for everyone who watches. Paired friends can play them too: Settings > "Paired friends can play sounds".
 
 WATCH
   1. Paste the code and click "Watch".

@@ -1,0 +1,118 @@
+//! What viewers see during a pause. It plays in our own window as well, and may be a GIF of one's own.
+use super::*;
+use beam::gifs::{self, Unfit};
+use std::path::Path;
+
+/// Where it is kept. A copy, so that it stays the same whatever becomes of the file that was chosen.
+fn kept() -> Option<std::path::PathBuf> {
+    Settings::place("pause.gif")
+}
+
+impl App {
+    /// Without the file, it is the one from beam again.
+    pub(super) fn load_gif(&self) {
+        let wanted = self.settings.borrow().gif;
+        let gif = kept().filter(|_| wanted).and_then(|file| gifs::load(&file).ok());
+        self.settings.borrow_mut().gif = gif.is_some();
+        self.window.global::<Wish>().set_own_gif(gif.is_some());
+        self.gif.replace(gif);
+    }
+
+    pub(super) fn choose_gif(&self) {
+        let Some(window) = native::handle(self.window.window()) else { return };
+        let kind = self.window.global::<Say>().invoke_gifs();
+        native::choose_file(window, &kind, "*.gif", self.covers(), |file| {
+            let result = take(&file);
+            later(move |app| app.gif_chosen(result));
+        });
+    }
+
+    fn gif_chosen(&self, result: Result<()>) {
+        let (wish, say) = (self.window.global::<Wish>(), self.window.global::<Say>());
+        let note = match result {
+            Ok(()) => {
+                self.settings.borrow_mut().gif = true;
+                self.other_gif();
+                "".into()
+            }
+            Err(error) => match error.downcast_ref::<Unfit>() {
+                Some(Unfit::TooHeavy) => say.invoke_gif_too_heavy(),
+                Some(Unfit::TooWide) => say.invoke_gif_too_wide(),
+                Some(Unfit::NotOne) => say.invoke_not_a_gif(),
+                None => say.invoke_not_saved(state::plain(&format!("{error:#}")).into()),
+            },
+        };
+        wish.set_gif_note(note);
+    }
+
+    pub(super) fn usual_gif(&self) {
+        self.settings.borrow_mut().gif = false;
+        // It is only our copy.
+        _ = kept().map(std::fs::remove_file);
+        self.window.global::<Wish>().set_gif_note("".into());
+        self.other_gif();
+    }
+
+    /// Viewers get it at once, and see it from the next pause on.
+    fn other_gif(&self) {
+        self.load_gif();
+        _ = self.settings.borrow().save();
+        self.control(|c| c.show_in_pause(self.gif.borrow().clone()));
+        self.playing.take();
+        self.play();
+    }
+
+    /// The switch on the page of the share is only about that one.
+    pub(super) fn mind(&self) {
+        if let Some(share) = self.share.borrow_mut().as_mut() {
+            share.minds = self.window.get_minds();
+        }
+        self.steer();
+    }
+
+    /// Plays while somebody can see it.
+    pub(super) fn play(&self) {
+        let w = &self.window;
+        let paused = w.global::<Theme>().get_paused();
+        let seen = !w.window().is_minimized() && !self.away.get();
+        let wanted = seen && (w.get_page() == Page::Settings || paused && w.get_page() == Page::Sharing);
+        if !wanted {
+            if self.playing.take().is_some() && !paused {
+                // Until there is a picture of the share again.
+                w.set_preview(Image::default());
+            }
+            return self.player.stop();
+        }
+        if self.playing.borrow().is_none() {
+            let gif = self.gif.borrow().clone().unwrap_or_else(gifs::own);
+            self.playing.replace(Gif::new(gif, !self.motion.wanted()).ok());
+            self.show_gif();
+        }
+        if !self.player.running() {
+            self.player.start(TimerMode::Repeated, Duration::from_millis(40), || later(App::go_on_playing));
+        }
+    }
+
+    fn go_on_playing(&self) {
+        if self.playing.borrow_mut().as_mut().is_some_and(|gif| gif.step(Instant::now())) {
+            self.show_gif();
+        }
+    }
+
+    fn show_gif(&self) {
+        let Some(shown) = self.playing.borrow().as_ref().map(|gif| picture(gif.size, &gif.rgba)) else { return };
+        if self.window.get_page() == Page::Settings {
+            self.window.global::<Wish>().set_gif(shown);
+        } else {
+            self.window.set_preview(shown);
+        }
+    }
+}
+
+/// Checks a file, and keeps a copy of it.
+fn take(file: &Path) -> Result<()> {
+    let gif = gifs::load(file)?;
+    let kept = kept().ok_or_else(|| anyhow::anyhow!("LOCALAPPDATA is not set"))?;
+    std::fs::create_dir_all(kept.parent().unwrap_or(&kept))?;
+    Ok(std::fs::write(kept, &gif)?)
+}

@@ -10,7 +10,7 @@ export enum Trouble {
     // The private mode.
     nothing-there, tailscale-apart, tailscale-off, other-network, no-network,
     // While watching.
-    ended, lost, too-slow, no-route, again, overwhelmed, cannot-watch, cannot-watch-size,
+    ended, lost, not-back, too-slow, no-route, again, overwhelmed, cannot-watch, cannot-watch-size,
     // Sharing.
     window-gone, monitor-gone, cannot-share, already-shared,
     // Friends. The first is one who cannot be reached.
@@ -24,6 +24,12 @@ export enum Help { again, other, home, tailscale, pair, update }
 
 // Something to know during a share that goes on.
 export enum Notice { none, no-relay, missed, gave-up, shut, complete, no-sound, not-switched, slow-route }
+
+// What became of a pause when somebody is back at this PC.
+export enum Returned { none, goes-on, waits, stays }
+
+// What somebody asks of whoever sits here, see question.slint. `guest` came with a code, and nobody knows them.
+export enum Wants { show, join, guest, test, runs }
 
 export global Say {
     pure public function title(t: Trouble) -> string {
@@ -45,6 +51,7 @@ export global Say {
         if t == Trouble.no-network { return @tr("There is no private network"); }
         if t == Trouble.ended { return @tr("Your friend stopped sharing"); }
         if t == Trouble.lost { return @tr("The connection is lost"); }
+        if t == Trouble.not-back { return @tr("Your friend did not come back"); }
         if t == Trouble.too-slow { return @tr("The connection is too slow"); }
         if t == Trouble.no-route { return @tr("There is no direct way to your friend"); }
         if t == Trouble.again { return @tr("You are watching somewhere else"); }
@@ -84,6 +91,7 @@ export global Say {
         if t == Trouble.no-network { return @tr("Private mode needs Tailscale or a local network, and this PC is in neither. You can also switch it off in the settings."); }
         if t == Trouble.ended { return @tr("If they share again with a code, it is a new one."); }
         if t == Trouble.lost { return @tr("beam tried to get back for a minute. Your friend may be offline, or may have stopped sharing."); }
+        if t == Trouble.not-back { return @tr("beam waited for one hour. Join again when they are there."); }
         if t == Trouble.too-slow { return @tr("Even the smallest picture did not get through in time. A cable instead of Wi-Fi often helps."); }
         if t == Trouble.no-route { return @tr("Your routers do not let the two PCs talk directly, and the detour is too slow for video. Tailscale is a free program that connects them. You both need it."); }
         if t == Trouble.again { return @tr("You joined this share a second time, so the first one ended."); }
@@ -113,7 +121,7 @@ export global Say {
             return Help.pair;
         }
         if t == Trouble.not-sharing || t == Trouble.already-shared || t == Trouble.unanswered || t == Trouble.busy || t == Trouble.full || t == Trouble.suspicious || t == Trouble.nothing-there || t == Trouble.tailscale-apart || t == Trouble.tailscale-off
-            || t == Trouble.lost || t == Trouble.too-slow || t == Trouble.again || t == Trouble.overwhelmed || t == Trouble.other {
+            || t == Trouble.lost || t == Trouble.not-back || t == Trouble.too-slow || t == Trouble.again || t == Trouble.overwhelmed || t == Trouble.other {
             return Help.again;
         }
         return Help.home;
@@ -140,8 +148,51 @@ export global Say {
         return "";
     }
 
+    // How something is shared. Without a number of pictures it is one of the four qualities.
+    pure public function quality(n: int) -> string {
+        n == 0 ? @tr("automatic quality") : n == 1 ? @tr("saves upload") : n == 2 ? @tr("best motion") : @tr("sharpest text")
+    }
+    pure public function manner(sound: bool, quality: int, fps: int, longest: int, mbps: int) -> string {
+        (sound ? @tr("Sound on") : @tr("Sound off")) + ", "
+            + (fps == 0 ? self.quality(quality)
+                : @tr("{} pictures a second", fps) + (longest > 0 ? ", " + @tr("up to {} pixels wide", longest) : "") + (mbps > 0 ? ", " + @tr("{} Mbps", mbps) : ""))
+    }
+
+    // About two things that are shared at once.
+    pure public function pick-of(name: string) -> string { name == "" ? @tr("Your friend's pick") : @tr("{}'s pick", name) }
+    pure public function shows-now(name: string, what: string) -> string { name == "" ? @tr("Your friend shows {} now", what) : @tr("{} shows {} now", name, what) }
+    pure public function sees-now(what: string) -> string { @tr("You see {} now", what) }
+    pure public function two-to-see(name: string) -> string { name == "" ? @tr("Your friend shares two things. C shows the other one.") : @tr("{} shares two things. C shows the other one.", name) }
+    pure public function watch-other(count: int, name: string) -> string { count == 0 ? @tr("Nobody sees this") : count == 1 ? @tr("Only {} watches it", name) : @tr("{} watch it", count) }
+    pure public function sees(what: string, delay: string) -> string { delay == "" ? @tr("Sees {}", what) : @tr("Sees {}, {}", what, delay) }
+    pure public function friends-see(what: string) -> string { @tr("Friends see {} now", what) }
+    pure public function was-closed(what: string) -> string { @tr("{} was closed", what) }
+    pure public function calmer(what: string) -> string { @tr("{} has fewer pictures a second now, because this PC cannot make more of both", what) }
+    pure public function a-window() -> string { @tr("Window") }
+
     // Over the video.
-    pure public function paused() -> string { @tr("Paused by your friend") }
+    pure public function rest-paused(name: string) -> string { name == "" ? @tr("Paused by your friend") : @tr("Paused by {}", name) }
+    pure public function rest-away(name: string) -> string { name == "" ? @tr("Your friend is away for a moment") : @tr("{} is away for a moment", name) }
+    pure public function rest-wait() -> string { @tr("Leave this open, the picture comes back here.") }
+    // How long nobody was here, and what became of the share.
+    pure public function long(minutes: int) -> string {
+        minutes < 60 ? @tr("{} min", max(1, minutes)) : minutes < 120 ? @tr("1 hour") : @tr("{} hours", floor(minutes / 60))
+    }
+    pure public function returned(how: Returned, minutes: int, watching: int) -> string {
+        how == Returned.goes-on ? (watching > 0 ? @tr("You are live again. Viewers waited {}.", self.long(minutes)) : @tr("You are live again."))
+            : how == Returned.waits ? @tr("You were away for {}. So beam did not go on by itself.", self.long(minutes))
+            : how == Returned.stays ? @tr("Still paused, because you paused it yourself.") : ""
+    }
+    // The same in the small bar.
+    pure public function returned-short(how: Returned, minutes: int) -> string {
+        how == Returned.goes-on ? @tr("Back after {}", self.long(minutes)) : how == Returned.waits ? @tr("Away for {}", self.long(minutes))
+            : how == Returned.stays ? @tr("By you") : ""
+    }
+    // Why a file is no good for a pause. See gifs.rs in the engine.
+    pure public function not-a-gif() -> string { @tr("beam cannot show this file. It has to be a GIF.") }
+    pure public function gif-too-heavy() -> string { @tr("This GIF is larger than 8 MB, and everyone who watches would have to load it.") }
+    pure public function gif-too-wide() -> string { @tr("This GIF is more than 2000 pixels wide or high.") }
+    pure public function gifs() -> string { @tr("GIFs") }
     pure public function lost() -> string { @tr("Connection lost, reconnecting") }
     pure public function slower() -> string { @tr("The connection is slow, so the picture is smaller for now") }
     pure public function doubt() -> string { @tr("Has your friend not let you in yet? Then this is not their screen, so close it") }
@@ -191,6 +242,31 @@ export global Say {
     pure public function not-saved(why: string) -> string { @tr("That could not be saved: {}", why) }
     pure public function unreadable(why: string) -> string { @tr("beam cannot read your list of friends, and has left it alone: {}", why) }
     pure public function way-of(name: string, way: string) -> string { @tr("{}: {}", name, way) }
+    // What somebody asks, and both answers.
+    pure public function asks(what: Wants, name: string) -> string {
+        what == Wants.show ? @tr("Show {} your screen?", name) : what == Wants.join ? @tr("{} wants to join", name)
+            : what == Wants.guest ? @tr("Someone wants to join") : what == Wants.test ? @tr("Test the connection with {}?", name) : @tr("Testing with {}", name)
+    }
+    pure public function no(what: Wants) -> string { what == Wants.guest ? @tr("Refuse") : what == Wants.runs ? @tr("Stop") : @tr("Not now") }
+    pure public function yes(what: Wants) -> string { what == Wants.show ? @tr("Let me pick") : what == Wants.test ? @tr("Allow") : @tr("Let in") }
+    pure public function nothing-yet(at: string) -> string { at == "" ? @tr("Nothing is shared yet.") : @tr("Asked at {}. You pick what to show.", at) }
+    pure public function paired() -> string { @tr("A paired friend.") }
+    pure public function from-owner(name: string) -> string { @tr("From a PC of {}, as Tailscale says.", name) }
+    pure public function from-address(address: string) -> string { address == "" ? @tr("beam cannot see from where.") : @tr("Someone at {} has your code.", address) }
+    // About tests of the connection.
+    pure public function test-costs() -> string { @tr("10 seconds, up to 80 MB.") }
+    pure public function seconds-left(seconds: int) -> string { @tr("{} s left", seconds) }
+    pure public function picture(name: string, fps: int) -> string { @tr("{} at {}", name, fps) }
+    pure public function test-done(name: string) -> string { @tr("Test with {} is done", name) }
+    pure public function test-done-more(name: string, best: string) -> string {
+        best == "" ? @tr("When {} shares, you get a small picture.", name) : @tr("When {} shares, you get {}.", name, best)
+    }
+    pure public function ping(relayed: bool, ms: int) -> string { relayed ? @tr("Detour, {} ms", ms) : @tr("Direct, {} ms", ms) }
+    // On the card of a friend whom we asked.
+    pure public function asked(count: int, at: string) -> string { count > 1 ? @tr("Asked {} times", count) : @tr("Asked at {}", at) }
+    pure public function asked-enough(count: int, from: string) -> string { @tr("Asked {} times. Again from {}", count, from) }
+    pure public function held(from: string) -> string { @tr("Not now. Ask again from {}", from) }
+    pure public function you-asked(at: string) -> string { @tr("You asked at {}. Click to watch.", at) }
     // Beside the clock. No names in the first ones, because viewers of a monitor can see them.
     pure public function tip(live: bool, paused: bool, count: int) -> string {
         paused ? @tr("beam: paused") : live ? @tr("beam: live, {} watching", count) : "beam"

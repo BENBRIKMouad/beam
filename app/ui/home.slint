@@ -2,9 +2,13 @@ import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Cover, Words, Silent, Small, Title, Button, IconButton, Kind, Tip, Field, Press } from "widgets.slint";
 import { Pals } from "friends.slint";
+import { Ask, Asks } from "question.slint";
 
-// `sharing` only if their beam has said so. Without that, nothing is known, and nothing is claimed.
-export struct Friend { name: string, letter: string, sharing: bool }
+// Whether they can be asked to share: not at all, not again yet, or now.
+export enum Askable { no, soon, now }
+// `sharing` only if their beam has said so. Without that, nothing is known, and nothing is claimed. `for-us` is a share
+// that we asked for. `note` is what else there is to say.
+export struct Friend { name: string, letter: string, sharing: bool, for-us: bool, note: string, askable: Askable }
 
 // The mark, at a size where all of it can be seen.
 export component Mark inherits Image {
@@ -31,8 +35,11 @@ component FriendCard inherits Rectangle {
     init => { there = 1; }
     animate there { duration: Theme.travel; delay: root.after; easing: ease-out; }
     callback watch;
+    callback ask;
     callback change;
     callback reached;
+    // Next to a button, the word is only for those who have room for it. All of the card can be clicked.
+    property <bool> narrow: root.width < 400px;
     height: 72px;
     whole := Press {
         width: 100%;
@@ -46,7 +53,7 @@ component FriendCard inherits Rectangle {
             animate background { duration: Theme.quick; }
             HorizontalLayout {
                 padding: 16px;
-                padding-right: 64px;
+                padding-right: 64px + (asking.visible ? asking.width + 10px : 0px);
                 spacing: 14px;
                 Rectangle {
                     width: 40px;
@@ -58,16 +65,30 @@ component FriendCard inherits Rectangle {
                     alignment: center;
                     horizontal-stretch: 1;
                     Silent { text: root.friend.name; font-weight: 600; overflow: elide; accessible-role: none; }
+                    if root.friend.note != "" && !root.friend.sharing: Silent { text: root.friend.note; color: Theme.quiet; font-size: Theme.small; overflow: elide; accessible-role: none; }
                     if root.friend.sharing: HorizontalLayout {
                         spacing: 6px;
                         alignment: start;
                         VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.green; } }
-                        Silent { text: @tr("Sharing now"); color: Theme.green; font-size: Theme.small; accessible-role: none; }
+                        Silent { text: root.friend.for-us ? @tr("Sharing for you") : @tr("Sharing now"); color: Theme.green; font-size: Theme.small; accessible-role: none; }
                     }
                 }
-                Silent { text: @tr("Watch"); color: Theme.quiet; font-size: Theme.small; accessible-role: none; }
+                if !root.narrow || (root.friend.askable == Askable.no && root.friend.note == ""): Silent { text: @tr("Watch"); color: Theme.quiet; font-size: Theme.small; accessible-role: none; }
             }
         }
+    }
+    asking := Button {
+        visible: root.friend.askable != Askable.no;
+        x: parent.width - self.width - 64px;
+        y: (parent.height - self.height) / 2;
+        width: self.min-width;
+        height: 36px;
+        stop: self.visible;
+        enabled: root.friend.askable == Askable.now;
+        text: @tr("Ask to share");
+        said: @tr("Ask {} to share", root.friend.name);
+        clicked => { root.ask(); }
+        reached => { root.reached(); }
     }
     IconButton {
         x: parent.width - self.width - 14px;
@@ -101,6 +122,14 @@ export component Home inherits Rectangle {
     callback share;
     callback join;
     callback watch(string);
+    // Questions that wait for an answer.
+    in property <[Ask]> asks;
+    callback answer(string, bool);
+    // Asks a friend to share.
+    callback ask(string);
+    // Offers that friends can ask each other, once.
+    in property <bool> offers;
+    callback offered(bool);
     callback change(string);
     callback pair;
     callback settings;
@@ -214,6 +243,23 @@ export component Home inherits Rectangle {
             }
         }
 
+        if root.asks.length > 0: Asks { asks: root.asks; most: root.height < 640px ? 1 : 2; answer(id, yes) => { root.answer(id, yes); } }
+        if root.asks.length == 0 && root.offers: Rectangle {
+            border-radius: Theme.round;
+            background: Theme.raised;
+            HorizontalLayout {
+                padding: 16px;
+                spacing: 12px;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Words { text: @tr("Ask friends to show you their screen?"); font-weight: 600; overflow: elide; }
+                    Small { text: @tr("They can ask you too. Each of you picks what to show, every time."); wrap: word-wrap; }
+                }
+                VerticalLayout { alignment: center; Button { text: @tr("No thanks"); kind: Kind.bare; clicked => { root.offered(false); } } }
+                VerticalLayout { alignment: center; Button { text: @tr("Switch on"); kind: Kind.light; clicked => { root.offered(true); } } }
+            }
+        }
         VerticalLayout {
             vertical-stretch: 1;
             spacing: 12px;
@@ -256,6 +302,7 @@ export component Home inherits Rectangle {
                     friend: friend;
                     after: min(i, 8) * Theme.step;
                     watch => { root.watch(friend.name); }
+                    ask => { root.ask(friend.name); }
                     change => { root.change(friend.name); }
                     reached => { list.content-y = Theme.seen(list.content-y, list.height, self.y, self.height); }
                 }

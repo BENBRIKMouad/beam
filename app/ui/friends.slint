@@ -6,6 +6,7 @@ import { Card, Told, OnOff } from "settings.slint";
 import { Hello, Hearers } from "hello.slint";
 import { Answer, Digits } from "question.slint";
 import { Way, Ways } from "sharing.slint";
+import { Connection } from "check.slint";
 
 // Where a pairing is. Both PCs go through it side by side.
 export enum Step { start, opening, inviting, joining, number, name, agreeing, done }
@@ -42,6 +43,8 @@ export global Pals {
     // One friend.
     in property <string> friend;
     in-out property <bool> ask;
+    // They can ask to see this screen, where the settings let friends do that.
+    in-out property <bool> may-ask: true;
     in-out property <bool> forgetting;
     // Where they are, in private mode.
     in-out property <string> address;
@@ -50,6 +53,7 @@ export global Pals {
     callback open(string);
     callback rename;
     callback ask-changed;
+    callback may-ask-changed;
     callback forget;
     callback address-edited(string);
 }
@@ -368,6 +372,14 @@ export component FriendPage inherits Rectangle {
                         : Pals.ask ? @tr("beam asks you before {} gets in.", Pals.friend) : @tr("{} gets in without a question.", Pals.friend);
                     on <=> Pals.ask;
                     changed on => { Pals.ask-changed(); }
+                }
+                Connection { }
+                if !Pals.private: OnOff {
+                    name: @tr("{} can ask to see my screen", Pals.friend);
+                    about: Wish.asks ? @tr("You pick what to show each time, or say not now. They are not told when you switch this off.")
+                        : @tr("Nobody can now, as the settings say under Friends. This counts once that is on.");
+                    on <=> Pals.may-ask;
+                    changed on => { Pals.may-ask-changed(); }
                 }
                 Card {
                     HorizontalLayout {

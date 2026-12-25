@@ -1,0 +1,292 @@
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Words, Silent, Small, Title, Button, IconButton, Field, Press, Ring, Kind, Tip } from "widgets.slint";
+import { Wish, Keys } from "wish.slint";
+import { Index } from "index.slint";
+
+// How far a new sound has got.
+export enum Making { drop, reading, trim, done }
+
+// A sound that is made from a file, for one's own soundboard or for the friend whose share we watch.
+export global Maker {
+    in property <Making> step;
+    in property <string> friend;
+    in property <string> file;
+    // What was wrong with it, in a few words and in more.
+    in property <string> wrong;
+    in property <string> why;
+    // A file is held over the window.
+    in property <bool> over;
+    // How loud each part of it is, how many seconds there are, and which of them count.
+    in property <[float]> peaks;
+    in property <float> length: 1;
+    in property <float> from;
+    in property <float> to: 1;
+    // Where we are while listening, or less than 0.
+    in property <float> at: -1;
+    in property <[string]> all-signs;
+    in-out property <bool> signs;
+    in-out property <string> sign: "🔔";
+    in-out property <string> name;
+    in property <string> keys;
+    in property <string> said;
+    in property <string> more;
+    callback choose;
+    callback listen;
+    // One of the two ends goes there.
+    callback move(bool, float);
+    callback add;
+    callback again;
+    callback set-keys;
+    callback back;
+
+    pure public function files() -> string { @tr("Sounds") }
+    pure public function too-long() -> string { @tr("That is too long") }
+    pure public function too-long-more(file: string, minutes: int, seconds: int) -> string { @tr("{} is {} min {} s long. Take one of up to a minute.", file, minutes, seconds) }
+    pure public function no-sound() -> string { @tr("There is no sound in that") }
+    pure public function no-sound-more(file: string) -> string { @tr("beam cannot play {}. Take a sound file, such as an MP3.", file) }
+    pure public function full() -> string { @tr("Your soundboard is full") }
+    pure public function full-more() -> string { @tr("Throw one of your sounds away in the settings first.") }
+    pure public function not-kept() -> string { @tr("That could not be saved") }
+    pure public function is-there(name: string) -> string { @tr("{} is on your soundboard", name) }
+    pure public function can-set-keys() -> string { @tr("You can set keys for it in the settings.") }
+    pure public function plays-it(keys: string) -> string { @tr("{} plays it.", keys) }
+    pure public function it-waits(name: string, who: string) -> string { @tr("{} waits for {}", name, who) }
+    pure public function it-waits-more(who: string) -> string { @tr("You can play it as soon as {} allows it.", who) }
+    pure public function too-late() -> string { @tr("That share is over, or it takes no more sounds right now.") }
+}
+
+// One end of what counts. It is moved with the mouse or the arrow keys.
+component End inherits Rectangle {
+    in property <string> name;
+    in property <bool> first;
+    in property <float> value;
+    in property <length> across;
+    width: 24px;
+    accessible-role: slider;
+    accessible-label: name;
+    accessible-value: round(value * 10) / 10;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: Maker.length;
+    accessible-value-step: 0.1;
+    accessible-action-set-value(new) => { Maker.move(root.first, new.to-float()); }
+    accessible-action-increment => { Maker.move(root.first, root.value + 0.1); }
+    accessible-action-decrement => { Maker.move(root.first, root.value - 0.1); }
+    scope := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.RightArrow || event.text == Key.UpArrow {
+                Maker.move(root.first, root.value + (event.modifiers.shift ? 1 : 0.1));
+                return accept;
+            }
+            if event.text == Key.LeftArrow || event.text == Key.DownArrow {
+                Maker.move(root.first, root.value - (event.modifiers.shift ? 1 : 0.1));
+                return accept;
+            }
+            reject
+        }
+        touch := TouchArea {
+            mouse-cursor: ew-resize;
+            moved => { if self.pressed { Maker.move(root.first, root.value + (self.mouse-x - self.pressed-x) / root.across * Maker.length); } }
+        }
+    }
+    Rectangle { width: 8px; border-radius: 3px; background: Theme.text; }
+    Rectangle { width: 2px; height: 20px; border-radius: 1px; background: Theme.ground; }
+    Ring { on: scope.has-focus; around: 4px; }
+}
+
+// Which part of the file counts.
+component Wave inherits Rectangle {
+    height: 104px;
+    property <length> across: self.width - 24px;
+    pure function x-of(time: float) -> length { 12px + root.across * time / max(0.1, Maker.length) }
+    border-radius: Theme.round;
+    background: Theme.raised;
+    accessible-role: groupbox;
+    accessible-label: @tr("Which part of it counts");
+    Rectangle {
+        x: root.x-of(Maker.from);
+        width: root.x-of(Maker.to) - self.x;
+        background: Theme.high;
+        border-width: 1px;
+        border-color: Theme.quiet;
+    }
+    for peak[i] in Maker.peaks: Rectangle {
+        property <length> pitch: root.across / max(1, Maker.peaks.length);
+        property <length> middle: 12px + (i + 0.5) * pitch;
+        x: middle - self.width / 2;
+        width: max(1px, pitch - 2px);
+        height: max(2px, 84px * peak);
+        border-radius: self.width / 2;
+        background: middle >= root.x-of(Maker.from) && middle <= root.x-of(Maker.to) ? Theme.text : Theme.line;
+    }
+    if Maker.at >= 0: Rectangle { x: root.x-of(Maker.at) - 1px; width: 2px; height: parent.height - 12px; background: Theme.text; }
+    End { x: root.x-of(Maker.from) - 12px; first: true; name: @tr("Where it begins"); value: Maker.from; across: root.across; }
+    End { x: root.x-of(Maker.to) - 12px; name: @tr("Where it ends"); value: Maker.to; across: root.across; }
+}
+
+component Sign inherits Press {
+    in property <bool> on;
+    in property <length> size: 24px;
+    width: 40px;
+    height: 40px;
+    Rectangle {
+        border-radius: 8px;
+        background: root.on || root.hover ? Theme.line : Theme.high;
+        animate background { duration: Theme.quick; }
+        Silent { text: root.name; font-size: root.size; accessible-role: none; }
+    }
+}
+
+export component Adder inherits VerticalLayout {
+    callback reached(length, length);
+    property <bool> listens: Wish.listening == Keys.sound && Wish.listening-to < 0;
+    alignment: start;
+    spacing: 14px;
+    HorizontalLayout {
+        height: 40px;
+        spacing: 8px;
+        IconButton { icon: Icons.back; name: @tr("Back"); init => { self.focus(); } clicked => { Maker.back(); } reached => { root.reached(self.absolute-position.y, self.height); } }
+        Title { text: Maker.friend == "" ? @tr("Add a sound") : @tr("Bring a sound"); horizontal-stretch: 1; overflow: elide; }
+    }
+    if Maker.friend != "" && Maker.step != Making.done: Small {
+        text: @tr("{} listens to it first. Once {} allows it, you can play it in every share of theirs.", Maker.friend, Maker.friend);
+        wrap: word-wrap;
+    }
+    if Maker.step == Making.drop || Maker.step == Making.reading: Rectangle {
+        height: 220px;
+        border-radius: Theme.round;
+        border-width: Maker.over ? 2px : 1px;
+        border-color: Maker.over ? Theme.text : Theme.line;
+        background: Maker.over ? Theme.raised : transparent;
+        VerticalLayout {
+            alignment: center;
+            padding: 20px;
+            spacing: 10px;
+            Words {
+                text: Maker.over ? @tr("Let go") : Maker.step == Making.reading ? @tr("One moment") : Maker.wrong != "" ? Maker.wrong : @tr("Drag a sound in here");
+                font-weight: 600;
+                horizontal-alignment: center;
+                accessible-live-region: AccessibleLiveness.polite;
+            }
+            if Maker.step == Making.drop: Small {
+                text: Maker.wrong != "" ? Maker.why : @tr("Up to a minute long. You pick the best 10 seconds.");
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if Maker.step == Making.drop: HorizontalLayout {
+                alignment: center;
+                padding-top: 6px;
+                Button { text: Maker.wrong != "" ? @tr("Choose another file") : @tr("Choose a file"); clicked => { Maker.choose(); } reached => { root.reached(self.absolute-position.y, self.height); } }
+            }
+        }
+    }
+    if Maker.step == Making.trim: VerticalLayout {
+        spacing: 14px;
+        HorizontalLayout {
+            height: 36px;
+            spacing: 12px;
+            Words { text: Maker.file; font-size: Theme.small; horizontal-stretch: 1; overflow: elide; }
+            Button { text: @tr("Other file"); kind: Kind.bare; clicked => { Maker.choose(); } reached => { root.reached(self.absolute-position.y, self.height); } }
+        }
+        Wave { }
+        HorizontalLayout {
+            spacing: 12px;
+            Button { text: Maker.at >= 0 ? @tr("Stop") : @tr("Listen"); icon: Maker.at >= 0 ? Icons.stop : Icons.play; clicked => { Maker.listen(); } reached => { root.reached(self.absolute-position.y, self.height); } }
+            Small {
+                property <float> length: round((Maker.to - Maker.from) * 10) / 10;
+                text: self.length >= 10 ? @tr("10 s is the most") : @tr("{} s of at most 10", self.length);
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                spacing: 4px;
+                Small { text: @tr("Emoji"); }
+                Sign { width: 56px; name: Maker.sign; said: @tr("Change the emoji"); on: Maker.signs; clicked => { Maker.signs = !Maker.signs; } reached => { root.reached(self.absolute-position.y, self.height); } }
+            }
+            VerticalLayout {
+                spacing: 4px;
+                horizontal-stretch: 1;
+                Small { text: @tr("Name"); }
+                Field { name: @tr("Name of the sound"); text <=> Maker.name; accepted => { Maker.add(); } changed focused => { if self.focused { root.reached(self.absolute-position.y, self.height); } } }
+            }
+        }
+        if Maker.signs: grid := Rectangle {
+            property <int> across: max(1, floor((self.width + 4px) / 44px));
+            height: ceil(Maker.all-signs.length / self.across) * 44px - 4px;
+            for sign[i] in Maker.all-signs: Sign {
+                x: mod(i, grid.across) * 44px;
+                y: floor(i / grid.across) * 44px;
+                name: sign;
+                on: sign == Maker.sign;
+                clicked => { Maker.sign = sign; Maker.signs = false; }
+                reached => { root.reached(self.absolute-position.y, self.height); }
+            }
+        }
+        if Maker.friend == "": VerticalLayout {
+            spacing: 4px;
+            HorizontalLayout {
+                height: 36px;
+                spacing: 8px;
+                Small { text: @tr("Keys"); }
+                Words { text: Maker.keys == "" ? @tr("None") : Maker.keys; font-size: Theme.small; font-weight: 600; horizontal-stretch: 1; overflow: elide; }
+                Button { text: root.listens ? @tr("Cancel") : Maker.keys == "" ? @tr("Set keys") : @tr("Change"); kind: Kind.bare; clicked => { Maker.set-keys(); } reached => { root.reached(self.absolute-position.y, self.height); } }
+            }
+            if root.listens || (Wish.keys-noted == Keys.sound && Wish.listening-to < 0 && Wish.keys-note != ""): Small {
+                text: Wish.keys-note != "" ? Wish.keys-note : @tr("Press the new keys now: two of Ctrl, Alt and Shift with a letter, a digit or an F key.");
+                color: Theme.text;
+                wrap: word-wrap;
+                accessible-live-region: AccessibleLiveness.polite;
+            }
+        }
+        if Maker.wrong != "": Small { text: Maker.wrong + ". " + Maker.why; color: Theme.text; wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
+        Button { text: Maker.friend == "" ? @tr("Add") : @tr("Send to {}", Maker.friend); icon: Icons.plus; kind: Kind.light; min-height: 44px; enabled: Maker.name != ""; clicked => { Maker.add(); } reached => { root.reached(self.absolute-position.y, self.height); } }
+    }
+    if Maker.step == Making.done: Rectangle {
+        height: 240px;
+        border-radius: Theme.round;
+        border-width: 1px;
+        border-color: Theme.line;
+        VerticalLayout {
+            alignment: center;
+            padding: 20px;
+            spacing: 8px;
+            Silent { text: Maker.sign; font-size: 36px; horizontal-alignment: center; accessible-role: none; }
+            Words { text: Maker.said; font-weight: 600; horizontal-alignment: center; wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
+            Small { text: Maker.more; horizontal-alignment: center; wrap: word-wrap; }
+            HorizontalLayout {
+                alignment: center;
+                padding-top: 8px;
+                Button { text: @tr("Add another one"); clicked => { Maker.again(); } reached => { root.reached(self.absolute-position.y, self.height); } }
+            }
+        }
+    }
+}
+
+// The same on a page of its own.
+export component AdderPage inherits Rectangle {
+    FocusScope {
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                Maker.back();
+                return accept;
+            }
+            reject
+        }
+        list := Flickable {
+            content-height: max(list.height, adder.preferred-height + 48px);
+            adder := Adder {
+                x: (list.width - self.width) / 2;
+                y: 24px;
+                width: min(list.width - 64px, 620px);
+                height: self.preferred-height;
+                reached(y, height) => { list.content-y = Theme.seen(list.content-y, list.height, y - list.absolute-position.y - list.content-y, height); }
+            }
+        }
+    }
+}

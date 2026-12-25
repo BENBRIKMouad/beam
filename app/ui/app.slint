@@ -1,21 +1,25 @@
 import { Theme, Turn } from "theme.slint";
-import { Home, Friend } from "home.slint";
-import { Picker, Source } from "picker.slint";
+import { Home, Friend, Askable } from "home.slint";
+import { Picker, Source, Before } from "picker.slint";
 import { Sharing, SmallBar, Viewer, Is, Way, Doorway, Asked, Gate } from "sharing.slint";
-import { Question, Waiting } from "question.slint";
+import { Question, Waiting, Ask } from "question.slint";
 import { Watching, Controls } from "watching.slint";
-import { Say, Notice, Trouble, Help, TroublePage } from "trouble.slint";
-import { Settings, Wish, Keys, Site, Version, Stage, Broke } from "settings.slint";
+import { Say, Notice, Returned, Wants, Trouble, Help, TroublePage } from "trouble.slint";
+import { Settings, Wish, Remembered, Keys, Site, Version, Stage, Broke } from "settings.slint";
+import { Both, Part } from "two.slint";
+import { Board, View, Sound, Listener, Played, BarTray, Drawer } from "board.slint";
+import { Maker, Making, AdderPage } from "adder.slint";
 import { Index } from "index.slint";
 import { UpdatePage } from "update.slint";
 import { Welcome } from "welcome.slint";
 import { PairPage, FriendPage, Pals, Step } from "friends.slint";
+import { TestPage, Trial, Testing, Tip, Fit } from "check.slint";
 import { Hello, Someone, Crowd } from "hello.slint";
 import { Words, Small, Title, Arrive } from "widgets.slint";
 
-export { Theme, Index, Say, Notice, Trouble, Help, Way, Doorway, Asked, Gate, Wish, Keys, Site, Version, Stage, Broke, Pals, Step, Hello, Someone, Crowd, Is }
+export { Theme, Both, Part, Board, View, Sound, Listener, Played, Maker, Making, Before, Remembered, Index, Say, Notice, Returned, Wants, Ask, Askable, Trouble, Help, Way, Doorway, Asked, Gate, Wish, Keys, Site, Version, Stage, Broke, Pals, Step, Hello, Someone, Crowd, Is, Trial, Testing, Tip, Fit }
 
-export enum Page { home, picker, sharing, waiting, trouble, settings, pair, friend, welcome, update }
+export enum Page { home, picker, sharing, waiting, trouble, settings, pair, friend, welcome, update, test, sound }
 
 export component MainWindow inherits Window {
     title: "beam";
@@ -69,12 +73,28 @@ export component MainWindow inherits Window {
     changed chosen => { root.weigh(); }
     changed quality => { root.weigh(); }
     changed tune => { root.weigh(); }
+    changed sound => { root.weigh(); }
     in-out property <bool> friends-only;
     // This one share goes without private mode.
     in-out property <bool> apart;
     callback go-apart;
-    // Brings up the question about somebody.
-    callback check;
+    // How sound and quality stand to the last time.
+    in property <bool> remembers;
+    in property <Before> past;
+    in property <string> program;
+    callback as-usual;
+    // Whom the next share or this one is for, because they asked, and whether it is only for them.
+    in-out property <string> only;
+    in-out property <bool> only-them;
+    in-out property <bool> only-asked;
+    // Questions that wait for an answer.
+    in property <[Ask]> asks;
+    callback answer(string, bool);
+    // Asks a friend to share.
+    callback ask-friend(string);
+    // Friends could ask each other, and nobody has said yet whether they want that.
+    in property <bool> offers;
+    callback offered(bool);
     // How the next share will be, and how this one is.
     in-out property <bool> ask: true;
     in-out property <bool> sure;
@@ -101,6 +121,10 @@ export component MainWindow inherits Window {
     in-out property <int> copied-way: -1;
     callback copy-way(int);
     in property <string> pause-key: "Ctrl+Alt+P";
+    in property <Returned> returned;
+    in property <int> gone;
+    in-out property <bool> minds: true;
+    callback mind;
     in property <Trouble> trouble;
     in property <string> trouble-detail;
     callback help(Help);
@@ -122,6 +146,11 @@ export component MainWindow inherits Window {
         from-x: root.first ? 0px : -24px;
         Home {
             friends: root.friends;
+            asks: root.asks;
+            answer(id, yes) => { root.answer(id, yes); }
+            ask(name) => { root.ask-friend(name); }
+            offers: root.offers;
+            offered(on) => { root.offered(on); }
             code <=> root.code;
             code-note: root.code-note;
             code-wrong: root.code-wrong;
@@ -157,9 +186,16 @@ export component MainWindow inherits Window {
             monitors: root.monitors;
             chosen <=> root.chosen;
             friends-only <=> root.friends-only;
+            only: root.only;
+            only-them <=> root.only-them;
+            only-asked: root.only-asked;
             ask <=> root.ask;
             sure <=> root.sure;
             sound <=> root.sound;
+            remembers: root.remembers;
+            past: root.past;
+            program: root.program;
+            as-usual => { root.as-usual(); }
             apart <=> root.apart;
             go-apart => { root.go-apart(); }
             friend-count: root.friends.length;
@@ -190,7 +226,9 @@ export component MainWindow inherits Window {
             viewers: root.viewers;
             watching: root.watching;
             remove(i) => { root.remove(i); }
-            check => { root.check(); }
+            asks: root.asks;
+            answer(id, yes) => { root.answer(id, yes); }
+            only: root.only-them ? root.only : "";
             preview: root.preview;
             copied: root.copied;
             open: root.open;
@@ -201,12 +239,17 @@ export component MainWindow inherits Window {
             copied-way: root.copied-way;
             copy-way(n) => { root.copy-way(n); }
             key: root.pause-key;
+            returned: root.returned;
+            gone: root.gone;
+            minds <=> root.minds;
+            mind => { root.mind(); }
             unasked: root.unasked;
             tailscale => { root.tailscale(); }
             copy => { root.copy(); }
             pause => { root.pause(); }
-            change => {
+            change(more) => {
                 root.instead = true;
+                Both.more = more;
                 root.page = Page.picker;
             }
             stop => { root.stop(); }
@@ -246,6 +289,16 @@ export component MainWindow inherits Window {
             watch => { root.watch(Pals.friend); }
         }
     }
+    if page == Page.test: Arrive {
+        from-x: 24px;
+        TestPage {
+            back => { root.page = Page.friend; }
+        }
+    }
+    if page == Page.sound: Arrive {
+        from-x: 24px;
+        AdderPage { }
+    }
     if page == Page.welcome: Arrive {
         from-y: 16px;
         Welcome {
@@ -278,35 +331,41 @@ export component BarWindow inherits Window {
     always-on-top: true;
     background: Theme.raised;
     default-font-family: Theme.face;
-    width: 340px;
-    height: 48px;
+    // With two things there is more to say and to do.
+    in property <bool> wide;
+    out property <length> across: (wide ? 404px : 340px) + (Board.on ? 42px : 0px);
+    width: root.across;
+    in-out property <bool> tray <=> bar.tray;
+    out property <length> high: 48px + (root.tray && Board.on ? 62px + clamp(ceil(Board.all.length / 2) * 48px - 8px, 40px, 232px) + (Board.fresh > 0 ? 42px : 0px) : 0px);
+    height: root.high;
     in property <int> viewers;
     in property <string> news;
+    // A question that waits for an answer.
+    in property <string> asks;
     callback pause <=> bar.pause;
     callback stop <=> bar.stop;
     callback expand <=> bar.expand;
     callback drag <=> bar.drag;
+    // The window of beam, with what friends have brought.
+    callback sounds;
     Turn { }
     Arrive {
         from-y: 8px;
         ground: Theme.paused ? Theme.amber : Theme.raised;
-        bar := SmallBar { viewers: root.viewers; news: root.news; }
+        bar := SmallBar { y: 0; height: 48px; viewers: root.viewers; news: root.asks != "" ? root.asks : root.news; }
+        if root.tray && Board.on: BarTray { y: 48px; expand => { root.sounds(); } }
     }
 }
 
 export component QuestionWindow inherits Window {
-    title: @tr("Let them watch?");
+    title: @tr("beam asks");
     no-frame: true;
     always-on-top: true;
     background: Theme.raised;
     default-font-family: Theme.face;
-    width: 400px;
-    height: 420px;
-    in property <string> friend <=> question.friend;
-    in property <bool> all <=> question.all;
-    in property <string> address <=> question.address;
-    in property <string> owner <=> question.owner;
-    in property <string> number <=> question.number;
+    width: 356px;
+    height: root.ask.number == "" ? 160px : 320px;
+    in property <Ask> ask <=> question.ask;
     in property <int> left <=> question.left;
     in property <bool> ready <=> question.ready;
     in property <bool> keys <=> question.keys;
@@ -369,8 +428,19 @@ export component ControlsWindow inherits Window {
     background: transparent;
     default-font-family: Theme.face;
     preferred-width: 1000px;
-    // With room for the labels above.
-    height: 128px;
+    // With room for the labels above, or for the sounds. The video is this high.
+    in property <length> room: 1000px;
+    in-out property <bool> tray <=> controls.tray;
+    property <bool> open: root.tray && Board.on && !root.small;
+    property <length> drawer: root.open ? 96px + (!Board.plays ? 40px : clamp(ceil(Board.all.length / 2) * 48px - 8px, 40px, max(40px, min(184px, root.room - 200px)))) : 0px;
+    // How much of it can be seen, and all of it.
+    out property <length> plate: 80px + (root.open ? root.drawer + 8px : 0px);
+    out property <length> high: root.open ? root.plate + 40px : 128px;
+    height: root.high;
+    callback bring;
+    // It has another height now.
+    callback grown;
+    changed high => { root.grown(); }
     in property <string> who <=> controls.who;
     in-out property <bool> muted <=> controls.muted;
     in-out property <float> volume <=> controls.volume;
@@ -418,6 +488,10 @@ export component ControlsWindow inherits Window {
                 root.mini();
                 return accept;
             }
+            if event.text == "c" || event.text == "C" {
+                Both.pick-other();
+                return accept;
+            }
             if event.text == Key.F11 {
                 root.fullscreen();
                 return accept;
@@ -437,6 +511,16 @@ export component ControlsWindow inherits Window {
             }
             moved => { if root.small { root.pull(); } }
             double-clicked => { if root.small { root.mini(); } else { root.fullscreen(); } }
+        }
+        if root.open: Drawer {
+            x: 16px;
+            y: parent.height - 80px - self.height;
+            width: min(380px, parent.width - 32px);
+            most: root.room - 104px;
+            ink: #f4f4f5;
+            under: #3a3a41;
+            opacity: root.there;
+            bring => { root.bring(); }
         }
         controls := Controls {
             x: 16px;

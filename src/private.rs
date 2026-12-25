@@ -58,6 +58,11 @@ fn ensure_range(ip: Ipv4Addr) -> Option<()> {
     (ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64).then_some(())
 }
 
+/// Whether what goes to the internet leaves this PC over the air.
+pub fn on_wifi() -> bool {
+    netdev::get_default_interface().is_ok_and(|i| i.if_type == netdev::prelude::InterfaceType::Wireless80211)
+}
+
 pub fn host() -> Result<Net> {
     let networks = networks();
     ensure!(!networks.is_empty(), Failure::NoOwnNetwork);

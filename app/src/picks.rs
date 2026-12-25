@@ -1,14 +1,10 @@
-//! What there is to share, and how it was chosen.
+//! What there is to share.
+use crate::manner::Thing;
 use crate::native::{self, Program};
-use crate::settings::Settings;
-use anyhow::Result;
 use beam::capture::{self, Target};
-use beam::codec::Format;
-use beam::engine::Limits;
 use beam::peek::{Previews, Small};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -113,6 +109,11 @@ pub struct Picks {
     all: Vec<Found>,
     search: String,
     chosen: Option<isize>,
+    /// The other one of two things, and whether the next click chooses it.
+    second: Option<isize>,
+    adding: bool,
+    /// What is shared already, by its place there. It cannot be chosen once more.
+    taken: [Option<isize>; 2],
 }
 
 impl Picks {
@@ -123,19 +124,35 @@ impl Picks {
             self.first();
         }
         // Something else must not take the place of what is gone while somebody is about to click.
-        self.chosen = self.chosen.filter(|id| self.shown().any(|f| f.target.id() == *id));
+        let there = |id: &isize| self.all.iter().any(|f| f.target.id() == *id);
+        let (chosen, second) = (self.chosen.filter(there), self.second.filter(there));
+        (self.chosen, self.second) = (chosen, second.filter(|_| chosen.is_some()));
+        self.adding &= chosen.is_some();
+        if !self.is_pair() && self.place().is_none() {
+            self.chosen = None;
+        }
+    }
+
+    /// Two things are chosen, or will be. Then a search takes neither of them away.
+    fn is_pair(&self) -> bool {
+        self.adding || self.second.is_some()
     }
 
     pub fn search(&mut self, text: &str) {
         self.search = text.trim().to_lowercase();
-        if self.place().is_none() {
+        if !self.is_pair() && self.place().is_none() {
             self.first();
         }
     }
 
+    /// What was typed there.
+    pub fn searched(&self) -> &str {
+        &self.search
+    }
+
     /// The first window, and never a whole monitor, which takes a click of its own.
     fn first(&mut self) {
-        let first = self.shown().find(|f| f.target.is_window()).map(|f| f.target.id());
+        let first = self.shown().find(|f| f.target.is_window() && self.taken(f).is_none()).map(|f| f.target.id());
         self.chosen = first;
     }
 
@@ -149,8 +166,52 @@ impl Picks {
     }
 
     pub fn choose(&mut self, place: usize) {
-        let chosen = self.shown().nth(place).map(|f| f.target.id());
-        self.chosen = chosen;
+        let chosen = self.shown().nth(place).filter(|f| self.taken(f).is_none()).map(|f| f.target.id());
+        if chosen.is_none() || chosen != self.second {
+            self.chosen = chosen;
+        }
+    }
+
+    /// These are shared already.
+    pub fn take(&mut self, taken: [Option<isize>; 2]) {
+        self.taken = taken;
+    }
+
+    /// The place of what is shared already.
+    pub fn taken(&self, found: &Found) -> Option<usize> {
+        self.taken.iter().position(|id| *id == Some(found.target.id()))
+    }
+
+    /// The next click chooses the second one, or does not any more.
+    pub fn add(&mut self, adding: bool) {
+        self.adding = adding && self.chosen.is_some();
+    }
+
+    pub fn is_adding(&self) -> bool {
+        self.adding
+    }
+
+    /// This is the second one. Everything is shown again, so that both can be seen.
+    pub fn choose_second(&mut self, place: usize) {
+        let second = self.shown().nth(place).map(|f| f.target.id()).filter(|id| Some(*id) != self.chosen);
+        if second.is_some() {
+            (self.second, self.adding) = (second, false);
+            self.search.clear();
+        }
+    }
+
+    pub fn only_one(&mut self) {
+        (self.second, self.adding) = (None, false);
+        if self.place().is_none() {
+            self.first();
+        }
+    }
+
+    /// The second one comes first.
+    pub fn turn(&mut self) {
+        if self.second.is_some() {
+            std::mem::swap(&mut self.chosen, &mut self.second);
+        }
     }
 
     /// Where the chosen one is among those that are shown.
@@ -158,136 +219,35 @@ impl Picks {
         self.shown().position(|f| Some(f.target.id()) == self.chosen)
     }
 
+    pub fn second_place(&self) -> Option<usize> {
+        self.shown().position(|f| Some(f.target.id()) == self.second)
+    }
+
     pub fn chosen(&self) -> Option<&Found> {
-        self.shown().find(|f| Some(f.target.id()) == self.chosen)
-    }
-}
-
-/// How to share. Kept for the next time, but never what was shared.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Choices {
-    /// With the paired friends, and not with a code.
-    pub friends: bool,
-    pub people: usize,
-    pub sound: bool,
-    /// Automatic, save upload, best motion, sharpest text.
-    pub quality: usize,
-    /// Numbers of one's own, in place of the quality.
-    pub tune: Option<Tune>,
-    pub settings: Settings,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Tune {
-    fps: u32,
-    longest: Option<u32>,
-    mbps: Option<u32>,
-}
-
-const RATES: [u32; 4] = [30, 60, 90, 120];
-const SIDES: [u32; 5] = [1280, 1920, 2560, 3440, 3840];
-const MBPS: [u32; 12] = [4, 8, 12, 16, 24, 35, 50, 70, 100, 140, 200, 300];
-
-impl Default for Choices {
-    fn default() -> Self {
-        Self { friends: false, people: 4, sound: true, quality: 0, tune: None, settings: Settings::default() }
-    }
-}
-
-impl Choices {
-    /// What that comes to for something of this size.
-    pub fn plan(&self, size: (u32, u32)) -> (Limits, Format) {
-        let plain = |longest, fps| (Limits { longest, ..Default::default() }, fps);
-        let (mut limits, fps) = match (&self.tune, self.quality) {
-            (Some(tune), _) => plain(tune.longest, tune.fps),
-            (None, 1) => plain(Some(1920), 60),
-            (None, 2) => plain(Some(2560), 120),
-            (None, 3) => plain(None, 60),
-            _ => plain(None, 120),
-        };
-        let format = limits.suit(size, fps);
-        limits.bitrate = match (&self.tune, self.quality) {
-            (Some(tune), _) => tune.mbps.map(|m| m as u64 * 1_000_000),
-            (None, 1) => Some(format.bitrate / 2),
-            // As much as for twice the pictures, so each of them gets more.
-            (None, 3) => Some(limits.suit(size, 120).bitrate),
-            _ => None,
-        };
-        (limits, limits.suit(size, fps))
+        self.all.iter().find(|f| Some(f.target.id()) == self.chosen)
     }
 
-    /// Starts from the numbers that the quality stands for.
-    pub fn fine_tune(&mut self, on: bool, size: (u32, u32)) {
-        if on != self.tune.is_some() {
-            let (limits, format) = self.plan(size);
-            let mbps = limits.bitrate.map(|b| (b / 1_000_000) as u32);
-            self.tune = on.then_some(Tune { fps: format.fps, longest: limits.longest, mbps });
+    pub fn second(&self) -> Option<&Found> {
+        self.all.iter().find(|f| Some(f.target.id()) == self.second)
+    }
+
+    /// What the choices for the chosen one belong to.
+    pub fn thing(&self) -> Thing {
+        self.thing_of(self.chosen())
+    }
+
+    pub fn thing_of(&self, found: Option<&Found>) -> Thing {
+        match found {
+            Some(found) if found.target.is_window() => Thing::program(&found.program.name),
+            Some(found) => Thing::Monitor(self.number(found)),
+            None => Thing::Nameless,
         }
     }
 
-    /// One step up or down, for the pictures per second, the size or the rate.
-    pub fn step(&mut self, which: i32, up: bool, size: (u32, u32)) {
-        let (_, now) = self.plan(size);
-        let Some(tune) = &mut self.tune else { return };
-        let next = |steps: &[u32], from: u32| {
-            if up { steps.iter().find(|s| **s > from) } else { steps.iter().rev().find(|s| **s < from) }.copied()
-        };
-        let own = size.0.max(size.1);
-        match which {
-            0 => tune.fps = next(&RATES, tune.fps).unwrap_or(tune.fps),
-            1 => {
-                let from = tune.longest.unwrap_or(own).min(own);
-                let to = next(&SIDES, from);
-                // Nothing gets sharper than it is.
-                tune.longest = if up { to.filter(|t| *t < own) } else { to.or(tune.longest) };
-            }
-            _ => tune.mbps = next(&MBPS, (now.bitrate / 1_000_000) as u32).or(tune.mbps),
-        }
-    }
-
-    fn file() -> Option<PathBuf> {
-        Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("beam").join("app.txt"))
-    }
-
-    pub fn load() -> Self {
-        Self::file().and_then(|f| std::fs::read_to_string(f).ok()).map_or_else(Self::default, |text| Self::read(&text))
-    }
-
-    /// Losing them would do no harm.
-    pub fn save(&self) -> Result<()> {
-        let Some(file) = Self::file() else { return Ok(()) };
-        std::fs::create_dir_all(file.parent().unwrap_or(&file))?;
-        Ok(std::fs::write(file, self.write())?)
-    }
-
-    fn write(&self) -> String {
-        let Self { friends, people, sound, quality, tune, settings } = self;
-        let mut text = format!("friends {friends}\npeople {people}\nsound {sound}\nquality {quality}\n");
-        if let Some(Tune { fps, longest, mbps }) = tune {
-            text += &format!("tune {fps} {} {}\n", longest.unwrap_or(0), mbps.unwrap_or(0));
-        }
-        text + &settings.write()
-    }
-
-    /// Whatever makes no sense is left as it usually is.
-    fn read(text: &str) -> Self {
-        let mut all = Self::default();
-        for line in text.lines() {
-            let words: Vec<&str> = line.split(' ').collect();
-            let number = |n: usize| words.get(n).and_then(|w| w.parse::<u32>().ok());
-            match (words[0], number(1)) {
-                ("friends", _) => all.friends = words.get(1) == Some(&"true"),
-                ("people", Some(n @ 1..=16)) => all.people = n as usize,
-                ("sound", _) => all.sound = words.get(1) != Some(&"false"),
-                ("quality", Some(n @ 0..=3)) => all.quality = n as usize,
-                ("tune", Some(fps)) if RATES.contains(&fps) => {
-                    let longest = number(2).filter(|l| SIDES.contains(l));
-                    all.tune = Some(Tune { fps, longest, mbps: number(3).filter(|m| (1..=300).contains(m)) });
-                }
-                _ => all.settings.read(line),
-            }
-        }
-        all
+    /// The first monitor is 1.
+    pub fn number(&self, monitor: &Found) -> u32 {
+        let mut monitors = self.shown().filter(|f| !f.target.is_window());
+        monitors.position(|f| f.target.id() == monitor.target.id()).unwrap_or(0) as u32 + 1
     }
 }
 
@@ -296,74 +256,6 @@ mod tests {
     use super::*;
 
     const WIDE: (u32, u32) = (3440, 1440);
-
-    #[test]
-    fn each_quality_means_something_else() {
-        let plan = |quality, size| {
-            let f = Choices { quality, ..Default::default() }.plan(size).1;
-            (f.width, f.height, f.fps, f.bitrate / 1_000_000)
-        };
-        assert_eq!(plan(0, WIDE), (3440, 1440, 120, 35));
-        assert_eq!(plan(1, WIDE), (1920, 804, 60, 4));
-        assert_eq!(plan(2, WIDE), (2560, 1072, 120, 19));
-        assert_eq!(plan(3, WIDE), (3440, 1440, 60, 35));
-        assert_eq!(plan(1, (1280, 720)), (1280, 720, 60, 4), "nothing is made larger");
-    }
-
-    #[test]
-    fn fine_tuning_starts_where_the_quality_was() {
-        let mut choices = Choices { quality: 1, ..Default::default() };
-        let before = choices.plan(WIDE).1;
-        choices.fine_tune(true, WIDE);
-        assert_eq!(choices.plan(WIDE).1.width, before.width);
-        assert_eq!(choices.plan(WIDE).1.fps, 60);
-        choices.step(0, true, WIDE);
-        choices.step(1, true, WIDE);
-        choices.step(2, true, WIDE);
-        let now = choices.plan(WIDE).1;
-        assert_eq!((now.width, now.fps, now.bitrate), (2560, 90, 8_000_000));
-        // All the way up and down, and never out of it.
-        for up in [true, false] {
-            for which in 0..3 {
-                for _ in 0..20 {
-                    choices.step(which, up, WIDE);
-                }
-            }
-            let now = choices.plan(WIDE).1;
-            let most = if up { (3440, 120, 300_000_000) } else { (1280, 30, 4_000_000) };
-            assert_eq!((now.width, now.fps, now.bitrate), most);
-        }
-        choices.fine_tune(false, WIDE);
-        assert_eq!(choices.plan(WIDE).1.width, before.width);
-    }
-
-    #[test]
-    fn choices_are_kept_and_nonsense_is_not() {
-        let mut choices = Choices {
-            friends: true,
-            people: 7,
-            sound: false,
-            quality: 2,
-            tune: None,
-            settings: Settings { visible: true, ..Default::default() },
-        };
-        assert_eq!(Choices::read(&choices.write()), choices);
-        choices.fine_tune(true, WIDE);
-        choices.step(2, true, WIDE);
-        assert_eq!(Choices::read(&choices.write()), choices);
-        for text in [
-            "",
-            "people 0\nquality 9",
-            "tune 1000 5 5",
-            "people\ntune\n\n \u{0}",
-            "people -4",
-            "visible\nvisible 1",
-            "friends",
-            "friends 1",
-        ] {
-            assert_eq!(Choices::read(text), Choices::default(), "{text:?}");
-        }
-    }
 
     fn found(names: &[&str]) -> Vec<Found> {
         // Real ones cannot be made up, but their names can.
@@ -387,8 +279,46 @@ mod tests {
         assert!(picks.chosen().is_none());
         picks.choose(0);
         assert!(picks.chosen().is_some());
+        assert_eq!(picks.thing(), Thing::Monitor(1));
         // It is unplugged.
         picks.update(Vec::new());
         assert!(picks.chosen().is_none() && picks.place().is_none());
+    }
+
+    #[test]
+    fn two_things_stay_chosen_whatever_is_searched_for() {
+        let window = |id, name: &str| Found { target: Target::window(name.into(), id), size: WIDE, program: Default::default() };
+        let some = [window(1, "Glider"), window(2, "Browser"), window(3, "Notes")];
+        let mut picks = Picks::default();
+        picks.update(some.to_vec());
+        let ids = |picks: &Picks| [picks.chosen(), picks.second()].map(|f| f.map(|f| f.target.id()));
+        assert_eq!(ids(&picks), [Some(1), None]);
+        picks.add(true);
+        // The same one cannot be both.
+        picks.choose_second(0);
+        assert!(picks.is_adding());
+        picks.search("brow");
+        assert_eq!((ids(&picks), picks.place()), ([Some(1), None], None));
+        picks.choose_second(0);
+        assert_eq!((ids(&picks), picks.is_adding(), picks.second_place()), ([Some(1), Some(2)], false, Some(1)));
+        picks.search("notes");
+        assert_eq!(ids(&picks), [Some(1), Some(2)]);
+        picks.search("");
+        picks.choose(1);
+        assert_eq!(ids(&picks), [Some(1), Some(2)], "the second one does not come first by accident");
+        picks.turn();
+        assert_eq!(ids(&picks), [Some(2), Some(1)]);
+        picks.choose(2);
+        assert_eq!(ids(&picks), [Some(3), Some(1)]);
+        // One of them closes.
+        picks.update(some[1..].to_vec());
+        assert_eq!(ids(&picks), [Some(3), None]);
+        // What is shared already is out of reach.
+        let mut picks = Picks::default();
+        picks.take([Some(1), None]);
+        picks.update(some.to_vec());
+        assert_eq!(ids(&picks), [Some(2), None]);
+        picks.choose(0);
+        assert_eq!(ids(&picks), [None; 2]);
     }
 }

@@ -13,14 +13,24 @@ pub(super) struct Paired {
     thread: JoinHandle<()>,
 }
 
-/// Puts the friends onto the first page, and says of these that they are `sharing`.
-pub fn show_friends(window: &MainWindow, names: Vec<String>, sharing: &HashSet<String>) {
-    let friend = |name: String| Friend {
-        letter: name.chars().take(1).collect::<String>().to_uppercase().into(),
-        sharing: sharing.contains(&name),
-        name: name.into(),
-    };
-    window.set_friends(ModelRc::new(VecModel::from_iter(names.into_iter().map(friend))));
+/// A friend on the first page, of whom only this is known.
+pub fn card(name: &str, sharing: bool, for_us: bool) -> Friend {
+    let letter = name.chars().take(1).collect::<String>().to_uppercase().into();
+    Friend { name: name.into(), letter, sharing, for_us, ..Default::default() }
+}
+
+/// Puts the friends onto the first page. Only what is different changes.
+pub fn show_friends(window: &MainWindow, friends: Vec<Friend>) {
+    if window.get_friends().as_any().downcast_ref::<VecModel<Friend>>().is_none() {
+        window.set_friends(ModelRc::new(VecModel::<Friend>::default()));
+    }
+    fill(&window.get_friends(), friends);
+}
+
+impl super::Row for Friend {
+    fn id(&self) -> &str {
+        &self.name
+    }
 }
 
 impl App {
@@ -41,6 +51,7 @@ impl App {
         });
         pals.on_rename(|| later(App::rename));
         pals.on_ask_changed(|| later(App::ask_changed));
+        pals.on_may_ask_changed(|| later(App::may_ask_changed));
         pals.on_forget(|| later(App::forget));
         pals.on_address_edited(|text| later(move |app| app.pals().set_address_ready(code::address(&text).is_some())));
         self.list_friends();
@@ -56,23 +67,24 @@ impl App {
         let say = self.window.global::<Say>();
         let trouble = friends.as_ref().err().map(|e| say.invoke_unreadable(state::plain(&format!("{e:#}")).into()));
         self.pals().set_unreadable(trouble.unwrap_or_default());
-        let names: Vec<String> = friends.unwrap_or_default().into_iter().map(|f| f.name).collect();
+        self.friends.replace(friends.unwrap_or_default().into_iter().map(|f| (f.name.clone(), f.tag())).collect());
+        let some = !self.friends.borrow().is_empty();
         // The page of a share still has to know whom that one is for.
         if self.share.borrow().is_none() {
-            self.window.set_friends_only(!names.is_empty() && self.choices.borrow().friends);
+            self.window.set_friends_only(some && self.window.get_friends_only());
         }
-        let sharing = self.sharing.borrow();
-        let now = names.iter().map(|n| (SharedString::from(n), sharing.contains(n)));
-        if !self.window.get_friends().iter().map(|f| (f.name, f.sharing)).eq(now) {
-            show_friends(&self.window, names, &sharing);
-        }
-        self.bell.borrow().as_ref().inspect(|(_, bell)| bell.look());
+        self.keep_pals();
+        self.show_cards();
+        self.show_shelf();
+        self.show_offer();
+        self.line.borrow().as_ref().inspect(|(_, line)| line.look());
+        self.allow();
         self.show_free();
     }
 
     /// Whether the pages have to say that some friends get in without a question.
     pub(super) fn show_free(&self) {
-        let ask_all = self.choices.borrow().settings.ask_all;
+        let ask_all = self.settings.borrow().ask_all;
         let free = !ask_all && Book::open().and_then(|b| b.friends()).is_ok_and(|all| all.iter().any(|f| !f.ask));
         self.window.global::<Wish>().set_free(free);
     }
@@ -268,7 +280,9 @@ impl App {
         pals.set_private(self.is_private());
         pals.set_address("".into());
         pals.set_address_ready(false);
+        self.open_connection(name);
         pals.set_ask(Book::open().and_then(|b| b.find(name)).is_ok_and(|f| f.ask));
+        pals.set_may_ask(Self::tag(name).is_none_or(|tag| !self.settings.borrow().not_from.contains(&tag)));
     }
 
     /// What stands for a friend in the settings.
@@ -281,6 +295,8 @@ impl App {
         let (old, new) = (pals.get_friend(), pals.get_name().trim().to_string());
         match Book::open().and_then(|b| b.rename(&old, &new)) {
             Ok(()) => {
+                self.renamed(&old, &new);
+                self.open_connection(&new);
                 pals.set_name(new.as_str().into());
                 pals.set_friend(new.into());
                 pals.set_name_note("".into());
@@ -302,6 +318,17 @@ impl App {
         self.show_free();
     }
 
+    fn may_ask_changed(&self) {
+        let pals = self.pals();
+        let Some(tag) = Self::tag(&pals.get_friend()) else { return };
+        {
+            let not_from = &mut self.settings.borrow_mut().not_from;
+            if pals.get_may_ask() { _ = not_from.remove(&tag) } else { _ = not_from.insert(tag) }
+        }
+        _ = self.settings.borrow().save();
+        self.allow();
+    }
+
     /// The engine throws them out of a share that runs. What they show us ends here.
     fn forget(&self) {
         let pals = self.pals();
@@ -314,8 +341,14 @@ impl App {
         if self.watch.borrow().as_ref().is_some_and(|w| w.friend.as_deref() == Some(&name)) {
             self.stop_watching();
         }
-        if tag.is_some_and(|t| self.choices.borrow_mut().settings.volumes.remove(&t).is_some()) {
-            _ = self.choices.borrow().save();
+        if let Some(tag) = tag {
+            {
+                let settings = &mut self.settings.borrow_mut();
+                settings.volumes.remove(&tag);
+                settings.not_from.remove(&tag);
+            }
+            _ = self.settings.borrow().save();
+            self.forget_sounds(&tag);
         }
         self.sharing.borrow_mut().remove(name.as_str());
         self.list_friends();

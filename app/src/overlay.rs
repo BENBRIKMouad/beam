@@ -6,10 +6,6 @@ use std::cell::Cell;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
-/// As high as in app.slint.
-const HEIGHT: f32 = 128.0;
-/// The part of it with something in it.
-const PLATE: f32 = 80.0;
 const STAY: Duration = Duration::from_secs(2);
 
 pub struct Overlay {
@@ -48,11 +44,17 @@ impl Overlay {
         self.handle.set(Some(handle));
         // The engine makes the video so that nothing can capture it. From here on, that is up to the app.
         self.cover(hide);
-        native::cover_foot(handle, self.video, HEIGHT);
+        self.lie_down(handle);
         // Slint draws only what it takes to be visible.
         _ = self.window.show();
         native::keep_aside(handle);
         self.stir();
+    }
+
+    /// Over the lower edge of the video, as high as they are now.
+    fn lie_down(&self, handle: isize) {
+        self.window.set_room(native::height_of(self.video));
+        native::cover_foot(handle, self.video, self.window.get_high());
     }
 
     /// Keeps the video and these out of whatever captures the screen, or not.
@@ -69,7 +71,7 @@ impl Overlay {
             return;
         }
         self.window.set_small(native::is_mini(self.video));
-        native::cover_foot(handle, self.video, HEIGHT);
+        self.lie_down(handle);
         native::set_visible(handle, true);
         self.window.set_shown(true);
         self.window.window().request_redraw();
@@ -91,7 +93,7 @@ impl Overlay {
             return self.hide();
         }
         let used = self.by_keyboard.get() && native::is_front(handle);
-        if used || self.leaving.get().is_some() || native::mouse_over_foot(handle, PLATE) {
+        if used || self.leaving.get().is_some() || native::mouse_over_foot(handle, self.window.get_plate()) {
             self.until.set(Some(Instant::now() + STAY));
         } else if Instant::now() > until + Duration::from_millis(250) {
             self.hide();
@@ -109,6 +111,7 @@ impl Overlay {
         self.by_keyboard.set(false);
         self.timer.stop();
         self.window.set_shown(false);
+        self.window.set_tray(false);
         // The keys belong to the video again.
         if native::is_front(handle) {
             native::to_front(self.video);
@@ -120,7 +123,7 @@ impl Overlay {
     pub fn follow(&self) {
         if let (Some(handle), Some(_)) = (self.handle.get(), self.until.get()) {
             self.window.set_small(native::is_mini(self.video));
-            native::cover_foot(handle, self.video, HEIGHT);
+            self.lie_down(handle);
         }
     }
 

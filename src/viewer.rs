@@ -2,7 +2,8 @@
 use crate::cage::CagedDecoder;
 use crate::codec::{Decoded, Decoder, Packet};
 use crate::draw::Text;
-use crate::event::{Act, Event, Figures, Tell};
+use crate::event::{Act, Event, Figures, Offer, Rest, Tell};
+use crate::gifs::{self, Gif};
 use crate::gpu::{Gpu, Pass, fit};
 use crate::host::Clock;
 use crate::telemetry::{Stage, Telemetry, micros, now};
@@ -24,7 +25,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F11, VK_M, VK_P, VK_S, VK_TAB};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_C, VK_ESCAPE, VK_F11, VK_M, VK_P, VK_S, VK_TAB};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, s, w};
 
@@ -83,15 +84,42 @@ pub struct Board {
     pub written: Mutex<String>,
     /// Until when to warn of somebody who only claims to be the host. Not in a window that is `Led`.
     pub doubt: Mutex<Option<Instant>>,
+    /// What there is to see, and until when to say so. The latter not in a window that is `Led`.
+    offer: Mutex<(Offer, Option<Instant>)>,
+    /// Why there is no picture now.
+    rest: Mutex<Rest>,
+    /// What the host shows meanwhile. None for the GIF that everybody has.
+    gif: Mutex<Option<Arc<[u8]>>>,
+    /// What to say to it, in a window that is `Led`.
+    pub signs: Mutex<Signs>,
     /// Closes the window.
     pub close: AtomicBool,
+}
+
+/// What stands on the GIF during a pause.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Signs {
+    /// While nobody is at the PC of the host, and what follows below it.
+    pub away: String,
+    pub wait: String,
+    /// When the host paused by hand.
+    pub paused: String,
+}
+
+impl Default for Signs {
+    fn default() -> Self {
+        Self {
+            away: "Your friend is away for a moment".into(),
+            wait: "Leave this open, the picture comes back here.".into(),
+            paused: "Paused by your friend".into(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Notice {
     #[default]
     None,
-    Paused,
     Lost,
 }
 
@@ -99,7 +127,6 @@ impl Notice {
     fn words(self) -> &'static str {
         match self {
             Self::None => "",
-            Self::Paused => "The host paused the share.",
             Self::Lost => "Connection lost. Reconnecting...",
         }
     }
@@ -109,6 +136,109 @@ impl Board {
     pub fn say(&self, notice: Notice) {
         *self.notice.lock().unwrap() = notice;
     }
+
+    pub fn rest(&self) -> Rest {
+        *self.rest.lock().unwrap()
+    }
+
+    /// Whether that is something new.
+    pub fn set_rest(&self, rest: Rest) -> bool {
+        std::mem::replace(&mut *self.rest.lock().unwrap(), rest) != rest
+    }
+
+    /// Whether that is something new.
+    pub fn set_offer(&self, offer: Offer) -> bool {
+        const LONG: Duration = Duration::from_secs(6);
+        let mut now = self.offer.lock().unwrap();
+        if now.0 == offer {
+            return false;
+        }
+        let same = now.0.names == offer.names && now.0.seen() == offer.seen() && now.0.choose == offer.choose;
+        *now = (offer, if same { now.1 } else { Some(Instant::now() + LONG) });
+        true
+    }
+
+    /// What the C key asks for.
+    fn other(&self) -> Option<Option<usize>> {
+        self.offer.lock().unwrap().0.other()
+    }
+
+    pub fn set_gif(&self, gif: Option<Arc<[u8]>>) {
+        *self.gif.lock().unwrap() = gif;
+    }
+
+    #[cfg(test)]
+    pub fn gif(&self) -> Option<Arc<[u8]>> {
+        self.gif.lock().unwrap().clone()
+    }
+
+    fn sign(&self) -> (String, String) {
+        let signs = self.signs.lock().unwrap();
+        match self.rest() {
+            Rest::None => Default::default(),
+            Rest::ByHand => (signs.paused.clone(), String::new()),
+            Rest::Away => (signs.away.clone(), signs.wait.clone()),
+        }
+    }
+}
+
+/// What to say about what there is to see.
+fn words_of(offer: &Offer) -> String {
+    let name = |place: usize| offer.names[place].as_deref();
+    let other = name(1 - offer.shown).filter(|_| offer.is_open());
+    match (name(offer.seen()), other) {
+        (Some(seen), _) if offer.pick.is_some() => format!("You see {seen}. C goes back to what your friend shows."),
+        (Some(seen), Some(other)) => format!("Your friend shows {seen} now. C shows {other} instead."),
+        (Some(seen), None) => format!("Your friend shows {seen} now."),
+        (None, _) => String::new(),
+    }
+}
+
+/// What plays during a pause.
+#[derive(Default)]
+struct Interlude {
+    gif: Option<Gif>,
+    /// What the host has sent, if that is it.
+    theirs: Option<Arc<[u8]>>,
+    signs: (String, String),
+    words: String,
+    /// Not everything that is new has been drawn.
+    new: bool,
+}
+
+impl Interlude {
+    /// Looks whether it is time for something else, or whether the host has sent something else.
+    fn go_on(&mut self, board: &Board, words: &str) {
+        let theirs = board.gif.lock().unwrap().clone();
+        let same = match (&theirs, &self.theirs) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        if !same || self.gif.is_none() {
+            let still = !moves();
+            let own = || Gif::new(gifs::own(), still).ok();
+            self.gif = theirs.clone().and_then(|t| Gif::new(t, still).ok()).or_else(own);
+            (self.theirs, self.new) = (theirs, true);
+        }
+        self.new |= self.gif.as_mut().is_some_and(|g| g.step(Instant::now()));
+        let signs = board.sign();
+        if signs != self.signs || words != self.words {
+            (self.signs, self.words, self.new) = (signs, words.into(), true);
+        }
+    }
+
+    /// How long nothing happens.
+    fn pause(&self) -> u32 {
+        let due = self.gif.as_ref().and_then(Gif::due).map(|due| due.saturating_duration_since(Instant::now()));
+        due.map_or(100, |d| (d.as_millis() as u32).clamp(1, 100))
+    }
+}
+
+/// Whether Windows may move things.
+fn moves() -> bool {
+    let mut on = BOOL(1);
+    unsafe { _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut on).cast()), Default::default()) };
+    on.as_bool()
 }
 
 /// Where packets come from. Without `shared` it is this same process, and nothing can be late.
@@ -141,6 +271,7 @@ pub fn run(gpu: &Gpu, feed: Feed, size: (u32, u32), telemetry: Option<Arc<Teleme
     };
     tell(Act::Opened(window.hwnd.0 as isize));
     let led = feed.led.is_some();
+    let shared = feed.shared.clone();
     let board = feed.shared.as_ref().map(|s| s.board.clone()).unwrap_or_default();
     let muted = feed.shared.as_ref().map(|s| s.muted.clone()).unwrap_or_default();
     let mailbox = Arc::new(Mailbox {
@@ -165,6 +296,7 @@ pub fn run(gpu: &Gpu, feed: Feed, size: (u32, u32), telemetry: Option<Arc<Teleme
     });
 
     let mut words = String::new();
+    let mut interlude = None::<Interlude>;
     let (mut shown, mut since, mut fps) = (0, Instant::now(), 0.0);
     while window.pump() && !board.close.load(SeqCst) {
         if since.elapsed() > Duration::from_secs(1) {
@@ -175,6 +307,16 @@ pub fn run(gpu: &Gpu, feed: Feed, size: (u32, u32), telemetry: Option<Arc<Teleme
         let mut wanted = board.notice.lock().unwrap().words().to_string();
         if MUTE.take() {
             tell(Act::Muted(!muted.fetch_xor(true, SeqCst)));
+        }
+        if CHOOSE.take()
+            && let (Some(pick), Some(shared)) = (board.other(), &shared)
+        {
+            shared.choose(pick);
+        }
+        if let (offer, Some(until)) = &*board.offer.lock().unwrap()
+            && Instant::now() < *until
+        {
+            wanted = format!("{wanted}\n{}", words_of(offer)).trim().into();
         }
         if muted.load(SeqCst) {
             wanted = format!("{wanted}\nMuted").trim().into();
@@ -191,6 +333,22 @@ pub fn run(gpu: &Gpu, feed: Feed, size: (u32, u32), telemetry: Option<Arc<Teleme
         }
         // A closed mailbox still holds the last picture, so read the flag first.
         let closed = mailbox.closed.load(SeqCst);
+        if board.rest() != Rest::None && !closed {
+            // All that comes is black, but the first picture after it needs those before.
+            window.keep(mailbox.newest.lock().unwrap().take());
+            let now = interlude.get_or_insert_default();
+            now.go_on(&board, &wanted);
+            if (now.new || RESIZED.get()) && window.ready() {
+                window.rest(gpu, now)?;
+                now.new = false;
+            }
+            unsafe { MsgWaitForMultipleObjectsEx(Some(&[mailbox.changed]), now.pause(), QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+            continue;
+        }
+        if interlude.take().is_some() {
+            // Whatever was drawn last is not there any more.
+            RESIZED.set(true);
+        }
         if mailbox.newest.lock().unwrap().is_none() {
             if closed {
                 break;
@@ -286,6 +444,8 @@ thread_local! {
     // M was pressed.
     static MUTE: Cell<bool> = const { Cell::new(false) };
     static STATS: Cell<bool> = const { Cell::new(false) };
+    // C was pressed.
+    static CHOOSE: Cell<bool> = const { Cell::new(false) };
     // Hears what is done with the window, if it is `Led`.
     static LED: RefCell<Option<Tell>> = const { RefCell::new(None) };
     /// How the window was before it filled the screen.
@@ -440,6 +600,26 @@ impl Window {
         Ok(())
     }
 
+    /// Remembers a picture without drawing it.
+    fn keep(&mut self, frame: Option<Picture>) {
+        if let Some(frame) = frame {
+            self.showing = Some(frame);
+        }
+    }
+
+    /// Draws what there is during a pause.
+    fn rest(&mut self, gpu: &Gpu, now: &Interlude) -> Result<()> {
+        if RESIZED.take() {
+            self.resize(gpu)?;
+        }
+        let target = self.target.as_ref().context("window has no surface")?;
+        unsafe { gpu.ctx.ClearRenderTargetView(target, &[0.0, 0.0, 0.0, 1.0]) };
+        self.text.rest(now.gif.as_ref().map(|g| (&g.rgba[..], g.size)), &now.signs)?;
+        self.text.draw(&now.words)?;
+        unsafe { self.swap.Present(1, DXGI_PRESENT(0)).ok()? };
+        Ok(())
+    }
+
     /// Redraws the current picture.
     fn again(&mut self, gpu: &Gpu, words: &str) -> Result<()> {
         if let Some(frame) = self.showing.take() {
@@ -531,6 +711,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize && led(Act::Escape) => {}
         WM_KEYDOWN if wparam.0 == VK_TAB.0 as usize && led(Act::Tab) => {}
         WM_KEYDOWN if wparam.0 == VK_S.0 as usize && led(Act::Figures) => {}
+        WM_KEYDOWN if wparam.0 == VK_C.0 as usize && led(Act::Choose) => {}
         WM_KEYDOWN if wparam.0 == VK_P.0 as usize && LED.with_borrow(Option::is_some) => toggle_mini(hwnd),
         TOGGLE_MINI => toggle_mini(hwnd),
         // A mini player has no frame to see, but edges to pull, and can be moved by all of the picture.
@@ -555,6 +736,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         WM_SIZE => RESIZED.set(true),
         WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => OPEN.set(false),
         WM_KEYDOWN if wparam.0 == VK_M.0 as usize => MUTE.set(!MUTE.get()),
+        WM_KEYDOWN if wparam.0 == VK_C.0 as usize => CHOOSE.set(true),
         WM_KEYDOWN if wparam.0 == VK_S.0 as usize => STATS.set(!STATS.get()),
         WM_KEYDOWN if wparam.0 == VK_F11.0 as usize => toggle_fullscreen(hwnd),
         _ => return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
@@ -670,5 +852,68 @@ fn toggle_fullscreen(hwnd: HWND) {
             SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_POPUP | WS_VISIBLE).0 as isize);
             _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_FRAMECHANGED);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capture::{self, Capture};
+    use crate::event::silent;
+    use crate::host::Source;
+    use crate::peek::Peeker;
+
+    /// The window plays the GIF without a single picture from the host, and also while nothing comes at all.
+    #[test]
+    fn a_pause_shows_the_gif_and_what_it_is_for() {
+        let gpu = Gpu::new().unwrap();
+        let shared = Shared::new(false, silent());
+        shared.board.set_rest(Rest::Away);
+        let (packets, feed) = std::sync::mpsc::channel();
+        let board = shared.board.clone();
+        let window = std::thread::spawn(move || {
+            let gpu = Gpu::new().unwrap();
+            run(&gpu, Feed { packets: feed, shared: Some(shared), caged: false, led: None }, (1280, 720), None)
+        });
+        let target = loop {
+            let mine = |t: &capture::Target| t.name == "beam" && t.program() == Some(std::process::id());
+            match capture::windows().into_iter().find(mine) {
+                Some(target) => break target,
+                None => std::thread::sleep(Duration::from_millis(50)),
+            }
+        };
+        let look = || {
+            std::thread::sleep(Duration::from_millis(700));
+            let mut capture = Capture::once(&gpu, &target).unwrap();
+            let mut peeker = Peeker::new(&gpu).unwrap();
+            let begun = Instant::now();
+            let picture = loop {
+                assert!(begun.elapsed() < Duration::from_secs(5), "no picture of the window");
+                if let Some(picture) = capture.next(&gpu, 0).unwrap() {
+                    break picture;
+                }
+            };
+            peeker.take(&gpu, &picture).unwrap();
+            peeker.fetch(&gpu, true).unwrap().unwrap()
+        };
+        // Night, and not black.
+        let night = |small: &crate::peek::Small| {
+            let near = |p: &[u8; 4], c: [u8; 3]| (0..3).all(|i| p[i].abs_diff(c[i]) < 6);
+            let pixels = small.rgba.as_chunks::<4>().0;
+            pixels.iter().filter(|p| near(p, [0x14, 0x1b, 0x30]) || near(p, [0x23, 0x2a, 0x45])).count() * 2 > pixels.len()
+        };
+        let first = look();
+        if let Some(place) = std::env::var_os("BEAM_LOOK") {
+            std::fs::write(place, &first.rgba).unwrap();
+            println!("{:?}", first.size);
+        }
+        assert!(night(&first));
+        assert_eq!(look().rgba != first.rgba, moves());
+        // Something that is no GIF does no harm.
+        board.set_gif(Some(b"nonsense".to_vec().into()));
+        assert!(night(&look()));
+        board.close.store(true, SeqCst);
+        window.join().unwrap().unwrap();
+        drop(packets);
     }
 }

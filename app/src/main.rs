@@ -4,14 +4,18 @@ mod art;
 mod code;
 mod demo;
 mod find;
+mod jam;
 mod live;
+mod manner;
 mod motion;
 mod native;
 mod overlay;
 mod picks;
 mod settings;
+mod shelf;
 mod state;
 mod tray;
+mod turns;
 mod updates;
 
 slint::include_modules!();

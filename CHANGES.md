@@ -1,5 +1,25 @@
 # What is new
 
+## Next version
+
+- **Your friends see a GIF while your PC is locked**, instead of your lock screen, and hear nothing. The share goes on by itself when you are back within an
+  hour. After that, it takes a click. The same goes for a PC that sleeps, and for when somebody else uses Windows. It is on at first.
+- **A pause shows a GIF too**, with "Paused by your friend" instead of a black picture. Choose your own in the settings under Sharing.
+- Whoever watches a PC that goes to sleep stays connected for up to an hour, instead of a minute.
+- **beam remembers sound and quality for each program**, and has a "My usual" for everything else. The settings list what it remembers, and forget it.
+- Who can watch, and how many, start fresh with each share.
+- **Ask a paired friend to share.** Click "Ask to share" on their card. They pick what to show, and you get in without another question. Nobody can ask you
+  before you switch that on, in the settings under Friends.
+- **Questions come in a small window in the corner**, which never takes your mouse or keyboard. It can ring, and it can stay away during full-screen games.
+- **See how well you reach a friend.** Their card shows the ping, and whether the way is direct. A test of ten seconds on their page says which picture gets through.
+- For both, the app stays connected to paired friends whose app is open.
+- **Share two things at once.** Pick two windows or monitors, and swap with one click or Ctrl+Alt+S. Everyone sees the same, and the sound follows the picture.
+- **Friends can choose**, if you switch it on: then each friend decides which of the two to see. Your PC makes two pictures only while friends look at different things.
+- **A soundboard.** Play an airhorn, applause, a drum roll, a sad trombone or up to ten seconds of your own, and everyone who watches hears it, whatever you share.
+  Paired friends can play them too, until you switch that off, for all or for one. People who came with a code cannot until you let them.
+- **Friends can bring a sound of their own.** It waits quietly until you have listened to it and allowed it.
+- A monitor is shared without the sounds that beam itself plays, so watching a friend at the same time should make no echo.
+
 ## 0.3.0
 
 - **Settings have tabs and a search.** Just type, or press Ctrl+F. It knows other words for the same thing, such as "hotkey" or "dark mode", forgives a typo, and what it finds can be changed right there.

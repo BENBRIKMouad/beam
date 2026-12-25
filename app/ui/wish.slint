@@ -1,11 +1,14 @@
 // The keys that can be chosen, and the pages that can be opened.
-export enum Keys { none, pause, open, mute }
+export enum Keys { none, pause, swap, open, mute, sound }
 export enum Site { tailscale, invite, beam, releases }
 // What is known about newer versions.
 export enum Version { unasked, asking, newest, newer, unknown }
 // How an update goes, and why it did not. `back` is one that did not start, so that the old version is there again.
 export enum Stage { none, getting, ready, going, failed, done }
 export enum Broke { none, offline, wrong, folder, full, in-use, back, stopped, other }
+
+// What is remembered about a program, and whether that was forgotten just now.
+export struct Remembered { name: string, about: string, gone: bool }
 
 // What is set. Whoever shows something of it finds it here.
 export global Wish {
@@ -14,6 +17,33 @@ export global Wish {
     // Which of these, in Mbps. 0 is no limit.
     in-out property <int> upload;
     in property <[int]> uploads: [0, 3, 5, 10, 20, 40, 80];
+    // Sound and quality for whatever has no choice of its own.
+    in-out property <bool> usual-sound: true;
+    in-out property <int> usual-quality;
+    // Programs come back with their last choice.
+    in-out property <bool> remember: true;
+    in property <[Remembered]> known;
+    // All of them were forgotten just now.
+    in property <bool> all-gone;
+    // The other way too, for one that was forgotten just now.
+    callback forget(int);
+    callback forget-all;
+    callback undo-forgetting;
+    // Pauses while nobody is at this PC.
+    in-out property <bool> away: true;
+    // Friends may choose which of two things to see.
+    in-out property <bool> choose;
+    // The soundboard, whether paired friends may play it, and whether we hear that of a friend.
+    in-out property <bool> board: true;
+    in-out property <bool> friends-play: true;
+    in-out property <bool> hear-board: true;
+    in-out property <float> board-volume: 0.6;
+    // What viewers see then: a GIF of one's own or the one from beam, as it plays, and what was wrong with a file.
+    in property <bool> own-gif;
+    in property <image> gif;
+    in property <string> gif-note;
+    callback choose-gif;
+    callback usual-gif;
     // Which of these.
     in-out property <int> voice;
     in property <[string]> voices: ["Discord"];
@@ -27,9 +57,12 @@ export global Wish {
     in-out property <int> theme;
     // The keys for each of these, empty if there are none, and for which new ones are waited for.
     in property <string> pause: "Ctrl+Alt+P";
+    in property <string> swap: "Ctrl+Alt+S";
     in property <string> open;
     in property <string> mute;
     in property <Keys> listening;
+    // For which sound, if it is about one. Less than 0 is the one that is just being made.
+    in property <int> listening-to: -1;
     // What was wrong with those that were pressed, and for which they were meant.
     in property <string> keys-note;
     in property <Keys> keys-noted;
@@ -40,6 +73,12 @@ export global Wish {
     // Friends hear when we share, and we hear when they do.
     in-out property <bool> tell;
     in-out property <bool> hear;
+    // Friends can ask to see this screen, and we can ask them.
+    in-out property <bool> asks;
+    // How questions from friends come: in the corner of the screen, with a sound, and also over full-screen games.
+    in-out property <bool> corner: true;
+    in-out property <bool> corner-sound;
+    in-out property <bool> corner-games: true;
     // Windows lets nothing pop up on this PC.
     in property <bool> silent;
     in-out property <bool> tray: true;

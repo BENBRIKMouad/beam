@@ -29,19 +29,23 @@ use windows::core::{BOOL, Interface, factory};
 #[derive(Clone, Debug)]
 pub struct Target {
     pub name: String,
+    /// What Windows calls a monitor, also after it was gone for a while.
+    device: [u16; 32],
     handle: isize,
     is_window: bool,
 }
 
 pub fn monitors() -> Vec<Target> {
     unsafe extern "system" fn add(monitor: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> BOOL {
-        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mut more = MONITORINFOEXW::default();
+        more.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
         unsafe {
-            _ = GetMonitorInfoW(monitor, &mut info);
+            _ = GetMonitorInfoW(monitor, (&raw mut more).cast());
+            let info = more.monitorInfo;
             let (r, primary) = (info.rcMonitor, info.dwFlags & MONITORINFOF_PRIMARY != 0);
             let name = format!("{}x{}{}", r.right - r.left, r.bottom - r.top, if primary { ", primary" } else { "" });
             (*(list.0 as *mut Vec<(bool, Target)>))
-                .push((primary, Target { name, handle: monitor.0 as isize, is_window: false }));
+                .push((primary, Target { name, device: more.szDevice, handle: monitor.0 as isize, is_window: false }));
         }
         true.into()
     }
@@ -63,7 +67,7 @@ pub fn windows() -> Vec<Target> {
             let length = GetWindowTextW(hwnd, &mut title) as usize;
             if IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() && cloaked == 0 && !tool && length > 0 {
                 let name = String::from_utf16_lossy(&title[..length]);
-                (*(list.0 as *mut Vec<Target>)).push(Target { name, handle: hwnd.0 as isize, is_window: true });
+                (*(list.0 as *mut Vec<Target>)).push(Target { name, device: [0; 32], handle: hwnd.0 as isize, is_window: true });
             }
         }
         true.into()
@@ -87,6 +91,11 @@ pub fn com() {
 }
 
 impl Target {
+    /// The window with this handle, whether it is there or not.
+    pub fn window(name: String, handle: isize) -> Self {
+        Self { name, device: [0; 32], handle, is_window: true }
+    }
+
     /// The same for as long as it exists.
     pub fn id(&self) -> isize {
         self.handle
@@ -94,6 +103,11 @@ impl Target {
 
     pub fn is_window(&self) -> bool {
         self.is_window
+    }
+
+    /// The same monitor, which has another handle after it was gone. Never another one, on which there may be anything.
+    pub fn again(&self) -> Option<Self> {
+        monitors().into_iter().find(|m| !self.is_window && m.device == self.device)
     }
 
     fn item(&self) -> Result<GraphicsCaptureItem> {

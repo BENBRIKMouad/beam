@@ -2,16 +2,18 @@
 use anyhow::{Context, Result, bail, ensure};
 use beam::codec::Format;
 use beam::engine::{self, Control, DISCORD, Host, Limits, Options, Pairing, Remote, Share, Watch, Who};
-use beam::event::{Event, Failure, Invitation, NoAnswer, Place, Tell, Unasked, Viewer};
+use beam::event::{Back, By, Event, Failure, Invitation, NoAnswer, Place, Tell, Unasked, Viewer};
 use beam::friends::Book;
+use beam::jukebox::Sounds;
 use beam::net::{Net, Route};
 use beam::nudge::Hello;
 use beam::pause::{self, Pause};
-use beam::{bench, capture, code, moving, private};
+use beam::{bench, capture, code, gifs, moving, private};
 use clap::{Args, Parser, Subcommand};
 use iroh::RelayUrl;
 use std::io::IsTerminal;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,7 +24,7 @@ struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
     /// Code of the share to watch, like copper-otter-lantern-walnut-quill
-    #[arg(num_args = 1.., conflicts_with_all = ["monitor", "window", "list", "size", "fps", "bitrate", "no_audio", "max_viewers", "no_ask"])]
+    #[arg(num_args = 1.., conflicts_with_all = ["monitor", "window", "list", "size", "fps", "bitrate", "no_audio", "max_viewers", "no_ask", "no_away", "gif"])]
     code: Vec<String>,
     /// Monitor to share, as numbered by --list
     #[arg(long, value_name = "N", default_value_t = 1)]
@@ -47,6 +49,12 @@ struct Cli {
     /// Let in everyone who has the code, without asking you first
     #[arg(long)]
     no_ask: bool,
+    /// Go on sharing while this PC is locked. Otherwise viewers see a GIF and hear nothing until you are back
+    #[arg(long)]
+    no_away: bool,
+    /// Show viewers this GIF during a pause, instead of the one from beam
+    #[arg(long, value_name = "FILE")]
+    gif: Option<PathBuf>,
     /// Your own iroh relay, for when no direct connection is possible. Give it on both sides
     #[arg(long, value_name = "URL")]
     relay: Option<RelayUrl>,
@@ -228,7 +236,11 @@ fn run(cli: Cli) -> Result<()> {
                 Who::Code { code: code::generate(), ask: !cli.no_ask, recognise: false }
             };
             let options = Options {
+                name: target.name.clone(),
                 target,
+                second: None,
+                let_choose: false,
+                swap_key: pause::Key::SWAP,
                 limits: Limits { size: cli.size, longest: None, bitrate: bitrate(&cli.video) },
                 fps: cli.video.fps,
                 sound: !cli.no_audio,
@@ -237,9 +249,14 @@ fn run(cli: Cli) -> Result<()> {
                 ask_all: false,
                 without_key: "Go on in the terminal",
                 pause_key: pause::Key::USUAL,
+                when_away: !cli.no_away,
+                gif: cli.gif.as_deref().map(gifs::load).transpose()?,
+                // Only the app has buttons to play them.
+                sounds: Sounds::default(),
                 leave_out: DISCORD,
                 upload: None,
                 tell_friends: false,
+                expects: None,
                 hello: Hello::Everyone,
             };
             share(net, options)
@@ -474,8 +491,10 @@ fn say(event: Event) {
             let stranger = question.friend.is_none();
             let who = question.friend.unwrap_or("Someone with the code".into());
             // With the bell, because a game may cover the terminal.
-            println!("\x07  ? {who} wants to watch, from {from}. Their number is {}.", question.number);
-            if stranger {
+            if !stranger {
+                println!("\x07  ? {who} wants to watch, from {from}. That is a paired friend.");
+            } else {
+                println!("\x07  ? {who} wants to watch, from {from}. Their number is {}.", question.number);
                 println!("    If your friend already sees a picture, say no: then it is not yours, and somebody is in between.");
             }
             println!("    Let them in? Type y or n, then Enter.");
@@ -492,11 +511,25 @@ fn say(event: Event) {
         Event::Moved { viewer, route, format, most } => arrived(format!("~ {viewer} is now"), route, format, most),
         Event::Left { viewer, too_slow } => goodbye(viewer, too_slow),
         Event::Removed { name } => println!("  - {name} was removed"),
-        Event::Paused(true) => {
-            aside(format!("  || PAUSED. Viewers see a black picture and hear nothing. To go on: {}.", how_to_pause()))
-        }
+        Event::Paused(true) => aside(format!("  || PAUSED. Viewers see a GIF and hear nothing. To go on: {}.", how_to_pause())),
         Event::Paused(false) => aside("  > Sharing again.".into()),
+        Event::Away => aside("    Nobody is at this PC. It goes on when you are back.".into()),
+        Event::Returned(after, back) => {
+            let away = match after.as_secs() / 60 {
+                0 => "less than a minute".into(),
+                minutes @ 1..60 => format!("{minutes} min"),
+                minutes => format!("{} h {} min", minutes / 60, minutes % 60),
+            };
+            aside(match back {
+                Back::GoesOn => format!("    You were away for {away}."),
+                Back::Waits => {
+                    format!("    You were away for {away}, so it did not go on by itself. To go on: {}.", how_to_pause())
+                }
+                Back::Stays => format!("    Still paused, because you paused it yourself. To go on: {}.", how_to_pause()),
+            })
+        }
         Event::StillPaused => aside("    Still paused. To go on, use the left Alt key.".into()),
+        Event::Offered(offer) if offer.is_open() => println!("Your friend shares two things. C goes from one to the other."),
         Event::SoundStopped(e) => println!("  Sound stopped: {e:#}. Trying again."),
         Event::Connecting => println!("Connecting. This can take a few seconds."),
         Event::Announced { number } => println!("The host is asked about you now. Your number is {number}."),
@@ -508,10 +541,22 @@ fn say(event: Event) {
         Event::Undecodable(e) => eprintln!("  {e}"),
         Event::Overwhelmed => println!("This PC could not keep up with the video at all."),
         Event::Over(why) => println!("{why}"),
+        Event::Played(played) => {
+            let who = match played.by {
+                By::Host => "your friend".into(),
+                By::Friend(name) => name,
+                By::You | By::Someone => "someone".into(),
+            };
+            println!("  {} {}, played by {who}", played.label.sign, played.label.name);
+        }
+        // Only the app has a soundboard.
+        Event::Hushed | Event::Buttons(_) | Event::Brought(_) => {}
         // The window shows these.
-        Event::HostPaused(_) | Event::Lost | Event::Back | Event::Window(_) => {}
+        Event::HostPaused(_) | Event::Lost | Event::Back | Event::Window(_) | Event::Offered(_) => {}
         // Nothing here asks for the first, and the others are put into words where they are expected.
         Event::NotSwitched(_) | Event::Open | Event::Invitation(_) => {}
+        // Only the app shares two things.
+        Event::NotAdded(_) | Event::Swapped { .. } | Event::Closed { .. } | Event::Calmer(_) => {}
     }
 }
 

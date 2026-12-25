@@ -114,7 +114,10 @@ pub async fn endpoint(net: &Net, identity: SecretKey) -> Result<Endpoint> {
 }
 
 /// `port` only counts for private ones. Viewers send next to nothing, so the default speed suits them.
-async fn endpoint_at(net: &Net, identity: SecretKey, port: u16) -> Result<Endpoint> {
+pub async fn endpoint_at(net: &Net, identity: SecretKey, port: u16) -> Result<Endpoint> {
+    // iroh asks Windows about its networks through COM. If that starts and stops on several threads at once, all of them
+    // can hang for good.
+    crate::capture::com();
     let builder = match net {
         Net::Internet { relay: None } => Endpoint::builder(presets::N0),
         Net::Internet { relay: Some(url) } => Endpoint::builder(presets::N0).relay_mode(RelayMode::custom([url.clone()])),
@@ -267,7 +270,8 @@ impl Welcome {
     }
 }
 
-/// Number, the number it builds on, when it was made, its size, and whether it is a keyframe, AV1 and a pause.
+/// Number, the number it builds on, when it was made, its size, and whether it is a keyframe, AV1, a pause, and one because
+/// nobody is there. Versions before 0.4.0 do not look at the last.
 const HEADER: usize = 21;
 
 pub fn frame_header(packet: &Packet) -> Bytes {
@@ -277,7 +281,9 @@ pub fn frame_header(packet: &Packet) -> Bytes {
     out.extend(packet.made.to_be_bytes());
     out.extend((packet.size.0 as u16).to_be_bytes());
     out.extend((packet.size.1 as u16).to_be_bytes());
-    out.push(packet.key as u8 | ((packet.coding == Coding::Av1) as u8) << 1 | (packet.paused as u8) << 2);
+    out.push(
+        packet.key as u8 | ((packet.coding == Coding::Av1) as u8) << 1 | (packet.paused as u8) << 2 | (packet.away as u8) << 3,
+    );
     out.into()
 }
 
@@ -302,6 +308,7 @@ pub async fn read_frame(mut stream: RecvStream, room: Arc<Semaphore>) -> Result<
         size: (length(16), length(18)),
         key: header[20] & 1 != 0,
         paused: header[20] & 4 != 0,
+        away: header[20] & 8 != 0,
         coding: if header[20] & 2 != 0 { Coding::Av1 } else { Coding::Hevc },
         arrived: micros(now()),
         data: data.into(),
@@ -416,11 +423,15 @@ mod tests {
         // Three parts of 40 KB do not fit in 100 KB while none of them ends.
         let room = Arc::new(Semaphore::new(100_000));
         let (mut open, mut reading) = (Vec::new(), tokio::task::JoinSet::new());
-        for _ in 0..3 {
+        for n in 1..=3 {
             let mut stream = sending.open_uni().await.unwrap();
             stream.write_all(&[0; HEADER + 40_000]).await.unwrap();
             open.push(stream);
             reading.spawn(read_frame(receiving.accept_uni().await.unwrap(), room.clone()));
+            // If all three came at the same moment, more than one could be turned away.
+            while n < 3 && room.available_permits() > 100_000 - n * 40_000 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
         }
         assert!(reading.join_next().await.unwrap().unwrap().is_err());
         // The other two still arrive, and then the room is free again.

@@ -221,6 +221,9 @@ export component IconButton inherits Press {
 
 export component Switch inherits Press {
     in-out property <bool> on;
+    // It only asks for something, and whoever it asks says how it is.
+    in property <bool> led;
+    callback wanted(bool);
     width: 44px;
     height: 32px;
     around: 12px;
@@ -228,7 +231,7 @@ export component Switch inherits Press {
     accessible-role: checkbox;
     accessible-checkable: true;
     accessible-checked: on;
-    clicked => { root.on = !root.on; }
+    clicked => { if root.led { root.wanted(!root.on); } else { root.on = !root.on; } }
     // On whole pixels, wherever the texts around it have pushed it. Its thin line would be blurred otherwise.
     property <length> top: root.absolute-position.y + 4px;
     Rectangle {

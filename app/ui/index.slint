@@ -42,64 +42,125 @@ export global Index {
         about: @tr("beam stays beside the clock then, where a menu ends it. While you share, a small bar stays as well."),
         words: @tr("tray background minimize quit exit taskbar") };
 
-    out property <Entry> upload: { n: 4, tab: 1,
+    out property <Entry> usual: { n: 4, tab: 1,
+        name: @tr("My usual sound and quality"),
+        about: @tr("For everything that beam does not remember a choice for. Only you change it."),
+        words: @tr("default standard audio motion text sharp fps resolution") };
+    out property <Entry> remember: { n: 5, tab: 1,
+        name: @tr("Remember my choices for each program"),
+        about: @tr("Sound and quality come back the next time you share it. beam keeps only the name of the program, never what its windows are called, and only on this PC. It never remembers who may join."),
+        words: @tr("memory history last time forget") };
+    out property <Entry> upload: { n: 6, tab: 1,
         name: @tr("Upload limit"),
         about: @tr("For everyone who watches together, so that your game or call has enough left. The picture gets simpler rather than going over it."),
         words: @tr("bandwidth bitrate internet speed slow lag Mbps megabit") };
-    out property <Entry> voice: { n: 5, tab: 1,
+    out property <Entry> voice: { n: 7, tab: 1,
         name: @tr("Voice app to leave out"),
         about: @tr("Where you talk with your friends. When you share a monitor, its sound is not sent, so that they do not hear themselves. Windows can leave out only one program at a time."),
         words: @tr("sound audio call talk echo") + " " + Wish.all-voices };
-    out property <Entry> visible: { n: 6, tab: 1,
+    out property <Entry> away: { n: 8, tab: 1,
+        name: @tr("Pause when the PC is locked"),
+        about: @tr("Viewers see a GIF and hear nothing until you are back. Also when it sleeps, or when somebody else uses Windows. A pause you made yourself stays."),
+        words: @tr("lock sleep away absent afk break screen saver") };
+    out property <Entry> gif: { n: 9, tab: 1,
+        name: @tr("What friends see in a pause"),
+        about: @tr("When the PC is locked, and when you pause by hand. Only the words differ."),
+        words: @tr("GIF picture animation image black") };
+    out property <Entry> choose: { n: 10, tab: 1,
+        name: @tr("Friends can choose"),
+        about: @tr("When you share two things, each friend can pick which one to watch. Your PC then makes two pictures at once if they watch different things."),
+        words: @tr("second thing both swap pick two") };
+    out property <Entry> board: { n: 11, tab: 1,
+        name: @tr("Soundboard"),
+        about: @tr("Ready, but silent until you play something. Everyone who watches hears it. Friends who are only in a voice call with you do not."),
+        words: @tr("sounds effects airhorn applause jingle audio") };
+    out property <Entry> friends-play: { n: 12, tab: 1,
+        name: @tr("Paired friends can play sounds"),
+        about: @tr("Your sounds, and theirs that you allowed. People who came with a code cannot, until you let them during a share."),
+        words: @tr("sounds effects airhorn applause jingle audio") };
+    out property <Entry> hear-board: { n: 13, tab: 1,
+        name: @tr("Hear the soundboard when you watch"),
+        about: @tr("With a volume of its own, apart from the game."),
+        words: @tr("sounds effects airhorn applause jingle audio") + " " + @tr("mute loud quiet volume") };
+    out property <Entry> sounds: { n: 14, tab: 1,
+        name: @tr("Your sounds"),
+        about: @tr("All of them are brought to about the same volume. Their keys work in every program while you share."),
+        words: @tr("sounds effects airhorn applause jingle audio") + " " + @tr("shortcut hotkey keybind keyboard") };
+    out property <Entry> gifts: { n: 15, tab: 1,
+        name: @tr("Sounds from friends"),
+        about: @tr("A new one waits until you listen to it and allow it. If the file changes, beam asks again."),
+        words: @tr("sounds effects airhorn applause jingle audio") + " " + @tr("question permission allow let in confirm trust") };
+    out property <Entry> visible: { n: 16, tab: 1,
         name: @tr("Keep beam visible while I share a monitor"),
         about: @tr("For using this PC from afar, through Parsec for example. Without it, beam cannot be seen there during such a share."),
         words: @tr("Parsec remote desktop hidden hide window") };
 
-    out property <Entry> ask: { n: 7, tab: 2,
+    out property <Entry> ask: { n: 17, tab: 2,
         name: @tr("Ask before paired friends join"),
         about: @tr("beam asks you about everyone, every time, also when you share with My paired friends. Without it, the page of each friend says whether they get in without a question. It changes nothing for people you are not paired with."),
         words: @tr("question permission allow let in confirm trust") };
-    out property <Entry> tell: { n: 8, tab: 2,
+    out property <Entry> tell: { n: 18, tab: 2,
         name: @tr("Tell my friends when I share"),
         about: @tr("Only for shares with My paired friends, and only friends who want to hear of it. They learn nothing but that you are sharing now. Counts from the next share on."),
         words: @tr("notification notify announce message") };
-    out property <Entry> hear: { n: 9, tab: 2,
+    out property <Entry> hear: { n: 19, tab: 2,
         name: @tr("Tell me when a friend shares"),
         about: @tr("Only friends who have switched on \"Tell my friends when I share\". As long as beam runs, this PC can then be reached by your friends, and by nobody else. The public servers that connect you see its address, but not who you are or who your friends are."),
         words: @tr("notification notify announce message") };
 
-    out property <Entry> pause: { n: 10, tab: 3,
+    out property <Entry> asks: { n: 20, tab: 2,
+        name: @tr("Friends can ask to see my screen"),
+        about: @tr("And you can ask them, if they have it on too. You pick what to show each time, or say not now. It rests in private mode."),
+        words: @tr("question request show watch") };
+    out property <Entry> corner: { n: 21, tab: 2,
+        name: @tr("Show questions in the corner"),
+        about: @tr("A small window, when somebody wants to join, to see your screen or to test the connection. Without it, they wait in beam."),
+        words: @tr("notification popup overlay message") };
+    out property <Entry> corner-sound: { n: 22, tab: 2,
+        name: @tr("Questions make a sound"),
+        about: @tr("Only you hear it, not those who watch."),
+        words: @tr("notification ring silent audio") };
+    out property <Entry> corner-games: { n: 23, tab: 2,
+        name: @tr("Show questions during full-screen games"),
+        about: @tr("The game keeps the mouse and the keyboard. A few games may still hide it."),
+        words: @tr("notification overlay full screen fullscreen game") };
+
+    out property <Entry> pause: { n: 24, tab: 3,
         name: @tr("Pause shortcut"),
-        about: @tr("Works in every program while you share. Viewers see black and hear nothing until you press it again."),
+        about: @tr("Works in every program while you share. Viewers see your GIF and hear nothing until you press it again."),
         words: @tr("shortcut hotkey keybind keyboard") };
-    out property <Entry> open: { n: 11, tab: 3,
+    out property <Entry> swap: { n: 25, tab: 3,
+        name: @tr("Swap shortcut"),
+        about: @tr("Works in every program while you share two things. Viewers see the other one until you press it again. Friends who picked for themselves stay."),
+        words: @tr("shortcut hotkey keybind keyboard") + " " + @tr("second thing both swap pick two") };
+    out property <Entry> open: { n: 26, tab: 3,
         name: @tr("Shortcut to open beam"),
         about: @tr("Brings this window to the front, from any program."),
         words: @tr("shortcut hotkey keybind keyboard") };
-    out property <Entry> mute: { n: 12, tab: 3,
+    out property <Entry> mute: { n: 27, tab: 3,
         name: @tr("Shortcut to mute what I watch"),
         about: @tr("Silences the friend you watch, from any program. Press it again to hear them."),
         words: @tr("shortcut hotkey keybind keyboard") + " " + @tr("sound audio silent volume") };
 
-    out property <Entry> private: { n: 13, tab: 4,
+    out property <Entry> private: { n: 28, tab: 4,
         name: @tr("Private mode"),
         about: @tr("Asks no public server at all, not even to find your friend. You do not need this for Tailscale: without private mode, beam takes the fastest way it finds, Tailscale or another. In private mode a code alone is not enough: beam also gives your friend an address, and you need theirs. Counts from the next share on."),
         words: @tr("Tailscale VPN LAN local network privacy direct") };
-    out property <Entry> relay: { n: 14, tab: 4,
+    out property <Entry> relay: { n: 29, tab: 4,
         name: @tr("Relay of your own"),
         about: @tr("A relay connects two PCs that cannot reach each other directly. It never sees the picture, but the addresses of both. If you have a server for iroh relays, type its address here, and your friend does the same. Empty means the public ones."),
         words: @tr("server detour address iroh") };
 
-    out property <Entry> updates: { n: 15, tab: 5,
+    out property <Entry> updates: { n: 30, tab: 5,
         name: @tr("Look for new versions"),
         about: @tr("Once a day, beam asks GitHub for the number of the newest version. GitHub sees the address of this PC then. Nothing is downloaded before you click."),
         words: @tr("update upgrade new version automatically") };
-    out property <Entry> about: { n: 16, tab: 5,
+    out property <Entry> about: { n: 31, tab: 5,
         name: @tr("beam {}", Wish.here),
         about: @tr("No account, no ads, and nothing is counted. Made with Rust, Slint, iroh and FFmpeg. Their licences lie next to beam-app.exe."),
         words: @tr("update upgrade new version automatically") + " " + @tr("licence license GitHub about credits") };
 
     out property <[Entry]> all: [
-        theme, language, start, tray, upload, voice, visible, ask, tell, hear, pause, open, mute, private, relay, updates, about
+        theme, language, start, tray, usual, remember, upload, voice, away, gif, choose, board, friends-play, hear-board, sounds, gifts, visible, ask, tell, hear, asks, corner, corner-sound, corner-games, pause, swap, open, mute, private, relay, updates, about
     ];
 }

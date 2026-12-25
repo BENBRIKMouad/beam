@@ -4,9 +4,6 @@ msgstr ""
 "Language: de\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 
-msgid "Let them watch?"
-msgstr "Zusehen lassen?"
-
 msgid "{}'s screen"
 msgstr "Bildschirm von {}"
 
@@ -385,18 +382,6 @@ msgstr "Das stattdessen teilen"
 msgid "Share"
 msgstr "Teilen"
 
-msgid "Let {} watch?"
-msgstr "{} zusehen lassen?"
-
-msgid "{} s left"
-msgstr "noch {} s"
-
-msgid "Your paired friend. beam asks until you switch that off on their page."
-msgstr "Ein gekoppelter Freund. beam fragt, bis du das auf seiner Seite ausschaltest."
-
-msgid "Someone has your code. beam cannot see from where."
-msgstr "Jemand hat deinen Code. beam sieht nicht, von wo."
-
 msgid "Someone at {} has your code."
 msgstr "Jemand bei {} hat deinen Code."
 
@@ -474,9 +459,6 @@ msgstr "Teilen"
 
 msgid "Pause shortcut"
 msgstr "Tastenkürzel zum Pausieren"
-
-msgid "Works in every program while you share. Viewers see black and hear nothing until you press it again."
-msgstr "Geht in jedem Programm, während du teilst. Zuschauer sehen Schwarz und hören nichts, bis du es noch einmal drückst."
 
 msgid "Upload limit"
 msgstr "Upload-Grenze"
@@ -640,9 +622,6 @@ msgstr "Adresse kopieren, {}"
 msgid "Getting ready"
 msgstr "Es wird vorbereitet"
 
-msgid "Paused. Viewers see black and hear nothing."
-msgstr "Pausiert. Zuschauer sehen Schwarz und hören nichts."
-
 msgid "Since {}"
 msgstr "Seit {}"
 
@@ -687,9 +666,6 @@ msgstr "Noch niemand. Du wirst gefragt, bevor jemand hineinkommt."
 
 msgid "Nobody yet."
 msgstr "Noch niemand."
-
-msgid "Black"
-msgstr "Schwarz"
 
 msgid "What viewers get right now"
 msgstr "Was Zuschauer gerade bekommen"
@@ -1295,7 +1271,7 @@ msgid "Back to the tabs"
 msgstr "Zurück zu den Tabs"
 
 msgid "Set keys"
-msgstr "Festlegen"
+msgstr "Tasten festlegen"
 
 msgid "Only friends who have switched on \"Tell my friends when I share\". As long as beam runs, this PC can then be reached by your friends, and by nobody else. The public servers that connect you see its address, but not who you are or who your friends are."
 msgstr "Nur bei Freunden, die \"Meinen Freunden sagen, wenn ich teile\" eingeschaltet haben. Solange beam läuft, können deine Freunde diesen PC dann erreichen, sonst niemand. Die öffentlichen Server, die euch verbinden, sehen seine Adresse, aber nicht, wer du bist oder wer deine Freunde sind."
@@ -1429,12 +1405,6 @@ msgstr "Zurück zu: Wer kann dabei sein"
 msgid "Change sound, quality and more"
 msgstr "Ton, Qualität und mehr ändern"
 
-msgid "Check number"
-msgstr "Zahl prüfen"
-
-msgid "Check the number of {}"
-msgstr "Zahl von {} prüfen"
-
 msgid "Choose"
 msgstr "Auswählen"
 
@@ -1446,9 +1416,6 @@ msgstr "Klick unten und dann auf Ja. Das brauchst du auf diesem PC nur einmal."
 
 msgid "Copy invite"
 msgstr "Einladung kopieren"
-
-msgid "From a PC of {}, as Tailscale says. The number shows whether that is right."
-msgstr "Von einem PC von {}, sagt Tailscale. Ob das stimmt, zeigt die Zahl."
 
 msgid "Get Tailscale"
 msgstr "Tailscale holen"
@@ -1615,9 +1582,6 @@ msgstr "beam fragt dich bei allen, jedes Mal, auch wenn du mit Meine gekoppelten
 msgid "question permission allow let in confirm trust"
 msgstr "Frage fragen Erlaubnis erlauben zulassen bestätigen vertrauen"
 
-msgid "Your paired friend. beam asks about everyone, as the settings say."
-msgstr "Dein gekoppelter Freund. beam fragt bei allen, so steht es in den Einstellungen."
-
 msgid "beam asks about everyone now, as the settings say under Friends. This counts once that is off."
 msgstr "beam fragt gerade bei allen, so steht es in den Einstellungen unter Freunde. Das hier zählt, sobald das aus ist."
 
@@ -1638,3 +1602,1014 @@ msgstr "Noch niemand. Du wirst gefragt, außer bei gekoppelten Freunden, die du 
 
 msgid "Not about paired friends you let in without a question."
 msgstr "Nicht bei gekoppelten Freunden, die du ohne Frage hineinlässt."
+
+msgid "My usual sound and quality"
+msgstr "Mein üblicher Ton und meine übliche Qualität"
+
+msgid "For everything that beam does not remember a choice for. Only you change it."
+msgstr "Für alles, wofür sich beam keine Auswahl gemerkt hat. Nur du änderst das."
+
+msgid "default standard audio motion text sharp fps resolution"
+msgstr "Standard Vorgabe Audio Bewegung Text scharf fps Auflösung"
+
+msgid "Remember my choices for each program"
+msgstr "Meine Auswahl für jedes Programm merken"
+
+msgid "Sound and quality come back the next time you share it. beam keeps only the name of the program, never what its windows are called, and only on this PC. It never remembers who may join."
+msgstr "Ton und Qualität sind wieder da, wenn du es das nächste Mal teilst. beam merkt sich nur den Namen des Programms, nie wie seine Fenster heißen, und nur auf diesem PC. Wer zusehen darf, merkt es sich nie."
+
+msgid "memory history last time forget"
+msgstr "Gedächtnis Verlauf letztes Mal vergessen"
+
+msgid "as last time"
+msgstr "wie letztes Mal"
+
+msgid "As last time with {}"
+msgstr "Wie letztes Mal mit {}"
+
+msgid "Kept once you share"
+msgstr "Wird beim Teilen gemerkt"
+
+msgid "My usual"
+msgstr "Wie üblich"
+
+msgid "As last time"
+msgstr "Wie letztes Mal"
+
+msgid "Sound and quality as last time"
+msgstr "Ton und Qualität wie letztes Mal"
+
+msgid "Sound and quality as usual"
+msgstr "Ton und Qualität wie üblich"
+
+msgid "Not used while this is off, and nothing new is added."
+msgstr "Wird nicht benutzt, solange das aus ist, und nichts Neues kommt dazu."
+
+msgid "Nothing yet. When you share something with other choices than your usual, it is listed here."
+msgstr "Noch nichts. Wenn du etwas anders als üblich teilst, steht es hier."
+
+msgid "Nothing is remembered."
+msgstr "Es ist nichts gemerkt."
+
+msgid "beam has forgotten all of them."
+msgstr "beam hat alle vergessen."
+
+msgid "Undo"
+msgstr "Rückgängig"
+
+msgid "Remember all of them again"
+msgstr "Alle wieder merken"
+
+msgid "{} is forgotten."
+msgstr "{} ist vergessen."
+
+msgid "Remember {} again"
+msgstr "{} wieder merken"
+
+msgid "Forget all of them?"
+msgstr "Alle vergessen?"
+
+msgid "Keep them"
+msgstr "Behalten"
+
+msgid "Forget all"
+msgstr "Alle vergessen"
+
+msgid "{} pictures a second"
+msgstr "{} Bilder pro Sekunde"
+
+msgid "up to {} pixels wide"
+msgstr "bis {} Pixel breit"
+
+msgid "Pause when the PC is locked"
+msgstr "Pausieren, wenn der PC gesperrt ist"
+
+msgid "Viewers see a GIF and hear nothing until you are back. Also when it sleeps, or when somebody else uses Windows. A pause you made yourself stays."
+msgstr "Zuschauer sehen ein GIF und hören nichts, bis du zurück bist. Auch wenn der PC schläft oder jemand anderes Windows benutzt. Eine Pause, die du selbst gemacht hast, bleibt."
+
+msgid "lock sleep away absent afk break screen saver"
+msgstr "sperren schlafen weg abwesend afk pause bildschirmschoner"
+
+msgid "What friends see in a pause"
+msgstr "Was Freunde in einer Pause sehen"
+
+msgid "When the PC is locked, and when you pause by hand. Only the words differ."
+msgstr "Wenn der PC gesperrt ist und wenn du selbst pausierst. Nur die Worte sind anders."
+
+msgid "GIF picture animation image black"
+msgstr "GIF bild animation schwarz"
+
+msgid "Works in every program while you share. Viewers see your GIF and hear nothing until you press it again."
+msgstr "Funktioniert in jedem Programm, während du teilst. Zuschauer sehen dein GIF und hören nichts, bis du noch einmal drückst."
+
+msgid "Choose another GIF"
+msgstr "Anderes GIF wählen"
+
+msgid "Choose my own GIF"
+msgstr "Eigenes GIF wählen"
+
+msgid "Use the one from beam"
+msgstr "Das von beam nehmen"
+
+msgid "Viewers keep hearing your PC while it is locked, and may still see it."
+msgstr "Zuschauer hören deinen PC weiter, während er gesperrt ist, und sehen ihn vielleicht noch."
+
+msgid "Paused. Viewers see your GIF and hear nothing."
+msgstr "Pausiert. Zuschauer sehen dein GIF und hören nichts."
+
+msgid "Go on sharing"
+msgstr "Weiter teilen"
+
+msgid "Your friend did not come back"
+msgstr "Dein Freund ist nicht zurückgekommen"
+
+msgid "beam waited for one hour. Join again when they are there."
+msgstr "beam hat eine Stunde gewartet. Tritt wieder bei, wenn er da ist."
+
+msgid "Your friend is away for a moment"
+msgstr "Dein Freund ist kurz weg"
+
+msgid "{} is away for a moment"
+msgstr "{} ist kurz weg"
+
+msgid "Leave this open, the picture comes back here."
+msgstr "Lass das hier offen, das Bild kommt hier wieder."
+
+msgid "{} min"
+msgstr "{} min"
+
+msgid "1 hour"
+msgstr "1 Stunde"
+
+msgid "{} hours"
+msgstr "{} Stunden"
+
+msgid "You are live again. Viewers waited {}."
+msgstr "Du bist wieder live. Die Zuschauer haben {} gewartet."
+
+msgid "You are live again."
+msgstr "Du bist wieder live."
+
+msgid "You were away for {}. So beam did not go on by itself."
+msgstr "Du warst {} weg. Darum hat beam nicht von selbst weitergemacht."
+
+msgid "Still paused, because you paused it yourself."
+msgstr "Noch pausiert, weil du selbst pausiert hast."
+
+msgid "Back after {}"
+msgstr "Zurück nach {}"
+
+msgid "Away for {}"
+msgstr "{} weg"
+
+msgid "By you"
+msgstr "Von dir"
+
+msgid "beam cannot show this file. It has to be a GIF."
+msgstr "beam kann diese Datei nicht zeigen. Es muss ein GIF sein."
+
+msgid "This GIF is larger than 8 MB, and everyone who watches would have to load it."
+msgstr "Dieses GIF ist größer als 8 MB, und alle, die zuschauen, müssten es laden."
+
+msgid "This GIF is more than 2000 pixels wide or high."
+msgstr "Dieses GIF ist mehr als 2000 Pixel breit oder hoch."
+
+msgid "GIFs"
+msgstr "GIFs"
+
+msgid "beam asks"
+msgstr "beam fragt"
+
+msgid "{} can ask to see my screen"
+msgstr "{} darf fragen, ob ich meinen Bildschirm zeige"
+
+msgid "You pick what to show each time, or say not now. They are not told when you switch this off."
+msgstr "Du wählst jedes Mal, was du zeigst, oder sagst: jetzt nicht. Wenn du das ausschaltest, erfahren sie es nicht."
+
+msgid "Nobody can now, as the settings say under Friends. This counts once that is on."
+msgstr "Im Moment darf das niemand, siehe Einstellungen unter Freunde. Das hier zählt, sobald es dort an ist."
+
+msgid "Sharing for you"
+msgstr "Teilt für dich"
+
+msgid "Ask to share"
+msgstr "Anfragen"
+
+msgid "Ask {} to share"
+msgstr "{} bitten, etwas zu teilen"
+
+msgid "Ask friends to show you their screen?"
+msgstr "Freunde bitten, ihren Bildschirm zu zeigen?"
+
+msgid "They can ask you too. Each of you picks what to show, every time."
+msgstr "Sie können auch dich fragen. Jeder wählt jedes Mal selbst, was zu sehen ist."
+
+msgid "No thanks"
+msgstr "Nein danke"
+
+msgid "Switch on"
+msgstr "Einschalten"
+
+msgid "Friends can ask to see my screen"
+msgstr "Freunde dürfen fragen, ob ich meinen Bildschirm zeige"
+
+msgid "And you can ask them, if they have it on too. You pick what to show each time, or say not now. It rests in private mode."
+msgstr "Und du kannst sie fragen, wenn es bei ihnen auch an ist. Du wählst jedes Mal, was du zeigst, oder sagst: jetzt nicht. Im privaten Modus ruht das."
+
+msgid "question request show watch"
+msgstr "Frage Anfrage bitten zeigen zuschauen"
+
+msgid "Show questions in the corner"
+msgstr "Fragen in der Ecke zeigen"
+
+msgid "A small window, when somebody wants to join, to see your screen or to test the connection. Without it, they wait in beam."
+msgstr "Ein kleines Fenster, wenn jemand zuschauen, deinen Bildschirm sehen oder die Verbindung testen möchte. Ohne es warten die Fragen in beam."
+
+msgid "notification popup overlay message"
+msgstr "Benachrichtigung Meldung Fenster einblenden"
+
+msgid "Questions make a sound"
+msgstr "Fragen machen einen Ton"
+
+msgid "Only you hear it, not those who watch."
+msgstr "Nur du hörst ihn, nicht die, die zuschauen."
+
+msgid "notification ring silent audio"
+msgstr "Benachrichtigung klingeln still leise Audio"
+
+msgid "Show questions during full-screen games"
+msgstr "Fragen auch über Spielen im Vollbild zeigen"
+
+msgid "The game keeps the mouse and the keyboard. A few games may still hide it."
+msgstr "Maus und Tastatur bleiben beim Spiel. Manche Spiele verdecken das Fenster trotzdem."
+
+msgid "notification overlay full screen fullscreen game"
+msgstr "Benachrichtigung Vollbild Spiel zocken"
+
+msgid "Only {}"
+msgstr "Nur {}"
+
+msgid "They asked to see your screen, and get in without a code or a question."
+msgstr "Hat gefragt und kommt ohne Code und ohne Rückfrage herein."
+
+msgid "{} is asked now"
+msgstr "{} wird jetzt gefragt"
+
+msgid "You see their screen as soon as they let you in."
+msgstr "Du siehst den Bildschirm, sobald du hereingelassen wirst."
+
+msgid "Questions do not come to the corner now, so this changes nothing."
+msgstr "Fragen kommen im Moment nicht in die Ecke, also ändert das nichts."
+
+msgid "Only for {}, who can join now. Nobody else can."
+msgstr "Nur für {}. Zuschauen geht ab jetzt, und für niemand anderen."
+
+msgid "Show {} your screen?"
+msgstr "{} deinen Bildschirm zeigen?"
+
+msgid "{} wants to join"
+msgstr "{} möchte zuschauen"
+
+msgid "Someone wants to join"
+msgstr "Jemand möchte zuschauen"
+
+msgid "Test the connection with {}?"
+msgstr "Verbindung mit {} testen?"
+
+msgid "Not now"
+msgstr "Jetzt nicht"
+
+msgid "Let me pick"
+msgstr "Auswählen"
+
+msgid "Allow"
+msgstr "Erlauben"
+
+msgid "Nothing is shared yet."
+msgstr "Noch wird nichts geteilt."
+
+msgid "Asked at {}. You pick what to show."
+msgstr "Gefragt um {}. Du wählst, was zu sehen ist."
+
+msgid "A paired friend."
+msgstr "Ein gekoppelter Freund."
+
+msgid "From a PC of {}, as Tailscale says."
+msgstr "Laut Tailscale von einem PC von {}."
+
+msgid "beam cannot see from where."
+msgstr "beam sieht nicht, von wo."
+
+msgid "Asked {} times"
+msgstr "{} Mal gefragt"
+
+msgid "Asked at {}"
+msgstr "Gefragt um {}"
+
+msgid "Asked {} times. Again from {}"
+msgstr "{} Mal gefragt. Wieder ab {}"
+
+msgid "Not now. Ask again from {}"
+msgstr "Jetzt nicht. Wieder ab {}"
+
+msgid "You asked at {}. Click to watch."
+msgstr "Du hast um {} gefragt. Klick zum Zuschauen."
+
+msgid "Sound and a small picture only"
+msgstr "Nur Ton und ein kleines Bild"
+
+msgid "Good for {}"
+msgstr "Gut für {}"
+
+msgid "The connection to {}"
+msgstr "Die Verbindung zu {}"
+
+msgid "Their beam is not open, or one of you is offline. beam connects by itself as soon as it can."
+msgstr "Dort ist beam nicht offen, oder einer von euch ist offline. beam verbindet sich von selbst, sobald es geht."
+
+msgid "{}, {} ms. A speed test takes ten seconds and up to 80 MB of data. {} is asked first."
+msgstr "{}, {} ms. Ein Test dauert zehn Sekunden und braucht bis zu 80 MB. {} wird erst gefragt."
+
+msgid "Not while you share or watch, because it would take speed from the picture."
+msgstr "Nicht, während du teilst oder zuschaust, denn das nähme dem Bild Tempo."
+
+msgid "Tested at {}: {}"
+msgstr "Getestet um {}: {}"
+
+msgid "See the result"
+msgstr "Ergebnis ansehen"
+
+msgid "Test the speed"
+msgstr "Tempo testen"
+
+msgid "Test again"
+msgstr "Noch einmal testen"
+
+msgid "not yet"
+msgstr "noch nicht"
+
+msgid "Mbps"
+msgstr "Mbit/s"
+
+msgid "Measuring the ping"
+msgstr "Der Ping wird gemessen"
+
+msgid "Sending from you to {}"
+msgstr "Von dir zu {}"
+
+msgid "Sending from {} to you"
+msgstr "Von {} zu dir"
+
+msgid "{} gets a whole monitor, sharp and smooth."
+msgstr "Bei {} kommt ein ganzer Bildschirm scharf und flüssig an."
+
+msgid "Fine for calm things. A fast game gets a little blurry."
+msgstr "Gut für Ruhiges. Ein schnelles Spiel wird etwas unscharf."
+
+msgid "Fine for reading something together. Not for a game or a film."
+msgstr "Reicht, um zusammen etwas zu lesen. Nicht für ein Spiel oder einen Film."
+
+msgid "Ping"
+msgstr "Ping"
+
+msgid "You to {}"
+msgstr "Du zu {}"
+
+msgid "{} to you"
+msgstr "{} zu dir"
+
+msgid "What fits when you share with {}"
+msgstr "Was passt, wenn du mit {} teilst"
+
+msgid "What each picture needs, in Mbps"
+msgstr "Was jedes Bild braucht, in Mbit/s"
+
+msgid "Fits"
+msgstr "Passt"
+
+msgid "Too much"
+msgstr "Zu viel"
+
+msgid "Speed both ways"
+msgstr "Tempo in beide Richtungen"
+
+msgid "Counts when you share"
+msgstr "Zählt, wenn du teilst"
+
+msgid "Counts when {} shares"
+msgstr "Zählt, wenn {} teilt"
+
+msgid "Ping: {} ms there and back"
+msgstr "Ping: {} ms hin und zurück"
+
+msgid "At most {} ms"
+msgstr "Höchstens {} ms"
+
+msgid "The way to {}: {}"
+msgstr "Der Weg zu {}: {}"
+
+msgid "Your PC is on Wi-Fi, and that often makes the speed drop and the ping jump. A network cable helps most, or a place closer to the router."
+msgstr "Dein PC ist im WLAN, und damit bricht das Tempo oft ein und der Ping springt. Am meisten hilft ein Netzwerkkabel, oder ein Platz näher am Router."
+
+msgid "The two PCs cannot reach each other directly, so everything takes a detour. Tailscale on both of them is free and connects them. beam finds it by itself."
+msgstr "Die beiden PCs erreichen sich nicht direkt, also geht alles über einen Umweg. Tailscale auf beiden ist kostenlos und verbindet sie. beam findet es von selbst."
+
+msgid "Straight from PC to PC. That is the best way."
+msgstr "Direkt von PC zu PC. Das ist der beste Weg."
+
+msgid "Connection to {}"
+msgstr "Verbindung zu {}"
+
+msgid "Tested at {}, {} MB used"
+msgstr "Getestet um {}, {} MB verbraucht"
+
+msgid "{} MB used so far"
+msgstr "Bisher {} MB verbraucht"
+
+msgid "Asking {}"
+msgstr "{} wird gefragt"
+
+msgid "They have a minute to answer. The test starts by itself when they allow it."
+msgstr "Für die Antwort ist eine Minute Zeit. Mit einem Ja beginnt der Test von selbst."
+
+msgid "{} says not now"
+msgstr "{} sagt: jetzt nicht"
+
+msgid "{} did not answer"
+msgstr "{} hat nicht geantwortet"
+
+msgid "{} is sharing, watching or testing"
+msgstr "{} teilt, schaut zu oder testet gerade"
+
+msgid "The connection to {} is gone"
+msgstr "Die Verbindung zu {} ist weg"
+
+msgid "The test was stopped"
+msgstr "Der Test wurde beendet"
+
+msgid "{} cannot be reached"
+msgstr "{} ist nicht erreichbar"
+
+msgid "Half a test gives no result. Their PC may have gone to sleep, or lost the internet."
+msgstr "Ein halber Test ergibt nichts. Vielleicht schläft der andere PC, oder dort ist das Internet weg."
+
+msgid "There is no result, because the ten seconds were not over."
+msgstr "Es gibt kein Ergebnis, denn die zehn Sekunden waren nicht um."
+
+msgid "A test would take speed from their picture. Try again when they are done."
+msgstr "Ein Test nähme dem Bild dort Tempo. Versuch es danach noch einmal."
+
+msgid "Ask them to start beam, then try again."
+msgstr "Bitte die Person, beam zu öffnen, und versuch es dann noch einmal."
+
+msgid "You can still share. beam then finds the best picture by itself."
+msgstr "Du kannst trotzdem teilen. beam findet dann von selbst das beste Bild."
+
+msgid "Share without a test"
+msgstr "Ohne Test teilen"
+
+msgid "Testing with {}"
+msgstr "Test mit {}"
+
+msgid "10 seconds, up to 80 MB."
+msgstr "10 Sekunden, bis zu 80 MB."
+
+msgid "{} s left"
+msgstr "Noch {} s"
+
+msgid "{} at {}"
+msgstr "{} mit {}"
+
+msgid "Test with {} is done"
+msgstr "Der Test mit {} ist fertig"
+
+msgid "When {} shares, you get a small picture."
+msgstr "Wenn {} teilt, bekommst du ein kleines Bild."
+
+msgid "When {} shares, you get {}."
+msgstr "Wenn {} teilt, bekommst du {}."
+
+msgid "Detour, {} ms"
+msgstr "Umweg, {} ms"
+
+msgid "Direct, {} ms"
+msgstr "Direkt, {} ms"
+
+msgid "Stop"
+msgstr "Beenden"
+
+msgid "The line shows how much reaches {}, and a little of it should stay free. Two friends who watch need twice as much."
+msgstr "Der Strich zeigt, wie viel bei {} ankommt, und ein wenig davon sollte frei bleiben. Schauen zwei zu, brauchst du doppelt so viel."
+
+msgid "Friends can choose"
+msgstr "Freunde können wählen"
+
+msgid "When you share two things, each friend can pick which one to watch. Your PC then makes two pictures at once if they watch different things."
+msgstr "Wenn du zwei Dinge teilst, kann sich jeder Freund aussuchen, was er sieht. Dein PC macht dann zwei Bilder zugleich, wenn sie Verschiedenes ansehen."
+
+msgid "second thing both swap pick two"
+msgstr "zweites Ding beide tauschen wechseln aussuchen zwei"
+
+msgid "Swap shortcut"
+msgstr "Tastenkürzel zum Tauschen"
+
+msgid "Works in every program while you share two things. Viewers see the other one until you press it again. Friends who picked for themselves stay."
+msgstr "Funktioniert in jedem Programm, während du zwei Dinge teilst. Zuschauer sehen das andere, bis du noch einmal drückst. Freunde, die selbst gewählt haben, bleiben."
+
+msgid "Shared already"
+msgstr "Schon geteilt"
+
+msgid "And what else?"
+msgstr "Und was noch?"
+
+msgid "Those who watch stay, and the code stays the same. They keep seeing {}, and can choose the new one."
+msgstr "Wer zusieht, bleibt, und der Code bleibt derselbe. Alle sehen weiter {} und können das Neue wählen."
+
+msgid "Those who watch stay, and the code stays the same. They keep seeing {}, and do not learn that there is something else until you swap."
+msgstr "Wer zusieht, bleibt, und der Code bleibt derselbe. Alle sehen weiter {} und erfahren nichts vom anderen, bis du tauschst."
+
+msgid "{} stays ready."
+msgstr "{} bleibt bereit."
+
+msgid "Only of the one on show."
+msgstr "Nur von dem, was gerade zu sehen ist."
+
+msgid "Two things need no more upload than one: up to {} Mbps, or {} with {} watching."
+msgstr "Zwei Dinge brauchen nicht mehr Upload als eines: bis zu {} Mbit/s, oder {} mit {} Zuschauern."
+
+msgid "Add this"
+msgstr "Das hinzufügen"
+
+msgid "Swap"
+msgstr "Tauschen"
+
+msgid "Add a second thing"
+msgstr "Etwas Zweites hinzufügen"
+
+msgid "{} is next"
+msgstr "Danach kommt {}"
+
+msgid "{}, 1 watching"
+msgstr "{}, 1 Zuschauer"
+
+msgid "{}, {} watching"
+msgstr "{}, {} Zuschauer"
+
+msgid "Your friend's pick"
+msgstr "Was dein Freund zeigt"
+
+msgid "{}'s pick"
+msgstr "Was {} zeigt"
+
+msgid "Your friend shows {} now"
+msgstr "Dein Freund zeigt jetzt {}"
+
+msgid "{} shows {} now"
+msgstr "{} zeigt jetzt {}"
+
+msgid "You see {} now"
+msgstr "Du siehst jetzt {}"
+
+msgid "Your friend shares two things. C shows the other one."
+msgstr "Dein Freund teilt zwei Dinge. C zeigt das andere."
+
+msgid "{} shares two things. C shows the other one."
+msgstr "{} teilt zwei Dinge. C zeigt das andere."
+
+msgid "Nobody sees this"
+msgstr "Niemand sieht das"
+
+msgid "Only {} watches it"
+msgstr "Nur {} sieht es"
+
+msgid "{} watch it"
+msgstr "{} sehen es"
+
+msgid "Sees {}"
+msgstr "Sieht {}"
+
+msgid "Sees {}, {}"
+msgstr "Sieht {}, {}"
+
+msgid "Friends see {} now"
+msgstr "Freunde sehen jetzt {}"
+
+msgid "{} was closed"
+msgstr "{} wurde geschlossen"
+
+msgid "{} has fewer pictures a second now, because this PC cannot make more of both"
+msgstr "{} hat jetzt weniger Bilder pro Sekunde, weil dieser PC nicht mehr von beiden schafft"
+
+msgid "Window"
+msgstr "Fenster"
+
+msgid "Click the second one"
+msgstr "Klicke das Zweite an"
+
+msgid "Nobody sees it until you swap."
+msgstr "Niemand sieht es, bis du tauschst."
+
+msgid "On show first"
+msgstr "Zuerst zu sehen"
+
+msgid "Show the other one first"
+msgstr "Das andere zuerst zeigen"
+
+msgid "Friends can choose it"
+msgstr "Freunde können es wählen"
+
+msgid "Not seen yet"
+msgstr "Noch nicht zu sehen"
+
+msgid "Share only one"
+msgstr "Nur eines teilen"
+
+msgid "Want to swap between two?"
+msgstr "Zwischen zweien wechseln?"
+
+msgid "Take away"
+msgstr "Wegnehmen"
+
+msgid "Take {} away"
+msgstr "{} wegnehmen"
+
+msgid "{} (C)"
+msgstr "{} (C)"
+
+msgid "See {} (C)"
+msgstr "{} ansehen (C)"
+
+msgid "Sounds"
+msgstr "Sounds"
+
+msgid "That is too long"
+msgstr "Das ist zu lang"
+
+msgid "{} is {} min {} s long. Take one of up to a minute."
+msgstr "{} dauert {} Min. {} s. Nimm etwas bis zu einer Minute."
+
+msgid "There is no sound in that"
+msgstr "Darin ist kein Ton"
+
+msgid "beam cannot play {}. Take a sound file, such as an MP3."
+msgstr "beam kann {} nicht abspielen. Nimm eine Tondatei, etwa eine MP3."
+
+msgid "Your soundboard is full"
+msgstr "Dein Soundboard ist voll"
+
+msgid "Throw one of your sounds away in the settings first."
+msgstr "Wirf zuerst in den Einstellungen einen deiner Sounds weg."
+
+msgid "That could not be saved"
+msgstr "Das ließ sich nicht speichern"
+
+msgid "{} is on your soundboard"
+msgstr "{} ist auf deinem Soundboard"
+
+msgid "You can set keys for it in the settings."
+msgstr "Tasten dafür kannst du in den Einstellungen festlegen."
+
+msgid "{} plays it."
+msgstr "{} spielt ihn ab."
+
+msgid "{} waits for {}"
+msgstr "{} wartet auf {}"
+
+msgid "You can play it as soon as {} allows it."
+msgstr "Du kannst ihn abspielen, sobald {} ihn erlaubt."
+
+msgid "That share is over, or it takes no more sounds right now."
+msgstr "Diese Übertragung ist vorbei oder nimmt gerade keine Sounds mehr an."
+
+msgid "Which part of it counts"
+msgstr "Welcher Teil davon zählt"
+
+msgid "Where it begins"
+msgstr "Wo er beginnt"
+
+msgid "Where it ends"
+msgstr "Wo er endet"
+
+msgid "Add a sound"
+msgstr "Sound hinzufügen"
+
+msgid "Bring a sound"
+msgstr "Sound mitbringen"
+
+msgid "{} listens to it first. Once {} allows it, you can play it in every share of theirs."
+msgstr "{} hört ihn sich zuerst an. Sobald {} ihn erlaubt, kannst du ihn dort in jeder Übertragung abspielen."
+
+msgid "Let go"
+msgstr "Loslassen"
+
+msgid "One moment"
+msgstr "Einen Moment"
+
+msgid "Drag a sound in here"
+msgstr "Zieh einen Sound hier hinein"
+
+msgid "Up to a minute long. You pick the best 10 seconds."
+msgstr "Bis zu einer Minute lang. Du wählst die besten 10 Sekunden."
+
+msgid "Choose another file"
+msgstr "Andere Datei wählen"
+
+msgid "Choose a file"
+msgstr "Datei wählen"
+
+msgid "Other file"
+msgstr "Andere Datei"
+
+msgid "Listen"
+msgstr "Anhören"
+
+msgid "10 s is the most"
+msgstr "10 s sind das Meiste"
+
+msgid "{} s of at most 10"
+msgstr "{} s von höchstens 10"
+
+msgid "Emoji"
+msgstr "Emoji"
+
+msgid "Change the emoji"
+msgstr "Emoji ändern"
+
+msgid "Name of the sound"
+msgstr "Name des Sounds"
+
+msgid "Keys"
+msgstr "Tasten"
+
+msgid "None"
+msgstr "Keine"
+
+msgid "Add"
+msgstr "Hinzufügen"
+
+msgid "Send to {}"
+msgstr "An {} schicken"
+
+msgid "Add another one"
+msgstr "Noch einen hinzufügen"
+
+msgid "Airhorn"
+msgstr "Tröte"
+
+msgid "Applause"
+msgstr "Applaus"
+
+msgid "Drum roll"
+msgstr "Trommelwirbel"
+
+msgid "Sad trombone"
+msgstr "Posaune"
+
+msgid "by you"
+msgstr "von dir"
+
+msgid "by {}"
+msgstr "von {}"
+
+msgid "someone"
+msgstr "jemand"
+
+msgid "your friend"
+msgstr "dein Freund"
+
+msgid "{}, played by you"
+msgstr "{}, von dir gespielt"
+
+msgid "{}, played by {}"
+msgstr "{}, von {} gespielt"
+
+msgid "Stop {}"
+msgstr "{} stoppen"
+
+msgid "Stop {} after {}"
+msgstr "{} nach {} stoppen"
+
+msgid "{} plays nothing now"
+msgstr "{} spielt jetzt nichts mehr"
+
+msgid "Ready again in {} s"
+msgstr "In {} s wieder bereit"
+
+msgid "Sounds wait until you go on"
+msgstr "Sounds warten, bis es weitergeht"
+
+msgid "Your keys work in a game, too"
+msgstr "Deine Tasten gehen auch im Spiel"
+
+msgid "{}, new from {}"
+msgstr "{}, neu von {}"
+
+msgid "{} new from friends"
+msgstr "{} neue von Freunden"
+
+msgid "now"
+msgstr "jetzt"
+
+msgid "{} can play {} now"
+msgstr "{} kann {} jetzt abspielen"
+
+msgid "{} is gone"
+msgstr "{} ist weg"
+
+msgid "{} has these keys."
+msgstr "{} hat diese Tasten schon."
+
+msgid "Your friend plays them without you right now"
+msgstr "Dein Freund spielt sie gerade ohne dich"
+
+msgid "{} plays them without you right now"
+msgstr "{} spielt sie gerade ohne dich"
+
+msgid "You can play sounds now"
+msgstr "Du kannst jetzt Sounds abspielen"
+
+msgid "Your friend switched sounds off for you"
+msgstr "Dein Freund hat Sounds für dich ausgeschaltet"
+
+msgid "{} switched sounds off for you"
+msgstr "{} hat Sounds für dich ausgeschaltet"
+
+msgid "{} allowed {}"
+msgstr "{} hat {} erlaubt"
+
+msgid "{} said no to {}"
+msgstr "{} hat {} abgelehnt"
+
+msgid "End {}"
+msgstr "{} beenden"
+
+msgid "Play {}"
+msgstr "{} abspielen"
+
+msgid "It waits until {} allows it"
+msgstr "Wartet, bis {} es erlaubt"
+
+msgid "{} new"
+msgstr "{} neu"
+
+msgid "Hear them again"
+msgstr "Wieder hören"
+
+msgid "Mute for me"
+msgstr "Für mich stumm"
+
+msgid "Friends and volume"
+msgstr "Freunde und Lautstärke"
+
+msgid "No sounds here"
+msgstr "Keine Sounds hier"
+
+msgid "Add your own"
+msgstr "Eigenen hinzufügen"
+
+msgid "Bring back the four"
+msgstr "Die vier zurückholen"
+
+msgid "Undo: {}"
+msgstr "Rückgängig: {}"
+
+msgid "From {}. The file is a new one"
+msgstr "Von {}. Die Datei ist neu"
+
+msgid "From {}"
+msgstr "Von {}"
+
+msgid "Listen to {}"
+msgstr "{} anhören"
+
+msgid "Listen again"
+msgstr "Noch einmal anhören"
+
+msgid "Listen again to {}"
+msgstr "{} noch einmal anhören"
+
+msgid "Allow {}"
+msgstr "{} erlauben"
+
+msgid "No, thanks"
+msgstr "Nein, danke"
+
+msgid "No, thanks: {}"
+msgstr "Nein, danke: {}"
+
+msgid "{} hears the sounds"
+msgstr "{} hört die Sounds"
+
+msgid "{} plays sounds"
+msgstr "{} spielt Sounds ab"
+
+msgid "New from friends"
+msgstr "Neu von Freunden"
+
+msgid "Hears"
+msgstr "Hört"
+
+msgid "Plays"
+msgstr "Spielt"
+
+msgid "You"
+msgstr "Du"
+
+msgid "Volume of the sounds, only for you"
+msgstr "Lautstärke der Sounds, nur für dich"
+
+msgid "You hear the sounds"
+msgstr "Du hörst die Sounds"
+
+msgid "Always"
+msgstr "Immer"
+
+msgid "Everyone"
+msgstr "Alle"
+
+msgid "Just played"
+msgstr "Gerade gespielt"
+
+msgid "Nothing yet"
+msgstr "Noch nichts"
+
+msgid "Hear the sounds again"
+msgstr "Die Sounds wieder hören"
+
+msgid "Mute the sounds"
+msgstr "Die Sounds stummschalten"
+
+msgid "Volume of the sounds"
+msgstr "Lautstärke der Sounds"
+
+msgid "You cannot play sounds in this share"
+msgstr "In dieser Übertragung kannst du keine Sounds abspielen"
+
+msgid "You cannot play sounds in {}'s share"
+msgstr "Bei {} kannst du keine Sounds abspielen"
+
+msgid "Soundboard"
+msgstr "Soundboard"
+
+msgid "Ready, but silent until you play something. Everyone who watches hears it. Friends who are only in a voice call with you do not."
+msgstr "Bereit, aber still, bis du etwas abspielst. Alle, die zusehen, hören es. Freunde, die nur mit dir telefonieren, nicht."
+
+msgid "sounds effects airhorn applause jingle audio"
+msgstr "sounds effekte geräusche tröte applaus jingle audio"
+
+msgid "Paired friends can play sounds"
+msgstr "Gekoppelte Freunde können Sounds abspielen"
+
+msgid "Your sounds, and theirs that you allowed. People who came with a code cannot, until you let them during a share."
+msgstr "Deine Sounds und ihre, die du erlaubt hast. Wer mit einem Code kam, kann es erst, wenn du es während der Übertragung erlaubst."
+
+msgid "Hear the soundboard when you watch"
+msgstr "Das Soundboard beim Zusehen hören"
+
+msgid "With a volume of its own, apart from the game."
+msgstr "Mit eigener Lautstärke, getrennt vom Spiel."
+
+msgid "mute loud quiet volume"
+msgstr "stumm laut leise lautstärke"
+
+msgid "Your sounds"
+msgstr "Deine Sounds"
+
+msgid "All of them are brought to about the same volume. Their keys work in every program while you share."
+msgstr "Alle werden auf ungefähr dieselbe Lautstärke gebracht. Ihre Tasten gehen in jedem Programm, solange du teilst."
+
+msgid "Sounds from friends"
+msgstr "Sounds von Freunden"
+
+msgid "A new one waits until you listen to it and allow it. If the file changes, beam asks again."
+msgstr "Ein neuer wartet, bis du ihn anhörst und erlaubst. Ändert sich die Datei, fragt beam noch einmal."
+
+msgid "Friends can play sounds"
+msgstr "Freunde können Sounds abspielen"
+
+msgid "Only paired ones. For this share."
+msgstr "Nur gekoppelte. Für dieses Mal."
+
+msgid "No keys"
+msgstr "Keine Tasten"
+
+msgid "No keys: {}"
+msgstr "Keine Tasten: {}"
+
+msgid "Throw away"
+msgstr "Wegwerfen"
+
+msgid "Throw {} away"
+msgstr "{} wegwerfen"
+
+msgid "Take back"
+msgstr "Zurücknehmen"
+
+msgid "Take the yes for {} back"
+msgstr "Das Ja für {} zurücknehmen"
+
+msgid "None yet."
+msgstr "Noch keine."
+
+msgid "The soundboard is off, so this changes nothing."
+msgstr "Das Soundboard ist aus, deshalb ändert das nichts."

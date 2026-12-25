@@ -1,5 +1,8 @@
+clip::tests::windows_reads_sound_files_and_only_short_ones
 engine::tests::a_share_can_be_steered
+engine::tests::two_things_can_be_shared_at_once
 sound::tests::an_excluded_program_stays_out_of_the_stream
+sound::tests::our_own_sounds_stay_out_of_a_shared_monitor
 tests::a_different_shape_gets_black_bars
 tests::a_gpu_without_video_gets_a_plain_answer
 tests::a_late_viewer_can_start_at_a_forced_keyframe
@@ -10,3 +13,4 @@ tests::frame_check_accepts_right_and_rejects_wrong_numbers
 tests::hdr_desktops_look_the_way_they_do_without_hdr
 tests::keyframes_stay_small_when_bits_are_scarce
 tests::nothing_shows_during_a_pause
+viewer::tests::a_pause_shows_the_gif_and_what_it_is_for

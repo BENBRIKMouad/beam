@@ -2,6 +2,7 @@
 use crate::capture::com;
 use anyhow::{Context, Result, ensure};
 use std::mem::ManuallyDrop;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -110,8 +111,13 @@ impl Tap {
 
     /// Waits a moment for sound. `take` gets each piece with the time it began, in microseconds of
     /// the clock that telemetry uses.
-    pub fn read(&self, mut take: impl FnMut(i64, &[Sample])) -> Result<()> {
+    pub fn read(&self, take: impl FnMut(i64, &[Sample])) -> Result<()> {
         self.event.wait(Duration::from_millis(100));
+        self.read_now(take)
+    }
+
+    /// The same, but takes only what is there already.
+    pub fn read_now(&self, mut take: impl FnMut(i64, &[Sample])) -> Result<()> {
         unsafe {
             while self.capture.GetNextPacketSize()? > 0 {
                 let (mut data, mut count, mut flags, mut time) = (std::ptr::null_mut(), 0, 0, 0);
@@ -142,6 +148,14 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl {
         _ = self.0.send(());
         Ok(())
     }
+}
+
+/// How many of the following there are.
+static SPEAKERS: AtomicU32 = AtomicU32::new(0);
+
+/// Whether this program may be playing something.
+pub fn is_playing() -> bool {
+    SPEAKERS.load(Relaxed) > 0
 }
 
 /// Plays on the default output device.
@@ -175,6 +189,7 @@ impl Speaker {
             let clock_rate = clock.GetFrequency()?;
             ensure!(clock_rate > 0, "the speakers have no clock");
             client.Start()?;
+            SPEAKERS.fetch_add(1, Relaxed);
             Ok(Self { client, render, clock, clock_rate, event, size, written: 0, device: name })
         }
     }
@@ -215,6 +230,7 @@ impl Speaker {
 
 impl Drop for Speaker {
     fn drop(&mut self) {
+        SPEAKERS.fetch_sub(1, Relaxed);
         unsafe { _ = self.client.Stop() };
     }
 }

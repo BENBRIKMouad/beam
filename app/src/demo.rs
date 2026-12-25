@@ -1,20 +1,28 @@
 //! Every screen in every state, with made-up people, programs and pictures.
 use crate::code;
-use crate::live::{Crew, explain, show_friends, show_people, show_settings};
+use crate::live::{Crew, card, explain, show_friends, show_known, show_outcome, show_people, show_settings, show_test};
+use crate::manner::{Manner, Thing, Tune};
 use crate::motion::{self, Motion};
 use crate::settings::Settings;
 use crate::*;
 use anyhow::{Context, bail};
+use beam::gifs::{self, Gif};
 use beam::nudge::Hello as Whom;
+use beam::speed::Outcome;
 use beam::tailscale::Person;
 use slint::platform::{Key, WindowEvent};
-use slint::{ComponentHandle, Image, LogicalPosition, Model, ModelRc, SharedString, VecModel, Window};
+use slint::{ComponentHandle, Image, LogicalPosition, Model, ModelRc, SharedPixelBuffer, SharedString, VecModel, Window};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
-pub const SCREENS: [&str; 115] = [
+pub const SCREENS: [&str; 181] = [
     "home",
     "home-empty",
+    "home-asks",
+    "home-asked",
+    "home-asked-narrow",
+    "home-offer",
     "home-code",
     "home-wrong",
     "home-many",
@@ -34,14 +42,48 @@ pub const SCREENS: [&str; 115] = [
     "picker-code",
     "picker-monitor",
     "picker-keys",
+    "picker-only",
+    // Two things in one share.
+    "picker-two",
+    "picker-adding",
+    "picker-more",
     "sharing",
+    "sharing-asked",
+    "sharing-asked-guest",
+    "sharing-only",
     "sharing-friends",
     "sharing-full",
     "sharing-many",
+    "sharing-two",
+    "sharing-two-small",
+    "sharing-chosen",
+    "sharing-took-over",
     "paused",
+    // The soundboard.
+    "sounds-playing",
+    "sounds-waiting",
+    "sounds-many",
+    "sounds-none",
+    "sounds-people",
+    "sounds-gifts",
+    "sounds-small",
+    "sounds-add",
+    "sounds-trim",
+    "sounds-wrong",
+    "sounds-added",
+    "sounds-bring",
+    "now-settings-sounds",
+    "bar-sounds",
+    "bar-sounds-paused",
+    "controls-sounds",
+    "controls-sounds-off",
+    "controls-sounds-low",
     "bar",
+    "bar-two",
+    "bar-two-paused",
     "bar-paused",
     "bar-news",
+    "bar-back",
     "pair",
     "pair-code",
     "pair-private",
@@ -52,6 +94,20 @@ pub const SCREENS: [&str; 115] = [
     "pair-done",
     "friend",
     "friend-forget",
+    "friend-reached",
+    "friend-tested",
+    // The test of the connection.
+    "test-asking",
+    "test-ping",
+    "test-running",
+    "test-done",
+    "test-done-narrow",
+    "test-wifi",
+    "test-relay",
+    "test-refused",
+    "test-unanswered",
+    "test-busy",
+    "test-broke",
     "friend-all",
     "now-friends-private",
     // Who hears of a private share.
@@ -80,7 +136,9 @@ pub const SCREENS: [&str; 115] = [
     "now-not-sharing",
     "question",
     "question-friend",
-    "question-all",
+    "question-show",
+    "question-test",
+    "question-runs",
     "question-owner",
     "waiting",
     "watching",
@@ -96,6 +154,10 @@ pub const SCREENS: [&str; 115] = [
     "now-picker",
     "now-picker-none",
     "now-tune",
+    // What is remembered about sound and quality.
+    "now-last",
+    "now-new",
+    "now-usual",
     "now-door",
     "now-sure",
     "now-unasked",
@@ -106,6 +168,10 @@ pub const SCREENS: [&str; 115] = [
     "now-exposed",
     "now-seen",
     "now-notice",
+    // Nobody was at this PC for a while.
+    "now-back",
+    "now-away-long",
+    "now-still-paused",
     "now-settings",
     "now-settings-sharing",
     "now-settings-friends",
@@ -114,6 +180,12 @@ pub const SCREENS: [&str; 115] = [
     "now-settings-about",
     "now-settings-found",
     "now-settings-nothing",
+    "now-settings-pause",
+    "now-settings-pause-off",
+    "now-settings-gif",
+    "now-settings-known",
+    "now-settings-forgotten",
+    "now-settings-forgets",
     // As small as the window gets.
     "now-settings-narrow",
     "now-taken",
@@ -131,6 +203,9 @@ pub const SCREENS: [&str; 115] = [
     "controls",
     "controls-leaving",
     "controls-small",
+    "controls-two",
+    "controls-two-chosen",
+    "controls-two-narrow",
 ];
 
 const CODE: &str = "copper-otter-lantern-walnut-quill";
@@ -139,9 +214,44 @@ fn list<T: Clone + 'static>(items: impl IntoIterator<Item = T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from_iter(items))
 }
 
-fn friends(many: bool) -> Vec<String> {
+fn friends(many: bool, sharing: &str) -> Vec<Friend> {
     let all = ["Anna", "Ben", "Mika", "Oliver-Alexander-from-climbing", "Jo", "Sana", "Theo", "Lu"];
-    all.iter().take(if many { 8 } else { 3 }).map(|name| name.to_string()).collect()
+    all.iter().take(if many { 8 } else { 3 }).map(|name| card(name, *name == sharing, false)).collect()
+}
+
+/// Friends who can be asked to share, and what became of it.
+fn askable(window: &MainWindow) -> Vec<Friend> {
+    let say = window.global::<Say>();
+    let notes = [
+        ("Anna", Askable::Now, say.invoke_ping(false, 17)),
+        ("Ben", Askable::Soon, say.invoke_asked(1, "12:38".into())),
+        ("Mika", Askable::No, say.invoke_held("12:53".into())),
+        ("Oliver-Alexander-from-climbing", Askable::Now, say.invoke_asked(2, "12:38".into())),
+        ("Jo", Askable::No, say.invoke_asked_enough(3, "12:53".into())),
+    ];
+    let notes = notes.into_iter().map(|(name, askable, note)| Friend { askable, note, ..card(name, false, false) });
+    notes.chain([Friend { note: say.invoke_ping(true, 240), ..card("Sana", true, true) }, card("Theo", true, false)]).collect()
+}
+
+/// A question, as it stands on a page or in the corner.
+fn asks(say: &Say, wants: Wants, name: &str, corner: bool) -> Ask {
+    let line = match wants {
+        Wants::Show => say.invoke_nothing_yet(if corner { "" } else { "12:38" }.into()),
+        Wants::Join => say.invoke_paired(),
+        Wants::Guest => say.invoke_from_address("203.0.113.24".into()),
+        Wants::Test => say.invoke_test_costs(),
+        Wants::Runs => say.invoke_seconds_left(8),
+    };
+    let guest = wants == Wants::Guest;
+    Ask {
+        id: format!("{wants:?} {name}").into(),
+        wants,
+        name: name.into(),
+        letter: if guest { "?".into() } else { name.chars().take(1).collect::<String>().into() },
+        hue: name.len() as i32 % 6,
+        line,
+        number: if guest { "442 490" } else { "" }.into(),
+    }
 }
 
 fn set_viewers(window: &MainWindow, count: usize) {
@@ -157,12 +267,272 @@ fn remove(window: &MainWindow, row: usize) {
     let name = viewer.name.clone();
     all.set_row_data(row, viewer);
     window.set_watching(window.get_watching() - 1);
-    slint::Timer::single_shot(std::time::Duration::from_millis(250), move || {
+    slint::Timer::single_shot(Duration::from_millis(250), move || {
         let all = all.as_any().downcast_ref::<VecModel<Viewer>>().expect("made above");
         if let Some(row) = all.iter().position(|v| v.leaving && v.name == name) {
             all.remove(row);
         }
     });
+}
+
+/// A test of the connection to Anna, or what came out of it.
+fn test(window: &MainWindow, screen: &str) {
+    let trial = window.global::<Trial>();
+    trial.set_friend("Anna".into());
+    trial.set_letter("A".into());
+    trial.set_here(matches!(screen, "friend-reached" | "friend-tested") || screen.starts_with("test"));
+    trial.set_ping(17);
+    if screen.starts_with("test") {
+        window.set_page(Page::Test);
+    }
+    let pings = |usual: u64, jumps: u64| -> Vec<Duration> {
+        (0..51).map(|i| Duration::from_millis(usual + i * 7 % 5 + if i % 13 == 9 { jumps } else { 0 })).collect()
+    };
+    let result = |pings, relayed, there, back| Outcome { pings, relayed, there, back, used: 71_000_000 };
+    let (outcome, wifi) = match screen {
+        "test-wifi" => (result(pings(38, 130), false, 14_200_000, 52_000_000), true),
+        "test-relay" => (result(pings(236, 90), true, 3_100_000, 4_400_000), false),
+        _ => (result(pings(16, 11), false, 63_000_000, 78_000_000), false),
+    };
+    trial.set_relayed(outcome.relayed);
+    let now = match screen {
+        "test-asking" => Testing::Asking,
+        "test-ping" | "test-running" => {
+            let (ran, there) = if screen == "test-ping" { (1.2, 0) } else { (4.4, 57_000_000) };
+            trial.set_ran(ran);
+            trial.set_usual_ping(17);
+            trial.set_worst_ping(31);
+            show_test(window, there, 0, &outcome.pings[..(ran * 5.0) as usize], there / 3);
+            Testing::Running
+        }
+        "test-refused" => Testing::Refused,
+        "test-unanswered" => Testing::Unanswered,
+        "test-busy" => Testing::Busy,
+        "test-broke" => Testing::Broke,
+        "friend-tested" | "test-done" | "test-done-narrow" | "test-wifi" | "test-relay" => {
+            show_outcome(window, &outcome, "12:38", wifi);
+            Testing::Done
+        }
+        _ => Testing::None,
+    };
+    trial.set_now(now);
+    if screen == "test-done-narrow" {
+        window.window().set_size(slint::LogicalSize::new(760.0, 560.0));
+    }
+}
+
+/// Two things, of which the first is on show.
+fn two(window: &MainWindow, screen: &str) {
+    let (both, say) = (window.global::<Both>(), window.global::<Say>());
+    let part = |row: usize| {
+        let source = window.get_windows().row_data(row).expect("made above");
+        Part { name: source.program, picture: source.picture }
+    };
+    let more = screen == "picker-more";
+    both.set_key("Ctrl+Alt+S".into());
+    both.set_name("Glider".into());
+    both.set_more(more);
+    window.set_instead(more);
+    match screen {
+        "picker-two" | "picker-adding" => {
+            both.set_first(part(0));
+            both.set_adding(screen == "picker-adding");
+            if screen == "picker-two" {
+                both.set_next(part(1));
+                both.set_second(1);
+            }
+        }
+        "picker-more" => {
+            let mut first = window.get_windows().row_data(0).expect("made above");
+            first.taken = 1;
+            // A list of its own, because the other one is for all windows.
+            window.set_windows(list([first].into_iter().chain(window.get_windows().iter().skip(1))));
+            window.set_chosen(1);
+        }
+        s if s.starts_with("sharing") => {
+            both.set_there(screen != "sharing-took-over");
+            both.set_other(part(1));
+            both.set_who(say.invoke_watch_other(0, "".into()));
+            if screen == "sharing-took-over" {
+                both.set_note(say.invoke_friends_see("Glider".into()));
+            }
+            if screen == "sharing-chosen" {
+                both.set_choose(true);
+                both.set_who(say.invoke_watch_other(1, "Anna".into()));
+                both.set_note(say.invoke_calmer("Browser".into()));
+                let first = window.get_viewers().row_data(0).expect("made above");
+                let about = say.invoke_sees("Browser".into(), "".into());
+                window.set_viewers(list([Viewer { about, ..first }, window.get_viewers().row_data(1).expect("made above")]));
+            }
+            if screen == "sharing-two-small" {
+                window.window().set_size(slint::LogicalSize::new(760.0, 560.0));
+            }
+        }
+        _ => {}
+    }
+    let weak = window.as_weak();
+    both.on_begin(move |on| weak.unwrap().global::<Both>().set_adding(on));
+}
+
+/// So many sounds, of which the first four come with beam.
+fn sounds(board: &Board, count: usize) -> ModelRc<Sound> {
+    let more =
+        [("🔔", "Door bell"), ("🦆", "Quack"), ("🚨", "Alarm"), ("🐐", "A goat that is not amused"), ("🎻", "Tiny violin")];
+    let starters =
+        beam::clip::Starter::ALL.into_iter().enumerate().map(|(n, s)| (s.sign().into(), board.invoke_starter(n as i32)));
+    let all = starters.chain(more.into_iter().map(|(sign, name)| (sign.into(), name.into()))).take(count).enumerate();
+    list(all.map(|(n, (sign, name))| {
+        let has = n < 2 || n == 4;
+        let keys = if has { format!("Ctrl+Alt+{}", n + 1).into() } else { SharedString::default() };
+        Sound {
+            id: n as i32,
+            sign,
+            name,
+            keys,
+            cap: if has { (n + 1).to_string().into() } else { "".into() },
+            ..Default::default()
+        }
+    }))
+}
+
+/// A soundboard in one of its states. The one of a friend, if somebody `watches`.
+fn board(board: &Board, screen: &str, watches: bool) {
+    let friend = |id, sign: &str, name: &str, by: &str| Sound {
+        id,
+        sign: sign.into(),
+        name: name.into(),
+        by: by.into(),
+        ..Default::default()
+    };
+    board.set_on(true);
+    board.set_all(sounds(board, 4));
+    board.set_act(if watches { "".into() } else { board.invoke_no_keys_yet() });
+    match screen {
+        "sounds-playing" | "bar-sounds" | "sounds-people" | "controls-sounds" | "sounds-small" => {
+            board.set_now(1);
+            board.set_ours(!watches);
+            board.set_rests(true);
+            board.set_along(0.4);
+            board.set_sign("👏".into());
+            board.set_line(format!("Applause, {}", board.invoke_by("Anna".into())).into());
+            board.set_act(board.invoke_stop_them("Anna".into()));
+        }
+        "sounds-waiting" | "controls-sounds-low" => {
+            board.set_waits(true);
+            board.set_rests(true);
+            board.set_along(0.3);
+            board.set_line(board.invoke_again_in(3));
+            board.set_act("".into());
+        }
+        "bar-sounds-paused" => {
+            board.set_rests(true);
+            board.set_line(board.invoke_wait_for_you());
+            board.set_act("".into());
+        }
+        "sounds-none" => board.set_all(list([])),
+        _ => {}
+    }
+    if matches!(screen, "sounds-many" | "bar-sounds" | "sounds-small") {
+        board.set_all(sounds(board, 9));
+    }
+    if matches!(screen, "sounds-gifts" | "bar-sounds" | "sounds-many") {
+        board.set_fresh(2);
+        board.set_fresh_line(board.invoke_fresh_from(2, "".into(), "".into()));
+    }
+    if matches!(screen, "sounds-people" | "sounds-gifts" | "sounds-small") {
+        board.set_view(View::People);
+        let someone = |id: &str, name: &str, hue, plays| Listener {
+            id: id.into(),
+            name: name.into(),
+            letter: name[..1].into(),
+            hue,
+            hears: true,
+            plays,
+        };
+        board.set_listeners(list([
+            someone("1", "Anna", 3, true),
+            someone("2", "Tom", 2, true),
+            someone("3", "Viewer 3", 1, false),
+        ]));
+        board.set_all_play(false);
+        let played = |sign: &str, name: &str, who: &str, minutes, id: &str| Played {
+            sign: sign.into(),
+            name: name.into(),
+            about: board.invoke_by(who.into()),
+            ago: board.invoke_ago(minutes),
+            id: id.into(),
+            who: who.into(),
+        };
+        board.set_played(list([played("👏", "Applause", "Anna", 0, "1"), played("🥁", "Drum roll", "", 1, "")]));
+    }
+    if screen == "sounds-gifts" {
+        let other = Sound { other: true, heard: true, ..friend(11, "🐸", "Ribbit", "Tom") };
+        let note = board.invoke_can_play_it("Anna".into(), "Meow".into());
+        let done = Sound { note, ..friend(12, "🐱", "Meow", "Anna") };
+        board.set_gifts(list([friend(10, "🎻", "Boing", "Anna"), other, done]));
+    }
+    if watches {
+        board.set_host("Sam".into());
+        board.set_plays(screen != "controls-sounds-off");
+        board.set_brings(true);
+        board.set_volume(0.6);
+        if screen == "controls-sounds" {
+            let waits = Sound { waits: true, ..friend(10, "🔔", "Door bell", "") };
+            let mut all = vec![waits];
+            all.extend(sounds(board, 4).iter().map(|sound| Sound { cap: "".into(), ..sound }));
+            board.set_all(list(all));
+            board.set_line(board.invoke_played_by("Applause".into(), "Anna".into()));
+        }
+        if screen == "controls-sounds-off" {
+            board.set_line(board.invoke_switched_off("Sam".into()));
+        }
+    }
+}
+
+/// A sound that is being made.
+fn maker(window: &MainWindow, screen: &str) {
+    let maker = window.global::<Maker>();
+    maker.set_all_signs(list(beam::clip::SIGNS.map(SharedString::from)));
+    maker.set_file("door-bell.wav".into());
+    maker.set_name("Door bell".into());
+    maker.set_length(12.0);
+    maker.set_from(1.5);
+    maker.set_to(9.0);
+    let loud =
+        |n: i32| if (20..60).contains(&n) { (1.0 - (n - 20) as f32 / 40.0) * (0.6 + 0.4 * (n as f32).sin().abs()) } else { 0.02 };
+    maker.set_peaks(list((0..110).map(loud)));
+    maker.set_step(match screen {
+        "sounds-trim" | "sounds-bring" => Making::Trim,
+        "sounds-added" => Making::Done,
+        _ => Making::Drop,
+    });
+    match screen {
+        "sounds-trim" => {
+            maker.set_signs(true);
+            maker.set_keys("Ctrl+Alt+5".into());
+            maker.set_at(4.0);
+        }
+        "sounds-bring" => maker.set_friend("Sam".into()),
+        "sounds-wrong" => {
+            maker.set_wrong(maker.invoke_too_long());
+            maker.set_why(maker.invoke_too_long_more("whole-song.mp3".into(), 3, 42));
+        }
+        "sounds-added" => {
+            maker.set_said(maker.invoke_is_there("Door bell".into()));
+            maker.set_more(maker.invoke_plays_it("Ctrl+Alt+5".into()));
+        }
+        _ => {}
+    }
+}
+
+fn is_paused(screen: &str) -> bool {
+    matches!(screen, "bar-sounds-paused" | "bar-two-paused" | "paused" | "bar-paused" | "now-away-long" | "now-still-paused")
+}
+
+/// The GIF from beam.
+fn rest() -> Image {
+    let gif = Gif::new(gifs::own(), true).expect("it is tested");
+    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(&gif.rgba, gif.size.0, gif.size.1))
 }
 
 fn viewers(count: usize) -> ModelRc<Viewer> {
@@ -183,6 +553,16 @@ fn viewers(count: usize) -> ModelRc<Viewer> {
         mark,
         ..Default::default()
     }))
+}
+
+/// What was chosen for some programs.
+fn known(one_gone: bool) -> Vec<(Thing, Manner, bool)> {
+    let tune = Tune { fps: 60, longest: Some(2560), mbps: Some(16) };
+    vec![
+        (Thing::program("Glider"), Manner { quality: 2, ..Default::default() }, false),
+        (Thing::program("Browser"), Manner { sound: false, quality: 3, tune: None }, one_gone),
+        (Thing::Monitor(1), Manner { tune: Some(tune), ..Default::default() }, false),
+    ]
 }
 
 fn sources() -> (ModelRc<Source>, ModelRc<Source>, Image) {
@@ -349,23 +729,39 @@ fn crew(window: &MainWindow, screen: &str) {
 fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
     let window = MainWindow::new()?;
     let (windows, monitors, game) = sources();
-    let sharing = if screen == "home-sharing" { ["Ben".to_string()].into() } else { std::collections::HashSet::new() };
+    let sharing = if screen == "home-sharing" { "Ben" } else { "" };
     show_settings(&window, &Settings::default());
     find::connect(&window);
     window.set_windows(windows);
     window.set_monitors(monitors);
-    window.set_preview(game);
+    window.set_preview(if screen == "paused" { rest() } else { game });
     window.set_what("Glider over Lake Aru".into());
     window.set_since("12:41".into());
     window.set_code_lines(list(code::lines(CODE).into_iter().map(SharedString::from)));
     window.set_number("442 490".into());
-    show_friends(&window, friends(screen == "home-many"), &sharing);
+    show_friends(&window, friends(screen == "home-many", sharing));
     set_viewers(&window, 2);
+    window.set_remembers(true);
     window.set_friends_only(!screen.starts_with("now"));
     window.on_types(|text| code::types(&text));
     let pals = window.global::<Pals>();
     match screen {
-        "home-empty" => show_friends(&window, Vec::new(), &sharing),
+        "home-empty" => show_friends(&window, Vec::new()),
+        "home-asks" => show_friends(&window, askable(&window)),
+        "home-offer" => window.set_offers(true),
+        "home-asked" | "home-asked-narrow" => {
+            let say = window.global::<Say>();
+            window.set_asks(list([asks(&say, Wants::Show, "Ben", false), asks(&say, Wants::Show, "Anna", false)]));
+            show_friends(&window, askable(&window));
+            if screen == "home-asked-narrow" {
+                window.window().set_size(slint::LogicalSize::new(760.0, 560.0));
+            }
+        }
+        "picker-only" => {
+            window.set_page(Page::Picker);
+            window.set_only("Ben".into());
+            window.set_only_them(true);
+        }
         "home-code" => window.set_code(CODE.into()),
         "home-wrong" => window.set_code("copper-ottre-lantern".into()),
         "picker" | "picker-keys" => window.set_page(Page::Picker),
@@ -395,8 +791,23 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
                 wish.set_mute("Ctrl+Alt+F12".into());
                 window.window().set_size(slint::LogicalSize::new(760.0, 560.0));
             }
+            wish.set_gif(rest());
+            wish.set_away(s != "now-settings-pause-off");
+            if s == "now-settings-gif" {
+                wish.set_own_gif(true);
+                wish.set_gif_note(window.global::<Say>().invoke_gif_too_heavy());
+            }
+            if matches!(s, "now-settings-known" | "now-settings-forgotten") {
+                show_known(&window, &known(s == "now-settings-forgotten"));
+            }
+            if s == "now-settings-forgets" {
+                show_known(&window, &known(false));
+                wish.set_all_gone(true);
+            }
             wish.set_tab(match s {
-                "now-settings-sharing" => 1,
+                "now-settings-sounds" => 1,
+                "now-settings-sharing" | "now-settings-known" | "now-settings-forgotten" | "now-settings-forgets" => 1,
+                s if s.starts_with("now-settings-pause") || s == "now-settings-gif" => 1,
                 "now-settings-friends" => 2,
                 "now-settings-shortcuts" | "now-settings-narrow" => 3,
                 "now-settings-connection" => 4,
@@ -406,11 +817,28 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
             wish.set_search(
                 match s {
                     "now-settings-found" => "share",
+                    "now-settings-pause" | "now-settings-pause-off" => "pause",
+                    "now-settings-gif" => "gif",
+                    "now-settings-sounds" => "sounds",
                     "now-settings-nothing" => "submarine",
+                    // Alone on the page.
+                    "now-settings-known" | "now-settings-forgotten" | "now-settings-forgets" => "remember my choices",
                     _ => "",
                 }
                 .into(),
             );
+        }
+        "now-last" | "now-new" | "now-usual" => {
+            window.set_page(Page::Picker);
+            window.set_program("Browser".into());
+            window.set_chosen(1);
+            window.set_sound(screen == "now-usual");
+            window.set_quality(if screen == "now-usual" { 0 } else { 3 });
+            window.set_past(match screen {
+                "now-last" => Before::Last,
+                "now-new" => Before::New,
+                _ => Before::Usual,
+            });
         }
         "home-newer" => {
             window.global::<Wish>().set_newer("0.9.0".into());
@@ -466,7 +894,7 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         }
         "now-picker" => {
             window.set_page(Page::Picker);
-            show_friends(&window, Vec::new(), &sharing);
+            show_friends(&window, Vec::new());
         }
         "now-picker-none" => {
             window.set_page(Page::Picker);
@@ -496,7 +924,9 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
             pals.set_private(s == "friend-forget");
             pals.set_forgetting(s == "friend-forget");
             window.global::<Wish>().set_ask_all(s == "friend-all");
+            test(&window, s);
         }
+        s if s.starts_with("test") => test(&window, s),
         s if s.starts_with("pair") => {
             window.set_page(Page::Pair);
             pals.set_lines(list(code::lines(CODE).into_iter().map(SharedString::from)));
@@ -546,6 +976,9 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         "now-friends-private",
         "now-friends-shut",
         "now-notice",
+        "now-back",
+        "now-away-long",
+        "now-still-paused",
     ];
     if shares.contains(&screen) {
         window.set_page(Page::Sharing);
@@ -572,13 +1005,34 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
             _ => {}
         }
         window.set_notice(if screen == "now-notice" { Notice::SlowRoute } else { Notice::None });
-        set_viewers(&window, if screen == "now-notice" { 3 } else { 0 });
+        let (returned, minutes) = match screen {
+            "now-back" => (Returned::GoesOn, 4),
+            "now-away-long" => (Returned::Waits, 540),
+            "now-still-paused" => (Returned::Stays, 4),
+            _ => (Returned::None, 0),
+        };
+        window.set_returned(returned);
+        window.set_gone(minutes);
+        if is_paused(screen) {
+            window.set_preview(rest());
+        }
+        if screen == "now-still-paused" {
+            window.window().set_size(slint::LogicalSize::new(760.0, 560.0));
+        }
+        set_viewers(&window, if screen == "now-notice" { 3 } else { (returned != Returned::None) as usize });
     }
     if screen.starts_with("sharing") || screen == "paused" {
         window.set_page(Page::Sharing);
-        window.set_friends_only(screen == "sharing-friends");
+        window.set_friends_only(matches!(screen, "sharing-friends" | "sharing-asked" | "sharing-only"));
         match screen {
             "sharing" => set_viewers(&window, 1),
+            "sharing-asked" => window.set_asks(list([asks(&window.global::<Say>(), Wants::Join, "Ben", false)])),
+            "sharing-asked-guest" => window.set_asks(list([asks(&window.global::<Say>(), Wants::Guest, "", false)])),
+            "sharing-only" => {
+                window.set_only("Ben".into());
+                window.set_only_them(true);
+                set_viewers(&window, 1);
+            }
             "sharing-full" => {
                 window.set_code_hidden(true);
                 window.set_notice(Notice::Complete);
@@ -591,6 +1045,34 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
             }
             _ => {}
         }
+    }
+    if screen.starts_with("sounds") {
+        let page = if matches!(screen, "sounds-bring" | "sounds-added") { Page::Sound } else { Page::Sharing };
+        window.set_page(page);
+        window.set_friends_only(false);
+        maker(&window, screen);
+        if screen == "sounds-small" {
+            window.window().set_size(slint::LogicalSize::new(760.0, 560.0));
+        }
+    }
+    let sounds = window.global::<Board>();
+    board(&sounds, screen, false);
+    if matches!(screen, "sounds-add" | "sounds-trim" | "sounds-wrong") {
+        sounds.set_view(View::Add);
+    }
+    if screen == "now-settings-sounds" {
+        let mine = self::sounds(&sounds, 5);
+        let gone = Sound { note: sounds.invoke_is_gone("Drum roll".into()), ..mine.row_data(2).expect("made above") };
+        mine.set_row_data(2, gone);
+        sounds.set_mine(mine);
+        let theirs = Sound { id: 20, sign: "🎻".into(), name: "Boing".into(), by: "Anna".into(), ..Default::default() };
+        sounds.set_allowed(list([theirs]));
+    }
+    if matches!(screen, "picker-two" | "picker-adding" | "picker-more" | "sharing-chosen" | "sharing-took-over")
+        || screen.starts_with("sharing-two")
+    {
+        window.set_page(if screen.starts_with("picker") { Page::Picker } else { Page::Sharing });
+        two(&window, screen);
     }
     explain(&window, &window.get_code(), None, false);
 
@@ -607,7 +1089,7 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         set_viewers(w, 1);
         // Somebody else comes while one looks at it.
         let weak = w.as_weak();
-        slint::Timer::single_shot(std::time::Duration::from_secs(2), move || {
+        slint::Timer::single_shot(Duration::from_secs(2), move || {
             let Some(w) = weak.upgrade().filter(|w| w.get_page() == Page::Sharing && w.get_viewers().row_count() == 1) else {
                 return;
             };
@@ -668,8 +1150,41 @@ fn watch_window(screen: &str) -> Result<WatchWindow> {
     Ok(window)
 }
 
+fn bar_window(screen: &str) -> Result<BarWindow> {
+    let window = BarWindow::new()?;
+    let say = window.global::<Say>();
+    match screen {
+        "bar-back" => window.set_news(say.invoke_returned_short(Returned::GoesOn, 4)),
+        "bar-news" => window.set_news(say.invoke_came("Oliver-…".into())),
+        "bar-two" | "bar-two-paused" => {
+            window.set_wide(true);
+            window.global::<Both>().set_there(true);
+            window.global::<Both>().set_name("Browser".into());
+        }
+        _ => {}
+    }
+    window.set_viewers(3);
+    board(&window.global::<Board>(), screen, false);
+    window.set_tray(screen.starts_with("bar-sounds"));
+    Ok(window)
+}
+
 fn controls_window(screen: &str) -> Result<ControlsWindow> {
     let window = ControlsWindow::new()?;
+    if screen.starts_with("controls-two") {
+        let both = window.global::<Both>();
+        both.set_offered(list([window.global::<Say>().invoke_pick_of("Sam".into()), "Glider".into(), "Browser".into()]));
+        both.set_other(Part { name: "Browser".into(), ..Default::default() });
+        both.set_picked((screen == "controls-two-chosen") as i32 * 2);
+    }
+    if screen == "controls-two-narrow" {
+        window.window().set_size(slint::LogicalSize::new(720.0, 128.0));
+    }
+    if screen.starts_with("controls-sounds") {
+        board(&window.global::<Board>(), screen, true);
+        window.set_tray(true);
+        window.set_room(if screen == "controls-sounds-low" { 300.0 } else { 720.0 });
+    }
     window.set_who(window.global::<Say>().invoke_screen());
     window.set_leaving(screen == "controls-leaving");
     window.set_small(screen == "controls-small");
@@ -716,26 +1231,26 @@ pub fn run(language: &str, screen: &str, dark: bool, motion: Motion, picture: Op
                 motion.allow(&window, &Rc::new(Some(!dark).into()), $calm);
             }
             window.global::<Theme>().set_dark(dark);
-            window.global::<Theme>().set_paused(screen == "paused" || screen == "bar-paused");
+            window.global::<Theme>().set_paused(is_paused(screen));
             finish(screen, &window, picture)
         }};
     }
     match screen {
-        "bar" | "bar-paused" | "bar-news" => {
-            let window = BarWindow::new()?;
-            if screen == "bar-news" {
-                window.set_news(window.global::<Say>().invoke_came("Oliver-…".into()));
-            }
-            window.set_viewers(3);
-            show!(window, |_| true)
-        }
-        "question" | "question-friend" | "question-all" | "question-owner" => {
+        s if s.starts_with("bar") => show!(bar_window(s)?, |_| true),
+        "question" | "question-friend" | "question-show" | "question-owner" | "question-test" | "question-runs" => {
             let window = QuestionWindow::new()?;
-            window.set_friend(if matches!(screen, "question-friend" | "question-all") { "Anna" } else { "" }.into());
-            window.set_all(screen == "question-all");
-            window.set_address("203.0.113.24".into());
-            window.set_owner(if screen == "question-owner" { "Maximiliane Oberhauser-Lindqvist" } else { "" }.into());
-            window.set_number("442 490".into());
+            let say = window.global::<Say>();
+            window.set_ask(match screen {
+                "question-friend" => asks(&say, Wants::Join, "Anna", true),
+                "question-show" => asks(&say, Wants::Show, "Ben", true),
+                "question-test" => asks(&say, Wants::Test, "Ben", true),
+                "question-runs" => asks(&say, Wants::Runs, "Ben", true),
+                "question-owner" => {
+                    let line = say.invoke_from_owner("Maximiliane Oberhauser-Lindqvist".into());
+                    Ask { line, ..asks(&say, Wants::Guest, "", true) }
+                }
+                _ => asks(&say, Wants::Guest, "", true),
+            });
             window.set_left(41);
             show!(window, |_| true)
         }
@@ -758,7 +1273,7 @@ fn finish(screen: &str, window: &(impl ComponentHandle + 'static), picture: Opti
     let weak = window.as_weak();
     // What only shows up while somebody uses it.
     let weak_too = window.as_weak();
-    slint::Timer::single_shot(std::time::Duration::from_millis(100), move || {
+    slint::Timer::single_shot(Duration::from_millis(100), move || {
         let Some(window) = weak_too.upgrade() else { return };
         let send = |event| _ = window.window().dispatch_event_with_result(event);
         match &screen[..] {
@@ -773,7 +1288,7 @@ fn finish(screen: &str, window: &(impl ComponentHandle + 'static), picture: Opti
             _ => {}
         }
     });
-    slint::Timer::single_shot(std::time::Duration::from_millis(500), move || {
+    slint::Timer::single_shot(Duration::from_millis(500), move || {
         *done.borrow_mut() = Some(weak.upgrade().context("no window").and_then(|w| save(w.window(), &path)));
         _ = slint::quit_event_loop();
     });
@@ -862,6 +1377,7 @@ mod tests {
             note!(on_pause, "pause");
             note!(on_stop, "stop");
             note!(on_shrink, "shrink");
+            note!(on_mind, "mind");
             let helped = said.clone();
             window.on_help(move |way| *helped.borrow_mut() = format!("help {way:?}"));
             let chosen = said.clone();
@@ -875,13 +1391,25 @@ mod tests {
                     ("without asking", !wish.get_ask_all()),
                     ("tell", wish.get_tell()),
                     ("hear", wish.get_hear()),
+                    ("asks", wish.get_asks()),
+                    ("no corner", !wish.get_corner()),
+                    ("corner sound", wish.get_corner_sound()),
+                    ("not in games", !wish.get_corner_games()),
+                    ("friends choose", wish.get_choose()),
                     ("start", wish.get_start()),
                     ("updates", wish.get_updates()),
                     ("quits", !wish.get_tray()),
+                    ("goes on when away", !wish.get_away()),
+                    ("forgets everything new", !wish.get_remember()),
+                    ("usually silent", !wish.get_usual_sound()),
+                    ("no board", !wish.get_board()),
+                    ("friends play nothing", !wish.get_friends_play()),
+                    ("deaf", !wish.get_hear_board()),
                     ("updates off", !wish.get_updates() && wish.get_tab() == 5),
                 ];
                 let one = [
                     ("upload", wish.get_upload()),
+                    ("usual", wish.get_usual_quality()),
                     ("voice", wish.get_voice()),
                     ("theme", wish.get_theme()),
                     ("language", wish.get_language()),
@@ -892,16 +1420,19 @@ mod tests {
             });
             note_listening(&window, &said);
             note_friends(&window, &said);
+            note_two(&window, &said);
+            note_sounds(&window, &said);
             // Some answers wait until they can have been meant.
             for _ in 0..8 {
                 targets(&window);
-                i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(100));
+                i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(100));
             }
             let watched = said.clone();
             window.on_watch(move |name| *watched.borrow_mut() = format!("watch {name}"));
             let before =
                 (window.get_page(), window.get_chosen(), window.get_friends_only(), window.get_sound(), window.get_copied());
             let (asks, sure) = (window.get_ask(), window.get_sure());
+            let (view, friends) = (window.global::<Board>().get_view(), window.global::<Board>().get_friends_play());
             let place = |window: &MainWindow| (window.global::<Wish>().get_tab(), window.global::<Wish>().get_search());
             let was = place(&window);
             act(&window, time);
@@ -930,6 +1461,13 @@ mod tests {
             if before.4 != after.4 {
                 *said.borrow_mut() = "copied".into();
             }
+            let board = window.global::<Board>();
+            if board.get_view() != view {
+                *said.borrow_mut() = format!("view {:?}", board.get_view());
+            }
+            if board.get_friends_play() != friends {
+                *said.borrow_mut() = format!("friends play {}", board.get_friends_play());
+            }
             done.push(said.take());
         }
         done
@@ -945,8 +1483,62 @@ mod tests {
         window.global::<Wish>().on_look(move || *look.borrow_mut() = "look".into());
         let outside = said.clone();
         window.global::<Wish>().on_look_outside(move || *outside.borrow_mut() = "look outside".into());
+        let (one, all, undo) = (said.clone(), said.clone(), said.clone());
+        window.global::<Wish>().on_forget(move |row| *one.borrow_mut() = format!("forget {row}"));
+        window.global::<Wish>().on_forget_all(move || *all.borrow_mut() = "forget all".into());
+        window.global::<Wish>().on_undo_forgetting(move || *undo.borrow_mut() = "undo".into());
+        let (choose, back) = (said.clone(), said.clone());
+        window.global::<Wish>().on_choose_gif(move || *choose.borrow_mut() = "choose a GIF".into());
+        window.global::<Wish>().on_usual_gif(move || *back.borrow_mut() = "usual GIF".into());
+        let usual = said.clone();
+        window.on_as_usual(move || *usual.borrow_mut() = "as usual".into());
         let said = said.clone();
         window.global::<Wish>().on_listen(move |which| *said.borrow_mut() = format!("listen {which:?}"));
+    }
+
+    fn note_two(window: &MainWindow, said: &Rc<RefCell<String>>) {
+        let both = window.global::<Both>();
+        let (begin, add, turn) = (said.clone(), said.clone(), said.clone());
+        both.on_begin(move |on| *begin.borrow_mut() = format!("adding {on}"));
+        both.on_add(move |place| *add.borrow_mut() = format!("second {place}"));
+        both.on_turn(move || *turn.borrow_mut() = "turn".into());
+        let (swap, take, choose) = (said.clone(), said.clone(), said.clone());
+        both.on_swap(move || *swap.borrow_mut() = "swap".into());
+        both.on_take_away(move || *take.borrow_mut() = "take away".into());
+        let weak = window.as_weak();
+        both.on_let_choose(move || {
+            *choose.borrow_mut() = format!("choose {}", weak.unwrap().global::<Both>().get_choose());
+        });
+    }
+
+    fn note_sounds(window: &MainWindow, said: &Rc<RefCell<String>>) {
+        let (board, maker) = (window.global::<Board>(), window.global::<Maker>());
+        macro_rules! note {
+            ($($of:ident.$on:ident($($arg:ident),*) => $what:expr;)*) => {
+                $({ let said = said.clone(); $of.$on(move |$($arg),*| *said.borrow_mut() = $what.to_string()); })*
+            };
+        }
+        note! {
+            board.on_acted() => "acted";
+            board.on_play(id) => format!("play {id}");
+            board.on_turn_deaf() => "turn deaf";
+            board.on_add() => "add a sound";
+            board.on_bring_back() => "bring back";
+            board.on_let_hear(id, on) => format!("hears {id}: {on}");
+            board.on_let_play(id, on) => format!("plays {id}: {on}");
+            board.on_try(id) => format!("try {id}");
+            board.on_allow(id, yes) => format!("allow {id}: {yes}");
+            board.on_undo(id) => format!("undo {id}");
+            board.on_throw_away(id) => format!("throw away {id}");
+            board.on_set_keys(id) => format!("set keys {id}");
+            board.on_no_keys(id) => format!("no keys {id}");
+            maker.on_choose() => "choose a sound";
+            maker.on_listen() => "listen to it";
+            maker.on_add() => "add it";
+            maker.on_again() => "again";
+            maker.on_set_keys() => "set its keys";
+            maker.on_back() => "back";
+        }
     }
 
     fn note_friends(window: &MainWindow, said: &Rc<RefCell<String>>) {
@@ -965,6 +1557,7 @@ mod tests {
             on_call_them() => "call";
             on_rename() => "rename";
             on_ask_changed() => "ask";
+            on_may_ask_changed() => "may ask";
             on_forget() => "forget";
         }
         let (one, all) = (said.clone(), said.clone());
@@ -978,7 +1571,10 @@ mod tests {
         window.on_go_apart(move || *apart.borrow_mut() = "apart".into());
         let (door, check, way) = (said.clone(), said.clone(), said.clone());
         window.global::<Gate>().on_open(move || *door.borrow_mut() = "open door".into());
-        window.on_check(move || *check.borrow_mut() = "check".into());
+        window.on_answer(move |id, yes| *check.borrow_mut() = format!("{id}: {yes}"));
+        let (ask, offer) = (said.clone(), said.clone());
+        window.on_ask_friend(move |name| *ask.borrow_mut() = format!("ask {name}"));
+        window.on_offered(move |on| *offer.borrow_mut() = format!("offered {on}"));
         window.on_copy_way(move |row| *way.borrow_mut() = format!("copy way {row}"));
     }
 
@@ -1036,12 +1632,45 @@ mod tests {
         has(&space("pair-number", 8), &["page Home", "same false", "same true"]);
         has(&enter("pair-name", 8), &["call"]);
         has(&enter("pair-done", 8), &["page Home"]);
-        has(&space("friend", 12), &["page Home", "ask"]);
+        has(&space("friend", 12), &["page Home", "ask", "may ask"]);
         has(&enter("friend-forget", 12), &["forget"]);
         let picker =
             ["page Home", "chosen 1", "chosen 2", "chosen 3", "chosen 4", "chosen 5", "friends only false", "sound false", "go"];
-        has(&enter("picker", 20), &picker);
+        has(&enter("picker", 24), &picker);
+        has(&space("picker", 24), &["friends play false"]);
+        has(&enter("picker", 20), &["adding true"]);
+        // The second one is on show first only with its own button, and with a click it cannot be the first.
+        let two = enter("picker-two", 26);
+        has(&two, &["chosen 2", "chosen 5", "turn", "second -1", "go"]);
+        assert!(!two.contains(&"chosen 1".into()));
+        let adding = enter("picker-adding", 26);
+        has(&adding, &["second 1", "second 5", "adding false"]);
+        assert!(!adding.iter().any(|s| s == "go" || s == "second 0" || s.starts_with("chosen")), "{adding:?}");
+        // What is shared already cannot be added.
+        let more = enter("picker-more", 26);
+        has(&more, &["chosen 2", "go"]);
+        assert!(!more.contains(&"chosen 0".into()));
+        has(&enter("sharing-two", 26), &["swap", "take away", "pause", "page Picker", "stop"]);
+        has(&space("sharing-two", 26), &["choose true"]);
         has(&enter("crew", 20), &["page Home", "chosen 1", "go"]);
+        has(&enter("sounds-many", 28), &["play 0", "play 8", "view People", "add a sound", "turn deaf"]);
+        has(&enter("sounds-none", 24), &["add a sound", "bring back"]);
+        // One plays, so nothing but that one can be clicked.
+        let playing = enter("sounds-playing", 24);
+        has(&playing, &["acted", "play 1"]);
+        assert!(!playing.iter().any(|s| s == "play 0" || s == "play 2"), "{playing:?}");
+        let gifts = space("sounds-gifts", 40);
+        has(&gifts, &["try 10", "allow 10: false", "try 11", "allow 11: true", "allow 11: false", "undo 12", "view Code"]);
+        has(&gifts, &["hears : false", "plays : true", "hears 1: false", "plays 2: false", "plays 3: true", "turn deaf"]);
+        // Nobody says yes to what they have not heard.
+        assert!(!gifts.contains(&"allow 10: true".into()), "{gifts:?}");
+        has(&enter("sounds-add", 24), &["back", "choose a sound"]);
+        has(&enter("sounds-trim", 70), &["back", "choose a sound", "listen to it", "set its keys", "add it"]);
+        has(&enter("sounds-bring", 12), &["back", "choose a sound", "listen to it", "add it"]);
+        has(&enter("sounds-added", 6), &["back", "again"]);
+        let settings = space("now-settings-sounds", 36);
+        has(&settings, &["no board", "friends play nothing", "deaf", "add a sound"]);
+        has(&settings, &["set keys 0", "no keys 0", "throw away 0", "undo 2", "throw away 20"]);
         has(&space("crew-choose", 20), &["turn 0", "turn 1", "turn 2", "turn 4", "go"]);
         // Mika's PC is off.
         assert!(!space("crew-choose", 20).contains(&"turn 3".into()));
@@ -1054,22 +1683,39 @@ mod tests {
         // Nobody is chosen there.
         assert!(!enter("crew-shut-choose", 30).contains(&"go".into()));
         has(&space("crew-unasked", 20), &["sure true"]);
-        has(&enter("crew-watched", 20), &["copy way 0", "copy way 1", "check"]);
+        has(&enter("crew-watched", 20), &["copy way 0", "copy way 1"]);
         has(&space("pair-hello", 20), &["invite"]);
         has(&space("pair-hello-some", 20), &["turn 0", "turn 4"]);
-        has(&enter("sharing", 10), &["copied", "shrink", "pause", "page Picker", "stop"]);
+        has(&enter("sharing", 22), &["copied", "shrink", "pause", "page Picker", "stop"]);
         has(&enter("now-home", 6), &["page Settings"]);
         // Of several that belong together, Tab only gets to one, see below.
         has(&space("now-settings", 9), &["page Home", "start", "quits"]);
-        has(&space("now-settings-sharing", 9), &["visible"]);
-        has(&space("now-settings-friends", 9), &["without asking", "tell", "hear"]);
-        has(&space("now-settings-shortcuts", 9), &["listen Pause", "listen Open", "without Open", "listen Mute"]);
+        has(&space("now-settings-pause", 9), &["goes on when away", "choose a GIF", "listen Pause"]);
+        has(&space("now-settings-gif", 9), &["usual GIF"]);
+        has(&space("sharing", 22), &["mind"]);
+        has(&space("now-settings-sharing", 34), &["visible", "friends choose", "forgets everything new", "usually silent"]);
+        has(&space("now-settings-known", 9), &["forget 0", "forget 2"]);
+        has(&space("now-settings-forgets", 9), &["undo"]);
+        has(&enter("now-last", 26), &["as usual"]);
+        has(&enter("now-usual", 26), &["as usual"]);
+        has(
+            &space("now-settings-friends", 13),
+            &["without asking", "tell", "hear", "asks", "no corner", "corner sound", "not in games"],
+        );
+        has(&space("now-settings-shortcuts", 11), &["listen Pause", "listen Swap", "listen Open", "without Open", "listen Mute"]);
         has(&space("now-settings-connection", 9), &["private"]);
         has(&space("now-settings-about", 9), &["updates off", "page Update", "visit Beam"]);
         // What was found works right there, and nothing else is on the page.
         has(&space("now-settings-found", 9), &["visible", "tell", "hear"]);
         assert!(!space("now-settings-found", 9).contains(&"start".to_string()));
         has(&space("now-settings-nothing", 9), &["tab 0"]);
+        has(&enter("home-asks", 20), &["ask Anna", "ask Oliver-Alexander-from-climbing", "watch Sana", "watch Mika"]);
+        assert!(!enter("home-asks", 16).contains(&"ask Ben".to_string()), "too soon");
+        has(&space("home-asked", 12), &["Show Ben: false", "Show Ben: true", "Show Anna: true"]);
+        has(&enter("home-offer", 12), &["offered false", "offered true"]);
+        has(&space("sharing-asked", 24), &["Join Ben: false", "Join Ben: true"]);
+        has(&space("sharing-asked-guest", 24), &["Guest : false", "Guest : true"]);
+        has(&enter("picker-only", 26), &["go"]);
         has(&enter("home-newer", 8), &["page Update"]);
         has(&enter("home-old", 8), &["page Update"]);
         has(&enter("update-private", 4), &["look outside", "page Home"]);
@@ -1103,8 +1749,8 @@ mod tests {
         // Everything there is can be clicked on its tab, down to the last of several.
         for (screen, wanted) in [
             ("now-settings", vec!["theme 1", "theme 2", "language 4", "start", "quits"]),
-            ("now-settings-sharing", vec!["upload 6", "voice 8", "visible"]),
-            ("now-settings-friends", vec!["without asking", "tell", "hear"]),
+            ("now-settings-sharing", vec!["upload 6", "voice 8", "visible", "usual 3", "usually silent"]),
+            ("now-settings-friends", vec!["without asking", "tell", "hear", "asks", "no corner", "corner sound", "not in games"]),
             ("now-settings-shortcuts", vec!["listen Pause", "without Open"]),
             ("now-settings-connection", vec!["private"]),
             ("now-settings-about", vec!["updates off", "page Update", "visit Beam"]),
@@ -1121,7 +1767,7 @@ mod tests {
         started(window.window(), 920.0, 660.0);
         let wish = window.global::<Wish>();
         let at = |tab: i32, search: &str| assert_eq!((wish.get_tab(), wish.get_search().as_str()), (tab, search));
-        let settle = || i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(20));
+        let settle = || i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
         let key = |key: Key| {
             press(window.window(), key);
             settle();
@@ -1195,16 +1841,36 @@ mod tests {
     }
 
     #[test]
+    fn everything_is_forgotten_only_with_a_second_click() {
+        init_no_event_loop();
+        let window = main_window("now-settings-known", Motion::Never).unwrap();
+        started(window.window(), 920.0, 900.0);
+        let said = Rc::new(RefCell::new(String::new()));
+        note_listening(&window, &said);
+        let press = |name: &str| {
+            let all = targets(&window);
+            click(window.window(), all.iter().rfind(|(n, _)| n == name).unwrap_or_else(|| panic!("no {name}")).1);
+        };
+        press("Forget all");
+        assert_eq!(said.take(), "");
+        press("Keep them");
+        assert!(!targets(&window).iter().any(|(name, _)| name == "Keep them"));
+        press("Forget all");
+        press("Forget all");
+        assert_eq!(said.take(), "forget all");
+    }
+
+    #[test]
     fn a_long_tab_can_be_pulled_along() {
         init_no_event_loop();
         let window = main_window("now-settings-sharing", Motion::Never).unwrap();
         started(window.window(), 920.0, 600.0);
-        let place = || middle(&window, "Upload limit: 80 Mbps").y;
+        let place = || middle(&window, "My usual sound and quality: Best motion").y;
         let (before, button) = (place(), PointerEventButton::Left);
         let at = |y| LogicalPosition::new(914.0, y);
         window.window().dispatch_event(WindowEvent::PointerMoved { position: at(200.0) });
         window.window().dispatch_event(WindowEvent::PointerPressed { position: at(200.0), button });
-        for y in [220.0, 240.0, 500.0] {
+        for y in [210.0, 220.0, 235.0] {
             window.window().dispatch_event(WindowEvent::PointerMoved { position: at(y) });
         }
         assert!(place() < before - 60.0, "{before} {}", place());
@@ -1225,11 +1891,11 @@ mod tests {
             chosen.borrow_mut().push(if some { 'c' } else { 'a' });
             // As in the app, it counts only a moment later.
             let weak = weak.clone();
-            slint::Timer::single_shot(std::time::Duration::from_millis(10), move || {
+            slint::Timer::single_shot(Duration::from_millis(10), move || {
                 weak.unwrap().global::<Hello>().set_everyone(!some);
             });
         });
-        let settle = || i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(20));
+        let settle = || i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
         let key = |key: Key| {
             press(window.window(), key);
             settle();
@@ -1301,7 +1967,7 @@ mod tests {
         let answers = |key: Key, tabs: usize, ready: bool| {
             let window = QuestionWindow::new().unwrap();
             window.set_ready(ready);
-            started(window.window(), 400.0, 420.0);
+            started(window.window(), 356.0, 320.0);
             let said = Rc::new(RefCell::new(Vec::new()));
             let answered = said.clone();
             window.on_answer(move |yes| answered.borrow_mut().push(yes));
@@ -1338,7 +2004,12 @@ mod tests {
     #[test]
     fn the_controls_over_the_video_work_with_the_mouse() {
         init_no_event_loop();
-        for (screen, width, all) in [("controls", 1360.0, 7), ("controls-small", 480.0, 4)] {
+        for (screen, width, all) in [
+            ("controls", 1360.0, 7),
+            ("controls-small", 480.0, 4),
+            ("controls-two", 1360.0, 10),
+            ("controls-two-narrow", 720.0, 8),
+        ] {
             let window = controls_window(screen).unwrap();
             started(window.window(), width, 128.0);
             let said = Rc::new(RefCell::new(Vec::new()));
@@ -1347,6 +2018,9 @@ mod tests {
             window.on_fullscreen(move || full.borrow_mut().push("full"));
             window.on_leave(move || left.borrow_mut().push("left"));
             window.on_mini(move || mini.borrow_mut().push("mini"));
+            let (picked, other) = (said.clone(), said.clone());
+            window.global::<Both>().on_pick(move |n| picked.borrow_mut().push(["follow", "one", "two"][n as usize]));
+            window.global::<Both>().on_pick_other(move || other.borrow_mut().push("other"));
             window.set_volume(1.0);
             let state = || (window.get_muted(), window.get_show_figures(), window.get_on_top());
             let mut count = 0;
@@ -1364,6 +2038,10 @@ mod tests {
                     "Mini player" | "Normal window" => assert!(said.contains(&"mini")),
                     "Full screen" => assert!(said.contains(&"full")),
                     "Stop watching" => assert!(said.contains(&"left")),
+                    "Sam's pick" => assert!(said.contains(&"follow")),
+                    "Glider" => assert!(said.contains(&"one")),
+                    "Browser" => assert!(said.contains(&"two")),
+                    "See Browser" => assert!(said.contains(&"other")),
                     other => panic!("{other} is not tried here"),
                 }
                 count += 1;
@@ -1382,7 +2060,7 @@ mod tests {
         let said = Rc::new(RefCell::new(Vec::new()));
         let window = QuestionWindow::new().unwrap();
         window.set_ready(true);
-        started(window.window(), 400.0, 420.0);
+        started(window.window(), 356.0, 320.0);
         let answered = said.clone();
         window.on_answer(move |yes| answered.borrow_mut().push(if yes { "in" } else { "out" }));
         targets(&window).into_iter().for_each(|(_, place)| click(window.window(), place));
@@ -1394,6 +2072,106 @@ mod tests {
         bar.on_expand(move || expand.borrow_mut().push("expand"));
         targets(&bar).into_iter().for_each(|(_, place)| click(bar.window(), place));
         assert_eq!(said.take(), ["out", "in", "pause", "stop", "expand"]);
+        let bar = bar_window("bar-two").unwrap();
+        started(bar.window(), 404.0, 48.0);
+        let swap = said.clone();
+        bar.global::<Both>().on_swap(move || swap.borrow_mut().push("swap"));
+        let swaps: Vec<_> = targets(&bar).into_iter().filter(|(name, _)| name == "Swap").collect();
+        assert_eq!(swaps.len(), 1);
+        click(bar.window(), swaps[0].1);
+        assert_eq!(said.take(), ["swap"]);
+    }
+
+    #[test]
+    fn two_clicks_on_the_second_thing_do_not_show_it() {
+        init_no_event_loop();
+        let window = main_window("picker-adding", Motion::Never).unwrap();
+        started(window.window(), 920.0, 660.0);
+        let said = Rc::new(RefCell::new(Vec::new()));
+        let (go, weak, added) = (said.clone(), window.as_weak(), said.clone());
+        window.on_go(move || go.borrow_mut().push("go".to_string()));
+        window.global::<Both>().on_add(move |place| {
+            added.borrow_mut().push(format!("second {place}"));
+            let window = weak.unwrap();
+            let both = window.global::<Both>();
+            both.set_second(place);
+            both.set_next(Part { name: "Browser".into(), ..Default::default() });
+            both.set_adding(false);
+        });
+        let place = targets(&window).into_iter().find(|(name, _)| name.starts_with("Cabins")).unwrap().1;
+        (0..2).for_each(|_| click(window.window(), place));
+        assert_eq!((said.take(), window.get_chosen()), (vec!["second 1".to_string()], 0));
+    }
+
+    #[test]
+    fn a_soundboard_that_is_off_is_nowhere() {
+        init_no_event_loop();
+        let sounds = |root: &dyn Fn() -> Vec<(String, LogicalPosition)>| {
+            root().into_iter().filter(|(name, _)| name.contains("ound") || name.starts_with("Play ")).count()
+        };
+        let main = main_window("sounds-playing", Motion::Never).unwrap();
+        started(main.window(), 920.0, 660.0);
+        let bar = bar_window("bar-sounds").unwrap();
+        started(bar.window(), 360.0, 400.0);
+        let controls = controls_window("controls-sounds").unwrap();
+        started(controls.window(), 1360.0, 400.0);
+        let all =
+            [&|| targets(&main) as Vec<(String, LogicalPosition)>, &|| targets(&bar) as Vec<(String, LogicalPosition)>, &|| {
+                targets(&controls) as Vec<(String, LogicalPosition)>
+            }] as [&dyn Fn() -> Vec<(String, LogicalPosition)>; 3];
+        assert!(all.iter().all(|w| sounds(w) > 1));
+        let (high, grown) = (bar.get_high(), controls.get_high());
+        for board in [main.global::<Board>(), bar.global::<Board>(), controls.global::<Board>()] {
+            board.set_on(false);
+        }
+        assert_eq!(all.map(sounds), [0; 3]);
+        assert!(bar.get_high() < high && controls.get_high() < grown);
+    }
+
+    #[test]
+    fn the_sounds_work_with_the_mouse_over_a_video_and_below_the_small_bar() {
+        init_no_event_loop();
+        let bar = bar_window("bar-sounds").unwrap();
+        started(bar.window(), 360.0, bar.get_high());
+        let controls = controls_window("controls-sounds").unwrap();
+        started(controls.window(), 1360.0, 720.0);
+        let said = Rc::new(RefCell::new(Vec::new()));
+        let note = |board: Board| {
+            let (play, deaf) = (said.clone(), said.clone());
+            board.on_play(move |id| play.borrow_mut().push(format!("play {id}")));
+            board.on_turn_deaf(move || deaf.borrow_mut().push("deaf".into()));
+        };
+        note(bar.global::<Board>());
+        note(controls.global::<Board>());
+        let (all, bring) = (said.clone(), said.clone());
+        bar.on_sounds(move || all.borrow_mut().push("all".into()));
+        controls.on_bring(move || bring.borrow_mut().push("bring".into()));
+        // While one plays, that one can be ended, and the others wait.
+        let click_all = |window: &Window, all: Vec<(String, LogicalPosition)>| {
+            let mine = all.into_iter().filter(|(name, _)| {
+                ["Play", "End", "Mute for", "Mute the", "Bring", "2 new"].iter().any(|start| name.starts_with(start))
+            });
+            mine.for_each(|(_, place)| click(window, place));
+        };
+        click_all(bar.window(), targets(&bar));
+        let heard = said.take();
+        assert!(heard.starts_with(&["deaf".to_string()]) && heard.ends_with(&["all".to_string()]), "{heard:?}");
+        assert!(heard.contains(&"play 1".into()) && !heard.contains(&"play 0".into()), "{heard:?}");
+        bar.global::<Board>().set_rests(false);
+        click_all(bar.window(), targets(&bar));
+        let heard = said.take();
+        (0..8).for_each(|id| assert!(heard.contains(&format!("play {id}")), "{heard:?}"));
+        controls.global::<Board>().set_rests(false);
+        click_all(controls.window(), targets(&controls));
+        let heard = said.take();
+        // Anna plays number 1, so nobody else ends it.
+        assert_eq!(heard, ["deaf", "bring", "play 0", "play 2", "play 3"]);
+        // The button in the row opens and closes them.
+        for open in [false, true] {
+            let place = targets(&controls).into_iter().find(|(name, _)| name == "Sounds").unwrap().1;
+            click(controls.window(), place);
+            assert_eq!(controls.get_tray(), open);
+        }
     }
 
     fn check_controls(screen: &str, root: &impl ElementRoot) {
@@ -1419,8 +2197,8 @@ mod tests {
         init_no_event_loop();
         for screen in SCREENS {
             match screen {
-                "bar" | "bar-paused" | "bar-news" => check_controls(screen, &BarWindow::new().unwrap()),
-                "question" | "question-friend" | "question-all" | "question-owner" => {
+                s if s.starts_with("bar") => check_controls(s, &bar_window(s).unwrap()),
+                "question" | "question-friend" | "question-show" | "question-owner" | "question-test" | "question-runs" => {
                     check_controls(screen, &QuestionWindow::new().unwrap())
                 }
                 "watching-plain" | "watching-trouble" => continue,

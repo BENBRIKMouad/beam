@@ -26,18 +26,78 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
   proves it with the secret of your pairing. Whoever else has the code cannot, and learns nothing about whom you are paired with. A friend with
   a version before 0.3 is asked about like everyone else.
 - Removing a friend throws them out at once if you are sharing.
+- The app stays connected to paired friends whose app is open, too. Their card then shows the ping, and whether the way is direct.
 - Friends who join more than a day after you started may not find the share. Then start it again.
+
+### Asking a friend to share
+
+- Switch on **Friends can ask to see my screen**, in the settings under Friends. It is off at first. The page of each friend has a switch of its own. They are not told when you
+  switch it off, and their questions then seem to stay without an answer.
+- Click **Ask to share** on the card of a friend who has beam open. They see who asks and pick what to show, and nothing is ever shared by itself.
+- You get into that share without another question. This counts for you and for that share only.
+- You can ask three times in a row, 15 seconds apart, and at most 3 times in 15 minutes, 6 in an hour and 9 in 8 hours. A yes starts the count anew. After a
+  "Not now" you wait until the 15 minutes are over.
+- The question stands in the corner of the screen for 15 seconds, and waits in beam for the rest of the 15 minutes. That corner is also for friends who want to join or to test
+  the connection, and those have a minute.
+- The settings can switch the window in the corner off, let it ring, or keep it away during full-screen games. A few games hide it in any case.
+
+### Testing the connection to a friend
+
+- The page of a paired friend has **Test the speed**. They are asked each time. It takes ten seconds and up to 80 MB, and both of you can stop it.
+- It says what gets through to them: 4K, 1440p or 1080p, and how many pictures a second. That is for one viewer. The result stays until beam closes.
+- The test looks for the speed bit by bit and never goes above 80 Mbps. Over a public relay it stays below 8 Mbps.
+- There is no test while one of you shares or watches. If a share begins, the test stops.
+- In private mode it works with friends in your Tailscale, once beam knows who they are there.
+
+### Sound and quality that come back
+
+- beam keeps the sound and quality you last shared each program with, by the name of the program. It never keeps what a window was called, or who may join.
+- **My usual sound and quality**, in the settings under Sharing, is for everything else. Only you change it.
+- The same page lists what is remembered. Forget one, or all of them, or switch it off. While it is off, nothing is used and nothing is added.
+- **Share something else** goes on with the sound and quality of the share that runs.
+
+### Two things at once
+
+- Pick one thing, then **Add a second thing**. Friends see the first one. The other waits, and nobody can tell what it is or that it is there.
+- <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd> swaps them, also from inside a game. So do the page of the share and the small bar. You can choose other keys in the settings.
+- Friends hear only what they see. The sound follows the picture.
+- If the thing on show closes, friends see the other one at once, and beam tells you. So take only things that friends may see.
+- **Friends can choose** is off at first. Switch it on in the settings under Sharing, or on the page of one share. Each friend then sees the names of both programs, but never what their
+  windows are called, and picks one there or with <kbd>C</kbd>. Swapping does not move a friend who picked. They can go back to following you.
+- Your PC makes two pictures only while friends look at different things. If that is too much for it, the picture that fewer friends watch gets simpler, and beam says so.
+- The command `beam` shares one thing. It can watch a share of two.
 
 ### Sound
 
 - Sharing a monitor sends everything you hear except Discord, so that friends do not hear themselves. The app can leave out another voice app instead.
 - Sharing a window sends the sound of its program and of the programs it started.
 - Apps from the Microsoft Store may stay silent when shared as a window.
-- Sharing both ways at once makes an echo. One of you should mute the other, or share without sound.
+- beam leaves out what it plays itself, so sharing both ways at once should make no echo. If you still hear one, one of you should mute the other.
+
+### The soundboard
+
+- The sounds are on the page of a share, in the small bar, and for friends in the controls over the video. Four come with beam. **+** adds your own: drag a file in, and pick up to ten
+  seconds of it. All of them are brought to about the same volume.
+- Everyone who watches hears a sound, whatever you share, even a window without sound. Friends who are only in a voice call with you do not.
+- One sound plays at a time. After it, whoever played it waits four seconds. During a pause nothing plays. One more click, or the same keys again, ends your own sound, and you can end those of
+  others.
+- Sounds have no keys at first. Set some in the settings under Sharing. They work in every program, but only while you share.
+- **Friends and volume** (the button with the sliders) says who hears the sounds, who can play them, and what was played. Paired friends can play from the start. Switch that off in the
+  settings, or for one share when you choose what to share. Whoever came with a code can only play once you let them, for that share.
+- Friends can bring sounds of their own. Nothing pops up: a new one waits until you listen to it, which only you hear, and click **Allow**. It becomes a button for that friend only.
+  Your yes stays until you take it back in the settings. If the file changes, beam asks again.
+- When a friend plays something, everyone who watches reads the name that you gave this friend.
+- Whoever watches has a volume of their own for the sounds, apart from the game, and can mute them.
+- Switched off in the settings, the soundboard is gone for everybody at once. The command `beam` has none, but it hears that of others.
 
 ### Pausing, and games in full screen
 
-- <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd> (the left Alt key) pauses, also from inside a game. Viewers hear nothing and get a black picture.
+- <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd> (the left Alt key) pauses, also from inside a game. Viewers hear nothing and see a GIF that says who paused.
+- beam pauses by itself while the PC is locked or asleep, or while somebody else uses Windows. Viewers read that you are away for a moment. If you are back within
+  an hour, it goes on by itself. After a longer time you click once. A pause you made yourself always stays until you end it.
+- Switch that off in the settings under Sharing, on the page of one share for that share only, or with `--no-away`. Then viewers keep hearing the PC.
+- The GIF can be your own, up to 8 MB and 2000 pixels wide or high. Everyone who watches gets the file when they join, because a PC that sleeps cannot send it any more.
+  A friend with a version before this one still sees black.
 - Over a borderless game, beam's bar and questions show, and the game keeps the keyboard.
 - Over a game in *exclusive* full screen, Windows shows nothing else. The shortcuts still work. If somebody wants to watch, beam rings, and shows the
   question once you leave the game. Let your friends in before you play, or pair with them.
@@ -50,7 +110,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 - beam says whether a connection is direct. Finding a direct way can take about six seconds, and some offices and mobile carriers do not allow one. Then a public relay
   is used. It cannot read anything, but it is slow: about 10 small pictures per second.
 - Two ways out: [Tailscale](https://tailscale.com) on both PCs, which beam finds by itself once one of you shares their PC with the other, or your own iroh relay.
-- Watchers whose connection drops return by themselves within a minute.
+- Watchers whose connection drops return by themselves within a minute. If the other PC was locked or went to sleep before, they wait for up to an hour.
 
 ### Private mode
 
@@ -96,6 +156,8 @@ y
 | share without sound | `beam --no-audio` |
 | say how many friends you expect (4 if you do not) | `beam --max-viewers 2` |
 | let everyone with the code in, without being asked | `beam --no-ask` |
+| go on while the PC is locked | `beam --no-away` |
+| show your own GIF during a pause | `beam --gif cat.gif` |
 | use no public server at all | `beam --private` |
 | use your own [iroh relay](https://docs.iroh.computer/) | `--relay URL`, on both sides |
 | pair with a friend, once | `beam --pair` |
@@ -132,9 +194,13 @@ For this, beam gives the decoder the right to read `beam.exe` and the FFmpeg fil
 
 ### What is stored, and who is contacted
 
-- beam keeps a few small files in `%LOCALAPPDATA%\beam`.
+- beam keeps a few small files in `%LOCALAPPDATA%\beam`. Among them are the names of programs with a sound or quality of their own, unless you switch that off,
+  and a copy of your GIF. In `sounds` are your sounds, and those from friends that wait or that you allowed.
+- **Sounds from friends** arrive as plain sound, never as the file they came from. The locked-down decoder opens them, and beam then makes them anew before anyone else gets them.
 - **Pairing** gives the two PCs a secret that is never sent. The keys made from it change every day, so the public servers do not recognise you by them.
   Windows encrypts the secret for your user, which does not stop programs you run yourself. If a friend's PC is lost or infected, remove that friend.
+- **Paired friends with the app open stay connected to each other**, also while nobody shares. That is how the ping, the questions and the news of a share get through. The
+  public servers see the address of your PC for as long as beam is open, and friends can tell that it is. In private mode this goes over Tailscale only.
 - **Telling friends that you share** is off until you switch it on, and so is hearing of it. Only paired friends can reach you for it. The public servers see the address of that PC,
   but not whose it is.
 - **Looking for new versions** happens only if you agree. The app then asks GitHub when it starts and once a day, and GitHub sees your IP address. Nothing is

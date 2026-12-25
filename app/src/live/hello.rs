@@ -36,12 +36,12 @@ fn short(name: &str) -> String {
     if first.chars().count() > SHORT { first.chars().take(SHORT - 1).chain(['…']).collect() } else { first.into() }
 }
 
-fn letter(name: &str) -> String {
+pub(super) fn letter(name: &str) -> String {
     name.chars().find(|c| c.is_alphanumeric()).map_or("?".into(), |c| c.to_uppercase().collect())
 }
 
 /// The same for somebody each time.
-fn hue(id: &str) -> i32 {
+pub(super) fn hue(id: &str) -> i32 {
     id.bytes().map(i32::from).sum::<i32>() % 6
 }
 
@@ -173,12 +173,12 @@ impl App {
     }
 
     pub(super) fn whom(&self) -> Whom {
-        self.choices.borrow().settings.hello.clone()
+        self.settings.borrow().hello.clone()
     }
 
     fn say_hello_to(&self, whom: Whom) {
-        self.choices.borrow_mut().settings.hello = whom;
-        _ = self.choices.borrow().save();
+        self.settings.borrow_mut().hello = whom;
+        _ = self.settings.borrow().save();
         self.show_people();
     }
 
@@ -199,10 +199,14 @@ impl App {
         self.eyes.stop();
         if page == Page::Picker && !self.window.get_instead() {
             self.window.set_apart(false);
-            if self.is_private() {
-                self.window.set_friends_only(false);
-            }
-            self.window.set_people(self.choices.borrow().people as i32);
+            // Nobody is taken over from the last share. But whoever asked is chosen.
+            let only = self.only.borrow().clone();
+            self.window.set_friends_only(only.is_some());
+            self.window.set_only_them(only.is_some());
+            let (name, asked) = only.unwrap_or_default();
+            self.window.set_only(name.into());
+            self.window.set_only_asked(asked);
+            self.window.set_people(PEOPLE);
         }
         if !matches!(page, Page::Picker | Page::Pair) || page == Page::Picker && self.window.get_instead() {
             return;
@@ -235,10 +239,9 @@ impl App {
 
     /// This one share goes without private mode, as they chose.
     pub(super) fn go_apart(&self) {
-        let friends = self.window.get_friends().row_count() > 0;
         self.window.set_apart(true);
-        self.window.set_people(self.choices.borrow().people as i32);
-        self.window.set_friends_only(friends && self.choices.borrow().friends);
+        self.window.set_people(PEOPLE);
+        self.window.set_friends_only(false);
     }
 
     /// Finds out who there is, which can take a moment.
@@ -320,7 +323,10 @@ impl App {
         for (row, watcher) in rows.iter_mut().zip(watchers) {
             let owner = watcher.viewer.from.and_then(|ip| self.owner(ip));
             row.letter = letter(&row.name).into();
-            row.about = say.invoke_watches(row.delay.clone());
+            row.about = match share.state.parts[watcher.sees].as_ref().filter(|_| watcher.picked) {
+                Some(part) => say.invoke_sees(part.name.as_str().into(), row.delay.clone()),
+                None => say.invoke_watches(row.delay.clone()),
+            };
             if let Some(owner) = owner {
                 (row.hue, row.mine) = (hue(&owner.id), owner.mine);
                 there.insert(owner.id);
@@ -362,17 +368,6 @@ impl App {
             let id = format!("p{id}").into();
             rows.push(Viewer { id, name, letter, mine, hue, about: say.invoke_not_here(), is: Is::Away, ..Default::default() });
         }
-    }
-
-    /// Puts the question about somebody where it cannot be missed.
-    pub(super) fn check(&self) {
-        let share = self.share.borrow();
-        let Some(asking) = share.as_ref().and_then(|s| s.asking.as_ref()).filter(|a| a.seen.is_some()) else { return };
-        let Some(handle) = native::handle(asking.window.window()) else { return };
-        let (here, all) = (self.window.window().position(), self.window.window().size());
-        let own = asking.window.window().size();
-        let middle = |at: i32, all: u32, own: u32| at + (all as i32 - own as i32) / 2;
-        native::move_to(handle, (middle(here.x, all.width, own.width), middle(here.y, all.height, own.height)));
     }
 }
 

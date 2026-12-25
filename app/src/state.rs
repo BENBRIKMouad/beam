@@ -1,7 +1,7 @@
 //! What a share and what watching look like, worked out from what the engine tells. There is no window in here, so
 //! that all of it can be tested.
-use crate::{Notice, Trouble};
-use beam::event::{Event, Failure, Figures, Invitation, Place, Question, Unasked, Unpaired, Watcher};
+use crate::{Notice, Returned, Trouble};
+use beam::event::{Back, Event, Failure, Figures, Invitation, Offer, Place, Question, Unasked, Unpaired, Watcher};
 use beam::net::Bye;
 use beam::tailscale;
 use std::net::SocketAddr;
@@ -9,14 +9,43 @@ use std::time::{Duration, Instant};
 
 /// How long to show what only matters for a moment.
 const MOMENT: Duration = Duration::from_secs(15);
+/// The same over a video, where it is in the way.
+const BRIEF: Duration = Duration::from_secs(8);
+
+/// Something that is shared.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Part {
+    /// What it is called here, and what friends may call it.
+    pub title: String,
+    pub name: String,
+    pub id: isize,
+    pub monitor: bool,
+    /// The highest rate anyone gets.
+    pub most: u64,
+}
+
+/// What became of one of two things.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Said {
+    /// It was closed, and nobody had seen it.
+    Closed(String),
+    /// The other one was closed, so friends see this one now.
+    Shows(String),
+    /// There are fewer pictures of this one.
+    Calmer(String),
+}
 
 /// One's own share.
 pub struct Sharing {
     /// There is no picture of it before, so nobody can think that it shows already.
     pub open: bool,
-    pub what: String,
-    /// What it was before, in case the new one cannot be shared.
-    before: String,
+    /// What is in both places, and the place of what everybody sees who did not choose.
+    pub parts: [Option<Part>; 2],
+    pub shown: usize,
+    /// What was somewhere before, in case the new one cannot be shared.
+    before: Option<(usize, Option<Part>)>,
+    said: Option<(Said, Instant)>,
+    calmer: Option<String>,
     pub people: usize,
     /// Nobody new gets in with the code.
     pub shut: bool,
@@ -24,11 +53,11 @@ pub struct Sharing {
     pub question: Option<Question>,
     /// Only in private mode. One of these addresses has to go with the code, or is for the friend with this name.
     pub places: Vec<(String, Place)>,
-    /// The highest rate anyone gets.
-    pub most: u64,
     /// What stays true.
     fact: Notice,
     news: Option<(Notice, Instant)>,
+    /// How long nobody was here, what became of the pause, and when that was.
+    back: Option<(Duration, Back, Instant)>,
 }
 
 /// What has to be done about something that the engine has told.
@@ -40,19 +69,22 @@ pub enum Todo {
 }
 
 impl Sharing {
-    pub fn new(what: String, people: usize, most: u64) -> Self {
+    pub fn new(part: Part, second: Option<Part>, people: usize) -> Self {
         Self {
             open: false,
-            before: what.clone(),
-            what,
+            before: second.is_some().then_some((1, None)),
+            parts: [Some(part), second],
+            shown: 0,
+            said: None,
+            calmer: None,
             people,
             shut: false,
             paused: false,
             question: None,
             places: Vec::new(),
-            most,
             fact: Notice::None,
             news: None,
+            back: None,
         }
     }
 
@@ -84,20 +116,67 @@ impl Sharing {
                     self.news(Notice::SlowRoute);
                 }
             }
-            Event::Paused(paused) => self.paused = paused,
+            Event::Paused(paused) => (self.paused, self.back) = (paused, None),
+            Event::Away => self.back = None,
+            Event::Returned(after, back) => self.back = Some((after, back, Instant::now())),
             Event::SoundStopped(_) => self.news(Notice::NoSound),
-            Event::NotSwitched(_) => {
-                self.what = self.before.clone();
+            Event::NotSwitched(_) | Event::NotAdded(_) => {
+                if let Some((place, before)) = self.before.take() {
+                    self.parts[place] = before;
+                }
                 self.news(Notice::NotSwitched);
             }
+            Event::Swapped { to } => self.shown = self.place_of(&to).unwrap_or(self.shown),
+            Event::Closed { name, now } => {
+                if let Some(place) = self.place_of(&name) {
+                    self.parts[place] = None;
+                    if now.is_some() {
+                        self.shown = 1 - place;
+                    }
+                }
+                self.said = Some((now.map_or(Said::Closed(name), Said::Shows), Instant::now()));
+            }
+            Event::Calmer(name) => self.calmer = name,
             _ => {}
         }
         Todo::Nothing
     }
 
-    pub fn switch(&mut self, what: String, most: u64) {
-        self.before = std::mem::replace(&mut self.what, what);
-        self.most = most;
+    /// Something else is in this place, or something for the first time.
+    pub fn put(&mut self, place: usize, part: Part) {
+        self.before = Some((place, self.parts[place].replace(part)));
+    }
+
+    /// What everybody sees who did not choose, and what waits.
+    pub fn now(&self) -> Option<&Part> {
+        self.parts[self.shown].as_ref()
+    }
+
+    pub fn other(&self) -> Option<&Part> {
+        self.parts[1 - self.shown].as_ref()
+    }
+
+    fn place_of(&self, name: &str) -> Option<usize> {
+        self.parts.iter().position(|p| p.as_ref().is_some_and(|p| p.name == name))
+    }
+
+    /// What to say about two things. That one of them has fewer pictures stays true, and the rest is soon old news.
+    pub fn said(&self) -> Option<Said> {
+        let news = self.said.as_ref().filter(|(_, since)| since.elapsed() < MOMENT).map(|(said, _)| said.clone());
+        news.or_else(|| self.calmer.clone().map(Said::Calmer))
+    }
+
+    /// What became of a pause because nobody was here, and after how many minutes. For a moment, or for as long as it
+    /// waits for a click.
+    pub fn returned(&self) -> (Returned, i32) {
+        let Some((after, back, since)) = self.back else { return (Returned::None, 0) };
+        let how = match back {
+            Back::Waits => Returned::Waits,
+            _ if since.elapsed() > MOMENT => Returned::None,
+            Back::GoesOn => Returned::GoesOn,
+            Back::Stays => Returned::Stays,
+        };
+        (how, (after.as_secs_f64() / 60.0).round() as i32)
     }
 
     fn news(&mut self, notice: Notice) {
@@ -122,7 +201,6 @@ pub fn mark(watcher: &Watcher, most: u64) -> i32 {
 #[derive(Default)]
 pub struct Watching {
     pub number: String,
-    paused: bool,
     lost: bool,
     /// The largest picture so far.
     largest: (u32, u32),
@@ -134,14 +212,21 @@ pub struct Watching {
     pub echo: Option<Instant>,
     /// Until when to say what gives a false host away.
     pub doubt: Option<Instant>,
+    /// What there is to see, what to say about that, and since when.
+    pub offer: Offer,
+    offered: Option<(Line, Instant)>,
 }
 
 /// What to say over the picture.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Line {
     Doubt,
-    Paused,
     Lost,
+    /// There are two things to choose from.
+    Two,
+    /// They show something else now, or we see something else because we chose it.
+    Shows,
+    Sees,
     Slower,
     Echo,
 }
@@ -151,14 +236,32 @@ impl Watching {
         match event {
             Event::Announced { number } => self.number = number.clone(),
             Event::Watching(_) => self.over = None,
-            Event::HostPaused(paused) => self.paused = *paused,
             Event::Lost => self.lost = true,
             Event::Back => self.lost = false,
             Event::Overwhelmed => self.over = Some((Trouble::Overwhelmed, String::new())),
             Event::Tampered => self.over = Some((Trouble::Suspicious, String::new())),
             Event::Over(why) => self.over = Some(trouble(why, false)),
+            Event::Offered(offer) => {
+                let before = std::mem::replace(&mut self.offer, offer.clone());
+                let (was, is) = (before.names[before.seen()].as_ref(), offer.names[offer.seen()].as_ref());
+                let line = if offer.pick.is_some() && offer.pick != before.pick {
+                    Some(Line::Sees)
+                } else if offer.is_open() && !before.is_open() {
+                    Some(Line::Two)
+                } else {
+                    (offer.pick.is_none() && is.is_some() && was != is).then_some(Line::Shows)
+                };
+                if let Some(line) = line {
+                    self.offered = Some((line, Instant::now()));
+                }
+            }
             _ => {}
         }
+    }
+
+    /// What we see is called this.
+    pub fn sees(&self) -> &str {
+        self.offer.names[self.offer.seen()].as_deref().unwrap_or_default()
     }
 
     pub fn note(&mut self, figures: &Figures) {
@@ -167,8 +270,9 @@ impl Watching {
             return;
         }
         let shape = |s: (u32, u32)| s.0 as f64 / s.1.max(1) as f64;
-        // Something else is shared now, or their window has another shape.
-        if (shape(now) / shape(before) - 1.0).abs() > 0.03 || now.0 > before.0 {
+        // Something else is shared now, or their window has another shape. The numbers come a little later than that.
+        let other = self.offered.is_some_and(|(_, since)| since.elapsed() < Duration::from_secs(3));
+        if other || (shape(now) / shape(before) - 1.0).abs() > 0.03 || now.0 > before.0 {
             self.largest = now;
         }
         let less = (now.0 as f64 * now.1 as f64) < 0.9 * self.largest.0 as f64 * self.largest.1 as f64;
@@ -181,8 +285,8 @@ impl Watching {
             Some(Line::Doubt)
         } else if self.lost {
             Some(Line::Lost)
-        } else if self.paused {
-            Some(Line::Paused)
+        } else if let Some((line, _)) = self.offered.filter(|(_, since)| since.elapsed() < BRIEF) {
+            Some(line)
         } else if self.echo.is_some_and(|until| Instant::now() < until) {
             Some(Line::Echo)
         } else {
@@ -251,6 +355,7 @@ pub fn trouble(error: &anyhow::Error, monitor: bool) -> (Trouble, String) {
             Some(_) => trouble(why, monitor),
             None => plain(Trouble::Lost),
         },
+        Failure::NotBack => plain(Trouble::NotBack),
         Failure::Stopped => plain(Trouble::None),
         Failure::NoOwnNetwork => plain(Trouble::NoNetwork),
         Failure::TailscaleOff(_) => plain(Trouble::TailscaleOff),
@@ -300,6 +405,18 @@ mod tests {
         Question { id, friend: None, from: None, number: "123 456".into(), patience: Duration::from_secs(60) }
     }
 
+    fn part(name: &str) -> Part {
+        Part { title: format!("{name} and more"), name: name.into(), most: 10_000_000, ..Default::default() }
+    }
+
+    fn sharing(people: usize) -> Sharing {
+        Sharing::new(part("Glider"), None, people)
+    }
+
+    fn figures(width: u32, height: u32) -> Figures {
+        Figures { size: (width, height), mbps: 1.0, route: None, buffer: 0 }
+    }
+
     fn invited() -> Event {
         Event::Invitation(Invitation::Code { code: "a-b".into(), places: None })
     }
@@ -312,7 +429,7 @@ mod tests {
 
     #[test]
     fn a_share_is_not_live_before_it_is() {
-        let mut share = Sharing::new("Glider".into(), 1, 10_000_000);
+        let mut share = sharing(1);
         share.hear(Event::Open);
         share.hear(Event::NoRelay);
         assert!(!share.open);
@@ -322,7 +439,7 @@ mod tests {
 
     #[test]
     fn each_friend_gets_the_address_that_is_theirs() {
-        let mut share = Sharing::new("Glider".into(), 2, 10_000_000);
+        let mut share = sharing(2);
         let place = |port| Place { address: ([100, 101, 102, 103], port).into(), tailscale: true, network: "x".into() };
         let all = vec![("anna".into(), vec![place(1)]), ("ben".into(), vec![place(2), place(3)])];
         share.hear(Event::Invitation(Invitation::Friends(all)));
@@ -334,7 +451,7 @@ mod tests {
 
     #[test]
     fn a_question_comes_and_goes() {
-        let mut share = Sharing::new("Glider".into(), 1, 10_000_000);
+        let mut share = sharing(1);
         share.hear(invited());
         assert_eq!(share.hear(Event::Asked(question(1))), Todo::Ask);
         assert_eq!(share.question, Some(question(1)));
@@ -350,7 +467,7 @@ mod tests {
         share.hear(Event::Complete { people: 1 });
         assert!(share.shut && share.notice() == Notice::Complete);
 
-        let mut share = Sharing::new("Glider".into(), 1, 10_000_000);
+        let mut share = sharing(1);
         share.hear(invited());
         share.hear(Event::Shut { refused: 5 });
         assert!(share.shut && share.notice() == Notice::Shut);
@@ -358,7 +475,7 @@ mod tests {
 
     #[test]
     fn a_detour_that_is_too_narrow_is_explained() {
-        let mut share = Sharing::new("Glider".into(), 4, 10_000_000);
+        let mut share = sharing(4);
         share.hear(joined(1, true, 2_000_000));
         assert_eq!(share.notice(), Notice::SlowRoute);
         share.hear(Event::SoundStopped(anyhow::anyhow!("gone")));
@@ -367,16 +484,99 @@ mod tests {
 
     #[test]
     fn what_cannot_be_shared_does_not_look_shared() {
-        let mut share = Sharing::new("Glider".into(), 4, 1);
-        share.switch("Notes".into(), 2);
-        assert_eq!(share.what, "Notes");
+        let mut share = sharing(4);
+        share.put(0, part("Notes"));
+        assert_eq!(share.now(), Some(&part("Notes")));
         share.hear(Event::NotSwitched(anyhow::anyhow!("closed")));
-        assert_eq!((&share.what[..], share.notice()), ("Glider", Notice::NotSwitched));
+        assert_eq!((share.now(), share.notice()), (Some(&part("Glider")), Notice::NotSwitched));
+        // The same with a second thing, from the beginning or later.
+        let mut share = Sharing::new(part("Glider"), Some(part("Browser")), 4);
+        assert_eq!(share.other(), Some(&part("Browser")));
+        share.hear(Event::NotAdded(anyhow::anyhow!("closed")));
+        assert_eq!((share.now(), share.other()), (Some(&part("Glider")), None));
+        share.put(1, part("Notes"));
+        share.hear(Event::NotAdded(anyhow::anyhow!("closed")));
+        assert_eq!(share.parts, [Some(part("Glider")), None]);
+    }
+
+    #[test]
+    fn two_things_stay_what_they_are_when_they_are_swapped_or_closed() {
+        let mut share = Sharing::new(part("Glider"), Some(part("Browser")), 4);
+        share.hear(Event::Swapped { to: "Browser".into() });
+        assert_eq!((share.shown, share.now(), share.other()), (1, Some(&part("Browser")), Some(&part("Glider"))));
+        assert_eq!(share.said(), None, "whoever swaps knows it");
+        share.hear(Event::Calmer(Some("Glider".into())));
+        assert_eq!(share.said(), Some(Said::Calmer("Glider".into())));
+        share.hear(Event::Calmer(None));
+        // The one on show closes, and the other one takes over.
+        share.hear(Event::Closed { name: "Browser".into(), now: Some("Glider".into()) });
+        assert_eq!((share.shown, share.now(), share.other()), (0, Some(&part("Glider")), None));
+        assert_eq!(share.said(), Some(Said::Shows("Glider".into())));
+        // The one that waits closes.
+        share.put(1, part("Notes"));
+        share.hear(Event::Closed { name: "Notes".into(), now: None });
+        assert_eq!((share.shown, share.other()), (0, None));
+        assert_eq!(share.said(), Some(Said::Closed("Notes".into())));
+    }
+
+    #[test]
+    fn it_is_said_what_a_friend_shows_now_and_what_there_is_to_choose() {
+        let offer = |names: [&str; 2], shown, pick, choose| {
+            let names = names.map(|n| Some(n.to_string()).filter(|n| !n.is_empty()));
+            Event::Offered(Offer { names, shown, pick, choose })
+        };
+        let mut watch = Watching::default();
+        // Nobody may choose, so they hear only of what is shown now.
+        watch.hear(&offer(["", "Browser"], 1, None, false));
+        assert_eq!((watch.line(), watch.sees()), (Some(Line::Shows), "Browser"));
+        watch.hear(&offer(["Glider", "Browser"], 1, None, true));
+        assert_eq!(watch.line(), Some(Line::Two));
+        watch.hear(&offer(["Glider", "Browser"], 1, Some(0), true));
+        assert_eq!((watch.line(), watch.sees()), (Some(Line::Sees), "Glider"));
+        // A swap changes nothing for whoever has chosen, so there is nothing new to say.
+        watch.offered = None;
+        watch.hear(&offer(["Glider", "Browser"], 0, Some(0), true));
+        assert_eq!(watch.line(), None);
+        watch.hear(&offer(["Glider", "Browser"], 1, Some(0), true));
+        // What they chose closes.
+        watch.hear(&offer(["", "Browser"], 1, None, true));
+        assert_eq!((watch.line(), watch.sees()), (Some(Line::Shows), "Browser"));
+        // Something smaller is no sign of a slow connection then.
+        watch.note(&figures(1600, 900));
+        watch.note(&figures(800, 450));
+        watch.offered = None;
+        watch.note(&figures(800, 450));
+        assert_eq!(watch.line(), None);
+    }
+
+    #[test]
+    fn whoever_comes_back_is_told_what_became_of_the_share() {
+        let mut share = sharing(4);
+        let away = |share: &mut Sharing| _ = (share.hear(Event::Paused(true)), share.hear(Event::Away));
+        away(&mut share);
+        assert!(share.paused && share.returned().0 == Returned::None);
+        // As the engine tells it when it goes on by itself.
+        share.hear(Event::Paused(false));
+        share.hear(Event::Returned(Duration::from_secs(230), Back::GoesOn));
+        assert!(!share.paused);
+        assert_eq!(share.returned(), (Returned::GoesOn, 4));
+        away(&mut share);
+        assert_eq!(share.returned().0, Returned::None);
+        share.hear(Event::Returned(Duration::from_secs(9 * 3600), Back::Waits));
+        assert!(share.paused);
+        assert_eq!(share.returned(), (Returned::Waits, 540));
+        // Until they click.
+        share.hear(Event::Paused(false));
+        assert_eq!(share.returned().0, Returned::None);
     }
 
     #[test]
     fn marks_follow_the_connection() {
         let watcher = |relayed, ms, rate| Watcher {
+            sees: 0,
+            picked: false,
+            hears: true,
+            plays: true,
             viewer: Viewer { id: 1, friend: None, from: None },
             route: Some(Route { id: "0".into(), relayed, rtt: Duration::from_millis(ms), sent: 0, lost: 0 }),
             rate,
@@ -394,18 +594,14 @@ mod tests {
     #[test]
     fn the_worst_is_said_first() {
         let mut watching = Watching::default();
-        let figures = |w, h| Figures { size: (w, h), mbps: 1.0, route: None, buffer: 0 };
         assert_eq!(watching.line(), None);
         watching.note(&figures(1920, 1080));
         assert_eq!(watching.line(), None);
         watching.note(&figures(960, 540));
         assert_eq!(watching.line(), Some(Line::Slower));
-        watching.hear(&Event::HostPaused(true));
-        assert_eq!(watching.line(), Some(Line::Paused));
         watching.hear(&Event::Lost);
         assert_eq!(watching.line(), Some(Line::Lost));
         watching.hear(&Event::Back);
-        watching.hear(&Event::HostPaused(false));
         // They share something smaller now, of another shape. That is not slow.
         watching.note(&figures(500, 700));
         assert_eq!(watching.line(), None);
@@ -433,6 +629,7 @@ mod tests {
             Suspicious,
             LostFor(anyhow::anyhow!("x")),
             LostFor(Bye::Full.into()),
+            NotBack,
             Stopped,
             NoOwnNetwork,
             TailscaleOff(ip()),

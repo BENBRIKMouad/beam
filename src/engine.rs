@@ -1,9 +1,9 @@
 //! Sharing, watching and pairing from beginning to end, for the command line and the app alike.
 pub use crate::audio::{App, DISCORD};
-pub use crate::bell::Bell;
 use crate::bell::Ringing;
 use crate::cage;
 use crate::capture::{Capture, Target};
+use crate::clip::{Clip, Label};
 use crate::code::Secrets;
 use crate::codec::{Coding, Encoder, Format, can_decode};
 use crate::event::{Event, Failure, Figures, Invitation, NoAnswer, Place, Question, Tell, Watcher};
@@ -11,19 +11,20 @@ use crate::friends::{self, Book, Friend};
 use crate::gpu::Gpu;
 use crate::guest::Guests;
 use crate::host::{self, Picture, Source};
+use crate::jukebox::{self, Sounds};
 use crate::net::{self, Net, Route};
 use crate::nudge::{self, Hello};
 use crate::pair;
-use crate::pause::{Key, Pause};
+use crate::pause::{self, Key, Pause};
 use crate::peek::Small;
 use crate::private::{self, Near};
 use crate::share::{self, Entry, Room};
 use crate::sound::{self, Audience};
 use crate::tailscale;
 use crate::viewer::{self, Feed};
-pub use crate::viewer::{Led, TOGGLE_MINI};
+pub use crate::viewer::{Led, Signs, TOGGLE_MINI};
 use crate::watch::{Door, Session, Shared};
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, anyhow, bail, ensure};
 use iroh::{Endpoint, EndpointAddr, PublicKey, SecretKey, TransportAddr};
 use std::collections::HashSet;
 use std::net::{IpAddr, SocketAddr};
@@ -39,6 +40,14 @@ use windows::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThread
 /// What to share, how, and with whom.
 pub struct Options {
     pub target: Target,
+    /// What viewers may call it, once there are two things.
+    pub name: String,
+    /// Something else that is ready to be shown instead.
+    pub second: Option<(Target, String)>,
+    /// Each viewer may choose which of the two to see.
+    pub let_choose: bool,
+    /// Swaps the two things in every program.
+    pub swap_key: Key,
     pub limits: Limits,
     pub fps: u32,
     pub sound: bool,
@@ -50,12 +59,20 @@ pub struct Options {
     /// What the sign says during a pause if the key belongs to another program.
     pub without_key: &'static str,
     pub pause_key: Key,
+    /// Pauses while nobody is at this PC.
+    pub when_away: bool,
+    /// What viewers see during a pause. None for the GIF that everybody has.
+    pub gif: Option<Arc<[u8]>>,
+    /// The soundboard.
+    pub sounds: Sounds,
     /// What not to send along with the sound of a monitor.
     pub leave_out: App,
     /// Bits per second for everyone together. None for as much as the others allow.
     pub upload: Option<u64>,
     /// Paired friends hear of it, if they want to.
     pub tell_friends: bool,
+    /// Gets in without a question, whatever is set for them, because this share is the answer to theirs.
+    pub expects: Option<Friend>,
     /// Who hears of a private share, so that the firewall lets them in. Only paired friends do if it is for them, as far
     /// as it is known who they are in Tailscale.
     pub hello: Hello,
@@ -112,6 +129,7 @@ pub struct Share {
     ringing: Option<Ringing>,
     runtime: Runtime,
     _alone: Option<Alone>,
+    _curtain: Curtain,
 }
 
 /// Steers a share, from any thread.
@@ -122,12 +140,71 @@ struct Steering {
     room: Arc<Room>,
     pause: Pause,
     limits: Mutex<Limits>,
-    /// What to share instead from the next picture on.
-    next: Mutex<Option<Target>>,
-    switching: AtomicBool,
-    /// None without sound.
-    audience: Mutex<Option<Audience>>,
+    /// The two places for something to share.
+    stages: [Stage; 2],
+    /// Works only while there are two things.
+    swap_key: Mutex<Key>,
+    /// All of it is over. Held while anything else about the places changes.
+    over: Mutex<bool>,
+    sound: bool,
     leave_out: Mutex<App>,
+}
+
+#[derive(Default)]
+struct Stage {
+    /// What to share here from the next picture on, and what it is called.
+    next: Mutex<Option<(Target, String)>>,
+    switching: AtomicBool,
+    /// Whom to listen to. None while there was nothing yet.
+    audience: Mutex<Option<Audience>>,
+}
+
+impl Stage {
+    fn put(&self, target: Target, name: String) {
+        *self.next.lock().unwrap() = Some((target, name));
+        self.switching.store(true, Relaxed);
+    }
+
+    fn take(&self) -> Option<(Target, String)> {
+        self.switching.swap(false, Relaxed).then(|| self.next.lock().unwrap().take()).flatten()
+    }
+}
+
+impl Steering {
+    fn is_over(&self) -> bool {
+        *self.over.lock().unwrap()
+    }
+
+    fn end(&self) {
+        let mut over = self.over.lock().unwrap();
+        *over = true;
+        self.room.orders.iter().for_each(|o| o.stopped.store(true, Relaxed));
+    }
+
+    /// Something stands in this place now.
+    fn arrived(&self, place: usize, target: &Target, name: String) {
+        *self.stages[place].audience.lock().unwrap() = Some(audience(target, *self.leave_out.lock().unwrap()));
+        self.room.put(place, name);
+        self.mind_key();
+    }
+
+    /// The key belongs to other programs while there is nothing to swap.
+    fn mind_key(&self) {
+        let two = self.room.names().iter().all(Option::is_some);
+        self.pause.set_swap_key(two.then(|| *self.swap_key.lock().unwrap()));
+    }
+}
+
+/// The two things that a share can have at once.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Things {
+    pub names: [Option<String>; 2],
+    /// The place of the one that everybody sees who did not choose.
+    pub shown: usize,
+    /// Whether viewers may choose.
+    pub choose: bool,
+    /// The place of the one with fewer pictures, because this PC is too slow for both.
+    pub calmer: Option<usize>,
 }
 
 impl Control {
@@ -151,13 +228,92 @@ impl Control {
     }
 
     pub fn is_paused(&self) -> bool {
-        self.0.room.orders.is_paused()
+        self.0.room.pausing.is_paused()
     }
 
-    /// Shares something else from now on, without a new code.
-    pub fn switch(&self, target: Target) {
-        *self.0.next.lock().unwrap() = Some(target);
-        self.0.switching.store(true, Relaxed);
+    /// Whether it pauses while nobody is at this PC.
+    pub fn mind_away(&self, wanted: bool) {
+        self.0.pause.mind_away(wanted);
+    }
+
+    /// What viewers see during a pause from now on. None for the GIF that everybody has.
+    pub fn show_in_pause(&self, gif: Option<Arc<[u8]>>) {
+        self.0.room.set_gif(gif);
+    }
+
+    /// Shares something else from now on, without a new code. With two things, it takes the place of the one on show.
+    /// Returns that place.
+    pub fn switch(&self, target: Target, name: String) -> usize {
+        let place = self.0.room.shown();
+        self.0.stages[place].put(target, name);
+        place
+    }
+
+    /// Puts something next to what is on show, or something else, or takes it away. Returns the place of that.
+    pub fn second(&self, what: Option<(Target, String)>) -> usize {
+        let over = self.0.over.lock().unwrap();
+        let place = 1 - self.0.room.shown();
+        if *over {
+            return place;
+        }
+        let stopped = &self.0.room.orders[place].stopped;
+        match what {
+            Some((target, name)) => {
+                stopped.store(false, Relaxed);
+                self.0.stages[place].put(target, name);
+            }
+            None => {
+                self.0.stages[place].take();
+                stopped.store(true, Relaxed);
+            }
+        }
+        place
+    }
+
+    /// Changes what is on the soundboard, or switches it off.
+    pub fn sounds(&self, sounds: Sounds) {
+        self.0.room.sounds(sounds);
+    }
+
+    /// Plays one of these sounds for everybody, or ends it. Nothing happens while another one plays, or if the last one
+    /// was a moment ago.
+    pub fn play_sound(&self, id: u32) {
+        self.0.room.play(None, id);
+    }
+
+    /// Whether this viewer may play sounds, or everybody, also those who come later. It ends what they play.
+    pub fn let_play(&self, viewer: Option<u64>, yes: bool) {
+        self.0.room.let_play(viewer, yes);
+    }
+
+    /// Whether this viewer hears the soundboard, or everybody.
+    pub fn let_hear(&self, viewer: Option<u64>, yes: bool) {
+        self.0.room.let_hear(viewer, yes);
+    }
+
+    pub fn soundboard(&self) -> jukebox::State {
+        self.0.room.soundboard()
+    }
+
+    /// Shows the other one of two things to everybody who did not choose.
+    pub fn swap(&self) {
+        pause::swap_things(&self.0.room);
+    }
+
+    /// Whether each viewer may choose which of the two things to see.
+    pub fn let_choose(&self, choose: bool) {
+        self.0.room.let_choose(choose);
+    }
+
+    pub fn things(&self) -> Things {
+        let room = &self.0.room;
+        let calmer = room.orders.iter().position(|o| o.calm.load(Relaxed));
+        Things { names: room.names(), shown: room.shown(), choose: room.may_choose(), calmer }
+    }
+
+    pub fn set_swap_key(&self, key: Key) {
+        *self.0.swap_key.lock().unwrap() = key;
+        self.0.mind_key();
     }
 
     pub fn limit(&self, limits: Limits) {
@@ -172,8 +328,10 @@ impl Control {
     /// Leaves out this program instead, if a monitor is shared with sound.
     pub fn leave_out(&self, app: App) {
         *self.0.leave_out.lock().unwrap() = app;
-        if let Some(Audience::Monitor(now)) = self.0.audience.lock().unwrap().as_mut() {
-            *now = app;
+        for stage in &self.0.stages {
+            if let Some(Audience::Monitor(now)) = stage.audience.lock().unwrap().as_mut() {
+                *now = app;
+            }
         }
     }
 
@@ -195,44 +353,75 @@ impl Control {
         self.0.room.remove_viewer(viewer);
     }
 
-    /// Whether to make small copies of what viewers get, and the newest one.
-    pub fn peek(&self, wanted: bool) -> Option<Small> {
-        self.0.room.orders.peek.store(wanted, Relaxed);
-        self.0.room.orders.seen.lock().unwrap().take()
+    /// Whether to make small copies of what viewers get of the things in both places, and the newest ones.
+    pub fn peek(&self, wanted: bool) -> [Option<Small>; 2] {
+        self.0.room.orders.each_ref().map(|orders| {
+            orders.peek.store(wanted, Relaxed);
+            orders.seen.lock().unwrap().take()
+        })
     }
 
     /// Ends the share. `Share::run` returns soon.
     pub fn stop(&self) {
-        self.0.room.orders.stopped.store(true, Relaxed);
+        self.0.end();
     }
 }
 
 /// Can go on with something else to share.
 struct Switchable {
     capture: Capture,
+    target: Target,
+    /// The last picture, and since when a monitor is gone that went while nobody was here. It may only be asleep.
+    last: Option<Picture>,
+    gone: Option<Instant>,
     control: Control,
+    place: usize,
     fps: u32,
 }
 
 impl Source for Switchable {
     fn next(&mut self, gpu: &Gpu, number: u32) -> Result<Option<Picture>> {
-        if self.control.0.switching.load(Relaxed) {
-            self.control.0.switching.store(false, Relaxed);
-            let next = self.control.0.next.lock().unwrap().take();
-            if let Some(target) = next {
-                match Capture::new(gpu, &target, self.fps) {
-                    Ok(capture) => {
-                        self.capture = capture;
-                        let app = *self.control.0.leave_out.lock().unwrap();
-                        if let Some(heard) = self.control.0.audience.lock().unwrap().as_mut() {
-                            *heard = audience(&target, app);
-                        }
-                    }
-                    Err(e) => self.control.0.room.tell(Event::NotSwitched(e)),
+        if let Some((target, name)) = self.control.0.stages[self.place].take() {
+            match Capture::new(gpu, &target, self.fps) {
+                Ok(capture) => {
+                    self.control.0.arrived(self.place, &target, name);
+                    (self.capture, self.target) = (capture, target);
+                    (self.last, self.gone) = (None, None);
                 }
+                Err(e) if self.place == self.control.0.room.shown() => self.control.0.room.tell(Event::NotSwitched(e)),
+                Err(e) => self.control.0.room.tell(Event::NotAdded(e)),
             }
         }
-        self.capture.next(gpu, number)
+        self.look(gpu, number)
+    }
+}
+
+impl Switchable {
+    /// Monitors go to sleep with the PC, and some are not there at all then. That must not end the share.
+    fn look(&mut self, gpu: &Gpu, number: u32) -> Result<Option<Picture>> {
+        /// How long a monitor may take to wake up.
+        const WAKING: Duration = Duration::from_secs(15);
+        let away = self.control.0.room.pausing.is_away();
+        if self.gone.is_none() {
+            match self.capture.next(gpu, number) {
+                Err(e) if away && matches!(e.downcast_ref(), Some(Failure::SourceGone)) => self.gone = Some(Instant::now()),
+                Ok(picture) => {
+                    self.last = picture.clone().or(self.last.take());
+                    return Ok(picture);
+                }
+                error => return error,
+            }
+        }
+        let since = self.gone.get_or_insert_with(Instant::now);
+        if away {
+            *since = Instant::now();
+        } else if let Some(capture) = self.target.again().and_then(|t| Capture::new(gpu, &t, self.fps).ok()) {
+            (self.capture, self.gone) = (capture, None);
+        } else if since.elapsed() > WAKING {
+            bail!(Failure::SourceGone);
+        }
+        std::thread::sleep(Duration::from_millis(if away { 50 } else { 200 }));
+        Ok(self.last.clone().map(|last| Picture { fresh: false, ..last }))
     }
 }
 
@@ -244,6 +433,10 @@ impl Share {
     pub fn open(net: Net, options: Options, tell: Tell) -> Result<Self> {
         let Options {
             target,
+            name,
+            second,
+            let_choose,
+            swap_key,
             limits,
             fps,
             sound,
@@ -252,9 +445,13 @@ impl Share {
             ask_all,
             without_key,
             pause_key,
+            when_away,
+            gif,
+            sounds,
             leave_out,
             upload,
             tell_friends,
+            expects,
             hello,
         } = options;
         let mut alone = None;
@@ -282,12 +479,17 @@ impl Share {
         let room = Room::new(format, most, own_relay, guests.telling(tell));
         room.limit_upload(upload);
         room.ask_about_all(ask_all);
+        room.set_gif(gif);
+        room.sounds(sounds);
+        room.pausing.minds_away.store(when_away, Relaxed);
+        room.let_choose(let_choose);
         let opened = |endpoint: &Endpoint| {
             room.tell(Event::Open);
             if !runtime.block_on(online(&net, endpoint)) {
                 room.tell(Event::NoRelay);
             }
         };
+        expects.as_ref().inspect(|friend| room.expect(friend.known(true).host.public()));
         let mut ringing = None;
         match who {
             Who::Code { code, recognise, .. } => {
@@ -317,6 +519,10 @@ impl Share {
                     let entry = Entry::friend(&friend, friends::today());
                     let guest = entry.guest();
                     known.extend(guest.as_ref().map(|(id, _)| (friend.clone(), *id)));
+                    if let Some((id, _)) = guest.as_ref().filter(|_| expects.as_ref().is_some_and(|e| e.secret == friend.secret))
+                    {
+                        room.expect(*id);
+                    }
                     entries.push((friend, guest, runtime.block_on(share::open(&net, &room, entry))?));
                 }
                 opened(&entries[0].2);
@@ -342,49 +548,44 @@ impl Share {
         let control = Control(Arc::new(Steering {
             pause: Pause::new(room.clone(), without_key, pause_key),
             limits: limits.into(),
-            next: None.into(),
-            switching: false.into(),
-            audience: sound.then(|| audience(&target, leave_out)).into(),
+            stages: Default::default(),
+            swap_key: swap_key.into(),
+            over: false.into(),
+            sound,
             leave_out: leave_out.into(),
             room,
         }));
-        let source = Switchable { capture, control: control.clone(), fps };
-        Ok(Self { control, gpu, source, fps, ringing, runtime, _alone: alone })
+        control.0.arrived(0, &target, name);
+        if let Some((target, name)) = second {
+            control.0.stages[1].put(target, name);
+        }
+        let source = Switchable { capture, target, last: None, gone: None, control: control.clone(), place: 0, fps };
+        Ok(Self { _curtain: Curtain(control.clone()), control, gpu, source, fps, ringing, runtime, _alone: alone })
     }
 
     pub fn control(&self) -> Control {
         self.control.clone()
     }
 
-    /// Shares until `Control::stop`, or until what is shared is gone. This thread captures and encodes.
-    pub fn run(mut self) -> Result<()> {
-        let Self { control, gpu, source, fps, ringing, runtime, .. } = &mut self;
-        let room = &control.0.room;
+    /// Shares until `Control::stop`, or until all that is shared is gone. This thread captures and encodes, and another
+    /// one does the same for a second thing.
+    pub fn run(self) -> Result<()> {
+        let Self { control, gpu, source, fps, ringing, runtime, .. } = self;
+        let (room, fps) = (&control.0.room, fps);
         // So that the PC does not fall asleep on those who watch. Lasts as long as this thread.
         unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
-        if control.0.audience.lock().unwrap().is_some() {
-            let steering = control.0.clone();
-            std::thread::spawn(move || {
-                let Steering { room, audience, .. } = &*steering;
-                let what = || audience.lock().unwrap().filter(|_| !room.orders.stopped.load(Relaxed));
-                sound::share(what, || room.orders.sound(), |piece| room.send_sound(piece), room.guests.tell.clone());
-            });
-        }
-        let ended = host::run(
-            gpu,
-            source,
-            |size| control.0.limits.lock().unwrap().suit(size, *fps),
-            u32::MAX,
-            &room.orders,
-            |_, _, _| (),
-            |packet| {
-                room.send(&packet);
-                true
-            },
-        );
-        // Also ends the sound, if it was not `stop`.
-        control.stop();
-        let ringing = ringing.take();
+        let balancing = runtime.spawn({
+            let room = room.clone();
+            async move { room.balance().await }
+        });
+        let ended = std::thread::scope(|scope| {
+            let second = scope.spawn(|| control.perform(1, None, fps));
+            let first = control.perform(0, Some((gpu, source)), fps);
+            // Also when it ended in a way that nobody expects.
+            control.stop();
+            second.join().unwrap_or_else(|_| Err(anyhow!("the second thing crashed"))).and(first)
+        });
+        balancing.abort();
         runtime.block_on(async {
             tokio::join!(room.end(), async {
                 if let Some(ringing) = ringing {
@@ -396,10 +597,86 @@ impl Share {
     }
 }
 
-impl Drop for Share {
+/// Takes the key and the sign away with a share, however it ends.
+struct Curtain(Control);
+
+impl Drop for Curtain {
     fn drop(&mut self) {
-        self.control.stop();
-        self.control.0.pause.end();
+        self.0.stop();
+        self.0.0.pause.end();
+    }
+}
+
+impl Control {
+    /// Shares whatever comes to this place, one after the other, until the share is over. If it was the last thing there
+    /// is, the share is over with it, and this says why.
+    fn perform(&self, place: usize, mut now: Option<(Gpu, Switchable)>, fps: u32) -> Result<()> {
+        let Steering { room, stages, limits, sound, .. } = &*self.0;
+        let (orders, stage) = (&room.orders[place], &stages[place]);
+        let mut listening = false;
+        loop {
+            if self.0.is_over() {
+                return Ok(());
+            }
+            let Some((gpu, mut source)) = now.take() else {
+                std::thread::sleep(Duration::from_millis(30));
+                if let Some((target, name)) = stage.take() {
+                    let opened = Gpu::new().and_then(|gpu| Ok((Capture::new(&gpu, &target, fps)?, target.size()?, gpu)));
+                    match opened {
+                        Ok((capture, size, gpu)) => {
+                            *orders.format.lock().unwrap() = limits.lock().unwrap().suit(size, fps);
+                            self.0.arrived(place, &target, name);
+                            let control = self.clone();
+                            now = Some((gpu, Switchable { capture, target, last: None, gone: None, control, place, fps }));
+                        }
+                        Err(e) => room.tell(Event::NotAdded(e)),
+                    }
+                }
+                continue;
+            };
+            if *sound && !std::mem::replace(&mut listening, true) {
+                let steering = self.0.clone();
+                std::thread::spawn(move || {
+                    let Steering { room, stages, .. } = &*steering;
+                    let what = || stages[place].audience.lock().unwrap().filter(|_| !steering.is_over());
+                    let send = |piece| room.send_sound(place, piece);
+                    sound::share(place, what, || room.orders[place].sound(), send, room.guests.tell.clone());
+                });
+            }
+            let ended = host::run(
+                &gpu,
+                &mut source,
+                |size| limits.lock().unwrap().suit(size, fps),
+                u32::MAX,
+                orders,
+                |_, _, _| (),
+                |packet| {
+                    room.send(place, &packet);
+                    true
+                },
+            );
+            let over = self.0.over.lock().unwrap();
+            if *over {
+                return ended;
+            }
+            orders.stopped.store(false, Relaxed);
+            orders.seen.lock().unwrap().take();
+            drop(over);
+            let left = room.clear(place);
+            self.0.mind_key();
+            match left {
+                Some((name, Some((other, only_now)))) => {
+                    // Whoever took it away knows that.
+                    if ended.is_err() || only_now {
+                        room.tell(Event::Closed { name, now: only_now.then_some(other) });
+                    }
+                }
+                _ => {
+                    self.0.end();
+                    return ended;
+                }
+            }
+        }
     }
 }
 
@@ -577,6 +854,34 @@ impl Remote {
     /// Puts these words over the picture, if the window is `Led`.
     pub fn write(&self, words: String) {
         self.0.begun.get().inspect(|shared| *shared.board.written.lock().unwrap() = words);
+    }
+
+    /// What to say to the GIF during a pause, if the window is `Led`.
+    pub fn sign(&self, signs: Signs) {
+        self.0.begun.get().inspect(|shared| *shared.board.signs.lock().unwrap() = signs);
+    }
+
+    /// Asks to see the thing in this place, or again whatever the host shows. `Event::Offered` says what became of it.
+    pub fn choose(&self, pick: Option<usize>) {
+        self.0.begun.get().inspect(|shared| shared.choose(pick));
+    }
+
+    /// How loud the soundboard is here, from 0 to 100.
+    pub fn sounds(&self, volume: u32, muted: bool) {
+        self.0.begun.get().inspect(|shared| {
+            shared.clips.volume.store(volume, Relaxed);
+            shared.clips.muted.store(muted, Relaxed);
+        });
+    }
+
+    /// Asks to play a sound of the host, or to end it if it is ours. `Event::Played` says that it plays.
+    pub fn play_sound(&self, id: u32) {
+        self.0.begun.get().inspect(|shared| shared.play(id));
+    }
+
+    /// Sends a sound that the host may allow. `Event::Buttons` says that it waits for that.
+    pub fn bring(&self, label: &Label, clip: &Clip) {
+        self.0.begun.get().inspect(|shared| shared.bring(label, clip));
     }
 
     /// How it goes, and how many pictures were shown in the last second.
@@ -881,7 +1186,7 @@ mod tests {
     use super::*;
     use crate::capture;
     use crate::codec::Packet;
-    use crate::event::{Unasked, Unpaired, silent};
+    use crate::event::{Back, Rest, Unasked, Unpaired, silent};
     use crate::friends::tests::{Scratch, friend};
     use std::net::Ipv4Addr;
     use std::sync::mpsc::{Receiver, channel};
@@ -1057,6 +1362,9 @@ mod tests {
         assert!(matches!(one.follow(&partner, |_| ()).err().unwrap().downcast_ref(), Some(Failure::Stopped)));
     }
 
+    /// There is only one pause key, and who has it is known to all of this program.
+    static ONE_SHARE: Mutex<()> = Mutex::new(());
+
     fn stranger() -> Host {
         let keys = vec![(SecretKey::generate(), Secrets::derive(CODE))];
         Host { tries: vec![(keys, 20)], friend: None, pairs: None, _alone: None }
@@ -1064,13 +1372,19 @@ mod tests {
 
     #[test]
     fn a_share_can_be_steered() {
+        let _alone = ONE_SHARE.lock().unwrap_or_else(|e| e.into_inner());
         let one = Window::new("beam test one", (640, 360));
         let two = Window::new("beam test two", (800, 450));
         let gone = Window::new("beam test three", (320, 200)).0.clone();
         let free = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let (tell, events) = heard_by();
+        let own: Arc<[u8]> = crate::gifs::own().repeat(3).into();
         let options = Options {
             target: one.0.clone(),
+            name: "One".into(),
+            second: None,
+            let_choose: false,
+            swap_key: Key::SWAP,
             limits: Limits::default(),
             fps: 60,
             sound: false,
@@ -1079,9 +1393,13 @@ mod tests {
             ask_all: false,
             without_key: "",
             pause_key: Key::USUAL,
+            when_away: true,
+            gif: Some(own.clone()),
+            sounds: Sounds::default(),
             leave_out: &[],
             upload: None,
             tell_friends: false,
+            expects: None,
             hello: Hello::Everyone,
         };
         let (hand, over) = channel();
@@ -1119,6 +1437,7 @@ mod tests {
         let watch = joining.join().unwrap().unwrap();
         let Watch { door, session, shared, runtime, .. } = watch;
         let (frames, packets) = channel::<Packet>();
+        let board = shared.board.clone();
         let staying = runtime.spawn(async move { door.stay(session, frames, &shared).await });
 
         let size = |wanted: (u32, u32)| until(&format!("{wanted:?}"), || packets.try_iter().any(|p| p.size == wanted));
@@ -1127,7 +1446,7 @@ mod tests {
         let mut dark = None;
         let mut peek = |wanted: bool, what: &str| {
             until(what, || {
-                let seen = control.peek(true);
+                let [seen, _] = control.peek(true);
                 dark = seen.map(|s| (s.size, s.rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0; 3]))).or(dark);
                 dark == Some(((480, 270), wanted))
             })
@@ -1141,19 +1460,39 @@ mod tests {
         control.limit(Limits { longest: Some(512), ..Default::default() });
         size((512, 288));
         control.limit(Limits::default());
-        control.switch(two.0.clone());
+        control.switch(two.0.clone(), "Two".into());
         size((800, 450));
-        control.switch(gone);
+        control.switch(gone, "Three".into());
         hear(&events, "a refusal", |e| matches!(e, Event::NotSwitched(_)).then_some(()));
         control.limit(Limits { size: Some((400, 226)), longest: None, bitrate: Some(1_500_000) });
         size((400, 226));
-        until("a lower rate", || control.0.room.orders.bitrate.load(Relaxed) <= 1_500_000);
+        until("a lower rate", || control.0.room.orders[0].bitrate.load(Relaxed) <= 1_500_000);
         seen.try_iter().for_each(drop);
         control.pause();
-        hear(&seen, "a pause", |e| matches!(e, Event::HostPaused(true)).then_some(()));
+        hear(&seen, "a pause", |e| matches!(e, Event::HostPaused(Rest::ByHand)).then_some(()));
         assert!(control.is_paused());
         control.pause();
-        hear(&seen, "the end of it", |e| matches!(e, Event::HostPaused(false)).then_some(()));
+        hear(&seen, "the end of it", |e| matches!(e, Event::HostPaused(Rest::None)).then_some(()));
+
+        // The GIF is there before it is needed.
+        until("our GIF", || board.gif().is_some_and(|g| g == own));
+        control.show_in_pause(None);
+        until("the GIF that everybody has", || board.gif().is_none());
+        // The PC is locked, and unlocked again.
+        const SESSION: u32 = 0x2b1;
+        control.0.pause.windows_says(SESSION, 7);
+        hear(&seen, "that nobody is there", |e| matches!(e, Event::HostPaused(Rest::Away)).then_some(()));
+        hear(&events, "that everybody left", |e| matches!(e, Event::Away).then_some(()));
+        control.0.pause.windows_says(SESSION, 8);
+        hear(&seen, "that somebody is back", |e| matches!(e, Event::HostPaused(Rest::None)).then_some(()));
+        let back =
+            hear(&events, "the same here", |e| if let Event::Returned(after, back) = e { Some((after, back)) } else { None });
+        assert!(back.0 < Duration::from_secs(5) && back.1 == Back::GoesOn);
+        // Not if that is off.
+        control.mind_away(false);
+        control.0.pause.windows_says(SESSION, 7);
+        assert!(!control.is_paused());
+        control.0.pause.windows_says(SESSION, 8);
         until("figures", || remote.figures().is_some_and(|(f, _)| f.size == (400, 226) && f.route.is_some()));
 
         let watchers = control.watchers();
@@ -1170,5 +1509,98 @@ mod tests {
         let next = Pause::new(control.0.room.clone(), "", Key::USUAL);
         assert_eq!(Pause::has_key(), had_key);
         next.end();
+    }
+
+    /// Closing a window has to be noticed whether somebody sees it or not.
+    #[test]
+    fn two_things_can_be_shared_at_once() {
+        let _alone = ONE_SHARE.lock().unwrap_or_else(|e| e.into_inner());
+        let one = Window::new("beam test four", (640, 360));
+        let two = Window::new("beam test five", (800, 450));
+        let three = Window::new("beam test six", (960, 540));
+        let gone = Window::new("beam test seven", (320, 200)).0.clone();
+        let free = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let (tell, events) = heard_by();
+        let options = Options {
+            target: one.0.clone(),
+            name: "One".into(),
+            second: Some((two.0.clone(), "Two".into())),
+            let_choose: false,
+            // One that hardly any program has.
+            swap_key: "Ctrl+Alt+Shift+F23".parse().unwrap(),
+            limits: Limits::default(),
+            fps: 60,
+            sound: false,
+            people: None,
+            who: Who::Code { code: CODE.into(), ask: false, recognise: false },
+            ask_all: false,
+            without_key: "",
+            pause_key: "Ctrl+Alt+Shift+F24".parse().unwrap(),
+            when_away: false,
+            gif: None,
+            sounds: Sounds::default(),
+            leave_out: &[],
+            upload: None,
+            tell_friends: false,
+            expects: None,
+            hello: Hello::Everyone,
+        };
+        let (hand, over) = channel();
+        let sharing = std::thread::spawn(move || {
+            let share = Share::open(Net::Loopback(free), options, tell)?;
+            hand.send(share.control())?;
+            share.run()
+        });
+        let control: Control = over.recv().unwrap();
+        let remote = Remote::default();
+        let nowhere = Net::Loopback((Ipv4Addr::LOCALHOST, 0).into());
+        let Watch { door, session, shared, runtime, .. } =
+            Watch::join(nowhere, Some(free), stranger(), false, &remote, silent()).unwrap();
+        let (frames, packets) = channel::<Packet>();
+        let staying = runtime.spawn(async move { door.stay(session, frames, &shared).await });
+        let size = |wanted: (u32, u32)| until(&format!("{wanted:?}"), || packets.try_iter().any(|p| p.size == wanted));
+        let named = |one: &str, two: &str| [one, two].map(|n| Some(n.to_string()).filter(|n| !n.is_empty()));
+        size((640, 360));
+        until("both", || control.things().names == named("One", "Two"));
+        // Both are ready to be looked at here, although nobody else sees the second one.
+        until("a small copy", || control.peek(true)[1].is_some());
+        control.peek(false);
+        assert!(!control.0.room.orders[1].watched.load(Relaxed));
+
+        control.swap();
+        size((800, 450));
+        hear(&events, "the swap", |e| matches!(e, Event::Swapped { to } if to == "Two").then_some(()));
+        control.let_choose(true);
+        remote.choose(Some(0));
+        size((640, 360));
+        until("a choice", || control.watchers().iter().all(|w| w.sees == 0 && w.picked));
+        control.let_choose(false);
+        size((800, 450));
+
+        // What nobody sees can be another thing, or nothing, and what cannot be shared changes nothing.
+        control.second(Some((gone, "Four".into())));
+        hear(&events, "a refusal", |e| matches!(e, Event::NotAdded(_)).then_some(()));
+        control.second(Some((three.0.clone(), "Three".into())));
+        until("another one", || control.things().names == named("Three", "Two"));
+        control.second(None);
+        until("only one", || control.things().names == named("", "Two"));
+        control.swap();
+        assert_eq!(control.things().shown, 1);
+        control.second(Some((three.0.clone(), "Three".into())));
+        until("two again", || control.things().names == named("Three", "Two"));
+
+        // The one on show is closed, then the other one too.
+        drop(two);
+        size((960, 540));
+        let closed = |e| if let Event::Closed { name, now } = e { Some((name, now)) } else { None };
+        assert_eq!(hear(&events, "that it closed", closed), ("Two".into(), Some("Three".into())));
+        control.second(Some((one.0.clone(), "One".into())));
+        until("two once more", || control.things().names == named("Three", "One"));
+        drop(one);
+        assert_eq!(hear(&events, "that the hidden one closed", closed), ("One".into(), None));
+        drop(three);
+        let ended = sharing.join().unwrap().unwrap_err();
+        assert!(matches!(ended.downcast_ref(), Some(Failure::SourceGone)), "{ended:#}");
+        runtime.block_on(staying).unwrap().unwrap();
     }
 }
