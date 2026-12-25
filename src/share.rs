@@ -11,6 +11,7 @@ use crate::net::{self, Bye, Net, Route, WANT_KEY, Welcome, frame_header};
 use crate::pace::{Adapt, Flow, Punctual, Sample, Verdict};
 use crate::pause::Pausing;
 use crate::private;
+use crate::router;
 use crate::sound::{self, Quality};
 use crate::strangers::Strangers;
 use crate::talk::{self, Ear, Mouth, Pieces};
@@ -132,6 +133,8 @@ pub struct Room {
     callers: Mutex<Vec<Endpoint>>,
     /// The endpoints where people come in.
     entries: Mutex<Vec<Endpoint>>,
+    /// The ports that the router holds open for those. Each closes with its endpoint.
+    ports: Mutex<JoinSet<()>>,
     /// Friends who were removed during this share.
     removed: Mutex<HashSet<PublicKey>>,
     /// The paired friends whom we recognise if they come with the code.
@@ -175,6 +178,8 @@ struct Member {
     flow: Arc<Flow>,
     /// Can decode AV1.
     av1: bool,
+    /// Can show full colour.
+    vivid: bool,
     /// The rate for this link. Nothing while its route is not settled yet.
     want: Option<u64>,
     /// When this link last filled up.
@@ -208,6 +213,7 @@ impl Room {
             members: Mutex::new(Vec::new()),
             callers: Mutex::new(Vec::new()),
             entries: Mutex::new(Vec::new()),
+            ports: Mutex::default(),
             removed: Mutex::new(HashSet::new()),
             faces: Mutex::new(Vec::new()),
             met: Mutex::new(HashMap::new()),
@@ -244,6 +250,10 @@ impl Room {
     /// Hands a frame to everyone who sees what is in this place. One that has fallen behind misses it, and notices.
     pub fn send(&self, place: usize, packet: &Packet) {
         for member in self.members.lock().unwrap().iter().filter(|m| m.want.is_some() && self.seen(m) == place) {
+            // Somebody came in while this was made, who would only see grey.
+            if packet.vivid && !member.vivid {
+                continue;
+            }
             _ = member.packets.try_send((place, packet.clone()));
         }
     }
@@ -408,6 +418,13 @@ impl Room {
         *self.gif.lock().unwrap() = gif.clone();
         let gif = gif.unwrap_or_default();
         self.members.lock().unwrap().iter().filter_map(|m| m.mouth.as_ref()).for_each(|m| m.give(talk::GIF, gif.clone()));
+    }
+
+    /// Whether a viewer can show full colour. The others may have waited for that.
+    fn vivid(&self, viewer: u64, can: bool) {
+        let mut members = self.members.lock().unwrap();
+        members.iter_mut().filter(|m| m.id == viewer).for_each(|m| m.vivid = can);
+        self.settle(&members);
     }
 
     /// A viewer who understands more is told more.
@@ -586,6 +603,8 @@ impl Room {
             closing.spawn(async move { endpoint.close().await });
         }
         closing.join_all().await;
+        let mut ports = std::mem::take(&mut *self.ports.lock().unwrap());
+        _ = timeout(Duration::from_secs(3), async { while ports.join_next().await.is_some() {} }).await;
         // Whoever called a friend back may have begun to close first, and is not waited for above.
         let gone = async {
             while !self.callers.lock().unwrap().is_empty() {
@@ -754,6 +773,7 @@ impl Room {
             mouth: None,
             flow,
             av1,
+            vivid: false,
             want: None,
             full: None,
             held_back: false,
@@ -776,6 +796,7 @@ impl Room {
             let video = target.saturating_sub(Quality::suits(target).cost());
             orders.bitrate.store(if target < SPACIOUS { video.max(100_000) } else { target }, Relaxed);
             orders.av1.store(here().filter(|m| m.want.is_some()).all(|m| m.av1), Relaxed);
+            orders.can_be_vivid.store(here().filter(|m| m.want.is_some()).all(|m| m.vivid), Relaxed);
             // Last, because the encoder starts with what it finds then.
             orders.watched.store(true, Release);
         }
@@ -1065,6 +1086,7 @@ impl Room {
         // Until when to send nothing, and whether a new rate, lower or not, has yet to take effect.
         let mut hold = Some(Instant::now());
         let mut news = Some(false);
+        let (came, mut said_so, mut pale) = (Instant::now(), false, false);
         loop {
             tokio::select! {
                 packet = packets.recv() => {
@@ -1103,6 +1125,12 @@ impl Room {
                         match kind {
                             WANT_KEY => self.orders[seen].key.store(true, Relaxed),
                             talk::PICK => self.pick(seat.viewer.id, talk::read_pick(&what)?),
+                            talk::VIVID => {
+                                // Whoever took it back once does not change everyone's picture again.
+                                pale |= what != [1];
+                                said_so = true;
+                                self.vivid(seat.viewer.id, !pale);
+                            }
                             talk::PLAY => self.play(Some(seat.viewer.id), talk::read_number(&what)?),
                             talk::GIFT => {
                                 if let Some(whole) = gift.take(&what, talk::HEAVIEST_GIFT)? {
@@ -1154,6 +1182,12 @@ impl Room {
                     if hold.take().is_some() {
                         self.orders[seen].key.store(true, Relaxed);
                     }
+                    // Newer viewers say at once whether they can show full colour. If they counted before, everyone's
+                    // picture would change twice.
+                    if !said_so && self.orders[seen].vivid.load(Relaxed) && came.elapsed() < Duration::from_millis(500) {
+                        continue;
+                    }
+                    said_so = true;
                     match news.take() {
                         Some(full) => seat.want(adapt.want, full),
                         None => self.settle(&self.members.lock().unwrap()),
@@ -1358,6 +1392,9 @@ pub async fn open(net: &net::Net, room: &Arc<Room>, entry: Entry) -> Result<Endp
     ensure!(room.max_viewers > 0, Failure::NobodyExpected);
     let endpoint = net::endpoint(net, entry.secrets.host.clone()).await?;
     room.entries.lock().unwrap().push(endpoint.clone());
+    if matches!(net, net::Net::Internet { .. }) {
+        room.ports.lock().unwrap().spawn(router::keep_open(endpoint.clone()));
+    }
     tokio::spawn(room.clone().serve(net.clone(), endpoint.clone(), entry.into()));
     Ok(endpoint)
 }
@@ -1439,6 +1476,7 @@ mod tests {
             coding: Coding::Hevc,
             paused: false,
             away: false,
+            vivid: false,
             size: (1280, 720),
             made: 0,
             arrived: 0,
@@ -1505,6 +1543,10 @@ mod tests {
 
     impl Seer {
         async fn new(rig: &Rig) -> Self {
+            Self::with(rig, false).await
+        }
+
+        async fn with(rig: &Rig, vivid: bool) -> Self {
             let mut session = rig.door(CODE, false).await.join().await.unwrap();
             let ((tell, offers), (give, frames)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
             let tell = Mutex::new(tell);
@@ -1514,6 +1556,7 @@ mod tests {
                 }
             });
             let shared = Shared::new(false, tell);
+            shared.vivid.0.store(vivid, Relaxed);
             tokio::spawn({
                 let shared = shared.clone();
                 async move { watch::receive(&mut session, &give, &shared).await }
@@ -1560,6 +1603,38 @@ mod tests {
         fn watched(&self) -> [bool; 2] {
             self.room.orders.each_ref().map(|o| o.watched.load(Relaxed))
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn full_colour_is_only_for_when_everyone_can_show_it() {
+        let rig = Rig::new(4).await;
+        let orders = &rig.room.orders[0];
+        orders.vivid.store(true, Relaxed);
+        let colours = || orders.watched.load(Relaxed) && orders.can_be_vivid.load(Relaxed);
+        let tom = Seer::with(&rig, true).await;
+        assert!(colours());
+        // One more who can does not change it, not even for a moment.
+        let (anna, steady) = tokio::join!(Seer::with(&rig, true), async {
+            let mut steady = true;
+            for _ in 0..100 {
+                steady &= colours();
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            steady
+        });
+        assert!(steady && colours());
+        let old = Seer::new(&rig).await;
+        assert!(!colours());
+        // One that was made before is not for those who cannot show it.
+        rig.room.send(0, &Packet { vivid: true, ..packet(0, true) });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!([&tom, &anna, &old].map(|s| s.frames.try_iter().count()), [1, 1, 0]);
+        let id = rig.room.watchers().iter().map(|w| w.viewer.id).max().unwrap();
+        rig.room.vivid(id, true);
+        assert!(colours());
+        anna.shared.too_vivid();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!colours());
     }
 
     #[tokio::test(flavor = "multi_thread")]

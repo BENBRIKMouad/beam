@@ -1,5 +1,5 @@
 //! The sharing side: a steady clock pulls pictures from the source and encodes them.
-use crate::codec::{Coding, Encoder, Format, Packet};
+use crate::codec::{Coding, Encoder, Format, Packet, can_be_vivid, coded};
 use crate::event::Rest;
 use crate::gpu::{Gpu, Pass, ToNv12, go_first, texture_desc};
 use crate::ladder::{self, Ladder};
@@ -96,6 +96,9 @@ pub struct Orders {
     pub stopped: AtomicBool,
     /// Everyone watching can decode AV1.
     pub av1: AtomicBool,
+    /// Full colour is wanted, and everyone watching can show it.
+    pub vivid: AtomicBool,
+    pub can_be_vivid: AtomicBool,
     /// Send fewer pictures, because this PC is too slow for all of them.
     pub calm: AtomicBool,
     /// How many pictures were made, and how many are missing because this PC was too slow.
@@ -117,6 +120,8 @@ impl Orders {
             pausing,
             stopped: false.into(),
             av1: false.into(),
+            vivid: false.into(),
+            can_be_vivid: false.into(),
             calm: false.into(),
             made: 0.into(),
             missed: 0.into(),
@@ -189,8 +194,13 @@ pub fn run(
     let mut format = full;
     let (mut stepped, mut idle, mut resting) = (false, true, false);
     let mut av1 = orders.av1.load(Relaxed);
-    let open = |format, av1, frugal| Encoder::best(gpu, Format { bitrate: orders.bitrate.load(Relaxed), ..format }, av1, frugal);
-    let mut encoder = open(format, av1, false)?;
+    let open = |format: Format, vivid, av1, frugal| {
+        let (width, height) = coded((format.width, format.height), vivid);
+        Encoder::best(gpu, Format { width, height, bitrate: orders.bitrate.load(Relaxed), ..format }, av1, frugal)
+    };
+    let mut encoder = open(format, false, av1, false)?;
+    // Whether it is in full colour, and how well this PC keeps up with that.
+    let (mut vivid, mut toll) = (false, Toll::default());
     let mut size = ((full.width, full.height), Instant::now());
     let convert = ToNv12::new(gpu)?;
     let black = black(gpu)?;
@@ -263,32 +273,60 @@ pub fn run(
                 format = ladder.format();
             }
             let wanted = orders.av1.load(Relaxed);
-            let changed = resized || stepped || wanted != av1;
+            let colours = orders.vivid.load(Relaxed) && orders.can_be_vivid.load(Relaxed);
+            let colours = ladder.vivid(colours && toll.bearable && can_be_vivid((format.width, format.height)));
+            let changed = resized || stepped || wanted != av1 || colours != vivid;
             if changed || (bitrate != encoder.bitrate() && !encoder.set_bitrate(bitrate)) {
                 av1 = wanted;
                 // For another bitrate alone, do not try again what this GPU could not do before.
                 let coding = if changed { av1 } else { encoder.coding == Coding::Av1 };
-                encoder = match open(format, coding, ladder.reduced()) {
+                // Three pictures in one make a keyframe that is too large as well. With AV1, NVIDIA's encoder makes it
+                // several times larger still, and viewers only said that they can decode HEVC of that size.
+                let frugal = ladder.reduced() || colours;
+                encoder = match open(format, colours, coding && !colours, frugal) {
                     Ok(new) => new,
                     // Perhaps there was no room for two at a time.
                     Err(_) => {
                         drop(encoder);
-                        open(format, coding, ladder.reduced())?
+                        match open(format, colours, coding && !colours, frugal) {
+                            // Or it cannot do pictures that high.
+                            Err(_) if colours => {
+                                toll.bearable = ladder.vivid(false);
+                                open(format, false, coding, ladder.reduced())?
+                            }
+                            other => other?,
+                        }
                     }
                 };
+                vivid = colours && toll.bearable;
                 last_key = None;
             }
-            let frame = encoder.frame()?;
-            convert.run(gpu, &picture, &frame.texture(), (format.width, format.height))?;
             let key = last_key.is_none_or(|t| t.elapsed() > KEY_SPACING && orders.key.load(Relaxed));
             if key {
                 // Cleared before encoding, so a request made meanwhile gets the next one.
                 orders.key.store(false, Relaxed);
             }
-            let mut packet = encoder.encode(frame, number, key, micros(taken))?;
+            let to = (format.width, format.height);
+            let begun = Instant::now();
+            let encoded = encoder.frame().and_then(|frame| {
+                let draw = if vivid { ToNv12::run_vivid } else { ToNv12::run };
+                draw(&convert, gpu, &picture, &frame.texture(), to)?;
+                encoder.encode(frame, number, key, micros(taken))
+            });
+            let mut packet = match encoded {
+                // Some drivers only notice now that it is too much. The same picture goes out in the usual colours.
+                Err(_) if vivid => {
+                    toll.bearable = false;
+                    continue;
+                }
+                other => other?,
+            };
             (packet.paused, packet.away) = (resting, rest == Rest::Away);
+            (packet.size, packet.vivid) = (to, vivid);
+            toll.note(vivid, begun.elapsed(), Duration::from_secs(1) * ladder.every() / full.fps);
             excess += packet.data.len() as f64;
-            let coarse = encoder.coarse.unwrap_or_else(|| ladder::guess(format, bitrate, packet.data.len()));
+            let whole = Format { height: coded(to, vivid).1, ..format };
+            let coarse = encoder.coarse.unwrap_or_else(|| ladder::guess(whole, bitrate, packet.data.len()));
             stepped = ladder.encoded(Instant::now(), coarse, packet.key, bitrate);
             if packet.key {
                 last_key = Some(Instant::now());
@@ -303,10 +341,46 @@ pub fn run(
         let current = (start.elapsed().as_secs_f64() * full.fps as f64) as u32;
         let next = current.max(number + 1).next_multiple_of(ladder.every());
         orders.made.fetch_add(1, Relaxed);
-        orders.missed.fetch_add(((next - number) / ladder.every()).saturating_sub(1), Relaxed);
+        let missed = ((next - number) / ladder.every()).saturating_sub(1);
+        orders.missed.fetch_add(missed, Relaxed);
         number = next;
     }
     Ok(())
+}
+
+/// Whether this PC is fast enough for full colour, which is three times the work. If not, it is over for this share.
+struct Toll {
+    bearable: bool,
+    /// How long the pictures took, and how long they may take.
+    took: Duration,
+    may: Duration,
+    since: Instant,
+    /// How many seconds in a row were too slow.
+    bad: u32,
+}
+
+impl Default for Toll {
+    fn default() -> Self {
+        Self { bearable: true, took: Duration::ZERO, may: Duration::ZERO, since: Instant::now(), bad: 0 }
+    }
+}
+
+impl Toll {
+    /// `took` is only the work. A still picture also waits for something to move, so a few are missing in any colours.
+    fn note(&mut self, vivid: bool, took: Duration, may: Duration) {
+        if !vivid {
+            *self = Self { bearable: self.bearable, ..Self::default() };
+            return;
+        }
+        (self.took, self.may) = (self.took + took, self.may + may);
+        if self.since.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        // Whatever changes makes it stumble once.
+        self.bad = if self.took > self.may * 11 / 10 { self.bad + 1 } else { 0 };
+        self.bearable &= self.bad < 3;
+        (self.took, self.may, self.since) = (Duration::ZERO, Duration::ZERO, Instant::now());
+    }
 }
 
 /// Sleeps to well under a millisecond, which `thread::sleep` does not promise.

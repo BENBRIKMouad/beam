@@ -19,7 +19,8 @@ gif = { version = "0.14.2", default-features = false, features = ["std"] }
 hkdf = "0.13.0"
 hmac = "0.13.0"
 iroh = "1.7"
-# iroh uses it too.
+# iroh uses these two as well.
+igd-next = { version = "0.18", default-features = false, features = ["aio_tokio"] }
 netdev = { version = "0.48", default-features = false, features = ["gateway"] }
 rand = "0.10.5"
 sha2 = "0.11.3"

@@ -87,6 +87,8 @@ pub struct Limits {
     pub longest: Option<u32>,
     /// Bits per second. None for what suits the size and the frame rate.
     pub bitrate: Option<u64>,
+    /// Full colour, if everyone who watches can show it.
+    pub vivid: bool,
 }
 
 /// Who may watch.
@@ -652,7 +654,11 @@ impl Control {
             let ended = host::run(
                 &gpu,
                 &mut source,
-                |size| limits.lock().unwrap().suit(size, fps),
+                |size| {
+                    let limits = *limits.lock().unwrap();
+                    orders.vivid.store(limits.vivid, Relaxed);
+                    limits.suit(size, fps)
+                },
                 u32::MAX,
                 orders,
                 |_, _, _| (),
@@ -956,6 +962,7 @@ impl Watch {
         }
         tell(Event::Watching(session.welcome));
         let shared = Shared::new(caged, tell);
+        shared.vivid.0.store(can_decode(&gpu, Coding::Hevc, (8192, 4320)), Relaxed);
         _ = remote.0.begun.set(shared.clone());
         // It may have come after the last look and before there was a window to close.
         shared.board.close.store(remote.0.stopped.load(SeqCst), SeqCst);
@@ -1469,7 +1476,7 @@ mod tests {
         size((800, 450));
         control.switch(gone, "Three".into());
         hear(&events, "a refusal", |e| matches!(e, Event::NotSwitched(_)).then_some(()));
-        control.limit(Limits { size: Some((400, 226)), longest: None, bitrate: Some(1_500_000) });
+        control.limit(Limits { size: Some((400, 226)), longest: None, bitrate: Some(1_500_000), vivid: false });
         size((400, 226));
         until("a lower rate", || control.0.room.orders[0].bitrate.load(Relaxed) <= 1_500_000);
         seen.try_iter().for_each(drop);

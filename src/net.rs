@@ -271,7 +271,8 @@ impl Welcome {
 }
 
 /// Number, the number it builds on, when it was made, its size, and whether it is a keyframe, AV1, a pause, and one because
-/// nobody is there. Versions before 0.3.0 do not look at the last.
+/// nobody is there. Versions before 0.3.0 do not look at the last. And whether it is in full colour, which goes only to
+/// those who said that they can show it.
 const HEADER: usize = 21;
 
 pub fn frame_header(packet: &Packet) -> Bytes {
@@ -282,7 +283,11 @@ pub fn frame_header(packet: &Packet) -> Bytes {
     out.extend((packet.size.0 as u16).to_be_bytes());
     out.extend((packet.size.1 as u16).to_be_bytes());
     out.push(
-        packet.key as u8 | ((packet.coding == Coding::Av1) as u8) << 1 | (packet.paused as u8) << 2 | (packet.away as u8) << 3,
+        packet.key as u8
+            | ((packet.coding == Coding::Av1) as u8) << 1
+            | (packet.paused as u8) << 2
+            | (packet.away as u8) << 3
+            | (packet.vivid as u8) << 4,
     );
     out.into()
 }
@@ -309,6 +314,7 @@ pub async fn read_frame(mut stream: RecvStream, room: Arc<Semaphore>) -> Result<
         key: header[20] & 1 != 0,
         paused: header[20] & 4 != 0,
         away: header[20] & 8 != 0,
+        vivid: header[20] & 16 != 0,
         coding: if header[20] & 2 != 0 { Coding::Av1 } else { Coding::Hevc },
         arrived: micros(now()),
         data: data.into(),
