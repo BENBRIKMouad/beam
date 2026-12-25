@@ -93,10 +93,12 @@ impl Door {
         let result = async {
             let talk = soon(self.knock(&connection)).await?;
             tokio::spawn(private::guard(self.net.clone(), connection.clone()));
-            if !matches!(self.net, Net::Private(_)) && !net::direct(&connection, Duration::from_secs(1)).await {
+            // Most find a direct way within a second. The other way takes a while to prepare, so that begins before.
+            let patient = Instant::now() + Duration::from_secs(1);
+            if !matches!(self.net, Net::Private(_)) && !net::direct(&connection, Duration::from_millis(200)).await {
                 tokio::select! {
-                    _ = net::direct(&connection, Duration::from_secs(12)) => {}
-                    Some(other) = self.called_back(&connection) => {
+                    _ = net::direct(&connection, Duration::from_secs(13)) => {}
+                    Some(other) = self.called_back(&connection, patient) => {
                         let talk = soon(self.prove(&other)).await?;
                         return self.come_in(other, talk).await;
                     }
@@ -157,19 +159,19 @@ impl Door {
         Ok(Session { connection, welcome, talk: Some((say, hear)) })
     }
 
-    /// Asks the host to connect to us instead, and waits until that is direct.
-    pub async fn called_back(&self, asking: &Connection) -> Option<Connection> {
+    /// Asks the host to connect to us instead, not before `earliest`, and waits until that is direct.
+    pub async fn called_back(&self, asking: &Connection, earliest: Instant) -> Option<Connection> {
         let (mut say, mut hear) = asking.open_bi().await.ok()?;
         say.write_all(&[net::CALL_BACK]).await.ok()?;
-        let back = net::endpoint(&self.net, SecretKey::generate()).await.ok()?;
+        // The host can only send first if it knows our public address from the start.
+        let back = net::reachable(&self.net, asking).await.ok()?;
         let old = self.back.lock().unwrap().replace(back.clone());
         if let Some(old) = old {
             old.close().await;
         }
         let mut caller = [0; 32];
         hear.read_exact(&mut caller).await.ok()?;
-        // The host can only send first if it knows our public address from the start.
-        net::ready(&self.net, &back).await;
+        tokio::time::sleep_until(earliest.into()).await;
         say.write_all(&net::address_bytes(&back.addr())).await.ok()?;
         // Side by side, so that a stranger who finds the port cannot keep the host waiting.
         let mut arriving = JoinSet::new();

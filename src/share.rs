@@ -18,7 +18,7 @@ use crate::telemetry::{micros, now};
 use anyhow::{Context, Result, bail, ensure};
 use bytes::Bytes;
 use iroh::endpoint::{ConnectOptions, Connection, RecvStream, SendStream, VarInt};
-use iroh::{Endpoint, PublicKey, SecretKey};
+use iroh::{Endpoint, PublicKey};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
 use std::sync::atomic::{
@@ -862,7 +862,7 @@ impl Room {
         // There is only one way there, and it already works.
         ensure!(!matches!(net, Net::Private(_)), "not in a private share");
         // Its identity is as new as its port, because a relay knows only one place for each identity.
-        let endpoint = net::endpoint(&net, SecretKey::generate()).await?;
+        let endpoint = net::reachable(&net, &asking).await?;
         let id = endpoint.id();
         self.callers.lock().unwrap().push(endpoint.clone());
         tokio::spawn(net::refuse(endpoint.clone()));
@@ -872,7 +872,6 @@ impl Room {
             let checked = async {
                 say.write_all(id.as_bytes()).await?;
                 let address = net::read_address(&mut hear).await?;
-                net::ready(&net, &endpoint).await;
                 let connection = endpoint.connect_with_opts(address, net::ALPN, options).await?.await?;
                 let (connection, mut talk) = self.check(connection, &entry.secrets).await?;
                 let av1 = Self::come_in(&mut talk.1).await?;
@@ -1370,7 +1369,7 @@ mod tests {
     use crate::event::silent;
     use crate::friends::{tests::friend, today};
     use crate::watch::{self, Door, End, Shared};
-    use iroh::EndpointAddr;
+    use iroh::{EndpointAddr, SecretKey};
     use std::net::Ipv4Addr;
 
     const CODE: &str = "abacus-abdomen-zoom-yam-zen";
@@ -2160,7 +2159,7 @@ mod tests {
         let door = rig.door(CODE, false).await;
         let first = door.endpoint.connect(rig.address(), net::ALPN).await.unwrap();
         let _talk = door.knock(&first).await.unwrap();
-        let second = door.called_back(&first).await.unwrap();
+        let second = door.called_back(&first, Instant::now()).await.unwrap();
         let talk = door.prove(&second).await.unwrap();
         let (session, _) = tokio::join!(door.come_in(second, talk), rig.answer(true));
         assert_eq!(session.unwrap().welcome.width, FORMAT.width);
@@ -2173,7 +2172,7 @@ mod tests {
         let door = rig.door(CODE, true).await;
         let first = door.endpoint.connect(rig.address(), net::ALPN).await.unwrap();
         let _talk = door.knock(&first).await.unwrap();
-        let second = door.called_back(&first).await.unwrap();
+        let second = door.called_back(&first, Instant::now()).await.unwrap();
         let session = door.come_in(second.clone(), door.prove(&second).await.unwrap()).await.unwrap();
         assert_eq!(session.welcome.width, FORMAT.width);
         // Only one of the two takes a seat, and leaving the other does not end the share.
@@ -2283,7 +2282,7 @@ mod tests {
         // They already asked to be called back, too.
         let waiting = door.endpoint.connect(host.clone(), net::ALPN).await.unwrap();
         let _talk = door.knock(&waiting).await.unwrap();
-        let second = door.called_back(&waiting).await.unwrap();
+        let second = door.called_back(&waiting, Instant::now()).await.unwrap();
         let talk = door.prove(&second).await.unwrap();
 
         room.remove(guest);
@@ -2462,7 +2461,11 @@ mod tests {
         let session = timeout(Duration::from_secs(3), inside.join()).await.unwrap().unwrap();
         assert_eq!(session.welcome.width, FORMAT.width);
         // It does not call back, wherever it is asked to.
-        assert!(timeout(Duration::from_secs(3), inside.called_back(&session.connection)).await.is_ok_and(|c| c.is_none()));
+        assert!(
+            timeout(Duration::from_secs(3), inside.called_back(&session.connection, Instant::now()))
+                .await
+                .is_ok_and(|c| c.is_none())
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

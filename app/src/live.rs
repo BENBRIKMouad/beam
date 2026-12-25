@@ -913,7 +913,7 @@ impl App {
             let name = name.clone();
             later(move |app| app.took_over(name));
         }
-        if let (Event::Invitation(_), Some(asker)) = (&event, share.asker.clone()) {
+        if let (Event::Reachable, Some(asker)) = (&event, share.asker.clone()) {
             later(move |app| app.shows(&asker));
         }
         if share.state.hear(event) == Todo::Ask && self.settings.borrow().corner_sound {

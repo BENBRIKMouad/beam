@@ -38,6 +38,7 @@
 - In private mode beam says how old it is, and asks GitHub for a newer version once if you want it to.
 - Strangers who find the way to your PC cannot keep your friends out by taking all the places.
 - When a private share does not answer, beam finds out whether it is Tailscale that does not reach the other PC, and says so.
+- **Sharing and joining start sooner.** The code is there right after the click, and a direct way through a strict router is found about three seconds faster.
 - **The picture is sharp from the start.** Some shares began small and rough, and took about ten seconds to get sharp.
 - Arrow keys go through the tabs and through every choice, and Ctrl+Tab to the next tab.
 

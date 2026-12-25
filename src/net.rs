@@ -322,17 +322,42 @@ pub async fn refuse(endpoint: Endpoint) {
     }
 }
 
-/// Waits until an endpoint knows how others on the internet can reach it.
-pub async fn ready(net: &Net, endpoint: &Endpoint) {
+/// A new endpoint that knows how others can reach it, to connect once more to whom `connection` leads to.
+pub async fn reachable(net: &Net, connection: &Connection) -> Result<Endpoint> {
+    let open = async |net: Net| {
+        let endpoint = endpoint(&net, SecretKey::generate()).await?;
+        let known = ready(&net, &endpoint).await;
+        anyhow::Ok((endpoint, known))
+    };
+    // iroh asks several relays and waits three seconds for those that stay silent. The one that connects us
+    // already works, and asking only that one takes about a second. But it may be silent about addresses.
+    let relay = connection.paths().iter().find_map(|p| match p.remote_addr() {
+        TransportAddr::Relay(url) => Some(url.clone()),
+        _ => None,
+    });
+    let short = async {
+        if let (Net::Internet { relay: None }, Some(relay)) = (net, relay)
+            && let Ok((endpoint, true)) = open(Net::Internet { relay: Some(relay) }).await
+        {
+            return endpoint;
+        }
+        std::future::pending().await
+    };
+    tokio::select! {
+        endpoint = short => Ok(endpoint),
+        opened = open(net.clone()) => Ok(opened?.0),
+    }
+}
+
+/// Waits until an endpoint knows how others on the internet can reach it. False if it does not find out in time.
+async fn ready(net: &Net, endpoint: &Endpoint) -> bool {
     let known = async {
         endpoint.online().await;
         while !endpoint.addr().ip_addrs().any(|a| public(a.ip())) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     };
-    if !matches!(net, Net::Loopback(_) | Net::Private(_)) {
-        _ = tokio::time::timeout(Duration::from_secs(5), known).await;
-    }
+    matches!(net, Net::Loopback(_) | Net::Private(_)) || tokio::time::timeout(Duration::from_secs(5), known).await.is_ok()
 }
 
 /// Whether an address means the same to everyone on the internet.

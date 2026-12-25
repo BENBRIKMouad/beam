@@ -585,7 +585,7 @@ fn say(event: Event) {
         // The window shows these.
         Event::HostPaused(_) | Event::Lost | Event::Back | Event::Window(_) | Event::Offered(_) => {}
         // Nothing here asks for the first, and the others are put into words where they are expected.
-        Event::NotSwitched(_) | Event::Open | Event::Invitation(_) => {}
+        Event::NotSwitched(_) | Event::Open | Event::Reachable | Event::Invitation(_) => {}
         // Only the app shares two things.
         Event::NotAdded(_) | Event::Swapped { .. } | Event::Closed { .. } | Event::Calmer(_) => {}
     }

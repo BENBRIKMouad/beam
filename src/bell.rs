@@ -1,6 +1,7 @@
 //! "Tell my friends when I share." Whoever wants to hear of it can be reached by their paired friends all the time, see
 //! line.rs, and whoever shares calls them. The call stays open for as long as the share runs, so its end says something
 //! too. Nothing else goes over it. Versions before 0.3.0 know only this.
+use crate::engine::online;
 use crate::friends::{Friend, today};
 use crate::net::{self, Net};
 use crate::pace::Flow;
@@ -45,10 +46,11 @@ pub struct Ringing {
 }
 
 impl Ringing {
-    /// `left` says who is not a friend any more.
+    /// They hear of it once `share` can be found. `left` says who is not a friend any more.
     pub fn begin(
         runtime: &Runtime,
         net: &Net,
+        share: Endpoint,
         friends: Vec<Friend>,
         left: impl Fn(&Friend) -> bool + Send + Sync + 'static,
     ) -> Self {
@@ -56,11 +58,15 @@ impl Ringing {
         let left = Arc::new(left);
         let mut calls = JoinSet::new();
         for friend in friends {
-            let (net, left, mut stopped) = (net.clone(), left.clone(), stopped.clone());
+            let (net, share, left, mut stopped) = (net.clone(), share.clone(), left.clone(), stopped.clone());
+            let calling = async move {
+                online(&net, &share).await;
+                call(&net, &friend, &*left).await;
+            };
             let gone = async move {
                 tokio::select! {
                     _ = stopped.wait_for(|s| *s) => {}
-                    _ = call(&net, &friend, &*left) => {}
+                    _ = calling => {}
                 }
             };
             calls.spawn_on(gone, runtime.handle());

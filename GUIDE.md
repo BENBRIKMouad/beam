@@ -108,7 +108,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 - Every viewer gets their own copy, so three viewers at 35 Mbps need 105 Mbps of upload. Everyone gets what the slowest link can take.
 - When there is not enough for a sharp picture, beam sends fewer or smaller ones, and goes back once the connection recovers. A lone viewer still gets
   a small picture and sound at 1 Mbps. With several, one who cannot keep up with a twelfth of the full rate is asked to leave.
-- beam says whether a connection is direct. Finding a direct way can take about six seconds, and some offices and mobile carriers do not allow one. Then a public relay
+- beam says whether a connection is direct. Finding a direct way can take about three seconds, and some offices and mobile carriers do not allow one. Then a public relay
   is used. It cannot read anything, but it is slow: about 10 small pictures per second.
 - Two ways out: [Tailscale](https://tailscale.com) on both PCs, which beam finds by itself once one of you shares their PC with the other, or your own iroh relay.
 - Watchers whose connection drops return by themselves within a minute. If the other PC was locked or went to sleep before, they wait for up to an hour.
