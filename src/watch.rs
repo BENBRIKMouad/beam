@@ -8,7 +8,7 @@ use crate::net::{self, Bye, MOST_ARRIVING, Net, Route, WANT_KEY, Welcome, read_f
 use crate::pause::LONG;
 use crate::private;
 use crate::sound;
-use crate::talk::{self, Ear, Mouth, Pieces};
+use crate::talk::{self, Count, Ear, Mouth, Pieces};
 use crate::telemetry::{micros, now};
 use crate::viewer::{Board, Notice};
 use anyhow::{Context, Result, bail, ensure};
@@ -28,6 +28,9 @@ use tokio::time::timeout;
 pub const TRIES: u32 = 3;
 /// How long to look for a host who was there a moment ago.
 const MINUTE: Duration = Duration::from_secs(60);
+/// How much a host may tell us in ten seconds, apart from its GIF. Most of it are answers to what we pick, and a key that
+/// is held down picks about 30 times a second.
+const MOST_TOLD: usize = 600;
 
 pub struct Session {
     pub connection: Connection,
@@ -395,7 +398,7 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
     if say.write_all(&[talk::UNDERSTAND]).await.is_err() {
         return Bye::from(&connection).map_or(End::Lost, End::Told);
     }
-    let mouth = Mouth::new(say, || 1_000_000);
+    let mouth = Mouth::new(say, talk::SMALL_PART, || 1_000_000);
     // This host does not know yet what we chose, and we do not know what there is now.
     shared.offered(Offer::default());
     shared.dealt(Buttons::default());
@@ -405,6 +408,7 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
         mouth.say(talk::PICK, &talk::write_pick(chosen));
     }
     let (mut ear, mut gif, mut heard, mut listens) = (Ear::default(), Pieces::default(), vec![0; 1 << 13], true);
+    let mut told = Count::new();
     let (mut bytes, mut since, mut size) = (0, Instant::now(), (0, 0));
     shared.playout.lock().unwrap().restart();
     loop {
@@ -458,7 +462,7 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
                     continue;
                 };
                 ear.hear(&heard[..n]);
-                listens = attend(&mut ear, &mut gif, &mut chosen, shared).is_ok();
+                listens = attend(&mut ear, &mut gif, &mut chosen, &mut told, shared).is_ok();
             }
             _ = shared.want_key.notified() => mouth.say(WANT_KEY, &[]),
             _ = shared.pick.1.notified() => {
@@ -491,9 +495,11 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
     }
 }
 
-/// Does what the host has said. Whoever says nonsense is not listened to any more.
-fn attend(ear: &mut Ear, gif: &mut Pieces, chosen: &mut Option<usize>, shared: &Shared) -> Result<()> {
+/// Does what the host has said. Whoever says nonsense, or far too much, is not listened to any more.
+fn attend(ear: &mut Ear, gif: &mut Pieces, chosen: &mut Option<usize>, told: &mut Count, shared: &Shared) -> Result<()> {
     while let Some((kind, what)) = ear.next()? {
+        // The window has work with each of the others.
+        ensure!(kind == talk::GIF || told.stays_below(MOST_TOLD), "the host says too much");
         match kind {
             talk::GIF => {
                 if let Some(whole) = gif.take(&what, gifs::HEAVIEST)? {
@@ -712,6 +718,23 @@ mod tests {
             let Some(Failure::OtherVersion { older: found }) = failed.downcast_ref() else { panic!("{failed:#}") };
             assert_eq!(*found, older, "they have {theirs}");
         }
+    }
+
+    #[test]
+    fn a_heavy_gif_is_not_too_much() {
+        let (heard, events) = std::sync::mpsc::channel();
+        let heard = Mutex::new(heard);
+        let shared = Shared::new(false, Arc::new(move |event| _ = heard.lock().unwrap().send(event)));
+        let (mut ear, mut gif, mut told) = (Ear::default(), Pieces::default(), Count::new());
+        let mut hear = |kind: u8, what: &[u8], times: usize| {
+            let message = [&[kind, 0, 0, what.len() as u8], what].concat();
+            ear.hear(&message.repeat(times));
+            attend(&mut ear, &mut gif, &mut None, &mut told, &shared)
+        };
+        hear(talk::GIF, &[0, 7], 10 * MOST_TOLD).unwrap();
+        hear(talk::HUSHED, &[0; 4], MOST_TOLD).unwrap();
+        assert!(hear(talk::HUSHED, &[0; 4], 1).is_err());
+        assert_eq!(events.try_iter().count(), MOST_TOLD);
     }
 
     #[test]

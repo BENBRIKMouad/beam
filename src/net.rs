@@ -221,8 +221,18 @@ pub fn address_bytes(address: &EndpointAddr) -> Vec<u8> {
 }
 
 const MAX_PLACES: usize = 2048;
+/// How many addresses of one viewer are tried. A PC with many networks has about ten.
+const MOST_TRIED: usize = 16;
 
-pub async fn read_address(stream: &mut RecvStream) -> Result<EndpointAddr> {
+/// Whether the host may be sent to this relay: one of n0's, whichever they have by then, or its `own`.
+fn is_known(relay: &RelayUrl, own: Option<&RelayUrl>) -> bool {
+    let n0 = relay.host_str().is_some_and(|h| h.trim_end_matches('.').ends_with(".relay.n0.iroh.link"));
+    own == Some(relay) || n0 && relay.scheme() == "https" && relay.port().is_none()
+}
+
+/// `own` is the relay that this side uses, if it is not one of n0's. Others are left out, because whoever says this has
+/// not been let in yet, and could send us anywhere. A friend with such a relay is still tried at their addresses.
+pub async fn read_address(stream: &mut RecvStream, own: Option<&RelayUrl>) -> Result<EndpointAddr> {
     let (mut id, mut length) = ([0; 32], [0; 2]);
     stream.read_exact(&mut id).await?;
     stream.read_exact(&mut length).await?;
@@ -232,14 +242,21 @@ pub async fn read_address(stream: &mut RecvStream) -> Result<EndpointAddr> {
     }
     let mut places = vec![0; length];
     stream.read_exact(&mut places).await?;
-    let mut address = EndpointAddr::new(PublicKey::from_bytes(&id)?);
-    for place in std::str::from_utf8(&places)?.split_whitespace() {
-        address = match place.parse() {
-            Ok(ip) => address.with_ip_addr(ip),
-            Err(_) => address.with_relay_url(place.parse()?),
-        };
+    let places = worth_trying(std::str::from_utf8(&places)?, own)?;
+    Ok(EndpointAddr::new(PublicKey::from_bytes(&id)?).with_addrs(places))
+}
+
+fn worth_trying(places: &str, own: Option<&RelayUrl>) -> Result<Vec<TransportAddr>> {
+    let (mut all, mut relay) = (Vec::<SocketAddr>::new(), None);
+    for place in places.split_whitespace() {
+        match place.parse() {
+            Ok(ip) => all.push(ip),
+            Err(_) => relay = Some(place.parse()?).filter(|r| is_known(r, own)).or(relay),
+        }
     }
-    Ok(address)
+    // The public ones first, because this is for friends on the other side of a router.
+    all.sort_by_key(|a| !public(a.ip()));
+    Ok(all.into_iter().take(MOST_TRIED).map(TransportAddr::Ip).chain(relay.map(TransportAddr::Relay)).collect())
 }
 
 /// What the host tells a viewer it accepts.
@@ -408,6 +425,36 @@ mod tests {
         assert_eq!(Welcome::from_bytes(good.to_bytes()).unwrap(), good);
         assert!(Welcome::from_bytes([0xff; Welcome::SIZE]).is_err());
         assert!(Welcome::from_bytes([0; Welcome::SIZE]).is_err());
+    }
+
+    #[test]
+    fn a_viewer_cannot_send_the_host_just_anywhere() {
+        let own: RelayUrl = "https://relay.example.com/".parse().unwrap();
+        // What an honest one says comes through whole.
+        let mut address = EndpointAddr::new(SecretKey::generate().public());
+        for ip in ["203.0.113.7:4000", "192.168.1.5:5000", "100.64.0.2:5000", "[2001:db8::1]:5000"] {
+            address = address.with_ip_addr(ip.parse().unwrap());
+        }
+        for relay in iroh::defaults::prod::default_relay_map().urls::<Vec<_>>().into_iter().chain([own.clone()]) {
+            let said = address_bytes(&address.clone().with_relay_url(relay.clone()));
+            let tried = worth_trying(std::str::from_utf8(&said[34..]).unwrap(), Some(&own)).unwrap();
+            assert_eq!(EndpointAddr::new(address.id).with_addrs(tried), address.clone().with_relay_url(relay));
+        }
+        // Another relay is left out, and the addresses still count.
+        for relay in [
+            own.as_str(),
+            "https://use1-1.relay.n0.iroh.link:8443/",
+            "http://use1-1.relay.n0.iroh.link/",
+            "https://relay.n0.iroh.link.example.com/",
+            "https://192.0.2.1/",
+        ] {
+            let tried = worth_trying(&format!("{relay} 192.0.2.9:1"), None).unwrap();
+            assert_eq!(tried, [TransportAddr::Ip("192.0.2.9:1".parse().unwrap())], "{relay}");
+        }
+        // Of many addresses, those that lead through the internet come first.
+        let near = (0..150).map(|n| format!("10.0.0.{n}:1 "));
+        let tried = worth_trying(&near.chain(["203.0.113.7:4000".into()]).collect::<String>(), None).unwrap();
+        assert_eq!((tried.len(), &tried[0]), (MOST_TRIED, &TransportAddr::Ip("203.0.113.7:4000".parse().unwrap())));
     }
 
     #[tokio::test(flavor = "multi_thread")]
