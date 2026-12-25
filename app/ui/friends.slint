@@ -305,6 +305,9 @@ export component PairPage inherits Rectangle {
 export component FriendPage inherits Rectangle {
     callback back;
     callback watch;
+    function show(y: length, height: length) {
+        page.content-y = Theme.seen(page.content-y, page.height, y - all.absolute-position.y, height);
+    }
     FocusScope {
         focus-on-tab-navigation: false;
         focus-on-click: false;
@@ -319,85 +322,108 @@ export component FriendPage inherits Rectangle {
         VerticalLayout {
             padding: 32px;
             padding-top: 24px;
+            padding-bottom: 0px;
             spacing: 20px;
-            alignment: start;
             HorizontalLayout {
                 height: 40px;
                 spacing: 8px;
                 IconButton { icon: Icons.back; name: @tr("Back"); clicked => { root.back(); } }
                 Title { text: Pals.friend; horizontal-stretch: 1; overflow: elide; }
             }
-            VerticalLayout {
-                spacing: 12px;
-                if Pals.private: Card {
-                    VerticalLayout {
-                        padding: 20px;
-                        spacing: 12px;
-                        Told { name: @tr("Watch"); about: @tr("In private mode beam cannot look for {}. Ask them for the address that their beam shows during the share. It is a new one each time.", Pals.friend); }
-                        HorizontalLayout {
+            Rectangle {
+                vertical-stretch: 1;
+                HorizontalLayout {
+                    x: 0;
+                    width: parent.width + 24px;
+                    height: 100%;
+                    spacing: 12px;
+                    page := Flickable {
+                        content-height: all.preferred-height;
+                        all := VerticalLayout {
+                            width: page.width;
                             alignment: start;
-                            spacing: 8px;
-                            Field {
-                                width: 280px;
-                                mono: true;
-                                name: @tr("Address from your friend");
-                                placeholder: "100.101.102.103:51234";
-                                text <=> Pals.address;
-                                edited => { Pals.address-edited(self.text); }
-                                accepted => { if Pals.address-ready { root.watch(); } }
+                            padding-bottom: 12px;
+                            spacing: 12px;
+                            if Pals.private: Card {
+                                VerticalLayout {
+                                    padding: 20px;
+                                    spacing: 12px;
+                                    Told { name: @tr("Watch"); about: @tr("In private mode beam cannot look for {}. Ask them for the address that their beam shows during the share. It is a new one each time.", Pals.friend); }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        spacing: 8px;
+                                        Field {
+                                            width: 280px;
+                                            mono: true;
+                                            name: @tr("Address from your friend");
+                                            placeholder: "100.101.102.103:51234";
+                                            text <=> Pals.address;
+                                            edited => { Pals.address-edited(self.text); }
+                                            accepted => { if Pals.address-ready { root.watch(); } }
+                                            changed focused => { if self.focused { root.show(self.absolute-position.y, self.height); } }
+                                        }
+                                        Button { text: @tr("Watch"); said: @tr("Watch {}", Pals.friend); min-height: 40px; kind: self.enabled ? Kind.main : Kind.plain; enabled: Pals.address-ready; clicked => { root.watch(); } reached => { root.show(self.absolute-position.y, self.height); } }
+                                    }
+                                }
                             }
-                            Button { text: @tr("Watch"); said: @tr("Watch {}", Pals.friend); min-height: 40px; kind: self.enabled ? Kind.main : Kind.plain; enabled: Pals.address-ready; clicked => { root.watch(); } }
+                            Card {
+                                HorizontalLayout {
+                                    padding: 20px;
+                                    spacing: 32px;
+                                    Told { name: @tr("Name"); about: @tr("Only you see it. One word."); warning: Pals.name-note; }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            alignment: end;
+                                            spacing: 8px;
+                                            Field { width: 240px; name: @tr("New name"); text <=> Pals.name; wrong: Pals.name-note != ""; accepted => { Pals.rename(); } changed focused => { if self.focused { root.show(self.absolute-position.y, self.height); } } }
+                                            Button { text: @tr("Rename"); min-height: 40px; enabled: Pals.name != Pals.friend && Pals.name != ""; clicked => { Pals.rename(); } reached => { root.show(self.absolute-position.y, self.height); } }
+                                        }
+                                    }
+                                }
+                            }
+                            OnOff {
+                                name: @tr("Ask me each time");
+                                about: Wish.ask-all ? @tr("beam asks about everyone now, as the settings say under Friends. This counts once that is off.")
+                                    : Pals.ask ? @tr("beam asks you before {} gets in.", Pals.friend) : @tr("{} gets in without a question.", Pals.friend);
+                                on <=> Pals.ask;
+                                changed on => { Pals.ask-changed(); }
+                                reached => { root.show(self.absolute-position.y, self.height); }
+                            }
+                            Connection { reached(y, height) => { root.show(y, height); } }
+                            if !Pals.private: OnOff {
+                                name: @tr("{} can ask to see my screen", Pals.friend);
+                                about: Wish.asks ? @tr("You pick what to show each time, or say not now. When you switch this off, their button for asking goes away at once.")
+                                    : @tr("Nobody can now, as the settings say under Friends. This counts once that is on.");
+                                on <=> Pals.may-ask;
+                                changed on => { Pals.may-ask-changed(); }
+                                reached => { root.show(self.absolute-position.y, self.height); }
+                            }
+                            Card {
+                                HorizontalLayout {
+                                    padding: 20px;
+                                    spacing: 32px;
+                                    Told {
+                                        name: Pals.forgetting ? @tr("Really forget {}?", Pals.friend) : @tr("Forget");
+                                        about: @tr("They cannot watch you any more, not even a share that runs now, and you cannot watch them. To undo that, you have to pair again.");
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            if Pals.forgetting: Button { text: @tr("Keep"); clicked => { Pals.forgetting = false; } reached => { root.show(self.absolute-position.y, self.height); } }
+                                            if Pals.forgetting: Button { text: @tr("Forget"); said: @tr("Really forget {}", Pals.friend); kind: Kind.main; clicked => { Pals.forget(); } reached => { root.show(self.absolute-position.y, self.height); } }
+                                            if !Pals.forgetting: Button { text: @tr("Forget"); said: @tr("Forget {}", Pals.friend); clicked => { Pals.forgetting = true; } reached => { root.show(self.absolute-position.y, self.height); } }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
-                }
-                Card {
-                    HorizontalLayout {
-                        padding: 20px;
-                        spacing: 32px;
-                        Told { name: @tr("Name"); about: @tr("Only you see it. One word."); warning: Pals.name-note; }
-                        VerticalLayout {
-                            alignment: center;
-                            HorizontalLayout {
-                                alignment: end;
-                                spacing: 8px;
-                                Field { width: 240px; name: @tr("New name"); text <=> Pals.name; wrong: Pals.name-note != ""; accepted => { Pals.rename(); } }
-                                Button { text: @tr("Rename"); min-height: 40px; enabled: Pals.name != Pals.friend && Pals.name != ""; clicked => { Pals.rename(); } }
-                            }
-                        }
-                    }
-                }
-                OnOff {
-                    name: @tr("Ask me each time");
-                    about: Wish.ask-all ? @tr("beam asks about everyone now, as the settings say under Friends. This counts once that is off.")
-                        : Pals.ask ? @tr("beam asks you before {} gets in.", Pals.friend) : @tr("{} gets in without a question.", Pals.friend);
-                    on <=> Pals.ask;
-                    changed on => { Pals.ask-changed(); }
-                }
-                Connection { }
-                if !Pals.private: OnOff {
-                    name: @tr("{} can ask to see my screen", Pals.friend);
-                    about: Wish.asks ? @tr("You pick what to show each time, or say not now. They are not told when you switch this off.")
-                        : @tr("Nobody can now, as the settings say under Friends. This counts once that is on.");
-                    on <=> Pals.may-ask;
-                    changed on => { Pals.may-ask-changed(); }
-                }
-                Card {
-                    HorizontalLayout {
-                        padding: 20px;
-                        spacing: 32px;
-                        Told {
-                            name: Pals.forgetting ? @tr("Really forget {}?", Pals.friend) : @tr("Forget");
-                            about: @tr("They cannot watch you any more, not even a share that runs now, and you cannot watch them. To undo that, you have to pair again.");
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            HorizontalLayout {
-                                spacing: 8px;
-                                if Pals.forgetting: Button { text: @tr("Keep"); clicked => { Pals.forgetting = false; } }
-                                if Pals.forgetting: Button { text: @tr("Forget"); said: @tr("Really forget {}", Pals.friend); kind: Kind.main; clicked => { Pals.forget(); } }
-                                if !Pals.forgetting: Button { text: @tr("Forget"); said: @tr("Forget {}", Pals.friend); clicked => { Pals.forgetting = true; } }
-                            }
-                        }
+                    Along {
+                        at <=> page.content-y;
+                        seen: page.height;
+                        all: page.content-height;
                     }
                 }
             }
