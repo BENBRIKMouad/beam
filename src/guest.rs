@@ -104,7 +104,9 @@ impl Guests {
 
     /// From now on nobody new gets in without a question. Whoever is in may still come back.
     pub fn ask_from_now_on(&self) {
-        self.open.store(false, Relaxed);
+        if self.open.swap(false, Relaxed) {
+            (self.tell)(Event::AsksNow);
+        }
     }
 
     /// What is already decided about someone.
@@ -354,11 +356,18 @@ mod tests {
 
     #[test]
     fn once_somebody_was_thrown_out_the_code_is_not_enough() {
-        let guests = Guests::anyone(9);
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let heard = told.clone();
+        let tell: Tell = Arc::new(move |event| heard.lock().unwrap().push(event));
+        let guests = Guests::anyone(9).telling(tell.clone());
         let [early, late] = [0; 2].map(|_| SecretKey::generate().public());
         assert_eq!(guests.known(early), Some(Answer::Yes));
         guests.ask_from_now_on();
         assert_eq!((guests.known(late), guests.known(early)), (None, Some(Answer::Yes)));
+        // That is said once, and only where it is new.
+        guests.ask_from_now_on();
+        Guests::ask(9).telling(tell).ask_from_now_on();
+        assert!(matches!(told.lock().unwrap()[..], [Event::AsksNow]));
     }
 
     #[tokio::test]

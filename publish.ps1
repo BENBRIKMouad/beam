@@ -44,6 +44,13 @@ function Save-Key($secret) {
 }
 function Read-Key { Get-Content "$keys\key.txt" | ConvertTo-SecureString | ConvertFrom-SecureString -AsPlainText }
 
+# A PC that somebody has added to the repo could build something else than what is in it.
+function Confirm-NoRunner {
+    $runners = gh api "repos/$repo/actions/runners" --jq '.total_count'
+    if ($LASTEXITCODE) { throw 'could not see whether GitHub builds on its own PCs' }
+    if ($runners -ne '0') { throw "the repo has $runners self-hosted runners. Remove them first: gh api repos/$repo/actions/runners" }
+}
+
 if ($NewKey) {
     if (Test-Path "$keys\key.txt") { throw "there is a key already, in $keys" }
     if ((Get-Known)[0]) { throw 'beam knows a key already. Bring that one back from its backup, or put the spare in its place with -UseSpare' }
@@ -150,12 +157,14 @@ if (-not $Again) {
     # GitHub has no graphics card, so what needs one is tested here.
     cargo test --workspace --locked
     if ($LASTEXITCODE) { throw 'the tests failed' }
+    Confirm-NoRunner
     git tag $tag
     git -c credential.helper= -c credential.helper='!gh auth git-credential' push --quiet origin "refs/tags/$tag"
     if ($LASTEXITCODE) { throw 'could not push the tag' }
 }
 elseif ((git rev-parse "$tag^{commit}") -ne $commit) { throw "$tag is another commit" }
 
+Confirm-NoRunner
 "Waiting for GitHub to build $tag"
 $run = foreach ($try in 1..30) {
     # Only what the tag has started. Whoever took over the account could start others for the same commit.
@@ -190,4 +199,9 @@ gh release upload $tag "$out\$name" "$out\$name.sha256" "$out\beam-update.txt" -
 if ($LASTEXITCODE) { throw 'could not upload it' }
 gh release edit $tag --draft=false --latest -R $repo
 if ($LASTEXITCODE) { throw 'could not publish it' }
+# Whoever took over the account could have changed it before it was public.
+$back = "Take it back: gh release edit $tag --draft=true -R $repo"
+gh release download $tag -R $repo -p $name -D "$out\public"
+if ($LASTEXITCODE) { throw "the version is public, but its zip could not be checked. Look at it, or: $back" }
+if ((Get-FileHash "$out\public\$name").Hash -ne $sum) { throw "the zip that is public is not the one that was signed. $back" }
 "Version $version is out"

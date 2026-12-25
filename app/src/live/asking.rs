@@ -180,6 +180,9 @@ impl App {
             watch.friend = Some(new.into());
             self.window.set_who(state::plain(new).into());
         }
+        if let Some(share) = self.share.borrow_mut().as_mut().filter(|s| s.asker.as_deref() == Some(old)) {
+            share.asker = Some(new.into());
+        }
         if let Some(Goal::Friend(name, _)) = self.last.borrow_mut().as_mut()
             && name == old
         {

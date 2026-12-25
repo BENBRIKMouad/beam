@@ -542,6 +542,7 @@ fn say(event: Event) {
         Event::Moved { viewer, route, format, most } => arrived(format!("~ {viewer} is now"), route, format, most),
         Event::Left { viewer, too_slow } => goodbye(viewer, too_slow),
         Event::Removed { name } => println!("  - {name} was removed"),
+        Event::AsksNow => println!("    From now on you are asked about everyone new."),
         Event::Paused(true) => aside(format!("  || PAUSED. Viewers see a GIF and hear nothing. To go on: {}.", how_to_pause())),
         Event::Paused(false) => aside("  > Sharing again.".into()),
         Event::Away => aside("    Nobody is at this PC. It goes on when you are back.".into()),

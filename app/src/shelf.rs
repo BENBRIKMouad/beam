@@ -3,6 +3,7 @@ use anyhow::Result;
 use beam::clip::{Clip, Label, Starter};
 use beam::jukebox::{Gift, MOST_GIFTS, MOST_WAITING, Own, Sounds};
 use beam::pause::Key;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 /// So many that all of them, and those of a friend, fit onto the buttons of whoever watches.
@@ -79,6 +80,10 @@ pub struct Shelf {
     pub mine: Vec<Mine>,
     pub theirs: Vec<Theirs>,
     last: u32,
+    /// Something in the list could not be understood, so it is laid aside before a new one takes its place.
+    damaged: bool,
+    /// Files that such a list may have named. Nobody has thrown them away, so they stay.
+    strays: Vec<u32>,
 }
 
 /// Only a name can have spaces in it, and that is always the last.
@@ -89,19 +94,39 @@ fn split(line: &str) -> Option<(&str, &str)> {
 impl Shelf {
     /// What was kept there. The first time, those that come with beam.
     pub fn open(folder: Option<PathBuf>) -> Self {
-        let text = folder.as_ref().and_then(|f| std::fs::read_to_string(f.join("list.txt")).ok());
+        let list = folder.as_ref().map(|f| std::fs::read(f.join("list.txt")));
+        let first = list.as_ref().is_none_or(|l| l.as_ref().is_err_and(|e| e.kind() == ErrorKind::NotFound));
         let mut shelf = Self { folder, ..Default::default() };
-        match text {
-            Some(text) => {
-                text.lines().for_each(|line| _ = shelf.read(line));
-                shelf.tidy();
+        match list {
+            // One damaged letter costs only the line that it is in.
+            Some(Ok(bytes)) => {
+                for line in String::from_utf8_lossy(&bytes).lines() {
+                    shelf.damaged |= shelf.read(line).is_none();
+                }
             }
-            None => {
-                shelf.tidy();
-                shelf.bring_back();
-            }
+            _ => shelf.damaged = !first,
+        }
+        if shelf.damaged || shelf.folder.as_ref().is_some_and(|f| f.join("list.old").exists()) {
+            shelf.strays = shelf.files().into_iter().map(|(id, _)| id).filter(|id| !shelf.has(*id)).collect();
+            // Nothing else gets their numbers.
+            shelf.last = shelf.strays.iter().copied().fold(shelf.last, u32::max);
+        }
+        shelf.tidy();
+        if first {
+            shelf.bring_back();
         }
         shelf
+    }
+
+    fn has(&self, id: u32) -> bool {
+        self.mine.iter().any(|m| m.id == id) || self.theirs.iter().any(|t| t.id == id)
+    }
+
+    /// The sounds in the folder, whether the list names them or not.
+    fn files(&self) -> Vec<(u32, PathBuf)> {
+        let Some(files) = self.folder.as_ref().and_then(|f| f.read_dir().ok()) else { return Vec::new() };
+        let sounds = files.flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "sound"));
+        sounds.filter_map(|path| Some((path.file_stem()?.to_str()?.parse().ok()?, path))).collect()
     }
 
     fn file(folder: &Path, id: u32) -> PathBuf {
@@ -147,7 +172,7 @@ impl Shelf {
                     before: false,
                 });
             }
-            _ => {}
+            _ => return None,
         }
         Some(())
     }
@@ -166,7 +191,7 @@ impl Shelf {
     }
 
     /// Writes down what there is. The sounds themselves are written once each.
-    fn keep(&self) -> Result<()> {
+    fn keep(&mut self) -> Result<()> {
         let Some(folder) = &self.folder else { return Ok(()) };
         std::fs::create_dir_all(folder)?;
         let all = self.mine.iter().map(|m| (m.id, &m.clip)).chain(self.theirs.iter().map(|t| (t.id, &t.clip)));
@@ -179,11 +204,15 @@ impl Shelf {
         // All of it or nothing, whatever happens to the PC meanwhile.
         let (list, new) = (folder.join("list.txt"), folder.join("list.new"));
         std::fs::write(&new, self.write())?;
+        if self.damaged {
+            std::fs::rename(&list, folder.join("list.old"))?;
+            self.damaged = false;
+        }
         Ok(std::fs::rename(new, list)?)
     }
 
     /// Losing the last change does no harm.
-    fn note(&self) {
+    fn note(&mut self) {
         _ = self.keep();
     }
 
@@ -192,10 +221,8 @@ impl Shelf {
         self.mine.retain(|m| !m.gone);
         self.theirs.retain(Theirs::is_there);
         self.theirs.iter_mut().for_each(|t| t.fate = Fate::Stays);
-        let Some(files) = self.folder.as_ref().and_then(|f| f.read_dir().ok()) else { return };
-        for path in files.flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "sound")) {
-            let id = path.file_stem().and_then(|n| n.to_str()).and_then(|n| n.parse().ok());
-            if id.is_some_and(|id| !self.mine.iter().any(|m| m.id == id) && !self.theirs.iter().any(|t| t.id == id)) {
+        for (id, path) in self.files() {
+            if !self.has(id) && !self.strays.contains(&id) {
                 _ = std::fs::remove_file(path);
             }
         }
@@ -427,6 +454,44 @@ mod tests {
         let mut shelf = folder.open();
         assert_eq!(shelf.mine.iter().map(|m| m.id).collect::<Vec<_>>(), [1, 3, 4]);
         assert_eq!(shelf.next(), 78, "no number is used twice");
+    }
+
+    #[test]
+    fn a_damaged_list_costs_no_sounds() {
+        let folder = Folder::new("spared");
+        let list = folder.0.join("list.txt");
+        let ids = |shelf: &Shelf| shelf.mine.iter().map(|m| m.id).collect::<Vec<_>>();
+        drop(folder.open());
+        let bytes = std::fs::read(&list).unwrap();
+        // One letter of the third line is not a letter any more.
+        let third = bytes.iter().enumerate().filter(|(_, b)| **b == b'\n').nth(1).unwrap().0 + 1;
+        let mut damaged = bytes.clone();
+        damaged[third] = 0xff;
+        std::fs::write(&list, &damaged).unwrap();
+        let mut shelf = folder.open();
+        assert_eq!((ids(&shelf), folder.sounds()), (vec![1, 2, 4], 4));
+        // Only what is thrown away goes, also after the list was written anew.
+        shelf.add(label("Boing"), clip(), None).unwrap();
+        shelf.throw_away(1);
+        shelf.tidy();
+        assert_eq!((ids(&shelf), folder.sounds()), (vec![2, 4, 5], 4));
+        assert_eq!(std::fs::read(folder.0.join("list.old")).unwrap(), damaged);
+        assert_eq!((ids(&folder.open()), folder.sounds()), (vec![2, 4, 5], 4));
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_read_is_not_the_first_time() {
+        let folder = Folder::new("unread");
+        let list = folder.0.join("list.txt");
+        drop(folder.open());
+        std::fs::remove_file(&list).unwrap();
+        // Nobody can read a folder as a file.
+        std::fs::create_dir(&list).unwrap();
+        let mut shelf = folder.open();
+        assert_eq!((shelf.mine.len(), folder.sounds()), (0, 4));
+        // A new one does not take over the file of another one.
+        shelf.add(label("Boing"), clip(), None).unwrap();
+        assert_eq!((folder.open().mine, folder.sounds()), (shelf.mine, 5));
     }
 
     #[test]

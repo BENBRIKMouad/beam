@@ -918,6 +918,7 @@ impl App {
             Event::Hushed => later(|app| app.heard_sound(None)),
             // What was changed before that reached nobody.
             Event::Invitation(_) => later(App::deal),
+            Event::AsksNow => self.window.set_unasked(false),
             _ => {}
         }
         if matches!(event, Event::Returned(..)) {
@@ -1693,6 +1694,19 @@ mod tests {
         app.watch_ended(id, Err(anyhow::anyhow!("odd")));
         app.help(Help::Again);
         assert_eq!(app.window.get_page(), Page::Waiting);
+    }
+
+    #[test]
+    fn a_share_says_so_once_it_asks_about_everyone() {
+        let (app, _own) = app();
+        let id = share(&app, true);
+        app.window.set_unasked(true);
+        // An older share, and a friend who was thrown out where that changes nothing.
+        app.share_told(id + 1, Event::AsksNow);
+        app.share_told(id, Event::Removed { name: "Anna".into() });
+        assert!(app.window.get_unasked());
+        app.share_told(id, Event::AsksNow);
+        assert!(!app.window.get_unasked());
     }
 
     #[test]

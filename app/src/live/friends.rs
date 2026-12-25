@@ -358,8 +358,24 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{app, catch_up, watch};
+    use super::super::tests::{app, catch_up, share, watch};
     use super::*;
+
+    #[test]
+    fn whoever_asked_for_a_share_can_be_renamed() {
+        let (app, own) = app();
+        own.befriend(&["Anna", "Ben"]);
+        share(&app, true);
+        app.share.borrow_mut().as_mut().unwrap().asker = Some("Anna".into());
+        for (old, new) in [("Ben", "Benny"), ("Anna", "Anne")] {
+            app.open_friend(old);
+            app.pals().set_name(new.into());
+            app.pals().invoke_rename();
+            catch_up();
+            let asker = app.share.borrow().as_ref().unwrap().asker.clone();
+            assert_eq!(asker.as_deref(), Some(if old == "Ben" { "Anna" } else { "Anne" }));
+        }
+    }
 
     #[test]
     fn a_friend_who_is_watched_can_be_renamed_and_forgotten() {

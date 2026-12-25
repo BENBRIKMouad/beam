@@ -31,6 +31,8 @@ const MINUTE: Duration = Duration::from_secs(60);
 /// How much a host may tell us in ten seconds, apart from its GIF. Most of it are answers to what we pick, and a key that
 /// is held down picks about 30 times a second.
 const MOST_TOLD: usize = 600;
+/// How often the app hears in ten seconds that a pause begins or ends. No hand is that quick.
+const MOST_RESTS: usize = 20;
 
 pub struct Session {
     pub connection: Connection,
@@ -301,6 +303,8 @@ pub struct Shared {
     wishes: Arc<(Mutex<Vec<Wish>>, Notify)>,
     /// Bytes of video that wait to be decoded.
     pub waiting: Arc<AtomicUsize>,
+    /// What we have said about a pause of the host, and how often.
+    rest: Arc<Mutex<(Rest, Count)>>,
     /// Who hears what happens.
     pub tell: Tell,
 }
@@ -348,6 +352,7 @@ impl Shared {
             buttons: Default::default(),
             wishes: Default::default(),
             waiting: Default::default(),
+            rest: Arc::new(Mutex::new((Rest::None, Count::new()))),
             tell,
         }
     }
@@ -375,6 +380,17 @@ impl Shared {
     fn dealt(&self, buttons: Buttons) {
         if std::mem::replace(&mut *self.buttons.lock().unwrap(), buttons.clone()) != buttons {
             (self.tell)(Event::Buttons(buttons));
+        }
+    }
+
+    /// Says whether the host pauses, if that is new. If it changes too often, that has to wait for the next time.
+    fn rested(&self) {
+        let rest = self.board.rest();
+        let mut told = self.rest.lock().unwrap();
+        if told.0 != rest && told.1.stays_below(MOST_RESTS) {
+            told.0 = rest;
+            drop(told);
+            (self.tell)(Event::HostPaused(rest));
         }
     }
 
@@ -431,7 +447,7 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
                         (true, true) => Rest::Away,
                     };
                     if shared.board.set_rest(rest) {
-                        (shared.tell)(Event::HostPaused(rest));
+                        shared.rested();
                     }
                 }
                 let (ready, jumped) = order.add(packet);
@@ -480,6 +496,7 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
                 }
             }
             _ = tick.tick() => {
+                shared.rested();
                 let mbps = bytes as f64 * 8.0 / since.elapsed().as_secs_f64() / 1e6;
                 (bytes, since) = (0, Instant::now());
                 let route = Route::of(&connection);
@@ -735,6 +752,28 @@ mod tests {
         hear(talk::HUSHED, &[0; 4], MOST_TOLD).unwrap();
         assert!(hear(talk::HUSHED, &[0; 4], 1).is_err());
         assert_eq!(events.try_iter().count(), MOST_TOLD);
+    }
+
+    #[test]
+    fn a_host_who_pauses_all_the_time_is_told_now_and_then() {
+        let (heard, events) = std::sync::mpsc::channel();
+        let heard = Mutex::new(heard);
+        let shared = Shared::new(false, Arc::new(move |event| _ = heard.lock().unwrap().send(event)));
+        let told =
+            || events.try_iter().map(|e| if let Event::HostPaused(rest) = e { rest } else { panic!() }).collect::<Vec<_>>();
+        for rest in [Rest::ByHand, Rest::None].repeat(500) {
+            shared.board.set_rest(rest);
+            shared.rested();
+        }
+        assert_eq!(told(), [Rest::ByHand, Rest::None].repeat(MOST_RESTS / 2));
+        // The last word gets there, only later.
+        shared.board.set_rest(Rest::Away);
+        shared.rested();
+        assert_eq!(told(), []);
+        shared.rest.lock().unwrap().1 = Count::new();
+        shared.rested();
+        shared.rested();
+        assert_eq!(told(), [Rest::Away]);
     }
 
     #[test]

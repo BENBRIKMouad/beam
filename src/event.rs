@@ -59,6 +59,8 @@ pub enum Event {
     Removed {
         name: String,
     },
+    /// Somebody was thrown out of a share where the code was enough. From now on everyone new is asked about.
+    AsksNow,
     Paused(bool),
     /// This PC was locked, sleeps soon, or belongs to somebody else for now, so the share is paused.
     Away,
