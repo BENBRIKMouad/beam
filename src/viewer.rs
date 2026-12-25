@@ -387,6 +387,8 @@ pub fn decode_all(gpu: &Gpu, feed: Feed, telemetry: Option<&Telemetry>, mut show
     let mut decoder = Decoding::new(gpu, feed.caged)?;
     let clock = Clock::new()?;
     let (mut lost, mut failures) = (false, Vec::<Instant>::new());
+    // When this PC was too slow for full colour. Once can be for any reason.
+    let mut stumbled = None::<Instant>;
     for packet in feed.packets {
         if let Some(t) = telemetry {
             t.mark(packet.number, Stage::Received, now());
@@ -403,6 +405,9 @@ pub fn decode_all(gpu: &Gpu, feed: Feed, telemetry: Option<&Telemetry>, mut show
             if time - packet.arrived > delay + if packet.key { 2_000_000 } else { 500_000 } {
                 // This PC cannot keep up. Start over from a new picture rather than fall behind.
                 lost = true;
+                if packet.vivid && stumbled.replace(Instant::now()).is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
+                    shared.too_vivid();
+                }
                 shared.want_key.notify_one();
                 continue;
             }
@@ -416,6 +421,9 @@ pub fn decode_all(gpu: &Gpu, feed: Feed, telemetry: Option<&Telemetry>, mut show
                 (shared.tell)(Event::Undecodable(e));
                 lost = true;
                 failures.push(Instant::now());
+                if packet.vivid {
+                    shared.too_vivid();
+                }
                 decoder = Decoding::new(gpu, feed.caged)?;
                 shared.want_key.notify_one();
                 continue;
@@ -472,6 +480,8 @@ struct Window {
     target: Option<ID3D11RenderTargetView>,
     size: (u32, u32),
     pass: Pass,
+    /// For full colour.
+    vivid: Pass,
     text: Text,
     views: HashMap<(usize, u32), [Option<ID3D11ShaderResourceView>; 2]>,
     /// Where the textures of these views come from.
@@ -558,6 +568,7 @@ impl Window {
                 target: None,
                 size: (0, 0),
                 pass: Pass::new(gpu, s!("ps_show"))?,
+                vivid: Pass::new(gpu, s!("ps_show_vivid"))?,
                 text: Text::new(gpu)?,
                 views: HashMap::new(),
                 pool: 0,
@@ -653,7 +664,8 @@ impl Window {
         let constants = [w as f32 / tex_w, h as f32 / tex_h, 1.0 / tex_w, 1.0 / tex_h].map(f32::to_bits);
         let target = self.target.as_ref().context("window has no surface")?;
         unsafe { gpu.ctx.ClearRenderTargetView(target, &[0.0, 0.0, 0.0, 1.0]) };
-        self.pass.draw(gpu, views, constants, target, fit((w, h), self.size));
+        let pass = if frame.vivid() { &self.vivid } else { &self.pass };
+        pass.draw(gpu, views, constants, target, fit((w, h), self.size));
         self.text.draw(words)?;
         unsafe { self.swap.Present(1, DXGI_PRESENT(0)).ok()? };
         Ok(())

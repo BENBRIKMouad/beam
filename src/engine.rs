@@ -87,6 +87,8 @@ pub struct Limits {
     pub longest: Option<u32>,
     /// Bits per second. None for what suits the size and the frame rate.
     pub bitrate: Option<u64>,
+    /// Full colour, if everyone who watches can show it.
+    pub vivid: bool,
 }
 
 /// Who may watch.
@@ -483,11 +485,16 @@ impl Share {
         room.sounds(sounds);
         room.pausing.minds_away.store(when_away, Relaxed);
         room.let_choose(let_choose);
+        // Nobody has to wait for that. Whoever comes earlier tries again until it works.
         let opened = |endpoint: &Endpoint| {
             room.tell(Event::Open);
-            if !runtime.block_on(online(&net, endpoint)) {
-                room.tell(Event::NoRelay);
-            }
+            let (net, endpoint, room) = (net.clone(), endpoint.clone(), room.clone());
+            runtime.spawn(async move {
+                if !online(&net, &endpoint).await {
+                    room.tell(Event::NoRelay);
+                }
+                room.tell(Event::Reachable);
+            });
         };
         expects.as_ref().inspect(|friend| room.expect(friend.known(true).host.public()));
         let mut ringing = None;
@@ -526,6 +533,7 @@ impl Share {
                     entries.push((friend, guest, runtime.block_on(share::open(&net, &room, entry))?));
                 }
                 opened(&entries[0].2);
+                let first = entries[0].2.clone();
                 let owners = Book::open()?.owners().unwrap_or_default();
                 let ways = entries.iter().map(|(friend, guest, endpoint)| {
                     let hello = owners.get(&friend.tag()).map_or(hello.clone(), |id| Hello::Only(vec![id.clone()]));
@@ -541,7 +549,7 @@ impl Share {
                 if tell_friends && matches!(net, Net::Internet { .. }) {
                     let (called, room) = (known.iter().map(|(f, _)| f.clone()).collect(), room.clone());
                     let left = move |f: &Friend| known.iter().any(|(k, id)| k.secret == f.secret && room.is_removed(*id));
-                    ringing = Some(Ringing::begin(&runtime, &net, called, left));
+                    ringing = Some(Ringing::begin(&runtime, &net, first, called, left));
                 }
             }
         }
@@ -646,7 +654,11 @@ impl Control {
             let ended = host::run(
                 &gpu,
                 &mut source,
-                |size| limits.lock().unwrap().suit(size, fps),
+                |size| {
+                    let limits = *limits.lock().unwrap();
+                    orders.vivid.store(limits.vivid, Relaxed);
+                    limits.suit(size, fps)
+                },
                 u32::MAX,
                 orders,
                 |_, _, _| (),
@@ -681,7 +693,7 @@ impl Control {
 }
 
 /// Waits for a relay, if there can be one. False if none answered.
-async fn online(net: &Net, endpoint: &Endpoint) -> bool {
+pub(crate) async fn online(net: &Net, endpoint: &Endpoint) -> bool {
     match net {
         Net::Internet { .. } | Net::Relay => tokio::time::timeout(Duration::from_secs(10), endpoint.online()).await.is_ok(),
         Net::Private(_) | Net::Loopback(_) => true,
@@ -950,6 +962,7 @@ impl Watch {
         }
         tell(Event::Watching(session.welcome));
         let shared = Shared::new(caged, tell);
+        shared.vivid.0.store(can_decode(&gpu, Coding::Hevc, (8192, 4320)), Relaxed);
         _ = remote.0.begun.set(shared.clone());
         // It may have come after the last look and before there was a window to close.
         shared.board.close.store(remote.0.stopped.load(SeqCst), SeqCst);
@@ -1083,7 +1096,6 @@ impl Pairing {
             (runtime.block_on(pair::visitor(&net))?, Some(host))
         } else {
             let endpoint = runtime.block_on(pair::open(&net, &secrets))?;
-            runtime.block_on(online(&net, &endpoint));
             let way = nudge::Way { endpoint: endpoint.clone(), hello, full: Box::new(|| false), others: Box::new(|_| ()) };
             runtime.spawn(nudge::keep_on(net.clone(), vec![way]));
             tell(Event::Invitation(Invitation::Code { code: code.into(), places: places(&net, &endpoint) }));
@@ -1464,7 +1476,7 @@ mod tests {
         size((800, 450));
         control.switch(gone, "Three".into());
         hear(&events, "a refusal", |e| matches!(e, Event::NotSwitched(_)).then_some(()));
-        control.limit(Limits { size: Some((400, 226)), longest: None, bitrate: Some(1_500_000) });
+        control.limit(Limits { size: Some((400, 226)), longest: None, bitrate: Some(1_500_000), vivid: false });
         size((400, 226));
         until("a lower rate", || control.0.room.orders[0].bitrate.load(Relaxed) <= 1_500_000);
         seen.try_iter().for_each(drop);

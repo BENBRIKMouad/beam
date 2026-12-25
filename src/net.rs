@@ -271,7 +271,8 @@ impl Welcome {
 }
 
 /// Number, the number it builds on, when it was made, its size, and whether it is a keyframe, AV1, a pause, and one because
-/// nobody is there. Versions before 0.3.0 do not look at the last.
+/// nobody is there. Versions before 0.3.0 do not look at the last. And whether it is in full colour, which goes only to
+/// those who said that they can show it.
 const HEADER: usize = 21;
 
 pub fn frame_header(packet: &Packet) -> Bytes {
@@ -282,7 +283,11 @@ pub fn frame_header(packet: &Packet) -> Bytes {
     out.extend((packet.size.0 as u16).to_be_bytes());
     out.extend((packet.size.1 as u16).to_be_bytes());
     out.push(
-        packet.key as u8 | ((packet.coding == Coding::Av1) as u8) << 1 | (packet.paused as u8) << 2 | (packet.away as u8) << 3,
+        packet.key as u8
+            | ((packet.coding == Coding::Av1) as u8) << 1
+            | (packet.paused as u8) << 2
+            | (packet.away as u8) << 3
+            | (packet.vivid as u8) << 4,
     );
     out.into()
 }
@@ -309,6 +314,7 @@ pub async fn read_frame(mut stream: RecvStream, room: Arc<Semaphore>) -> Result<
         key: header[20] & 1 != 0,
         paused: header[20] & 4 != 0,
         away: header[20] & 8 != 0,
+        vivid: header[20] & 16 != 0,
         coding: if header[20] & 2 != 0 { Coding::Av1 } else { Coding::Hevc },
         arrived: micros(now()),
         data: data.into(),
@@ -322,17 +328,42 @@ pub async fn refuse(endpoint: Endpoint) {
     }
 }
 
-/// Waits until an endpoint knows how others on the internet can reach it.
-pub async fn ready(net: &Net, endpoint: &Endpoint) {
+/// A new endpoint that knows how others can reach it, to connect once more to whom `connection` leads to.
+pub async fn reachable(net: &Net, connection: &Connection) -> Result<Endpoint> {
+    let open = async |net: Net| {
+        let endpoint = endpoint(&net, SecretKey::generate()).await?;
+        let known = ready(&net, &endpoint).await;
+        anyhow::Ok((endpoint, known))
+    };
+    // iroh asks several relays and waits three seconds for those that stay silent. The one that connects us
+    // already works, and asking only that one takes about a second. But it may be silent about addresses.
+    let relay = connection.paths().iter().find_map(|p| match p.remote_addr() {
+        TransportAddr::Relay(url) => Some(url.clone()),
+        _ => None,
+    });
+    let short = async {
+        if let (Net::Internet { relay: None }, Some(relay)) = (net, relay)
+            && let Ok((endpoint, true)) = open(Net::Internet { relay: Some(relay) }).await
+        {
+            return endpoint;
+        }
+        std::future::pending().await
+    };
+    tokio::select! {
+        endpoint = short => Ok(endpoint),
+        opened = open(net.clone()) => Ok(opened?.0),
+    }
+}
+
+/// Waits until an endpoint knows how others on the internet can reach it. False if it does not find out in time.
+async fn ready(net: &Net, endpoint: &Endpoint) -> bool {
     let known = async {
         endpoint.online().await;
         while !endpoint.addr().ip_addrs().any(|a| public(a.ip())) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     };
-    if !matches!(net, Net::Loopback(_) | Net::Private(_)) {
-        _ = tokio::time::timeout(Duration::from_secs(5), known).await;
-    }
+    matches!(net, Net::Loopback(_) | Net::Private(_)) || tokio::time::timeout(Duration::from_secs(5), known).await.is_ok()
 }
 
 /// Whether an address means the same to everyone on the internet.

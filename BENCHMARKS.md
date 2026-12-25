@@ -431,3 +431,58 @@ From the public 0.2.0 to the public 0.2.1, with one click on the desktop (24 Dec
 | Settings, and a file of somebody's own in the folder | as before |
 
 A new version that does not start was tried with a broken program: the old one was back by itself. A full disk and a power cut were not tried.
+
+## Full colour and the router port (2026-12-25)
+
+The desktop, and the laptop with AMD Radeon graphics built into the processor (`0x1636`). The moving test picture is much harder than text.
+
+### How much sharper
+
+Code in an editor, 1920x1080@60, HEVC, before encoding against after decoding. More is better.
+
+| | 15 Mbps | 30 Mbps |
+|---|---|---|
+| Usual colours | 35.4 dB | |
+| **Full colour, as beam sends it** | **52.1 dB** | 55.4 dB |
+| 4:4:4 of NVIDIA's encoder | 46.6 dB | 52.5 dB |
+
+So the way that only NVIDIA cards have was not built. AV1 gave 59.9 dB at 15 Mbps, but at 3440x4320 with a low rate, NVIDIA's encoder makes keyframes of
+420 to 1700 KB with it, and of 107 KB with HEVC. So full colour is always HEVC.
+
+In the app, a window of 1002x936 with small coloured letters that stands still, 8 Mbps: 44.4 dB with "Full colour" switched on, and 21.2 dB without, from the
+viewer's window. The first try gave 21.3 dB with it, because beam took a still picture for a PC that is too slow. The test picture always moves, so `beam bench`
+had not shown that.
+
+### How fast
+
+| | Full colour | Pictures per second, of 60 | Encode, p50 |
+|---|---|---|---|
+| Desktop alone, 3440x1440, 200 Mbps | all the time | 59.7 | |
+| Desktop alone, 2560x1440, 200 Mbps | all the time | 59.9 | |
+| Laptop alone, 1920x1080, 8 Mbps | all the time | 57.9 | 14.5 ms |
+| Laptop to desktop, 1920x1080, 8 Mbps, 4 runs | all the time | 58.5 to 58.7 | 13.8 to 14.8 ms |
+| Desktop to laptop, 1920x1080, 8 Mbps, 3 runs | the first 4 s | 55.8 to 56.2 | |
+| Desktop to laptop, 2560x1440, 13 Mbps, 4 runs | the first 4 s | 52.1 to 57.2 | |
+
+- **When full colour goes off, the laptop's picture stands still for about 0.2 s**, because its decoder starts again. It also needs about a second to get going.
+- **The laptop cannot share 1440 pixels in full colour.** It did 1360 high, which is 4080 for the encoder, and not 1440, which is 4320. The usual colours came by themselves.
+- One picture of 1129 could not be read over the changing connection, six seconds after full colour had gone off. It did not happen again in 48 more runs,
+  24 of them with full colour. Cause unknown. All other runs had none.
+
+### Old and new
+
+Without full colour, 0.3.0 and the new version differed no more than two runs of the same version do: on the desktop alone and on the laptop alone (one run each per case),
+and between the two PCs in both directions, with 10 or more starts each, one picture and two.
+
+### The router port
+
+The desktop shares, the laptop watches, over the plain internet, two routers.
+
+| | 0.3.0 | with the port |
+|---|---|---|
+| Until the friend is in | 6.2 to 6.8 s, 7 runs | **3.5 s, 8 runs** |
+| First packet gets in if the friend sends first | 0 of 6 | 6 of 6 |
+
+The port was open in the router's own list during the test, and gone from it afterwards, both times.
+
+Not measured: Intel graphics, full colour on a real program for longer than a short test, and other routers.

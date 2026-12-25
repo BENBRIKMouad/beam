@@ -57,6 +57,17 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 - The same page lists what is remembered. Forget one, or all of them, or switch it off. While it is off, nothing is used and nothing is added.
 - **Share something else** goes on with the sound and quality of the share that runs.
 
+### Coloured text
+
+- A video normally has only a quarter of the pixels for colour. So thin coloured letters look washed out, such as code in an editor, and a higher rate hardly helps.
+- With **Sharpest text**, under Quality, every pixel keeps its own colour. That is three times the work for both graphics cards, so it goes with 60 pictures a second.
+- **Full colour** under **Fine-tune** does the same with numbers of your own. In a terminal it is `beam --full-colour`, which stays at 120 pictures a second unless you add `--fps 60`.
+- It works for pictures up to 1440 pixels high. Higher ones, such as 4K, have the usual colours, unless you choose a smaller size under Fine-tune.
+- Everyone who watches needs version 0.3.1 or newer and a graphics card that can decode 8K video (HEVC). Yours has to encode a picture three times as high. A laptop with AMD
+  graphics in the processor could do that up to 1360 pixels high, but not at 1440. If one of you cannot, everyone who sees that picture gets the usual colours.
+- When the connection is too slow for it, or too much moves, beam goes back to the usual colours by itself, and tries again once there is room. If your PC is too slow, they
+  stay for the rest of the share. If a friend's PC is too slow, they stay for as long as that friend watches.
+
 ### Two things at once
 
 - Pick one thing, then **Add a second thing**. Friends see the first one. The other waits, and nobody can tell what it is or that it is there.
@@ -106,16 +117,18 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 ### Slow or relayed connections
 
 - Every viewer gets their own copy, so three viewers at 35 Mbps need 105 Mbps of upload. Everyone gets what the slowest link can take.
-- When there is not enough for a sharp picture, beam sends fewer or smaller ones, and goes back once the connection recovers. A lone viewer still gets
+- When there is not enough for a sharp picture, beam first gives up full colour, then sends fewer or smaller pictures, and goes back once the connection recovers. A lone viewer still gets
   a small picture and sound at 1 Mbps. With several, one who cannot keep up with a twelfth of the full rate is asked to leave.
-- beam says whether a connection is direct. Finding a direct way can take about six seconds, and some offices and mobile carriers do not allow one. Then a public relay
+- beam says whether a connection is direct. Finding a direct way can take about three seconds. Some offices and mobile carriers do not allow one. Then a public relay
   is used. It cannot read anything, but it is slow: about 10 small pictures per second.
+- To make a direct way more likely, beam asks your router to open ports, while you share or watch and while the app is connected to paired friends. It closes them afterwards.
+  If beam or the PC crashes, the router closes them after two hours at most. Many routers do that (it is called UPnP), some have it switched off, and then nothing changes.
 - Two ways out: [Tailscale](https://tailscale.com) on both PCs, which beam finds by itself once one of you shares their PC with the other, or your own iroh relay.
 - Watchers whose connection drops return by themselves within a minute. If the other PC was locked or went to sleep before, they wait for up to an hour.
 
 ### Private mode
 
-- beam uses only Tailscale and the local network you are on. It asks no lookup or relay server, and never falls back to the internet.
+- beam uses only Tailscale and the local network you are on. It asks no lookup or relay server, does not ask your router to open a port, and never falls back to the internet.
 - Your friend needs the whole command that you see, such as `beam copper-otter-lantern-walnut-quill --private=100.101.102.103:51234`.
 - Local means any network you are on, also in a café. People there could try to connect, but still need the code and your yes.
 - You do not need it for Tailscale. Without private mode, beam takes the fastest way it finds, through Tailscale or not.
@@ -162,6 +175,7 @@ y
 |---|---|
 | share another monitor or one window | `beam --list`, then `beam --monitor 2` or `beam --window "title"` |
 | send less, for a slow upload | `beam --bitrate 15`, `--fps 60` or `--size 1920x1080` |
+| keep coloured text sharp | `beam --full-colour --fps 60` |
 | share without sound | `beam --no-audio` |
 | say how many friends you expect (4 if you do not) | `beam --max-viewers 2` |
 | let everyone with the code in, without being asked | `beam --no-ask` |
@@ -186,6 +200,7 @@ y
   hides its own windows from viewers while you share a monitor.
 - **People you connect with see your IP address**, as in most calls between two PCs. The public servers of [iroh](https://www.iroh.computer/) see it too, and when
   you are connected. In private mode those servers are not asked.
+- **The ports that your router opens** lead only to beam. Whoever finds one still needs the code and your yes, or a pairing. If you share without asking, the code alone is enough.
 - **Only watch people you trust.** Video decoders have had security holes. beam decodes in a locked-down process. That helps, but is not a guarantee.
 
 ### The locked-down decoder, and what it does not stop
@@ -212,6 +227,7 @@ For this, beam gives the decoder the right to read `beam.exe` and the FFmpeg fil
   public servers see the address of your PC for as long as beam is open, and friends can tell that it is. In private mode this goes over Tailscale only.
 - **Telling friends that you share** is off until you switch it on, and so is hearing of it. Only paired friends can reach you for it. The public servers see the address of that PC,
   but not whose it is.
+- **Your router** is asked for its public address and to open ports, except in private mode. Its list of open ports shows them as "beam" or "iroh-portmap".
 - **Looking for new versions** happens only if you agree. The app then asks GitHub when it starts and once a day, and GitHub sees your IP address. Nothing is
   downloaded before you click. In private mode it never asks by itself, but says how old this version is, and asks once if you click for it.
 - **Updates** are accepted only if they are newer and signed with one of the maker's two keys, which are not kept on GitHub. The first zip, which you download by hand, is not checked like that: you

@@ -20,8 +20,10 @@ pub fn silent() -> Tell {
 /// There is no `Debug` for this on purpose, because some of it is secret.
 pub enum Event {
     // While sharing.
-    /// Viewers can come from now on, once they know how.
+    /// Viewers can come from now on, once they know how. The internet may need a few seconds more to find this PC.
     Open,
+    /// By now, they can be told to come.
+    Reachable,
     /// No relay answered, so only those get in who can reach this PC directly.
     NoRelay,
     /// How to get in.

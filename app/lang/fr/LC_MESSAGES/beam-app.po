@@ -352,6 +352,18 @@ msgstr "Débit maximal"
 msgid "{} Mbps"
 msgstr "{} Mbit/s"
 
+msgid "Full colour"
+msgstr "Couleurs complètes"
+
+msgid "Coloured text as sharp as on your screen. Takes more from both PCs."
+msgstr "Le texte en couleur est aussi net que sur ton écran. Les deux PC travaillent plus."
+
+msgid "Only up to 1440 pixels high."
+msgstr "Seulement jusqu'à 1440 pixels de haut."
+
+msgid "full colour"
+msgstr "couleurs complètes"
+
 msgid "Simple again"
 msgstr "Revenir au simple"
 

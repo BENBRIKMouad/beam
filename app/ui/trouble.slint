@@ -152,10 +152,10 @@ export global Say {
     pure public function quality(n: int) -> string {
         n == 0 ? @tr("automatic quality") : n == 1 ? @tr("saves upload") : n == 2 ? @tr("best motion") : @tr("sharpest text")
     }
-    pure public function manner(sound: bool, quality: int, fps: int, longest: int, mbps: int) -> string {
+    pure public function manner(sound: bool, quality: int, fps: int, longest: int, mbps: int, vivid: bool) -> string {
         (sound ? @tr("Sound on") : @tr("Sound off")) + ", "
             + (fps == 0 ? self.quality(quality)
-                : @tr("{} pictures a second", fps) + (longest > 0 ? ", " + @tr("up to {} pixels wide", longest) : "") + (mbps > 0 ? ", " + @tr("{} Mbps", mbps) : ""))
+                : @tr("{} pictures a second", fps) + (longest > 0 ? ", " + @tr("up to {} pixels wide", longest) : "") + (mbps > 0 ? ", " + @tr("{} Mbps", mbps) : "") + (vivid ? ", " + @tr("full colour") : ""))
     }
 
     // About two things that are shared at once.

@@ -4,6 +4,11 @@
 
 - **beam finds the next version after an update, too.** It stayed at "beam is now version ..." and offered nothing newer until it was closed and opened again.
 - **The four sounds of the soundboard are real recordings now**: an airhorn, applause, a snare drum with a cymbal, and a trombone.
+- **Coloured text stays sharp.** "Sharpest text" now keeps the colour of every pixel, so code in an editor looks much clearer. It works for pictures up to 1440 pixels
+  high, if the PCs and the connection are fast enough, and is a switch under Fine-tune, too. Everyone who watches needs this version.
+- **Sharing and joining start sooner.** The code is there right after the click, and a direct way through a strict router is found about three seconds faster.
+- **The router opens a port for your friends on more PCs.** beam asked for that before, but the question could leave through the wrong network adapter. The port closes when the share ends.
+  Between two homes, a friend was in after 3.5 seconds instead of 6.
 
 ## 0.3.0
 

@@ -594,6 +594,7 @@ dependencies = [
  "gif",
  "hkdf",
  "hmac",
+ "igd-next",
  "iroh",
  "netdev",
  "rand",

@@ -84,6 +84,17 @@ float2 ps_uv(Vertex v) : SV_Target {
     return (128 + 224 * float2((c.b - y) / 1.8556, (c.r - y) / 1.5748)) / 255;
 }
 
+// In full colour, each kind of colour is a picture of its own, below the bright one.
+float ps_u(Vertex v) : SV_Target {
+    float3 c = colour(v.uv * used);
+    return (128 + 224 * (c.b - luma(c)) / 1.8556) / 255;
+}
+
+float ps_v(Vertex v) : SV_Target {
+    float3 c = colour(v.uv * used);
+    return (128 + 224 * (c.r - luma(c)) / 1.5748) / 255;
+}
+
 // A small copy to look at. Each of its pixels stands for many, so it takes 16 looks.
 float4 ps_small(Vertex v) : SV_Target {
     float2 right = ddx(v.uv), down = ddy(v.uv);
@@ -100,14 +111,27 @@ Texture2DArray<float2> plane_uv : register(t1);
 // Decoder textures are padded, so only `visible` of each axis holds picture.
 cbuffer Show : register(b0) { float2 visible; float2 tex_pixel; };
 
-float4 ps_show(Vertex v) : SV_Target {
-    float2 p = v.uv * visible;
-    float y = plane_y.Sample(linear_clamp, float3(min(p, visible - 0.5 * tex_pixel), 0));
-    float2 q = min(p + float2(0.5 * tex_pixel.x, 0), visible - tex_pixel);
-    float2 c = plane_uv.Sample(linear_clamp, float3(q, 0));
+float4 rgb_of(float y, float2 c) {
     y = (y * 255 - 16) / 219;
     c = (c * 255 - 128) / 224;
     float r = y + 1.5748 * c.y;
     float b = y + 1.8556 * c.x;
     return float4(r, (y - 0.2126 * r - 0.0722 * b) / 0.7152, b, 1);
+}
+
+float4 ps_show(Vertex v) : SV_Target {
+    float2 p = v.uv * visible;
+    float y = plane_y.Sample(linear_clamp, float3(min(p, visible - 0.5 * tex_pixel), 0));
+    float2 q = min(p + float2(0.5 * tex_pixel.x, 0), visible - tex_pixel);
+    float2 c = plane_uv.Sample(linear_clamp, float3(q, 0));
+    return rgb_of(y, c);
+}
+
+// The same in full colour. `visible` is the uppermost of three pictures, and none may shine into the next.
+float4 ps_show_vivid(Vertex v) : SV_Target {
+    float2 p = clamp(v.uv * visible, 0.5 * tex_pixel, visible - 0.5 * tex_pixel);
+    float3 yuv;
+    [unroll] for (int i = 0; i < 3; i++)
+        yuv[i] = plane_y.Sample(linear_clamp, float3(p.x, p.y + i * visible.y, 0));
+    return rgb_of(yuv.x, yuv.yz);
 }

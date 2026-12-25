@@ -98,6 +98,8 @@ impl Sharing {
                 self.open = true;
                 self.places = all.into_iter().flat_map(|(name, own)| own.into_iter().map(move |p| (name.clone(), p))).collect();
             }
+            // It comes a while after the start, and by then something else may matter more.
+            Event::NoRelay if self.shut => {}
             Event::NoRelay => self.fact = Notice::NoRelay,
             Event::Asked(question) => {
                 (self.question, self.news) = (Some(question), None);

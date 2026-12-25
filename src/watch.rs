@@ -93,10 +93,12 @@ impl Door {
         let result = async {
             let talk = soon(self.knock(&connection)).await?;
             tokio::spawn(private::guard(self.net.clone(), connection.clone()));
-            if !matches!(self.net, Net::Private(_)) && !net::direct(&connection, Duration::from_secs(1)).await {
+            // Most find a direct way within a second. The other way takes a while to prepare, so that begins before.
+            let patient = Instant::now() + Duration::from_secs(1);
+            if !matches!(self.net, Net::Private(_)) && !net::direct(&connection, Duration::from_millis(200)).await {
                 tokio::select! {
-                    _ = net::direct(&connection, Duration::from_secs(12)) => {}
-                    Some(other) = self.called_back(&connection) => {
+                    _ = net::direct(&connection, Duration::from_secs(13)) => {}
+                    Some(other) = self.called_back(&connection, patient) => {
                         let talk = soon(self.prove(&other)).await?;
                         return self.come_in(other, talk).await;
                     }
@@ -157,19 +159,19 @@ impl Door {
         Ok(Session { connection, welcome, talk: Some((say, hear)) })
     }
 
-    /// Asks the host to connect to us instead, and waits until that is direct.
-    pub async fn called_back(&self, asking: &Connection) -> Option<Connection> {
+    /// Asks the host to connect to us instead, not before `earliest`, and waits until that is direct.
+    pub async fn called_back(&self, asking: &Connection, earliest: Instant) -> Option<Connection> {
         let (mut say, mut hear) = asking.open_bi().await.ok()?;
         say.write_all(&[net::CALL_BACK]).await.ok()?;
-        let back = net::endpoint(&self.net, SecretKey::generate()).await.ok()?;
+        // The host can only send first if it knows our public address from the start.
+        let back = net::reachable(&self.net, asking).await.ok()?;
         let old = self.back.lock().unwrap().replace(back.clone());
         if let Some(old) = old {
             old.close().await;
         }
         let mut caller = [0; 32];
         hear.read_exact(&mut caller).await.ok()?;
-        // The host can only send first if it knows our public address from the start.
-        net::ready(&self.net, &back).await;
+        tokio::time::sleep_until(earliest.into()).await;
         say.write_all(&net::address_bytes(&back.addr())).await.ok()?;
         // Side by side, so that a stranger who finds the port cannot keep the host waiting.
         let mut arriving = JoinSet::new();
@@ -295,6 +297,8 @@ pub struct Shared {
     /// How the soundboard is heard here, what we can do with it, and what we want from it.
     pub clips: Arc<sound::Ear>,
     buttons: Arc<Mutex<Buttons>>,
+    /// Whether this PC can show full colour, and that it cannot any more.
+    pub vivid: Arc<(AtomicBool, Notify)>,
     wishes: Arc<(Mutex<Vec<Wish>>, Notify)>,
     /// Bytes of video that wait to be decoded.
     pub waiting: Arc<AtomicUsize>,
@@ -323,6 +327,13 @@ pub enum End {
 }
 
 impl Shared {
+    /// This PC cannot keep up with full colour. The host goes back to the usual one.
+    pub fn too_vivid(&self) {
+        if self.vivid.0.swap(false, Relaxed) {
+            self.vivid.1.notify_one();
+        }
+    }
+
     /// Starts playing sound as well.
     pub fn new(caged: bool, tell: Tell) -> Self {
         let (sound, pieces) = sync_channel(200);
@@ -343,6 +354,7 @@ impl Shared {
             pick: Default::default(),
             clips,
             buttons: Default::default(),
+            vivid: Default::default(),
             wishes: Default::default(),
             waiting: Default::default(),
             tell,
@@ -400,6 +412,9 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
     shared.offered(Offer::default());
     shared.dealt(Buttons::default());
     shared.wishes.0.lock().unwrap().clear();
+    if shared.vivid.0.load(Relaxed) {
+        mouth.say(talk::VIVID, &[1]);
+    }
     let mut chosen = *shared.pick.0.lock().unwrap();
     if chosen.is_some() {
         mouth.say(talk::PICK, &talk::write_pick(chosen));
@@ -461,6 +476,7 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
                 listens = attend(&mut ear, &mut gif, &mut chosen, shared).is_ok();
             }
             _ = shared.want_key.notified() => mouth.say(WANT_KEY, &[]),
+            _ = shared.vivid.1.notified() => mouth.say(talk::VIVID, &[0]),
             _ = shared.pick.1.notified() => {
                 let wanted = *shared.pick.0.lock().unwrap();
                 if std::mem::replace(&mut chosen, wanted) != wanted {
@@ -665,6 +681,7 @@ mod tests {
             key,
             paused: false,
             away: false,
+            vivid: false,
             coding: Coding::Hevc,
             size: (1280, 720),
             made: 0,

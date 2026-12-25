@@ -24,7 +24,7 @@ struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
     /// Code of the share to watch, like copper-otter-lantern-walnut-quill
-    #[arg(num_args = 1.., conflicts_with_all = ["monitor", "window", "list", "size", "fps", "bitrate", "no_audio", "max_viewers", "no_ask", "no_away", "gif"])]
+    #[arg(num_args = 1.., conflicts_with_all = ["monitor", "window", "list", "size", "fps", "bitrate", "full_colour", "no_audio", "max_viewers", "no_ask", "no_away", "gif"])]
     code: Vec<String>,
     /// Monitor to share, as numbered by --list
     #[arg(long, value_name = "N", default_value_t = 1)]
@@ -90,6 +90,10 @@ struct Video {
     /// Highest bitrate in Mbps [default: from size and fps]
     #[arg(long, value_name = "MBPS", value_parser = clap::value_parser!(u64).range(1..=1000))]
     bitrate: Option<u64>,
+    /// Send all colours, which makes small coloured text sharper. For pictures up to 1440 pixels high, and only if
+    /// everyone who watches can show it
+    #[arg(long)]
+    full_colour: bool,
 }
 
 #[derive(Subcommand)]
@@ -130,6 +134,8 @@ enum Command {
         clicker: u32,
         #[arg(long)]
         relay: bool,
+        #[arg(long)]
+        full_colour: bool,
     },
     #[command(hide = true)]
     Clicks {
@@ -149,6 +155,8 @@ enum Command {
         /// Two pictures at once
         #[arg(long)]
         two: bool,
+        #[arg(long)]
+        full_colour: bool,
     },
     /// Watches them, and checks every picture
     #[command(hide = true)]
@@ -188,11 +196,11 @@ fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Some(Command::MovingPicture { work_ms }) => moving::run(work_ms),
         Some(Command::Clicks { seconds, detach }) => bench::click(seconds, detach),
-        Some(Command::BenchHost { code, size: (width, height), fps, bitrate, seconds, clicker, relay }) => {
-            bench::host_process(&code, Format { width, height, fps, bitrate }, seconds, clicker, relay)
+        Some(Command::BenchHost { code, size: (width, height), fps, bitrate, seconds, clicker, relay, full_colour }) => {
+            bench::host_process(&code, Format { width, height, fps, bitrate }, seconds, clicker, relay, full_colour)
         }
-        Some(Command::FarHost { code, size, fps, seconds, viewers, two }) => {
-            far::host(&code, engine::format(size, fps, None), seconds, viewers, two)
+        Some(Command::FarHost { code, size, fps, seconds, viewers, two, full_colour }) => {
+            far::host(&code, engine::format(size, fps, None), seconds, viewers, two, full_colour)
         }
         Some(Command::FarWatch { code, size, fps, seconds, other }) => {
             far::watch(&code, engine::format(size, fps, None), seconds, other)
@@ -201,9 +209,11 @@ fn run(cli: Cli) -> Result<()> {
             bench::captured(video.fps, bitrate(&video), seconds, load)
         }
         Some(Command::Bench { video, size, seconds, link: Some(kind), hevc, sandbox, .. }) => {
-            bench::networked(format(size, &video), seconds, kind, hevc, sandbox)
+            bench::networked(format(size, &video), seconds, kind, hevc, sandbox, video.full_colour)
         }
-        Some(Command::Bench { video, size, seconds, sandbox, .. }) => bench::synthetic(format(size, &video), seconds, sandbox),
+        Some(Command::Bench { video, size, seconds, sandbox, .. }) => {
+            bench::synthetic(format(size, &video), seconds, sandbox, video.full_colour)
+        }
         None if cli.list => {
             for (n, monitor) in capture::monitors().iter().enumerate() {
                 println!("monitor {}  {}", n + 1, monitor.name);
@@ -272,7 +282,7 @@ fn run(cli: Cli) -> Result<()> {
                 second: None,
                 let_choose: false,
                 swap_key: pause::Key::SWAP,
-                limits: Limits { size: cli.size, longest: None, bitrate: bitrate(&cli.video) },
+                limits: Limits { size: cli.size, longest: None, bitrate: bitrate(&cli.video), vivid: cli.video.full_colour },
                 fps: cli.video.fps,
                 sound: !cli.no_audio,
                 people: cli.max_viewers,
@@ -585,7 +595,7 @@ fn say(event: Event) {
         // The window shows these.
         Event::HostPaused(_) | Event::Lost | Event::Back | Event::Window(_) | Event::Offered(_) => {}
         // Nothing here asks for the first, and the others are put into words where they are expected.
-        Event::NotSwitched(_) | Event::Open | Event::Invitation(_) => {}
+        Event::NotSwitched(_) | Event::Open | Event::Reachable | Event::Invitation(_) => {}
         // Only the app shares two things.
         Event::NotAdded(_) | Event::Swapped { .. } | Event::Closed { .. } | Event::Calmer(_) => {}
     }

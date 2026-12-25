@@ -15,6 +15,8 @@ const SMALLEST: f64 = 640.0 * 360.0;
 /// How coarse a picture may get, by HEVC's scale of 0 to 51. Halving the bits adds about 6.
 const UGLY: f64 = 47.0;
 const FINE: f64 = 41.0;
+/// Fine enough to try full colour again.
+const RICH: f64 = 34.0;
 /// How long to look before judging.
 const LOOK: Duration = Duration::from_millis(250);
 /// A keyframe is large and coarse, and the pictures after it too. They say nothing about the rest.
@@ -51,6 +53,10 @@ pub struct Ladder {
     rose: bool,
     /// This PC has too much to do, whatever the link takes.
     calm: bool,
+    /// In full colour, which is the first to go. Then since when there is none, and for how long at least.
+    vivid: bool,
+    pale: Option<Instant>,
+    pause: Duration,
 }
 
 impl Ladder {
@@ -72,6 +78,9 @@ impl Ladder {
             patience: PATIENCE,
             rose: false,
             calm: false,
+            vivid: false,
+            pale: None,
+            pause: PATIENCE,
         }
     }
 
@@ -80,6 +89,12 @@ impl Ladder {
         let before = self.every();
         self.calm = calm;
         self.every() != before
+    }
+
+    /// Whether the picture has room for full colour, if that is `wanted`.
+    pub fn vivid(&mut self, wanted: bool) -> bool {
+        self.vivid = wanted && self.step == 0 && self.pale.is_none();
+        self.vivid
     }
 
     /// Starts small on a link that is known to be very slow. A large keyframe would block it for seconds.
@@ -159,6 +174,17 @@ impl Ladder {
         let fits = self.encoded as f64 / (self.encoded + self.skipped) as f64;
         (self.since, self.judged, self.verdict) = (now, now, now);
         (self.encoded, self.coarse, self.skipped) = (0, 0.0, 0);
+
+        let hard = if now - self.began < START { fits < 0.5 } else { fits < 0.9 || coarse > FINE };
+        if self.vivid && hard {
+            // It waits longer each time that it was too much.
+            self.pause = (self.pause * 2).min(MOST_PATIENCE);
+            self.pale = Some(now);
+            // The usual colours may well fit, so nothing else goes yet.
+            return false;
+        } else if coarse < RICH && fits >= 0.9 {
+            self.pale.take_if(|since| now - *since > self.pause);
+        }
 
         // With this much, the link is not what makes a picture hard, and motion matters most.
         let Format { width, height, fps, .. } = self.full;
@@ -296,6 +322,21 @@ mod tests {
             ladder.encoded(now, 51.0, picture % 30 == 0, 5_000_000);
         }
         assert!(ladder.reduced());
+    }
+
+    #[test]
+    fn full_colour_is_the_first_to_go_and_comes_back() {
+        let start = Instant::now();
+        let mut ladder = Ladder::new(FULL, start);
+        let at = |ladder: &mut Ladder, tick: u64, coarse| {
+            ladder.encoded(start + Duration::from_millis(tick * 10), coarse, tick == 0, 5_000_000);
+            ladder.vivid(true)
+        };
+        assert!(ladder.vivid(true) && !ladder.vivid(false) && ladder.vivid(true));
+        let gone = (0..1000).find(|&tick| !at(&mut ladder, tick, 51.0)).expect("it stayed");
+        assert!(!ladder.reduced(), "nothing else goes with it");
+        let back = (gone + 1..gone + 3000).find(|&tick| at(&mut ladder, tick, 20.0)).expect("it never came back");
+        assert!(back - gone > 100, "it came back after {} ms", (back - gone) * 10);
     }
 
     #[test]

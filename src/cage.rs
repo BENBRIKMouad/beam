@@ -5,7 +5,7 @@
 //! Like every such process, it can read what Windows opens to all of them: Windows itself, installed programs
 //! and much of the user's registry.
 use crate::audio::Sample;
-use crate::codec::{Coding, Decoded, Decoder, Packet, SoundDecoder};
+use crate::codec::{Coding, Decoded, Decoder, Packet, SoundDecoder, coded};
 use crate::gpu::{Gpu, texture_desc};
 use crate::sound::PIECE;
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -531,10 +531,12 @@ impl CagedDecoder {
     }
 
     pub fn decode(&mut self, packet: &Packet) -> Result<Option<Box<dyn Decoded>>> {
-        let pool = self.pool(packet.size)?;
+        // The other side need not know about full colour.
+        let size = coded(packet.size, packet.vivid);
+        let pool = self.pool(size)?;
         let slot = pool.free.lock().unwrap().pop().context("no free texture")?;
         let mut head = vec![PACKET, slot as u8, packet.key as u8, (packet.coding == Coding::Av1) as u8];
-        for number in [packet.number, packet.size.0, packet.size.1, packet.data.len() as u32] {
+        for number in [packet.number, size.0, size.1, packet.data.len() as u32] {
             head.extend(number.to_le_bytes());
         }
         let answer = self.cage.ask(&[&head, &packet.data], &mut []);
@@ -544,7 +546,7 @@ impl CagedDecoder {
         match answer? {
             DONE => {
                 unsafe { acquire(&pool.slots[slot].1, OURS)? };
-                Ok(Some(Box::new(Lent { pool, slot, number: packet.number })))
+                Ok(Some(Box::new(Lent { pool, slot, number: packet.number, vivid: packet.vivid.then_some(packet.size) })))
             }
             NOTHING => Ok(None),
             _ => bail!("the locked-down decoder makes no sense"),
@@ -564,6 +566,8 @@ struct Lent {
     pool: Arc<Pool>,
     slot: usize,
     number: u32,
+    /// The size of the picture, if it is in full colour.
+    vivid: Option<(u32, u32)>,
 }
 
 impl Decoded for Lent {
@@ -577,7 +581,10 @@ impl Decoded for Lent {
         self.number
     }
     fn size(&self) -> (u32, u32) {
-        self.pool.size
+        self.vivid.unwrap_or(self.pool.size)
+    }
+    fn vivid(&self) -> bool {
+        self.vivid.is_some()
     }
     fn pool(&self) -> usize {
         Arc::as_ptr(&self.pool) as usize
@@ -742,6 +749,7 @@ fn decode(video: &mut Option<Video>, ear: &mut impl Read) -> Result<Vec<u8>> {
         after: 0,
         paused: false,
         away: false,
+        vivid: false,
         made: 0,
         arrived: 0,
     };
