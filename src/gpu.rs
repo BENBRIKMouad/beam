@@ -2,7 +2,7 @@
 use crate::host::Picture;
 use anyhow::{Context, Result, anyhow};
 use std::ffi::{CStr, c_void};
-use windows::Win32::Foundation::{HANDLE, HMODULE};
+use windows::Win32::Foundation::{HANDLE, HMODULE, RECT};
 use windows::Win32::Graphics::Direct3D::Fxc::*;
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
@@ -218,11 +218,14 @@ fn compile(entry: PCSTR, target: PCSTR) -> Result<Vec<u8>> {
 pub struct ToNv12 {
     y: Pass,
     uv: Pass,
+    u: Pass,
+    v: Pass,
 }
 
 impl ToNv12 {
     pub fn new(gpu: &Gpu) -> Result<Self> {
-        Ok(Self { y: Pass::new(gpu, s!("ps_y"))?, uv: Pass::new(gpu, s!("ps_uv"))? })
+        let pass = |name| Pass::new(gpu, name);
+        Ok(Self { y: pass(s!("ps_y"))?, uv: pass(s!("ps_uv"))?, u: pass(s!("ps_u"))?, v: pass(s!("ps_v"))? })
     }
 
     pub fn run(&self, gpu: &Gpu, picture: &Picture, nv12: &ID3D11Texture2D, size: (u32, u32)) -> Result<()> {
@@ -240,6 +243,27 @@ impl ToNv12 {
         }
         self.y.draw(gpu, &input, constants, &y, area);
         self.uv.draw(gpu, &input, constants, &uv, area.map(|v| v / 2.0));
+        Ok(())
+    }
+
+    /// The same in full colour, for a texture that is three times as high as the picture. See `Packet::vivid`.
+    pub fn run_vivid(&self, gpu: &Gpu, picture: &Picture, nv12: &ID3D11Texture2D, size: (u32, u32)) -> Result<()> {
+        let area = fit(picture.size, size);
+        let constants = [picture.used[0], picture.used[1], 0.0, picture.white].map(f32::to_bits);
+        let input = [Some(picture.view.clone())];
+        let all = gpu.target(nv12, DXGI_FORMAT_R8_UNORM)?;
+        let (width, height) = (size.0 as i32, size.1 as i32);
+        unsafe {
+            gpu.ctx.ClearRenderTargetView(&gpu.target(nv12, DXGI_FORMAT_R8G8_UNORM)?, &[128.0 / 255.0; 4]);
+            if (area[2] as u32, area[3] as u32) != size {
+                gpu.ctx.ClearRenderTargetView(&all, &[128.0 / 255.0; 4]);
+                let bright = RECT { left: 0, top: 0, right: width, bottom: height };
+                gpu.ctx.ClearView(&all, &[16.0 / 255.0; 4], Some(&[bright]));
+            }
+        }
+        for (n, pass) in [&self.y, &self.u, &self.v].into_iter().enumerate() {
+            pass.draw(gpu, &input, constants, &all, [area[0], area[1] + (n as i32 * height) as f32, area[2], area[3]]);
+        }
         Ok(())
     }
 }

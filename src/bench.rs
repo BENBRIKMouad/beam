@@ -51,11 +51,12 @@ impl Sent {
 }
 
 /// Generated pictures, shown in a window.
-pub fn synthetic(format: Format, seconds: u32, caged: bool) -> Result<()> {
+pub fn synthetic(format: Format, seconds: u32, caged: bool, vivid: bool) -> Result<()> {
     ensure!(format.width >= 1024 && format.height >= 64, "bench needs at least 1024x64");
     let telemetry = pipeline(
         format,
         seconds,
+        vivid,
         |gpu| Synthetic::new(gpu, format.width, format.height),
         |gpu, packets, telemetry| {
             viewer::run(
@@ -95,7 +96,7 @@ pub fn captured(fps: u32, bitrate: Option<u64>, seconds: u32, work_ms: f32) -> R
     let watch = |gpu: &Gpu, packets, telemetry: &Arc<Telemetry>| {
         viewer::decode_all(gpu, Feed { packets, shared: None, caged: false, led: None }, Some(telemetry), |_| true)
     };
-    let telemetry = pipeline(format, seconds, |gpu| Capture::new(gpu, &target, fps), watch)?;
+    let telemetry = pipeline(format, seconds, false, |gpu| Capture::new(gpu, &target, fps), watch)?;
 
     ensure!(moving.running(), "the moving picture was closed before the end, so these numbers mean nothing");
 
@@ -128,6 +129,7 @@ pub fn captured(fps: u32, bitrate: Option<u64>, seconds: u32, work_ms: f32) -> R
 fn pipeline<S: Source>(
     format: Format,
     seconds: u32,
+    vivid: bool,
     source: impl FnOnce(&Gpu) -> Result<S> + Send,
     watch: impl FnOnce(&Gpu, Receiver<Packet>, &Arc<Telemetry>) -> Result<()>,
 ) -> Result<Arc<Telemetry>> {
@@ -138,6 +140,8 @@ fn pipeline<S: Source>(
     let telemetry = Telemetry::new(&viewer_gpu, frames as usize)?;
     let sent = Mutex::new(Sent::default());
     let orders = Orders::new(format, true, Default::default());
+    orders.vivid.store(vivid, Relaxed);
+    orders.can_be_vivid.store(vivid, Relaxed);
     let (tx, rx) = sync_channel::<Packet>(format.fps as usize);
 
     let usage = Usage::start()?;
@@ -207,7 +211,7 @@ pub enum LinkKind {
 }
 
 /// Generated pictures, sent to a viewer by a separate host process.
-pub fn networked(format: Format, seconds: u32, kind: LinkKind, hevc: bool, caged: bool) -> Result<()> {
+pub fn networked(format: Format, seconds: u32, kind: LinkKind, hevc: bool, caged: bool, vivid: bool) -> Result<()> {
     describe(format, seconds);
     let code = code::generate();
     let size = format!("{}x{}", format.width, format.height);
@@ -225,6 +229,7 @@ pub fn networked(format: Format, seconds: u32, kind: LinkKind, hevc: bool, caged
         .args(["bench-host", &code, &size])
         .args(numbers)
         .args((kind == LinkKind::Relay).then_some("--relay"))
+        .args(vivid.then_some("--full-colour"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -272,6 +277,7 @@ pub fn networked(format: Format, seconds: u32, kind: LinkKind, hevc: bool, caged
     let door = Arc::new(runtime.block_on(Door::new(net, to, secrets, av1, SecretKey::generate()))?);
     let session = runtime.block_on(door.persist(Duration::from_secs(20)))?;
     let shared = Shared::new(caged, trouble());
+    shared.vivid.0.store(vivid, Relaxed);
 
     let listening = Arc::new(AtomicBool::new(true));
     let sounds = [clicker, std::process::id()].map(|pid| clicks_from(pid, listening.clone()));
@@ -373,9 +379,10 @@ pub fn networked(format: Format, seconds: u32, kind: LinkKind, hevc: bool, caged
 }
 
 /// The other process: hosts generated pictures for one viewer, then prints what it measured.
-pub fn host_process(code: &str, format: Format, seconds: u32, clicker: u32, relay: bool) -> Result<()> {
+pub fn host_process(code: &str, format: Format, seconds: u32, clicker: u32, relay: bool, vivid: bool) -> Result<()> {
     let runtime = Runtime::new()?;
     let room = Room::new(format, 1, false, Guests::anyone(1));
+    room.orders[0].vivid.store(vivid, Relaxed);
     let net = if relay { Net::Relay } else { Net::Loopback((Ipv4Addr::LOCALHOST, 0).into()) };
     let endpoint = runtime.block_on(share::open(&net, &room, share::Entry::code(Secrets::derive(code))))?;
     let address = endpoint.bound_sockets().into_iter().find(|a| a.is_ipv4());

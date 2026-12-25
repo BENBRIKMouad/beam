@@ -1,6 +1,6 @@
 //! Tests that need a real GPU: pictures go through the same passes and codec as the live stream.
 use crate::capture::{self, Capture};
-use crate::codec::{Coding, Decoder, Encoder, Format, Frame, Packet, can_decode};
+use crate::codec::{Coding, Decoded, Decoder, Encoder, Format, Packet, can_decode};
 use crate::gpu::{Gpu, Pass, ToNv12, texture_desc};
 use crate::host::{self, Orders, Picture, Source, Synthetic};
 use crate::telemetry::{Stage, Telemetry};
@@ -93,7 +93,7 @@ fn tally(telemetry: &Telemetry) -> (usize, usize) {
 }
 
 /// Draws a decoded frame as the window would, and reads it back as BGRA.
-fn show(gpu: &Gpu, frame: &Frame) -> Vec<[u8; 4]> {
+fn show(gpu: &Gpu, frame: &dyn Decoded) -> Vec<[u8; 4]> {
     let (w, h) = frame.size();
     let texture = frame.texture();
     let mut desc = D3D11_TEXTURE2D_DESC::default();
@@ -103,7 +103,8 @@ fn show(gpu: &Gpu, frame: &Frame) -> Vec<[u8; 4]> {
     let (tw, th) = (desc.Width as f32, desc.Height as f32);
     let constants = [w as f32 / tw, h as f32 / th, 1.0 / tw, 1.0 / th].map(f32::to_bits);
     let view = gpu.target(&target, DXGI_FORMAT_B8G8R8A8_UNORM).unwrap();
-    Pass::new(gpu, s!("ps_show")).unwrap().draw(gpu, &views, constants, &view, [0.0, 0.0, w as f32, h as f32]);
+    let pass = if frame.vivid() { s!("ps_show_vivid") } else { s!("ps_show") };
+    Pass::new(gpu, pass).unwrap().draw(gpu, &views, constants, &view, [0.0, 0.0, w as f32, h as f32]);
     read_back(gpu, &target, w, h)
 }
 
@@ -251,6 +252,36 @@ fn a_viewer_follows_a_new_size_and_a_new_codec() {
         let (checked, wrong) = tally(&telemetry);
         assert!(checked > 60 && wrong == 0, "{wrong} wrong of {checked} (caged: {caged})");
     }
+}
+
+/// A window in which nothing moves. The capture waits for that most of the time, so some pictures are always left out.
+struct Unmoved(Synthetic, Option<Picture>);
+
+impl Source for Unmoved {
+    fn next(&mut self, gpu: &Gpu, number: u32) -> anyhow::Result<Option<Picture>> {
+        match &self.1 {
+            None => self.1 = self.0.next(gpu, number)?,
+            Some(_) => std::thread::sleep(Duration::from_millis(15)),
+        }
+        Ok(self.1.clone())
+    }
+}
+
+#[test]
+fn a_still_picture_keeps_full_colour() {
+    let gpu = Gpu::new().unwrap();
+    let mut source = Unmoved(Synthetic::new(&gpu, 2560, 1440).unwrap(), None);
+    let orders = Orders::new(SMALL, true, Default::default());
+    orders.vivid.store(true, std::sync::atomic::Ordering::Relaxed);
+    orders.can_be_vivid.store(true, std::sync::atomic::Ordering::Relaxed);
+    let mut pale = 0;
+    let suit = |(width, height)| Format { width, height, fps: 60, bitrate: 20_000_000 };
+    let send = |packet: Packet| {
+        pale += !packet.vivid as u32;
+        true
+    };
+    host::run(&gpu, &mut source, suit, 330, &orders, |_, _, _| (), send).unwrap();
+    assert_eq!(pale, 0);
 }
 
 /// Not a single picture may still show something, and nobody may be left with the last one.
@@ -481,6 +512,48 @@ fn keyframes_stay_small_when_bits_are_scarce() {
 fn a_late_viewer_can_start_at_a_forced_keyframe() {
     late_start(Coding::Hevc);
     late_start(Coding::Av1);
+}
+
+/// Thin lines in colours of about the same brightness, which the usual video washes out.
+#[test]
+fn full_colour_keeps_what_is_thin() {
+    let gpu = Gpu::new().unwrap();
+    let (w, h) = (640, 360);
+    let colours = [[230, 60, 40, 255], [40, 120, 230, 255], [30, 30, 30, 255], [60, 200, 60, 255]];
+    let pixels: Vec<[u8; 4]> = (0..w * h).map(|i| colours[((i % w + i / w * 3) % 4) as usize]).collect();
+    let picture = picture_of(&gpu, &pixels, (w, h));
+    let orders = Orders::new(Format { width: w, height: h, fps: 60, bitrate: 60_000_000 }, true, Default::default());
+    let error = |vivid: bool| {
+        orders.vivid.store(vivid, std::sync::atomic::Ordering::Relaxed);
+        orders.can_be_vivid.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut packets = Vec::new();
+        let format = *orders.format.lock().unwrap();
+        let send = |packet| {
+            packets.push(packet);
+            true
+        };
+        host::run(&gpu, &mut Still(picture.clone()), |_| format, 30, &orders, |_, _, _| (), send).unwrap();
+        [false, true].map(|caged| {
+            let gpu = Gpu::new().unwrap();
+            let mut decoder = Decoding::new(&gpu, caged).unwrap();
+            let last = packets.iter().map(|p| decoder.decode(p).unwrap().unwrap()).last().unwrap();
+            assert_eq!((last.size(), last.vivid()), ((w, h), vivid));
+            let seen = show(&gpu, &*last);
+            let off: u64 = seen.iter().zip(&pixels).map(|(a, b)| (0..3).map(|c| a[c].abs_diff(b[c]) as u64).sum::<u64>()).sum();
+            off as f64 / (pixels.len() * 3) as f64
+        })
+    };
+    let (usual, vivid) = (error(false), error(true));
+    println!("off by {usual:?} in the usual colours, and by {vivid:?} in all of them");
+    assert!(vivid.iter().all(|v| *v < 3.0) && usual.iter().all(|u| *u > 15.0));
+}
+
+struct Still(Picture);
+
+impl Source for Still {
+    fn next(&mut self, _: &Gpu, _: u32) -> anyhow::Result<Option<Picture>> {
+        Ok(Some(self.0.clone()))
+    }
 }
 
 /// Speed and quality of encoder settings. Run with `cargo test --release presets -- --ignored --nocapture`.

@@ -295,6 +295,8 @@ pub struct Shared {
     /// How the soundboard is heard here, what we can do with it, and what we want from it.
     pub clips: Arc<sound::Ear>,
     buttons: Arc<Mutex<Buttons>>,
+    /// Whether this PC can show full colour, and that it cannot any more.
+    pub vivid: Arc<(AtomicBool, Notify)>,
     wishes: Arc<(Mutex<Vec<Wish>>, Notify)>,
     /// Bytes of video that wait to be decoded.
     pub waiting: Arc<AtomicUsize>,
@@ -323,6 +325,13 @@ pub enum End {
 }
 
 impl Shared {
+    /// This PC cannot keep up with full colour. The host goes back to the usual one.
+    pub fn too_vivid(&self) {
+        if self.vivid.0.swap(false, Relaxed) {
+            self.vivid.1.notify_one();
+        }
+    }
+
     /// Starts playing sound as well.
     pub fn new(caged: bool, tell: Tell) -> Self {
         let (sound, pieces) = sync_channel(200);
@@ -343,6 +352,7 @@ impl Shared {
             pick: Default::default(),
             clips,
             buttons: Default::default(),
+            vivid: Default::default(),
             wishes: Default::default(),
             waiting: Default::default(),
             tell,
@@ -400,6 +410,9 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
     shared.offered(Offer::default());
     shared.dealt(Buttons::default());
     shared.wishes.0.lock().unwrap().clear();
+    if shared.vivid.0.load(Relaxed) {
+        mouth.say(talk::VIVID, &[1]);
+    }
     let mut chosen = *shared.pick.0.lock().unwrap();
     if chosen.is_some() {
         mouth.say(talk::PICK, &talk::write_pick(chosen));
@@ -461,6 +474,7 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
                 listens = attend(&mut ear, &mut gif, &mut chosen, shared).is_ok();
             }
             _ = shared.want_key.notified() => mouth.say(WANT_KEY, &[]),
+            _ = shared.vivid.1.notified() => mouth.say(talk::VIVID, &[0]),
             _ = shared.pick.1.notified() => {
                 let wanted = *shared.pick.0.lock().unwrap();
                 if std::mem::replace(&mut chosen, wanted) != wanted {
@@ -665,6 +679,7 @@ mod tests {
             key,
             paused: false,
             away: false,
+            vivid: false,
             coding: Coding::Hevc,
             size: (1280, 720),
             made: 0,

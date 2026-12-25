@@ -42,10 +42,11 @@ fn tell(from: Instant) -> Tell {
     })
 }
 
-pub fn host(code: &str, format: Format, seconds: u32, viewers: usize, two: bool) -> Result<()> {
+pub fn host(code: &str, format: Format, seconds: u32, viewers: usize, two: bool, vivid: bool) -> Result<()> {
     let from = Instant::now();
     let runtime = Runtime::new()?;
     let room = Room::new(format, viewers, false, Guests::anyone(viewers).telling(tell(from)));
+    room.orders.iter().for_each(|o| o.vivid.store(vivid, Relaxed));
     room.put(0, "first".into());
     if two {
         room.put(1, "second".into());
@@ -74,7 +75,7 @@ pub fn host(code: &str, format: Format, seconds: u32, viewers: usize, two: bool)
                 scope.spawn(move || -> Result<()> {
                     let gpu = Gpu::new()?;
                     let mut source = Synthetic::new(&gpu, format.width, format.height)?;
-                    let mut size = (format.width, format.height);
+                    let (mut size, mut colours) = ((format.width, format.height), false);
                     host::run(
                         &gpu,
                         &mut source,
@@ -85,6 +86,10 @@ pub fn host(code: &str, format: Format, seconds: u32, viewers: usize, two: bool)
                         |packet| {
                             let mut b = bytes.lock().unwrap();
                             (b.0, b.1) = (b.0 + packet.data.len() as u64, b.1 + packet.key as u32);
+                            if packet.vivid != std::mem::replace(&mut colours, packet.vivid) {
+                                let at = packet.number as f64 / format.fps as f64;
+                                println!("picture {place}: full colour {} from {at:.1} s", if colours { "on" } else { "off" });
+                            }
                             if packet.size != size {
                                 size = packet.size;
                                 let at = packet.number as f64 / format.fps as f64;
@@ -154,6 +159,7 @@ pub fn watch(code: &str, format: Format, seconds: u32, other: bool) -> Result<()
     // Locked down, as in the app.
     let shared = Shared::new(true, tell(from));
     shared.choose(other.then_some(1));
+    shared.vivid.0.store(can_decode(&gpu, Coding::Hevc, (8192, 4320)), Relaxed);
     let usage = Usage::start()?;
     let (tx, packets) = channel();
     runtime.spawn({

@@ -557,7 +557,7 @@ fn viewers(count: usize) -> ModelRc<Viewer> {
 
 /// What was chosen for some programs.
 fn known(one_gone: bool) -> Vec<(Thing, Manner, bool)> {
-    let tune = Tune { fps: 60, longest: Some(2560), mbps: Some(16) };
+    let tune = Tune { fps: 60, longest: Some(2560), mbps: Some(16), vivid: true };
     vec![
         (Thing::program("Glider"), Manner { quality: 2, ..Default::default() }, false),
         (Thing::program("Browser"), Manner { sound: false, quality: 3, tune: None }, one_gone),

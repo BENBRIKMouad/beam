@@ -32,6 +32,7 @@ pub mod pause;
 pub mod peek;
 pub mod private;
 pub mod release;
+mod router;
 mod share;
 mod sound;
 pub mod speed;

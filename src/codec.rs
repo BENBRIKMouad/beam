@@ -42,11 +42,28 @@ pub struct Packet {
     /// Nobody is at the PC that shares, which may fall asleep at any moment.
     pub away: bool,
     pub size: (u32, u32),
+    /// In full colour. Video usually has only a quarter of the colours, which blurs small coloured text. Then the
+    /// encoded picture is three times as high: the brightness, and below it the two kinds of colour. Every GPU can
+    /// decode that, and text looked better than with NVIDIA's own format for it.
+    pub vivid: bool,
     /// When the picture was picked up for encoding, by the host's clock in microseconds.
     pub made: i64,
     /// When all of it had arrived, by the viewer's clock in microseconds.
     pub arrived: i64,
     pub data: Bytes,
+}
+
+/// The highest picture that GPUs of all makers decode.
+const HIGHEST: u32 = 4320;
+
+/// Whether it fits in full colour.
+pub fn can_be_vivid((_, height): (u32, u32)) -> bool {
+    3 * height <= HIGHEST
+}
+
+/// The size of what is encoded.
+pub fn coded((width, height): (u32, u32), vivid: bool) -> (u32, u32) {
+    (width, if vivid { 3 * height } else { height })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -80,6 +97,8 @@ pub trait Decoded: Send {
     fn slice(&self) -> u32;
     fn number(&self) -> u32;
     fn size(&self) -> (u32, u32);
+    /// See `Packet::vivid`. The size is that of the picture all the same.
+    fn vivid(&self) -> bool;
     /// The same for all pictures that share textures.
     fn pool(&self) -> usize;
 }
@@ -97,20 +116,24 @@ impl Decoded for Frame {
     fn size(&self) -> (u32, u32) {
         self.size()
     }
+    fn vivid(&self) -> bool {
+        self.1.is_some()
+    }
     fn pool(&self) -> usize {
         self.texture().as_raw() as usize
     }
 }
 
 /// An FFmpeg frame holding a D3D11 texture that returns to its pool on drop.
-pub struct Frame(*mut AVFrame);
+/// One in full colour knows the size of its picture.
+pub struct Frame(*mut AVFrame, Option<(u32, u32)>);
 unsafe impl Send for Frame {}
 
 impl Frame {
     fn empty() -> Result<Self> {
         let frame = unsafe { av_frame_alloc() };
         ensure!(!frame.is_null(), "out of memory");
-        Ok(Self(frame))
+        Ok(Self(frame, None))
     }
     pub fn texture(&self) -> ID3D11Texture2D {
         unsafe { ID3D11Texture2D::from_raw_borrowed(&((*self.0).data[0] as *mut _)).unwrap().clone() }
@@ -122,7 +145,7 @@ impl Frame {
         unsafe { (*self.0).pts as u32 }
     }
     pub fn size(&self) -> (u32, u32) {
-        unsafe { ((*self.0).width as u32, (*self.0).height as u32) }
+        self.1.unwrap_or_else(|| unsafe { ((*self.0).width as u32, (*self.0).height as u32) })
     }
 }
 
@@ -391,6 +414,7 @@ impl Encoder {
                 paused: false,
                 away: false,
                 size: ((*ctx).width as u32, (*ctx).height as u32),
+                vivid: false,
                 made,
                 arrived: 0,
                 data: Bytes::copy_from_slice(std::slice::from_raw_parts(p.data, p.size as usize)),
@@ -488,10 +512,11 @@ impl Decoder {
 
     /// Submits a packet. The returned texture fills in on the GPU's own time.
     pub fn decode(&mut self, packet: &Packet) -> Result<Option<Frame>> {
-        let fits = |open: &(_, Coding, (u32, u32))| (open.1, open.2) == (packet.coding, packet.size);
+        let size = coded(packet.size, packet.vivid);
+        let fits = |open: &(_, Coding, (u32, u32))| (open.1, open.2) == (packet.coding, size);
         if !self.open.as_ref().is_some_and(fits) {
             ensure!(packet.key, "a new size has to start with a keyframe");
-            self.open = Some((Self::start(&self.gpu, packet.coding)?, packet.coding, packet.size));
+            self.open = Some((Self::start(&self.gpu, packet.coding)?, packet.coding, size));
         }
         let Some((Codec { ctx, packet: p }, ..)) = self.open else { bail!("no decoder") };
         unsafe {
@@ -500,7 +525,8 @@ impl Decoder {
             let sent = avcodec_send_packet(ctx, p);
             av_packet_unref(p);
             check(sent, "decode")?;
-            let frame = Frame::empty()?;
+            let mut frame = Frame::empty()?;
+            frame.1 = packet.vivid.then_some(packet.size);
             match avcodec_receive_frame(ctx, frame.0) {
                 e if e == AVERROR(EAGAIN) => Ok(None),
                 e => {

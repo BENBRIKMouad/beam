@@ -66,6 +66,8 @@ export component MainWindow inherits Window {
     in-out property <bool> tune;
     in property <string> tune-size: "3440 x 1440";
     in property <int> tune-fps: 120;
+    in-out property <bool> vivid;
+    in property <bool> vivid-fits: true;
     in property <int> rate: 35;
     callback step(int, int);
     // What it would take has to be worked out again.
@@ -73,6 +75,7 @@ export component MainWindow inherits Window {
     changed chosen => { root.weigh(); }
     changed quality => { root.weigh(); }
     changed tune => { root.weigh(); }
+    changed vivid => { root.weigh(); }
     changed sound => { root.weigh(); }
     in-out property <bool> friends-only;
     // This one share goes without private mode.
@@ -208,6 +211,8 @@ export component MainWindow inherits Window {
             tune <=> root.tune;
             tune-size: root.tune-size;
             tune-fps: root.tune-fps;
+            vivid <=> root.vivid;
+            vivid-fits: root.vivid-fits;
             rate: root.rate;
             step(which, by) => { root.step(which, by); }
             back => { root.page = root.instead ? Page.sharing : Page.home; }

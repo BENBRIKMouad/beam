@@ -143,6 +143,8 @@ export component Picker inherits Rectangle {
     in-out property <bool> tune;
     in property <string> tune-size;
     in property <int> tune-fps;
+    in-out property <bool> vivid;
+    in property <bool> vivid-fits;
     callback step(int, int);
     in property <int> friend-count;
     // Without private mode, for this one share.
@@ -476,6 +478,17 @@ export component Picker inherits Rectangle {
                                     Stepper { name: @tr("Pictures"); value: @tr("{} a second", root.tune-fps); reached => { side.show(self.absolute-position.y, self.height); } step(by) => { root.step(0, by); } }
                                     Stepper { name: @tr("Size"); value: root.tune-size; reached => { side.show(self.absolute-position.y, self.height); } step(by) => { root.step(1, by); } }
                                     Stepper { name: @tr("Highest rate"); value: @tr("{} Mbps", root.rate); reached => { side.show(self.absolute-position.y, self.height); } step(by) => { root.step(2, by); } }
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            padding-top: 8px;
+                                            spacing: 2px;
+                                            Small { text: @tr("Full colour"); }
+                                            Small { text: root.vivid-fits ? @tr("Coloured text as sharp as on your screen. Takes more from both PCs.") : @tr("Only up to 1440 pixels high."); wrap: word-wrap; }
+                                        }
+                                        VerticalLayout { alignment: center; Switch { name: @tr("Full colour"); on <=> root.vivid; reached => { side.show(self.absolute-position.y, self.height); } } }
+                                    }
                                     HorizontalLayout { alignment: start; Button { text: @tr("Simple again"); kind: Kind.bare; clicked => { root.tune = false; } reached => { side.show(self.absolute-position.y, self.height); } } }
                                 }
                                 if !root.tune: VerticalLayout {

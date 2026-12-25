@@ -14,6 +14,7 @@ use crate::state::{self, Line, Sharing, Todo, Watching};
 use crate::tray::Tray;
 use crate::*;
 use anyhow::Result;
+use beam::codec::can_be_vivid;
 use beam::engine::{self, Control, Host, Led, Options, Remote, Share, Signs, Watch, Who};
 use beam::event::{Act, Event, Place, Tell};
 use beam::firewall::Door;
@@ -653,7 +654,11 @@ impl App {
             if let Some(draft) = self.drafts.borrow_mut().now() {
                 draft.sound = w.get_sound();
                 draft.quality = w.get_quality().clamp(0, 3) as usize;
+                if let Some(tune) = &mut draft.tune {
+                    tune.vivid = w.get_vivid();
+                }
                 draft.fine_tune(w.get_tune(), picks.chosen().map_or(SIZE, |f| f.size));
+                w.set_vivid(draft.tune.is_some_and(|tune| tune.vivid));
             }
             if let Ok(place) = usize::try_from(w.get_chosen()) {
                 picks.choose(place);
@@ -677,6 +682,7 @@ impl App {
         let (format, name) = (manner.plan(size).1, self.called_here(&thing));
         w.set_tune_size(format!("{} x {}", format.width, format.height).into());
         w.set_tune_fps(format.fps as i32);
+        w.set_vivid_fits(can_be_vivid((format.width, format.height)));
         // Of two things, only one goes to each viewer.
         let most = second.map_or(0, |size| manner.plan(size).1.bitrate).max(format.bitrate);
         w.set_rate((most as f64 / 1e6).round() as i32);

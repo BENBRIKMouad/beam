@@ -20,6 +20,8 @@ pub struct Tune {
     pub fps: u32,
     pub longest: Option<u32>,
     pub mbps: Option<u32>,
+    /// With every colour as sharp as the picture itself.
+    pub vivid: bool,
 }
 
 const RATES: [u32; 4] = [30, 60, 90, 120];
@@ -43,6 +45,8 @@ impl Manner {
             (None, 3) => plain(None, 60),
             _ => plain(None, 120),
         };
+        // Thin coloured letters lose the most without it.
+        limits.vivid = self.tune.map_or(self.quality == 3, |tune| tune.vivid);
         let format = limits.suit(size, fps);
         limits.bitrate = match (&self.tune, self.quality) {
             (Some(tune), _) => tune.mbps.map(|m| m as u64 * 1_000_000),
@@ -59,7 +63,7 @@ impl Manner {
         if on != self.tune.is_some() {
             let (limits, format) = self.plan(size);
             let mbps = limits.bitrate.map(|b| (b / 1_000_000) as u32);
-            self.tune = on.then_some(Tune { fps: format.fps, longest: limits.longest, mbps });
+            self.tune = on.then_some(Tune { fps: format.fps, longest: limits.longest, mbps, vivid: limits.vivid });
         }
     }
 
@@ -91,8 +95,9 @@ impl Manner {
 
     pub fn write(&self) -> String {
         let sound = if self.sound { "on" } else { "off" };
-        let Some(Tune { fps, longest, mbps }) = self.tune else { return format!("{sound} {}", self.quality) };
-        format!("{sound} {}:{fps}:{}:{}", self.quality, longest.unwrap_or(0), mbps.unwrap_or(0))
+        let Some(Tune { fps, longest, mbps, vivid }) = self.tune else { return format!("{sound} {}", self.quality) };
+        let vivid = if vivid { ":1" } else { "" };
+        format!("{sound} {}:{fps}:{}:{}{vivid}", self.quality, longest.unwrap_or(0), mbps.unwrap_or(0))
     }
 
     /// Reads it from its first two words. None if they make no sense.
@@ -102,10 +107,11 @@ impl Manner {
         let quality = numbers.first().filter(|q| **q < 4).map(|q| *q as usize)?;
         let tune = match numbers[1..] {
             [] => None,
-            [fps, longest, mbps] if RATES.contains(&fps) => Some(Tune {
+            [fps, longest, mbps, ref vivid @ ..] if RATES.contains(&fps) && matches!(vivid, [] | [1]) => Some(Tune {
                 fps,
                 longest: Some(longest).filter(|l| SIDES.contains(l)),
                 mbps: Some(mbps).filter(|m| (1..=300).contains(m)),
+                vivid: !vivid.is_empty(),
             }),
             _ => return None,
         };
@@ -245,6 +251,8 @@ mod tests {
         assert_eq!(plan(1, WIDE), (1920, 804, 60, 4));
         assert_eq!(plan(2, WIDE), (2560, 1072, 120, 19));
         assert_eq!(plan(3, WIDE), (3440, 1440, 60, 35));
+        let vivid = |quality| Manner { quality, ..Default::default() }.plan(WIDE).0.vivid;
+        assert_eq!([0, 1, 2, 3].map(vivid), [false, false, false, true]);
         assert_eq!(plan(1, (1280, 720)), (1280, 720, 60, 4), "nothing is made larger");
     }
 
@@ -284,13 +292,24 @@ mod tests {
         let mut tuned = manner(false, 3);
         tuned.fine_tune(true, WIDE);
         tuned.step(1, false, WIDE);
-        for one in [manner(true, 0), manner(false, 2), tuned] {
+        assert!(tuned.plan(WIDE).0.vivid, "it goes on as it was");
+        let mut pale = tuned;
+        pale.tune.as_mut().unwrap().vivid = false;
+        for one in [manner(true, 0), manner(false, 2), tuned, pale] {
             let text = one.write();
             let (sound, how) = text.split_once(' ').unwrap();
             assert_eq!(Manner::read(sound, how), Some(one), "{text}");
         }
-        for (sound, how) in [("", ""), ("on", ""), ("on", "4"), ("maybe", "1"), ("on", "1:60"), ("on", "1:61:0:0"), ("off", "-1")]
-        {
+        for (sound, how) in [
+            ("", ""),
+            ("on", ""),
+            ("on", "4"),
+            ("maybe", "1"),
+            ("on", "1:60"),
+            ("on", "1:61:0:0"),
+            ("on", "1:60:0:0:2"),
+            ("off", "-1"),
+        ] {
             assert_eq!(Manner::read(sound, how), None, "{sound} {how}");
         }
     }

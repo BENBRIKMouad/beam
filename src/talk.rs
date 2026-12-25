@@ -30,7 +30,9 @@ pub const HUSHED: u8 = 6;
 pub const PLAY: u8 = 7;
 /// From a viewer: a part of a sound of their own. See `write_gift`.
 pub const GIFT: u8 = 8;
-/// How many bytes that has at most.
+/// From a viewer: whether they can show full colour, as one byte. Nobody gets it who has not said so.
+pub const VIVID: u8 = 9;
+/// How many bytes a sound has at most.
 pub const HEAVIEST_GIFT: usize = clip::HEAVIEST + 2 * 0xff + 2;
 /// How many letters the name of a shared thing may have.
 const LONGEST: usize = 60;
