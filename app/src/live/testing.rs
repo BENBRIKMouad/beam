@@ -176,6 +176,16 @@ impl App {
         }
     }
 
+    /// The line to that friend is gone, so nobody will tell any more how the test went.
+    pub(super) fn lose_test(&self) {
+        let Some(going) = self.going.take() else { return };
+        if going.ours && self.window.get_page() == Page::Test {
+            self.window.global::<Trial>().set_now(Testing::Stopped);
+        }
+        // Its window in the corner goes as well.
+        self.tend();
+    }
+
     /// The page of a test was left.
     pub(super) fn left_test(&self) {
         if self.going.borrow().as_ref().is_some_and(|g| g.ours) {
@@ -183,8 +193,11 @@ impl App {
         }
     }
 
-    /// The picker comes up for this friend.
+    /// The picker comes up for this friend. A share that runs stays for whom it was.
     fn share_with(&self, name: &str) {
+        if self.share.borrow().is_some() {
+            return self.window.set_page(Page::Sharing);
+        }
         self.only.replace(Some((name.into(), false)));
         self.window.set_instead(false);
         self.window.set_page(Page::Picker);
@@ -289,7 +302,67 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::{app, catch_up, share};
     use super::*;
+
+    #[test]
+    fn sharing_with_a_friend_leaves_a_share_that_runs_alone() {
+        let (app, _own) = app();
+        let trial = app.window.global::<Trial>();
+        trial.set_friend("Anna".into());
+        trial.invoke_share();
+        catch_up();
+        assert_eq!((app.window.get_page(), app.only.take()), (Page::Picker, Some(("Anna".into(), false))));
+        share(&app, true);
+        trial.invoke_share();
+        catch_up();
+        assert_eq!((app.window.get_page(), app.only.take()), (Page::Sharing, None));
+    }
+
+    #[test]
+    fn a_test_is_over_with_the_line_to_the_friend() {
+        let (app, own) = app();
+        let begin = |friend: &str, ours| {
+            let going = Going { friend: friend.into(), ours, progress: Some(Progress::default()), pings: Vec::new() };
+            app.going.replace(Some(going));
+            if !ours {
+                app.corner_for_test(friend);
+            }
+            app.tend();
+            assert_eq!((app.window.get_asks().row_count(), app.corner.borrow().is_some()), (!ours as usize, !ours));
+        };
+        let is_over = || {
+            assert!(app.going.borrow().is_none() && app.corner.borrow().is_none());
+            assert_eq!(app.window.get_asks().row_count(), 0);
+        };
+        own.befriend(&["Anna", "Ben"]);
+        app.list_friends();
+        begin("Anna", false);
+        app.open_friend("Ben");
+        app.window.global::<Pals>().set_name("Benny".into());
+        app.window.global::<Pals>().invoke_rename();
+        catch_up();
+        assert!(app.going.borrow().is_some(), "that was somebody else");
+        app.open_friend("Anna");
+        app.window.global::<Pals>().set_name("Anne".into());
+        app.window.global::<Pals>().invoke_rename();
+        catch_up();
+        is_over();
+        begin("Anne", false);
+        app.open_friend("Anne");
+        app.window.global::<Pals>().invoke_forget();
+        catch_up();
+        is_over();
+        // The line to everybody is made anew, for example with another relay.
+        begin("Benny", false);
+        app.hang_line();
+        is_over();
+        app.window.set_page(Page::Test);
+        begin("Benny", true);
+        app.hang_line();
+        is_over();
+        assert_eq!(app.window.global::<Trial>().get_now(), Testing::Stopped);
+    }
 
     #[test]
     fn what_fits_needs_a_little_less_than_there_is() {

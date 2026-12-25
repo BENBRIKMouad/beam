@@ -265,7 +265,7 @@ impl App {
                 self.pals().set_name(name.into());
                 self.pals().set_step(Step::Done);
             }
-            Err(error) => self.complain(state::trouble(&error, false)),
+            Err(error) => self.complain(state::trouble(&error, false), false),
         }
     }
 
@@ -338,7 +338,7 @@ impl App {
             pals.set_forgetting(false);
             return pals.set_name_note(self.name_trouble(&error));
         }
-        if self.watch.borrow().as_ref().is_some_and(|w| w.friend.as_deref() == Some(&name)) {
+        if self.watch.borrow().as_ref().is_some_and(|w| w.tag.is_some() && w.tag == tag) {
             self.stop_watching();
         }
         if let Some(tag) = tag {
@@ -353,5 +353,34 @@ impl App {
         self.sharing.borrow_mut().remove(name.as_str());
         self.list_friends();
         self.window.set_page(Page::Home);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{app, catch_up, watch};
+    use super::*;
+
+    #[test]
+    fn a_friend_who_is_watched_can_be_renamed_and_forgotten() {
+        let (app, own) = app();
+        own.befriend(&["Anna", "Ben"]);
+        watch(&app, "Anna");
+        app.open_friend("Anna");
+        app.pals().set_name("Anne".into());
+        app.pals().invoke_rename();
+        catch_up();
+        assert_eq!(app.pals().get_friend(), "Anne");
+        assert_eq!(app.watch.borrow().as_ref().unwrap().friend.as_deref(), Some("Anne"));
+        assert!(matches!(app.last.borrow().as_ref(), Some(Goal::Friend(name, None)) if name == "Anne"));
+        // Forgetting somebody else ends nothing.
+        app.open_friend("Ben");
+        app.pals().invoke_forget();
+        catch_up();
+        assert!(app.watch.borrow().is_some());
+        app.open_friend("Anne");
+        app.pals().invoke_forget();
+        catch_up();
+        assert!(app.watch.borrow().is_none() && app.friends.borrow().is_empty());
     }
 }

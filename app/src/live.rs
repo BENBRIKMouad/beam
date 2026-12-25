@@ -26,6 +26,8 @@ use beam::peek::Small;
 use beam::private;
 use beam::release::Release;
 use beam::tailscale::Person;
+#[cfg(not(test))]
+use slint::invoke_from_event_loop;
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -54,12 +56,15 @@ pub use hello::{Crew, show_people};
 pub use memory::show_known;
 use memory::show_manner;
 pub use testing::{show_outcome, show_test};
+// Tests have no loop, and say themselves when there is time.
+#[cfg(test)]
+use tests::invoke_from_event_loop;
 
 thread_local!(static APP: RefCell<Weak<App>> = RefCell::default());
 
 /// Does something with the app, from any thread, once it has time.
 fn later(act: impl FnOnce(&App) + Send + 'static) {
-    _ = slint::invoke_from_event_loop(move || {
+    _ = invoke_from_event_loop(move || {
         if let Some(app) = APP.with_borrow(Weak::upgrade) {
             act(&app);
         }
@@ -193,6 +198,8 @@ struct App {
     dropped: RefCell<Vec<String>>,
     /// What was watched last, for another try.
     last: RefCell<Option<Goal>>,
+    /// The last trouble was with a share of our own.
+    share_failed: Cell<bool>,
     /// Something in the clipboard that is offered.
     copied: RefCell<Option<String>>,
     /// How loud the last share with a code was. Friends have a volume of their own, which is kept.
@@ -313,65 +320,7 @@ struct Watched {
 pub fn run(motion: Motion, light: Option<bool>, aside: bool, updated: Option<bool>) -> Result<()> {
     let settings = Settings::load();
     let first = settings.updates.is_none() && !aside && updated.is_none();
-    let app = Rc::new(App {
-        window: MainWindow::new()?,
-        motion,
-        light: Rc::new(light.or(settings.light).into()),
-        picks: Default::default(),
-        looker: Default::default(),
-        drafts: Default::default(),
-        settings: settings.into(),
-        known: Default::default(),
-        share: Default::default(),
-        watch: Default::default(),
-        leaving: Default::default(),
-        monitors: Default::default(),
-        pairing: Default::default(),
-        doors: Default::default(),
-        people: Default::default(),
-        eyes: Default::default(),
-        looks: Default::default(),
-        counted: Default::default(),
-        dropped: Default::default(),
-        last: Default::default(),
-        copied: Default::default(),
-        volume: 1.0.into(),
-        echo_said: Default::default(),
-        count: Default::default(),
-        clock: Default::default(),
-        ear: Default::default(),
-        ticks: Default::default(),
-        tray: Default::default(),
-        bar: Default::default(),
-        away: aside.into(),
-        line: Default::default(),
-        friends: Default::default(),
-        pals: Default::default(),
-        wants: Default::default(),
-        only: Default::default(),
-        going: Default::default(),
-        results: Default::default(),
-        peace: Default::default(),
-        corner: Default::default(),
-        rang: Default::default(),
-        tending: Default::default(),
-        again: Default::default(),
-        sharing: Default::default(),
-        noted: Default::default(),
-        note: Default::default(),
-        shortcuts: Default::default(),
-        daily: Default::default(),
-        gif: Default::default(),
-        playing: Default::default(),
-        player: Default::default(),
-        desk: Default::default(),
-        found: Default::default(),
-        getting: Default::default(),
-    });
-    APP.set(Rc::downgrade(&app));
-    // Slint knows of the languages once there is a window.
-    speak(app.settings.borrow().language);
-    app.connect();
+    let app = App::open(settings, motion, light, aside)?;
     if first {
         app.welcome();
     }
@@ -410,6 +359,71 @@ pub fn come_forward() {
 }
 
 impl App {
+    /// The window with everything behind it. Nothing of it can be seen yet.
+    fn open(settings: Settings, motion: Motion, light: Option<bool>, aside: bool) -> Result<Rc<Self>> {
+        let app = Rc::new(Self {
+            window: MainWindow::new()?,
+            motion,
+            light: Rc::new(light.or(settings.light).into()),
+            picks: Default::default(),
+            looker: Default::default(),
+            drafts: Default::default(),
+            settings: settings.into(),
+            known: Default::default(),
+            share: Default::default(),
+            watch: Default::default(),
+            leaving: Default::default(),
+            monitors: Default::default(),
+            pairing: Default::default(),
+            doors: Default::default(),
+            people: Default::default(),
+            eyes: Default::default(),
+            looks: Default::default(),
+            counted: Default::default(),
+            dropped: Default::default(),
+            last: Default::default(),
+            share_failed: Default::default(),
+            copied: Default::default(),
+            volume: 1.0.into(),
+            echo_said: Default::default(),
+            count: Default::default(),
+            clock: Default::default(),
+            ear: Default::default(),
+            ticks: Default::default(),
+            tray: Default::default(),
+            bar: Default::default(),
+            away: aside.into(),
+            line: Default::default(),
+            friends: Default::default(),
+            pals: Default::default(),
+            wants: Default::default(),
+            only: Default::default(),
+            going: Default::default(),
+            results: Default::default(),
+            peace: Default::default(),
+            corner: Default::default(),
+            rang: Default::default(),
+            tending: Default::default(),
+            again: Default::default(),
+            sharing: Default::default(),
+            noted: Default::default(),
+            note: Default::default(),
+            shortcuts: Default::default(),
+            daily: Default::default(),
+            gif: Default::default(),
+            playing: Default::default(),
+            player: Default::default(),
+            desk: Default::default(),
+            found: Default::default(),
+            getting: Default::default(),
+        });
+        APP.set(Rc::downgrade(&app));
+        // Slint knows of the languages once there is a window.
+        speak(app.settings.borrow().language);
+        app.connect();
+        Ok(app)
+    }
+
     fn connect(&self) {
         let w = &self.window;
         // Everything goes through here, so that nothing keeps the app alive that belongs to it.
@@ -745,7 +759,7 @@ impl App {
                         }
                         (String::new(), friends.len(), Who::Paired(friends))
                     }
-                    Err(error) => return self.complain(state::trouble(&error, false)),
+                    Err(error) => return self.complain(state::trouble(&error, false), true),
                 }
             } else {
                 let code = beam::code::generate();
@@ -975,6 +989,7 @@ impl App {
     fn share_ended(&self, id: u64, result: Result<()>) {
         // Only now nothing is captured any more.
         self.monitors.borrow_mut().remove(&id);
+        self.show_busy();
         self.cover();
         if self.share.borrow().as_ref().is_none_or(|s| s.id != id) {
             return;
@@ -982,7 +997,7 @@ impl App {
         let monitor = self.share.borrow().as_ref().is_some_and(|s| s.state.now().is_some_and(|p| p.monitor));
         self.stop_sharing();
         match result {
-            Err(error) => self.complain(state::trouble(&error, monitor)),
+            Err(error) => self.complain(state::trouble(&error, monitor), true),
             Ok(()) => self.window.set_page(Page::Home),
         }
     }
@@ -1286,9 +1301,10 @@ impl App {
         let trouble = watch.state.over.clone().or_else(|| result.err().map(|e| state::trouble(&e, false)));
         self.leaving.borrow_mut().push(watch.thread);
         drop(watch.overlay);
+        self.show_busy();
         _ = self.settings.borrow().save();
         match trouble {
-            Some(trouble) => self.complain(trouble),
+            Some(trouble) => self.complain(trouble, false),
             // They closed the video themselves.
             None if self.window.get_page() == Page::Waiting => self.window.set_page(Page::Home),
             None => {}
@@ -1297,7 +1313,8 @@ impl App {
 
     // When something goes wrong.
 
-    fn complain(&self, (trouble, detail): (Trouble, String)) {
+    fn complain(&self, (trouble, detail): (Trouble, String), shared: bool) {
+        self.share_failed.set(shared);
         if trouble == Trouble::None {
             return self.window.set_page(Page::Home);
         }
@@ -1311,16 +1328,12 @@ impl App {
     }
 
     fn help(&self, way: Help) {
-        let sharing = matches!(
-            self.window.get_trouble(),
-            Trouble::CannotShare | Trouble::WindowGone | Trouble::MonitorGone | Trouble::AlreadyShared
-        );
         match way {
             Help::Tailscale => native::open(Site::Tailscale),
             Help::Home => self.window.set_page(Page::Home),
             Help::Pair => self.window.set_page(Page::Pair),
             Help::Update => self.window.set_page(Page::Update),
-            Help::Again if !sharing && self.last.borrow().is_some() => {
+            Help::Again if !self.share_failed.get() && self.last.borrow().is_some() => {
                 let goal = self.last.borrow().clone().expect("just seen");
                 self.watch(goal);
             }
@@ -1376,6 +1389,7 @@ impl App {
         if now.language != before.language {
             speak(now.language);
             show_settings(&self.window, &now);
+            show_known(&self.window, &self.known.borrow());
         }
         if (now.updates, now.private) != (before.updates, before.private) {
             self.look_for_versions();
@@ -1390,7 +1404,8 @@ impl App {
             self.let_choose();
         }
         if (now.board, now.friends_play) != (before.board, before.friends_play) {
-            if let Some(share) = self.share.borrow_mut().as_mut() {
+            // The share may have a choice of its own about that.
+            if let Some(share) = self.share.borrow_mut().as_mut().filter(|_| now.friends_play != before.friends_play) {
                 share.playful.friends_play = now.friends_play;
             }
             self.changed_shelf();
@@ -1586,6 +1601,149 @@ fn fill<T: Row>(list: &ModelRc<T>, rows: Vec<T>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::tests::Own;
+    use crate::state::Part;
+    use std::collections::VecDeque;
+
+    type Act = Box<dyn FnOnce()>;
+    thread_local!(static LATER: RefCell<VecDeque<Act>> = RefCell::default());
+
+    /// Whatever comes from another thread is lost, so that nothing depends on when that happens.
+    pub fn invoke_from_event_loop(act: impl FnOnce() + 'static) -> Result<()> {
+        LATER.with_borrow_mut(|all| all.push_back(Box::new(act)));
+        Ok(())
+    }
+
+    /// The app without a loop, a network and anything of the user's.
+    pub fn app() -> (Rc<App>, Own) {
+        i_slint_backend_testing::init_no_event_loop();
+        let own = Own::new();
+        let app = App::open(Settings::default(), Motion::Never, None, false).unwrap();
+        // A thread puts the first sounds there. Once they are listed, it is done with the folder.
+        let (list, begun) = (Settings::place("sounds").unwrap().join("list.txt"), Instant::now());
+        while !list.exists() && begun.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The page has to be open for everything that is looked at there.
+        app.window.show().unwrap();
+        catch_up();
+        (app, own)
+    }
+
+    /// Does what was put off until later.
+    pub fn catch_up() {
+        while let Some(act) = LATER.with_borrow_mut(VecDeque::pop_front) {
+            act();
+        }
+    }
+
+    /// As if this friend were watched.
+    pub fn watch(app: &App, friend: &str) {
+        app.watch.replace(Some(Watched {
+            id: app.next(),
+            friend: Some(friend.into()),
+            tag: App::tag(friend),
+            state: Watching::default(),
+            remote: Remote::default(),
+            thread: std::thread::spawn(|| ()),
+            overlay: None,
+            figures: false,
+            jam: Hearing::default(),
+            deaf: false,
+        }));
+        app.last.replace(Some(Goal::Friend(friend.into(), None)));
+    }
+
+    /// As if a window were shared.
+    pub fn share(app: &App, friends_play: bool) -> u64 {
+        let part = Part { title: "Mail".into(), name: "Mail".into(), id: 1, monitor: false, most: 1_000_000 };
+        let id = app.next();
+        app.share.replace(Some(Shared {
+            id,
+            state: Sharing::new(part, None, 1),
+            code: String::new(),
+            manner: Manner::default(),
+            pictures: Default::default(),
+            large: 0,
+            choose: false,
+            running: Default::default(),
+            thread: std::thread::spawn(|| ()),
+            asker: None,
+            whom: None,
+            minds: true,
+            yes: None,
+            playful: sounds::Playful::new(friends_play),
+        }));
+        id
+    }
+
+    #[test]
+    fn trying_again_leads_back_to_whatever_failed() {
+        let (app, _own) = app();
+        watch(&app, "Anna");
+        app.stop_watching();
+        // Nothing that is known to come only from sharing.
+        let id = share(&app, true);
+        app.share_ended(id, Err(anyhow::anyhow!("odd")));
+        assert_eq!((app.window.get_page(), app.window.get_trouble()), (Page::Trouble, Trouble::Other));
+        app.help(Help::Again);
+        assert_eq!(app.window.get_page(), Page::Picker);
+        watch(&app, "Anna");
+        let id = app.watch.borrow().as_ref().unwrap().id;
+        app.watch_ended(id, Err(anyhow::anyhow!("odd")));
+        app.help(Help::Again);
+        assert_eq!(app.window.get_page(), Page::Waiting);
+    }
+
+    #[test]
+    fn an_update_can_go_on_as_soon_as_everything_is_over() {
+        let (app, _own) = app();
+        let busy = || app.window.global::<Wish>().get_busy();
+        watch(&app, "Anna");
+        assert!(app.show_busy() && busy());
+        let id = app.watch.borrow().as_ref().unwrap().id;
+        app.watch_ended(id, Ok(()));
+        assert!(!busy());
+        // A share that was stopped before still looked at a monitor.
+        app.monitors.borrow_mut().insert(99);
+        assert!(app.show_busy() && busy());
+        app.share_ended(99, Ok(()));
+        assert!(!busy());
+    }
+
+    #[test]
+    fn the_soundboard_keeps_what_was_chosen_for_a_share() {
+        let (app, _own) = app();
+        share(&app, false);
+        let plays = || app.share.borrow().as_ref().unwrap().playful.friends_play;
+        let wish = app.window.global::<Wish>();
+        for on in [false, true] {
+            wish.set_board(on);
+            app.settle();
+            assert!(!plays() && app.settings.borrow().friends_play);
+        }
+        // But this is about the same thing, and was chosen later.
+        for on in [false, true] {
+            wish.set_friends_play(on);
+            app.settle();
+            assert_eq!(plays(), on);
+        }
+    }
+
+    #[test]
+    fn what_is_remembered_speaks_the_new_language_too() {
+        let (app, _own) = app();
+        let wish = app.window.global::<Wish>();
+        wish.set_language(1);
+        app.settle();
+        app.settings.borrow_mut().kept.note(&Thing::Monitor(1), Manner { quality: 3, ..Default::default() }, &Manner::default());
+        app.open_memory();
+        let line = || wish.get_known().row_data(0).unwrap();
+        let before = line();
+        wish.set_language(2);
+        app.settle();
+        assert!(line().name != before.name && line().about != before.about, "{before:?}");
+    }
 
     #[test]
     fn lists_change_only_where_they_have_to() {

@@ -28,6 +28,8 @@ pub(super) struct Pal {
     heard: Option<u32>,
     /// They share because we asked.
     comes: bool,
+    /// We have asked since they were last seen to do that.
+    asked: bool,
 }
 
 impl Pal {
@@ -159,6 +161,9 @@ impl App {
         self.pals.borrow_mut().retain(|name, _| known(name));
         self.wants.borrow_mut().retain(|w| known(&w.friend));
         self.results.borrow_mut().retain(|name, _| known(name));
+        if self.going.borrow().as_ref().is_some_and(|g| !known(&g.friend)) {
+            self.lose_test();
+        }
     }
 
     pub(super) fn renamed(&self, old: &str, new: &str) {
@@ -170,6 +175,15 @@ impl App {
         if let Some(pal) = pals.remove(old) {
             // The line to them begins anew.
             pals.insert(new.into(), Pal { here: false, allows: 0, ..pal });
+        }
+        if let Some(watch) = self.watch.borrow_mut().as_mut().filter(|w| w.friend.as_deref() == Some(old)) {
+            watch.friend = Some(new.into());
+            self.window.set_who(state::plain(new).into());
+        }
+        if let Some(Goal::Friend(name, _)) = self.last.borrow_mut().as_mut()
+            && name == old
+        {
+            *name = new.into();
         }
     }
 
@@ -185,7 +199,7 @@ impl App {
         self.tend();
     }
 
-    fn note_word(&self, name: String, word: Word) {
+    pub(super) fn note_word(&self, name: String, word: Word) {
         let now = Instant::now();
         let mut pals = self.pals.borrow_mut();
         let pal = pals.entry(name.clone()).or_default();
@@ -210,9 +224,9 @@ impl App {
                 pal.comes = comes && !pal.at.is_empty();
                 if new {
                     pal.ours.clear();
-                    let at = pal.at.clone();
+                    let (at, asked) = (pal.at.clone(), std::mem::take(&mut pal.asked));
                     drop(pals);
-                    self.friend_shows(name, &at);
+                    self.friend_shows(name, &at, asked);
                 }
             }
             Word::Ask(id) => {
@@ -294,12 +308,17 @@ impl App {
         if self.asks() && pal.ours.next(now) <= now && self.say(name, Tell::Ask(id)) {
             _ = pal.ours.ask(now, Duration::ZERO);
             pal.at = native::time_of_day();
+            pal.asked = true;
         }
         drop(pals);
         self.tend();
     }
 
-    fn friend_shows(&self, name: String, at: &str) {
+    /// The answer to a question always pops up. After that it is as with any share, see `friend_shares`.
+    fn friend_shows(&self, name: String, at: &str, asked: bool) {
+        if !asked && self.was_noted(&name) {
+            return;
+        }
         self.noted.borrow_mut().insert(name.clone(), Instant::now());
         if native::in_front() && self.window.get_page() == Page::Home {
             return;
@@ -312,14 +331,19 @@ impl App {
         self.pop_up(say.invoke_shares(shown), more, (!seen).then_some(name));
     }
 
+    /// They have told that they share, to all their friends or because we asked.
+    pub(super) fn is_sharing(&self, name: &str) -> bool {
+        self.sharing.borrow().contains(name) || self.pals.borrow().get(name).is_some_and(|p| p.comes)
+    }
+
     /// Puts onto the cards of friends what is known about them now.
     pub(super) fn show_cards(&self) {
         let (now, on) = (Instant::now(), self.asks());
-        let (pals, sharing, say) = (self.pals.borrow(), self.sharing.borrow(), self.window.global::<Say>());
+        let (pals, say) = (self.pals.borrow(), self.window.global::<Say>());
         let nothing = Pal::default();
         let card = |(name, _): &(String, String)| {
             let pal = pals.get(name).unwrap_or(&nothing);
-            let shares = pal.comes || sharing.contains(name);
+            let shares = self.is_sharing(name);
             let next = pal.ours.next(now);
             let round = pal.ours.round(now);
             let count = round.map_or(0, |r| r.0 as i32);
@@ -572,5 +596,49 @@ impl App {
     fn asked_short(&self, waiting: &[About]) -> SharedString {
         let first = waiting.first().and_then(|about| self.words(about));
         first.map(|ask| self.window.global::<Say>().invoke_asks(ask.wants, ask.name)).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::app;
+    use super::*;
+
+    impl App {
+        /// As if we had asked them just now.
+        pub(in crate::live) fn asked_before(&self, friend: &str) {
+            let mut pals = self.pals.borrow_mut();
+            let pal = pals.entry(friend.into()).or_default();
+            (pal.at, pal.asked) = ("12:00".into(), true);
+        }
+
+        /// As if their test had its window in the corner, which needs a loop to come up by itself.
+        pub(in crate::live) fn corner_for_test(&self, friend: &str) {
+            let (about, window) = (About::Runs(friend.into()), QuestionWindow::new().unwrap());
+            let (id, since, most) = (self.next(), Instant::now(), beam::speed::LONG);
+            self.corner.replace(Some(Corner { id, about, window, since, most, seen: None }));
+        }
+    }
+
+    #[test]
+    fn a_friend_cannot_make_something_pop_up_again_and_again() {
+        let (app, _own) = app();
+        let comes = |on| app.note_word("Anna".into(), Word::Come(on));
+        let popped = || app.note.take().is_some();
+        comes(true);
+        assert!(!popped(), "nobody has asked them");
+        app.asked_before("Anna");
+        comes(true);
+        assert!(popped());
+        for _ in 0..3 {
+            comes(false);
+            comes(true);
+            assert!(!popped());
+        }
+        // What comes of a new question is news, however soon.
+        comes(false);
+        app.asked_before("Anna");
+        comes(true);
+        assert!(popped());
     }
 }
