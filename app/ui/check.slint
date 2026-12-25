@@ -54,6 +54,7 @@ export global Trial {
 
 // On the page of a friend.
 export component Connection inherits Card {
+    callback reached(length, length);
     VerticalLayout {
         padding: 20px;
         spacing: 12px;
@@ -74,8 +75,8 @@ export component Connection inherits Card {
             VerticalLayout {
                 alignment: center;
                 spacing: 8px;
-                if Trial.at != "": Button { text: @tr("See the result"); kind: Kind.bare; clicked => { Trial.show(); } }
-                Button { text: Trial.at == "" ? @tr("Test the speed") : @tr("Test again"); enabled: Trial.here && !Trial.busy; clicked => { Trial.test(); } }
+                if Trial.at != "": Button { text: @tr("See the result"); kind: Kind.bare; clicked => { Trial.show(); } reached => { root.reached(self.absolute-position.y, self.height); } }
+                Button { text: Trial.at == "" ? @tr("Test the speed") : @tr("Test again"); enabled: Trial.here && !Trial.busy; clicked => { Trial.test(); } reached => { root.reached(self.absolute-position.y, self.height); } }
             }
         }
     }

@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-pub const SCREENS: [&str; 181] = [
+pub const SCREENS: [&str; 182] = [
     "home",
     "home-empty",
     "home-asks",
@@ -94,6 +94,7 @@ pub const SCREENS: [&str; 181] = [
     "pair-done",
     "friend",
     "friend-forget",
+    "friend-narrow",
     "friend-reached",
     "friend-tested",
     // The test of the connection.
@@ -924,6 +925,10 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
             pals.set_private(s == "friend-forget");
             pals.set_forgetting(s == "friend-forget");
             window.global::<Wish>().set_ask_all(s == "friend-all");
+            window.global::<Wish>().set_asks(s == "friend-narrow");
+            if s == "friend-narrow" {
+                window.window().set_size(slint::LogicalSize::new(760.0, 560.0));
+            }
             test(&window, s);
         }
         s if s.starts_with("test") => test(&window, s),
@@ -1305,7 +1310,7 @@ fn save(window: &Window, path: &std::path::Path) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use i_slint_backend_testing::{AccessibleRole, ElementRoot, init_no_event_loop};
     use slint::platform::PointerEventButton;
@@ -1317,13 +1322,13 @@ mod tests {
         window.dispatch_event(WindowEvent::KeyReleased { text });
     }
 
-    fn started(window: &Window, width: f32, height: f32) {
+    pub fn started(window: &Window, width: f32, height: f32) {
         window.dispatch_event(WindowEvent::Resized { size: slint::LogicalSize::new(width, height) });
         window.dispatch_event(WindowEvent::WindowActiveChanged(true));
     }
 
     /// Moves the mouse there and clicks, as a hand does.
-    fn click(window: &Window, position: LogicalPosition) {
+    pub fn click(window: &Window, position: LogicalPosition) {
         let button = PointerEventButton::Left;
         window.dispatch_event(WindowEvent::PointerMoved { position });
         window.dispatch_event(WindowEvent::PointerPressed { position, button });
@@ -1331,7 +1336,7 @@ mod tests {
     }
 
     /// The middle of everything that can be clicked, with its name.
-    fn targets(root: &impl ElementRoot) -> Vec<(String, LogicalPosition)> {
+    pub fn targets(root: &impl ElementRoot) -> Vec<(String, LogicalPosition)> {
         use AccessibleRole::*;
         let all = root.root_element().query_descendants().find_all().into_iter();
         all.filter(|e| matches!(e.accessible_role(), Some(Button | Checkbox | RadioButton | Slider | Tab)))
@@ -1877,6 +1882,49 @@ mod tests {
         window.window().dispatch_event(WindowEvent::PointerMoved { position: at(100.0) });
         assert_eq!(place(), before);
         window.window().dispatch_event(WindowEvent::PointerReleased { position: at(100.0), button });
+    }
+
+    #[test]
+    fn a_friend_can_be_forgotten_in_the_smallest_window() {
+        init_no_event_loop();
+        let screens = SCREENS.into_iter().filter(|s| s.starts_with("friend"));
+        for (screen, (_, language)) in screens.flat_map(|s| crate::settings::LANGUAGES.map(|l| (s, l))) {
+            let window = main_window(screen, Motion::Never).unwrap();
+            slint::select_bundled_translation(language).unwrap();
+            started(window.window(), 760.0, 560.0);
+            let said = Rc::new(RefCell::new(String::new()));
+            note_friends(&window, &said);
+            let pals = window.global::<Pals>();
+            pals.set_forgetting(false);
+            let wheel = |delta_y| {
+                let position = LogicalPosition::new(380.0, 300.0);
+                window.window().dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y });
+            };
+            // The way back stays where it is, whatever is scrolled.
+            let first = targets(&window)[0].1;
+            wheel(-5000.0);
+            assert_eq!(targets(&window)[0].1, first);
+            let last = || {
+                let (name, place) = targets(&window).pop().unwrap();
+                assert!((84.0..=540.0).contains(&place.y), "{name} is at {} on {screen} in {language}", place.y);
+                place
+            };
+            click(window.window(), last());
+            assert!(pals.get_forgetting(), "{screen} in {language}");
+            click(window.window(), last());
+            assert_eq!(said.take(), "forget", "{screen} in {language}");
+            // On a new page the keyboard gets there as well, one step back from the beginning, and what is seen goes along.
+            pals.set_forgetting(false);
+            window.set_page(Page::Home);
+            i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+            window.set_page(Page::Friend);
+            i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+            press(window.window(), Key::Backtab);
+            i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+            last();
+            press(window.window(), Key::Return);
+            assert!(pals.get_forgetting(), "{screen} in {language}");
+        }
     }
 
     #[test]

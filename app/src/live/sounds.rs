@@ -765,7 +765,9 @@ impl App {
         board.on_turn_deaf(|| {
             later(|app| {
                 let deaf = app.watch.borrow().as_ref().is_some_and(|w| w.deaf);
-                app.hear_theirs(app.settings.borrow().board_volume, !deaf);
+                // On a line of its own, because the settings must not be borrowed any more in there.
+                let volume = app.settings.borrow().board_volume;
+                app.hear_theirs(volume, !deaf);
             })
         });
         // Whoever makes them louder wants to hear them.
@@ -860,5 +862,40 @@ fn tell(board: &Board, news: &News, host: &SharedString) -> SharedString {
         News::Allowed(name) => board.invoke_allowed_it(who(), name.into()),
         News::Refused(name) => board.invoke_refused_it(who(), name.into()),
         News::Waits(name) => board.invoke_waits_for(who(), name.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{app, catch_up, watch};
+    use super::*;
+    use crate::demo::tests::{click, started, targets};
+
+    #[test]
+    fn the_sounds_of_a_friend_go_off_and_on_with_the_mouse() {
+        let (app, _own) = app();
+        watch(&app, "Anna");
+        app.settings.borrow_mut().board_volume = 40;
+        let window = ControlsWindow::new().unwrap();
+        app.connect_drawer(&window, Some("Anna"));
+        window.global::<Board>().set_on(true);
+        window.global::<Board>().set_plays(true);
+        window.set_room(720.0);
+        window.set_tray(true);
+        window.set_shown(true);
+        started(window.window(), 1360.0, 720.0);
+        for deaf in [true, false] {
+            let button = targets(&window).into_iter().find(|(name, _)| name == "Mute the sounds").unwrap();
+            click(window.window(), button.1);
+            catch_up();
+            assert_eq!(app.watch.borrow().as_ref().unwrap().deaf, deaf);
+            assert_eq!(app.settings.borrow().board_volume, 40);
+        }
+        // Whoever makes them louder hears them again.
+        app.hear_theirs(40, true);
+        window.global::<Board>().invoke_turned(0.7);
+        catch_up();
+        assert!(!app.watch.borrow().as_ref().unwrap().deaf);
+        assert_eq!(app.settings.borrow().board_volume, 70);
     }
 }

@@ -1783,8 +1783,8 @@ msgstr "beam pregunta"
 msgid "{} can ask to see my screen"
 msgstr "{} puede pedir ver mi pantalla"
 
-msgid "You pick what to show each time, or say not now. They are not told when you switch this off."
-msgstr "Cada vez eliges qué mostrar, o dices que ahora no. Si lo desactivas, no se les avisa."
+msgid "You pick what to show each time, or say not now. When you switch this off, their button for asking goes away at once."
+msgstr "Cada vez eliges qué mostrar, o dices que ahora no. Si lo desactivas, su botón para pedirlo desaparece al momento."
 
 msgid "Nobody can now, as the settings say under Friends. This counts once that is on."
 msgstr "Ahora nadie puede, como dicen los ajustes en Amigos. Esto cuenta cuando aquello esté activado."
