@@ -371,7 +371,7 @@ impl Control {
 struct Switchable {
     capture: Capture,
     target: Target,
-    /// The last picture, and since when a monitor is gone that went while nobody was here. It may only be asleep.
+    /// The last picture, and since when a monitor is gone. It may only be asleep.
     last: Option<Picture>,
     gone: Option<Instant>,
     control: Control,
@@ -397,14 +397,17 @@ impl Source for Switchable {
 }
 
 impl Switchable {
-    /// Monitors go to sleep with the PC, and some are not there at all then. That must not end the share.
+    /// Monitors go to sleep with the PC, and some are not there at all then. That must not end the share. A window that is
+    /// gone does not come back.
     fn look(&mut self, gpu: &Gpu, number: u32) -> Result<Option<Picture>> {
         /// How long a monitor may take to wake up.
         const WAKING: Duration = Duration::from_secs(15);
-        let away = self.control.0.room.pausing.is_away();
+        let asleep = self.control.0.room.pausing.monitors_sleep();
         if self.gone.is_none() {
             match self.capture.next(gpu, number) {
-                Err(e) if away && matches!(e.downcast_ref(), Some(Failure::SourceGone)) => self.gone = Some(Instant::now()),
+                Err(e) if !self.target.is_window() && matches!(e.downcast_ref(), Some(Failure::SourceGone)) => {
+                    self.gone = Some(Instant::now())
+                }
                 Ok(picture) => {
                     self.last = picture.clone().or(self.last.take());
                     return Ok(picture);
@@ -413,14 +416,14 @@ impl Switchable {
             }
         }
         let since = self.gone.get_or_insert_with(Instant::now);
-        if away {
+        if asleep {
             *since = Instant::now();
         } else if let Some(capture) = self.target.again().and_then(|t| Capture::new(gpu, &t, self.fps).ok()) {
             (self.capture, self.gone) = (capture, None);
         } else if since.elapsed() > WAKING {
             bail!(Failure::SourceGone);
         }
-        std::thread::sleep(Duration::from_millis(if away { 50 } else { 200 }));
+        std::thread::sleep(Duration::from_millis(if asleep { 50 } else { 200 }));
         Ok(self.last.clone().map(|last| Picture { fresh: false, ..last }))
     }
 }
@@ -580,9 +583,10 @@ impl Share {
         });
         let ended = std::thread::scope(|scope| {
             let second = scope.spawn(|| control.perform(1, None, fps));
-            let first = control.perform(0, Some((gpu, source)), fps);
-            // Also when it ended in a way that nobody expects.
-            control.stop();
+            let first = {
+                let _ending = Ending(&control);
+                control.perform(0, Some((gpu, source)), fps)
+            };
             second.join().unwrap_or_else(|_| Err(anyhow!("the second thing crashed"))).and(first)
         });
         balancing.abort();
@@ -594,6 +598,15 @@ impl Share {
             })
         });
         ended
+    }
+}
+
+/// Ends the share once this thread is done, also if it crashed. The other thread would go on for ever otherwise.
+struct Ending<'a>(&'a Control);
+
+impl Drop for Ending<'_> {
+    fn drop(&mut self) {
+        self.0.stop();
     }
 }
 
@@ -1370,6 +1383,34 @@ mod tests {
         Host { tries: vec![(keys, 20)], friend: None, pairs: None, _alone: None }
     }
 
+    /// Shares only this window, with everybody who has the code.
+    fn options(one: &Window) -> Options {
+        Options {
+            target: one.0.clone(),
+            name: "One".into(),
+            second: None,
+            let_choose: false,
+            // Two that hardly any program has.
+            swap_key: "Ctrl+Alt+Shift+F23".parse().unwrap(),
+            limits: Limits::default(),
+            fps: 60,
+            sound: false,
+            people: None,
+            who: Who::Code { code: CODE.into(), ask: false, recognise: false },
+            ask_all: false,
+            without_key: "",
+            pause_key: "Ctrl+Alt+Shift+F24".parse().unwrap(),
+            when_away: false,
+            gif: None,
+            sounds: Sounds::default(),
+            leave_out: &[],
+            upload: None,
+            tell_friends: false,
+            expects: None,
+            hello: Hello::Everyone,
+        }
+    }
+
     #[test]
     fn a_share_can_be_steered() {
         let _alone = ONE_SHARE.lock().unwrap_or_else(|e| e.into_inner());
@@ -1380,27 +1421,12 @@ mod tests {
         let (tell, events) = heard_by();
         let own: Arc<[u8]> = crate::gifs::own().repeat(3).into();
         let options = Options {
-            target: one.0.clone(),
-            name: "One".into(),
-            second: None,
-            let_choose: false,
             swap_key: Key::SWAP,
-            limits: Limits::default(),
-            fps: 60,
-            sound: false,
-            people: None,
             who: Who::Code { code: CODE.into(), ask: true, recognise: false },
-            ask_all: false,
-            without_key: "",
             pause_key: Key::USUAL,
             when_away: true,
             gif: Some(own.clone()),
-            sounds: Sounds::default(),
-            leave_out: &[],
-            upload: None,
-            tell_friends: false,
-            expects: None,
-            hello: Hello::Everyone,
+            ..options(&one)
         };
         let (hand, over) = channel();
         let sharing = std::thread::spawn(move || {
@@ -1521,30 +1547,7 @@ mod tests {
         let gone = Window::new("beam test seven", (320, 200)).0.clone();
         let free = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let (tell, events) = heard_by();
-        let options = Options {
-            target: one.0.clone(),
-            name: "One".into(),
-            second: Some((two.0.clone(), "Two".into())),
-            let_choose: false,
-            // One that hardly any program has.
-            swap_key: "Ctrl+Alt+Shift+F23".parse().unwrap(),
-            limits: Limits::default(),
-            fps: 60,
-            sound: false,
-            people: None,
-            who: Who::Code { code: CODE.into(), ask: false, recognise: false },
-            ask_all: false,
-            without_key: "",
-            pause_key: "Ctrl+Alt+Shift+F24".parse().unwrap(),
-            when_away: false,
-            gif: None,
-            sounds: Sounds::default(),
-            leave_out: &[],
-            upload: None,
-            tell_friends: false,
-            expects: None,
-            hello: Hello::Everyone,
-        };
+        let options = Options { second: Some((two.0.clone(), "Two".into())), ..options(&one) };
         let (hand, over) = channel();
         let sharing = std::thread::spawn(move || {
             let share = Share::open(Net::Loopback(free), options, tell)?;
@@ -1602,5 +1605,104 @@ mod tests {
         let ended = sharing.join().unwrap().unwrap_err();
         assert!(matches!(ended.downcast_ref(), Some(Failure::SourceGone)), "{ended:#}");
         runtime.block_on(staying).unwrap().unwrap();
+    }
+
+    /// Something that is captured although nobody shares it, with a pause that does not mind if somebody is here.
+    fn switchable(gpu: &Gpu, target: Target) -> Switchable {
+        let room = Room::new(format((1280, 720), 60, None), 1, false, Guests::anyone(1));
+        let control = Control(Arc::new(Steering {
+            pause: Pause::new(room.clone(), "", "Ctrl+Alt+Shift+F24".parse().unwrap()),
+            limits: Default::default(),
+            stages: Default::default(),
+            swap_key: Key::SWAP.into(),
+            over: false.into(),
+            sound: false,
+            leave_out: (&[] as App).into(),
+            room,
+        }));
+        let capture = Capture::new(gpu, &target, 60).unwrap();
+        Switchable { capture, target, last: None, gone: None, control, place: 0, fps: 60 }
+    }
+
+    #[test]
+    fn a_monitor_may_be_gone_while_it_sleeps_and_a_window_may_not() {
+        let _alone = ONE_SHARE.lock().unwrap_or_else(|e| e.into_inner());
+        const SESSION: u32 = 0x2b1;
+        let long_ago = || Some(Instant::now() - Duration::from_secs(16));
+        let is_gone = |e: anyhow::Error| matches!(e.downcast_ref(), Some(Failure::SourceGone));
+        let gpu = Gpu::new().unwrap();
+        let mut source = switchable(&gpu, capture::monitors().remove(0));
+        let control = source.control.clone();
+        let sleep = || control.0.room.pausing.monitors_sleep();
+        until("a picture", || source.look(&gpu, 0).unwrap().is_some());
+
+        // Nobody has locked anything, so it may have been unplugged. It gets some time all the same.
+        source.capture.lose();
+        assert!(source.look(&gpu, 0).unwrap().is_some_and(|p| !p.fresh));
+        // The monitor is still there, so it comes back at once.
+        assert!(source.gone.is_none());
+        until("a picture again", || source.look(&gpu, 0).unwrap().is_some_and(|p| p.fresh));
+
+        // As long as the PC is locked, or its monitors are off, although neither is a pause here.
+        for (off, on) in [((SESSION, 7), (SESSION, 8)), ((0, 0), (0, 1))] {
+            let say = |(message, what)| match message {
+                0 => control.0.pause.display_is(what == 1),
+                _ => control.0.pause.windows_says(message, what),
+            };
+            say(off);
+            assert!(sleep() && !control.is_paused());
+            source.capture.lose();
+            for _ in 0..3 {
+                source.gone = long_ago();
+                assert!(source.look(&gpu, 0).unwrap().is_some());
+                assert!(source.gone.is_some_and(|t| t.elapsed() < Duration::from_secs(5)));
+            }
+            say(on);
+            until("somebody here", || !sleep());
+            until("the monitor", || source.look(&gpu, 0).unwrap().is_some_and(|p| p.fresh));
+            assert!(source.gone.is_none());
+        }
+
+        // Another one is never shown instead.
+        source.target = source.target.replaced();
+        source.capture.lose();
+        assert!(source.look(&gpu, 0).unwrap().is_some());
+        assert!(source.look(&gpu, 0).unwrap().is_some_and(|p| !p.fresh));
+        source.gone = long_ago();
+        assert!(is_gone(source.look(&gpu, 0).err().unwrap()));
+        control.0.pause.end();
+
+        // A closed window is over at once, also while the PC is locked.
+        let window = Window::new("beam test eight", (640, 360));
+        let mut source = switchable(&gpu, window.0.clone());
+        source.control.0.pause.windows_says(SESSION, 7);
+        until("the window", || source.look(&gpu, 0).unwrap().is_some());
+        source.capture.lose();
+        assert!(is_gone(source.look(&gpu, 0).err().unwrap()));
+        source.control.0.pause.end();
+    }
+
+    #[test]
+    fn a_share_ends_when_its_first_thread_crashes() {
+        let _alone = ONE_SHARE.lock().unwrap_or_else(|e| e.into_inner());
+        let one = Window::new("beam test nine", (640, 360));
+        let options = options(&one);
+        let (hand, over) = channel();
+        let sharing = std::thread::spawn(move || {
+            let share = Share::open(Net::Loopback((Ipv4Addr::LOCALHOST, 0).into()), options, silent()).unwrap();
+            hand.send(share.control()).unwrap();
+            share.run()
+        });
+        let control: Control = over.recv().unwrap();
+        // Whoever looks for something else to share finds this lock broken, and crashes.
+        let stage = control.clone();
+        _ = std::thread::spawn(move || {
+            let _next = stage.0.stages[0].next.lock().unwrap();
+            panic!("on purpose");
+        })
+        .join();
+        control.0.stages[0].switching.store(true, Relaxed);
+        until("the end", || sharing.is_finished());
+        assert!(sharing.join().is_err() && control.0.is_over());
     }
 }

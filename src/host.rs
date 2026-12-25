@@ -98,7 +98,8 @@ pub struct Orders {
     pub av1: AtomicBool,
     /// Send fewer pictures, because this PC is too slow for all of them.
     pub calm: AtomicBool,
-    /// How many pictures were made, and how many are missing because this PC was too slow.
+    /// How many pictures were made, and how many are missing because this PC was too slow. Those that are missing because
+    /// nothing moved do not count.
     pub made: AtomicU32,
     pub missed: AtomicU32,
     /// Someone here wants to see what viewers get. Small, and twice a second.
@@ -204,6 +205,8 @@ pub fn run(
     let (mut number, mut last_key) = (0, None::<Instant>);
     // Bytes encoded beyond what the bitrate allows, with a quarter to spare, up to when.
     let (mut excess, mut counted) = (0.0f64, Instant::now());
+    // How far behind we would be if we never waited for the source, in pictures.
+    let mut late = 0.0f64;
     while number < frames && !orders.stopped.load(Relaxed) {
         if !orders.watched.load(Acquire) {
             idle = true;
@@ -234,9 +237,12 @@ pub fn run(
         counted = Instant::now();
         let over = excess > 3.0 * bitrate as f64 / 8.0 / format.fps as f64;
 
+        let begun = Instant::now();
+        let picture = if over { None } else { source.next(gpu, number)? };
+        let waited = begun.elapsed();
         if over {
             ladder.skipped();
-        } else if let Some(picture) = source.next(gpu, number)? {
+        } else if let Some(picture) = picture {
             let rest = orders.pausing.rest();
             if resting != (rest != Rest::None) {
                 resting = !resting;
@@ -303,7 +309,11 @@ pub fn run(
         let current = (start.elapsed().as_secs_f64() * full.fps as f64) as u32;
         let next = current.max(number + 1).next_multiple_of(ladder.every());
         orders.made.fetch_add(1, Relaxed);
-        orders.missed.fetch_add(((next - number) / ladder.every()).saturating_sub(1), Relaxed);
+        // While nothing moves, the source takes nearly all the time there is, and that says nothing about this PC.
+        let tick = ladder.every() as f64 / full.fps as f64;
+        late = (late + (begun.elapsed() - waited).as_secs_f64() / tick - 1.0).max(0.0);
+        orders.missed.fetch_add(late as u32, Relaxed);
+        late = late.fract();
         number = next;
     }
     Ok(())
@@ -335,5 +345,45 @@ impl Clock {
 impl Drop for Clock {
     fn drop(&mut self) {
         unsafe { _ = CloseHandle(self.0) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Waits as `Capture` does while nothing moves.
+    struct Still(Synthetic, Clock);
+
+    impl Source for Still {
+        fn next(&mut self, gpu: &Gpu, number: u32) -> Result<Option<Picture>> {
+            self.1.sleep(TICK * 9 / 10);
+            Ok(self.0.next(gpu, number)?.map(|picture| Picture { fresh: false, ..picture }))
+        }
+    }
+
+    const TICK: Duration = Duration::from_millis(50);
+
+    /// Whether this PC counts as too slow if each picture takes this long.
+    fn is_slow(gpu: &Gpu, source: &mut impl Source, work: Duration) -> bool {
+        let format = Format { width: 640, height: 360, fps: 20, bitrate: 2_000_000 };
+        let (orders, clock) = (Orders::new(format, true, Arc::default()), Clock::new().unwrap());
+        let send = |_| {
+            clock.sleep(work);
+            true
+        };
+        run(gpu, source, |_| format, 30, &orders, |_, _, _| (), send).unwrap();
+        orders.was_slow()
+    }
+
+    #[test]
+    fn only_work_makes_this_pc_too_slow_and_not_waiting() {
+        let gpu = Gpu::new().unwrap();
+        let source = || Synthetic::new(&gpu, 640, 360).unwrap();
+        let still = || Still(source(), Clock::new().unwrap());
+        assert!(!is_slow(&gpu, &mut still(), TICK * 6 / 10));
+        assert!(!is_slow(&gpu, &mut source(), TICK * 6 / 10));
+        assert!(is_slow(&gpu, &mut still(), TICK * 8 / 5));
+        assert!(is_slow(&gpu, &mut source(), TICK * 8 / 5));
     }
 }

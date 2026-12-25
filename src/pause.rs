@@ -14,14 +14,14 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Diagnostics::Debug::Beep;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Power::{RegisterSuspendResumeNotification, UnregisterSuspendResumeNotification};
+use windows::Win32::System::Power::*;
 use windows::Win32::System::RemoteDesktop::*;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::w;
+use windows::core::{GUID, w};
 
 /// Keys that work in every program while a share runs. At least two of the first three belong to it, because a single
 /// one is needed elsewhere too often.
@@ -102,6 +102,8 @@ static SWAP: Mutex<Option<Key>> = Mutex::new(None);
 /// The key is ours. Another program may have it already.
 static HAS_KEY: AtomicBool = AtomicBool::new(false);
 static HAS_SWAP: AtomicBool = AtomicBool::new(false);
+/// Windows tells with this whether it has turned the monitors off. Its name there is GUID_CONSOLE_DISPLAY_STATE.
+const DISPLAY: GUID = GUID::from_u128(0x6fe69556_704a_47a0_8f24_c28d936fda47);
 /// What the sign says if it is not.
 static OTHERWISE: Mutex<&str> = Mutex::new("");
 
@@ -142,6 +144,8 @@ impl Pause {
                     _ = WTSRegisterSessionNotification(s, NOTIFY_FOR_THIS_SESSION);
                     RegisterSuspendResumeNotification(HANDLE(s.0), DEVICE_NOTIFY_WINDOW_HANDLE).ok()
                 });
+                let display =
+                    sign.and_then(|s| RegisterPowerSettingNotification(HANDLE(s.0), &DISPLAY, DEVICE_NOTIFY_WINDOW_HANDLE).ok());
                 // Makes the queue that messages from other threads go to.
                 let mut msg = MSG::default();
                 _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
@@ -185,6 +189,7 @@ impl Pause {
                     }
                 }
                 sleep.inspect(|s| _ = UnregisterSuspendResumeNotification(*s));
+                display.inspect(|d| _ = UnregisterPowerSettingNotification(*d));
                 sign.inspect(|s| _ = WTSUnRegisterSessionNotification(*s));
                 HERE.set(None);
             }
@@ -234,8 +239,20 @@ impl Pause {
     /// What Windows would say, for tests.
     #[cfg(test)]
     pub fn windows_says(&self, message: u32, what: u32) {
+        self.windows_tells(message, what, 0);
+    }
+
+    /// The same when it turns the monitors on or off.
+    #[cfg(test)]
+    pub fn display_is(&self, on: bool) {
+        let news = POWERBROADCAST_SETTING { PowerSetting: DISPLAY, DataLength: 4, Data: [on as u8] };
+        self.windows_tells(WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE, &raw const news as isize);
+    }
+
+    #[cfg(test)]
+    fn windows_tells(&self, message: u32, what: u32, more: isize) {
         let sign = HWND(self.sign.load(Relaxed) as _);
-        unsafe { SendMessageW(sign, message, Some(WPARAM(what as usize)), Some(LPARAM(0))) };
+        unsafe { SendMessageW(sign, message, Some(WPARAM(what as usize)), Some(LPARAM(more))) };
     }
 
     /// Gives the key back and takes the sign away, before the next share wants them.
@@ -299,8 +316,8 @@ fn come_back() -> bool {
     }
     HERE.with_borrow_mut(|here| {
         let Some(here) = here else { return };
-        let Some(left) = here.left.take() else { return };
-        let after = Duration::from_millis(unsafe { GetTickCount64() }.saturating_sub(left));
+        let away = |left| Duration::from_millis(unsafe { GetTickCount64() }.saturating_sub(left));
+        let after = here.left.take().map_or(Duration::ZERO, away);
         if let Some(back) = here.room.pausing.come_back(after) {
             if back == Back::GoesOn {
                 announce(&here.room, false);
@@ -309,6 +326,14 @@ fn come_back() -> bool {
         }
     });
     true
+}
+
+/// Windows has turned the monitors on or off. Some are not there at all while they are off.
+fn display_changed(news: LPARAM) {
+    let news = unsafe { &*(news.0 as *const POWERBROADCAST_SETTING) };
+    if news.PowerSetting == DISPLAY {
+        HERE.with_borrow(|here| _ = here.as_ref().inspect(|h| h.room.pausing.dark.store(news.Data[0] == 0, Relaxed)));
+    }
 }
 
 /// Whether the one whose Windows this is can use it now.
@@ -344,6 +369,7 @@ unsafe fn sign() -> Option<HWND> {
                     // Windows waits for this. Viewers must hear of it before the network is gone.
                     std::thread::sleep(Duration::from_millis(300));
                 }
+                (WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE) => display_changed(l),
                 (WM_TIMER, _) => _ = (KillTimer(Some(hwnd), BACK), come_back()),
                 (WM_PAINT, _) => return paint(hwnd),
                 _ => return DefWindowProcW(hwnd, msg, w, l),
@@ -416,6 +442,10 @@ pub struct Pausing {
     paused: AtomicU8,
     /// Pauses when nobody is at this PC.
     pub minds_away: AtomicBool,
+    /// This PC is locked or asleep, or somebody else uses it, whether that pauses anything or not.
+    locked: AtomicBool,
+    /// Windows has turned the monitors off, which it also does without locking.
+    dark: AtomicBool,
 }
 
 impl Pausing {
@@ -431,6 +461,7 @@ impl Pausing {
 
     /// Nobody is here from now on. False if that changes nothing.
     fn leave(&self) -> bool {
+        self.locked.store(true, Relaxed);
         let wanted = self.minds_away.load(Relaxed);
         let (before, after) = self.change(|now| if wanted { now | AWAY } else { now });
         before & AWAY == 0 && after & AWAY != 0
@@ -438,6 +469,7 @@ impl Pausing {
 
     /// Somebody is here again after that time. None if nothing was paused for it any more.
     fn come_back(&self, after: Duration) -> Option<Back> {
+        self.locked.store(false, Relaxed);
         let long = after >= LONG;
         let (before, now) = self.change(|now| match now {
             now if now & AWAY == 0 => now,
@@ -456,9 +488,9 @@ impl Pausing {
         self.paused.load(SeqCst) != 0
     }
 
-    /// Nobody is at this PC, so a monitor may be gone too, and come back.
-    pub fn is_away(&self) -> bool {
-        self.paused.load(SeqCst) & AWAY != 0
+    /// A monitor may be gone for as long as this lasts, and come back.
+    pub fn monitors_sleep(&self) -> bool {
+        self.locked.load(Relaxed) || self.dark.load(Relaxed)
     }
 
     /// What viewers are told about it.
@@ -506,11 +538,11 @@ mod tests {
     fn it_pauses_while_nobody_is_here_and_goes_on_by_itself() {
         let pausing = pausing(true);
         assert!(pausing.leave());
-        assert_eq!((pausing.rest(), pausing.is_away()), (Rest::Away, true));
+        assert_eq!((pausing.rest(), pausing.monitors_sleep()), (Rest::Away, true));
         // First the lock, and then the sleep.
         assert!(!pausing.leave());
         assert_eq!(pausing.come_back(SHORT), Some(Back::GoesOn));
-        assert_eq!((pausing.rest(), pausing.is_away()), (Rest::None, false));
+        assert_eq!((pausing.rest(), pausing.monitors_sleep()), (Rest::None, false));
         assert_eq!(pausing.come_back(SHORT), None);
     }
 
@@ -518,7 +550,10 @@ mod tests {
     fn nothing_is_paused_while_that_is_off() {
         let pausing = pausing(false);
         assert!(!pausing.leave());
+        // But the monitors may sleep all the same.
+        assert!(pausing.monitors_sleep());
         assert_eq!((pausing.rest(), pausing.come_back(LONG)), (Rest::None, None));
+        assert!(!pausing.monitors_sleep());
         assert!(pausing.pause());
         assert!(!pausing.leave());
         assert_eq!((pausing.come_back(SHORT), pausing.rest()), (None, Rest::ByHand));
@@ -530,7 +565,7 @@ mod tests {
         pausing.leave();
         assert_eq!(pausing.come_back(LONG), Some(Back::Waits));
         // Friends still read that nobody is here, and nothing is awaited from the monitor.
-        assert_eq!((pausing.rest(), pausing.is_away()), (Rest::Away, false));
+        assert_eq!((pausing.rest(), pausing.monitors_sleep()), (Rest::Away, false));
         // Locked once more before the click, for a short time only.
         assert!(pausing.leave());
         assert_eq!(pausing.come_back(SHORT), Some(Back::Waits));

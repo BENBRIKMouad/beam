@@ -8,12 +8,14 @@ use crate::telemetry::{micros, now};
 use crate::watch::Playout;
 use anyhow::Result;
 use bytes::Bytes;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
+use windows::Win32::Foundation::{CloseHandle, FILETIME};
+use windows::Win32::System::Diagnostics::ToolHelp::*;
+use windows::Win32::System::Threading::*;
 
 /// Samples in one piece: 10 ms.
 pub const PIECE: usize = 480;
@@ -103,6 +105,37 @@ fn heard(what: Audience) -> Heard {
     }
 }
 
+/// The programs that have started this one, one through the other. It ends at one that does not run any more, as Windows
+/// does when it records a program with all that it has started.
+fn ancestors() -> Vec<u32> {
+    let mut parents = HashMap::new();
+    unsafe {
+        let Ok(list) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return Vec::new() };
+        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(list, &mut entry);
+        while more.is_ok() {
+            parents.insert(entry.th32ProcessID, entry.th32ParentProcessID);
+            more = Process32NextW(list, &mut entry);
+        }
+        _ = CloseHandle(list);
+    }
+    // Windows gives the number of a program that has ended to another one, which then is younger than its child.
+    let parent = |child: &u32| parents.get(child).copied().filter(|p| started(*p).is_some_and(|t| Some(t) < started(*child)));
+    std::iter::successors(parent(&std::process::id()), parent).collect()
+}
+
+/// When this process started, in units of 100 ns. None if it is gone, or Windows does not say.
+fn started(pid: u32) -> Option<u64> {
+    let [mut start, mut end, mut kernel, mut user] = [FILETIME::default(); 4];
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let asked = GetProcessTimes(process, &mut start, &mut end, &mut kernel, &mut user);
+        _ = CloseHandle(process);
+        asked.ok()?;
+    }
+    Some((start.dwHighDateTime as u64) << 32 | start.dwLowDateTime as u64)
+}
+
 fn record(
     heard: Heard,
     first: u32,
@@ -113,7 +146,12 @@ fn record(
     // Windows leaves out only one program. Friends get the sounds that we play in another way, or are not meant to. Ours comes
     // first, so that the other one does not have to wait for it.
     let ours = std::process::id();
-    let own = matches!(heard, Heard::AllExcept(pid) if pid != ours).then(|| Tap::open(Heard::Only(ours)).ok()).flatten();
+    let has_ours = match heard {
+        Heard::AllExcept(pid) => pid != ours,
+        // Like File Explorer, when beam was opened there. What is not in the recording must not be taken out of it.
+        Heard::Only(pid) => ancestors().contains(&pid),
+    };
+    let own = has_ours.then(|| Tap::open(Heard::Only(ours)).ok()).flatten();
     let mut without = own.map(|own| Without { own, minus: Minus::default() });
     let tap = Tap::open(heard)?;
     let Some(mut quality) = wanted() else { return Ok(()) };
@@ -914,6 +952,36 @@ mod tests {
         other.wait().unwrap();
         println!("shared: {without_a_third:?}, ours alone: {alone:?}");
         assert!(alone[0] > 0.002 && without_a_third[0] < alone[0] / 1000.0, "{without_a_third:?}, {alone:?}");
+    }
+
+    /// A friend would hear themselves if we share a window of File Explorer, because that has usually started us.
+    #[test]
+    fn our_own_sounds_stay_out_of_what_has_started_us() {
+        // Whatever runs the tests is still there, because it waits for them.
+        let parent = ancestors()[0];
+        let pitches = [1409; 2];
+        // As in the tests around this one, which keep the PC busy at first.
+        std::thread::sleep(Duration::from_millis(3000));
+        let samples =
+            (0..RATE * 6).map(|n| [(n as f32 * pitches[0] as f32 * std::f32::consts::TAU / RATE as f32).sin() * 0.5; 2]);
+        let ours = crate::clip::play(samples.collect(), Arc::new(9.into()));
+        std::thread::sleep(Duration::from_millis(300));
+        let shared = loudness(Heard::Only(parent), pitches);
+        let alone = loudness(Heard::Only(std::process::id()), pitches);
+        assert!(!ours.is_over());
+        println!("shared: {shared:?}, ours alone: {alone:?}");
+        assert!(alone[0] > 0.002 && shared[0] < alone[0] / 1000.0, "{shared:?}, {alone:?}");
+    }
+
+    #[test]
+    fn only_those_who_have_started_us_are_ancestors() {
+        let mut child =
+            std::process::Command::new("cmd").args(["/c", "pause"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let all = ancestors();
+        assert!(!all.is_empty() && !all.contains(&child.id()) && !all.contains(&std::process::id()), "{all:?}");
+        assert!(started(std::process::id()) < started(child.id()));
+        _ = child.kill();
+        _ = child.wait();
     }
 
     #[test]
