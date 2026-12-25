@@ -14,6 +14,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 - After a minute without an answer they are turned away, and can try again. A no is final, and after five of them nobody new gets in.
 - Whoever was let in can come back without a question until you stop sharing.
 - The code expires once as many people as you expect were let in. A friend who changes to another PC counts as someone new.
+- Whoever watches with a code reads at the start: if your friend has not let you in yet, this is not their screen, so close it. Somebody else then only claims to be them.
 
 ### Paired friends
 
@@ -123,6 +124,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
   here, and nothing else. Phones and servers get none. It stops while everyone you expect is watching. Your friend needs version 0.3 or newer.
 - In the app, **Who can join?** decides it: all friends in your Tailscale, or only those you choose. Nobody else gets that packet, and nobody else from your
   Tailscale gets in, not even with an invite that was passed on. Friends whose PC is off cannot be chosen. With **All friends**, they can come once it is on.
+  The page of the share then lists by name who is watching, who wants to, and who is not here yet.
 - Everyone needs the invite and your yes, except paired friends you let in without a question. The app names the others by the PC they come from, as Tailscale
   says. That is only a label, so compare the number.
 - Paired friends join with the same invite as everyone else. They can also come without a code: under
@@ -133,6 +135,13 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
   adds one rule, or changes the ones that Windows made for beam: incoming UDP, for this beam only, from Tailscale and your own network, and only in networks
   that Windows takes for private ones. beam itself never gets administrator rights. If you move its folder, you have to do it again.
 - Tailscale itself uses servers of its own, and sometimes its relays. Those learn that your PCs are connected, but cannot read anything.
+
+### Finding a setting
+
+- The settings have six tabs: General, Sharing, Friends, Shortcuts, Connection and About beam.
+- Just type to search all of them, or press <kbd>Ctrl</kbd>+<kbd>F</kbd>. Other words for the same thing work too, such as "hotkey" or "dark mode", and so does a small typo.
+- What the search finds can be changed right there. <kbd>Enter</kbd> goes to the first one, and <kbd>Esc</kbd> ends the search.
+- <kbd>Ctrl</kbd>+<kbd>Tab</kbd> goes to the next tab. The arrow keys go through the tabs, and through the choices of a setting.
 
 ## Command line
 

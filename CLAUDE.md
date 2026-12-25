@@ -1,3 +1,13 @@
+# Keep the guide true
+
+Every time you add, change or remove a feature, compare [GUIDE.md](GUIDE.md) with it in the same change:
+
+1. Search the guide for the feature, its buttons, settings, keys, commands, limits and times. A change can also break a
+   sentence in the chapter of another feature.
+2. Update every sentence that is not true any more, and describe what is new for the people who use beam. Take names and
+   numbers from the code.
+3. Say in your answer what you changed in the guide, or that it is still right.
+
 # The stripes test
 
 "The stripes test" is `beam bench`: moving bands of text-like detail, where each picture has its own number burned in. It
