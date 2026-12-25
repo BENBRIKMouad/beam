@@ -8,6 +8,7 @@ use crate::guest::{Answer, Guests};
 use crate::host::Orders;
 use crate::jukebox::{Begun, Jukebox, Sounds, State};
 use crate::net::{self, Bye, Net, Route, WANT_KEY, Welcome, frame_header};
+use crate::nudge::Pcs;
 use crate::pace::{Adapt, Flow, Punctual, Sample, Verdict};
 use crate::pause::Pausing;
 use crate::private;
@@ -18,7 +19,7 @@ use crate::telemetry::{micros, now};
 use anyhow::{Context, Result, bail, ensure};
 use bytes::Bytes;
 use iroh::endpoint::{ConnectOptions, Connection, RecvStream, SendStream, VarInt};
-use iroh::{Endpoint, PublicKey, SecretKey};
+use iroh::{Endpoint, PublicKey, SecretKey, TransportAddr};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
 use std::sync::atomic::{
@@ -41,6 +42,8 @@ const FINDING: Duration = Duration::from_secs(30);
 const SPARE: usize = 16;
 /// Connections of one paired friend at once. Coming in takes up to two, and a dropped one may still be there.
 const TRIES_OF_A_FRIEND: usize = 8;
+/// Whoever needs no question is in by then, and does not have to read that they wait.
+const SOON: Duration = Duration::from_millis(300);
 
 /// What the host says about someone, once that is known.
 type Asked = watch::Receiver<Option<Answer>>;
@@ -142,11 +145,15 @@ pub struct Room {
     ask_all: AtomicBool,
     /// Friends for whom this share is, so that nobody has to be asked about them.
     expected: Mutex<HashSet<PublicKey>>,
-    /// PCs in our Tailscale of people for whom this share is not, even if they have the code.
-    others: Mutex<HashSet<IpAddr>>,
+    /// PCs in our Tailscale for which this share is, if it is private. The code alone does not help the others.
+    invited: Mutex<Pcs>,
+    /// Who needs a question and came while too many others waited for theirs.
+    crowded: Mutex<HashSet<PublicKey>>,
     count: AtomicU64,
     /// What viewers see during a pause. None for the GIF that everybody has.
     gif: Mutex<Option<Arc<[u8]>>>,
+    /// The tags of friends whose sounds are being opened, once for each sound.
+    unwrapping: Mutex<Vec<String>>,
     /// Locked last of all.
     jukebox: Mutex<Jukebox>,
     /// Friends, watching or still finding a way in.
@@ -213,9 +220,11 @@ impl Room {
             met: Mutex::new(HashMap::new()),
             ask_all: false.into(),
             expected: Default::default(),
-            others: Mutex::new(HashSet::new()),
+            invited: Default::default(),
+            crowded: Default::default(),
             count: AtomicU64::new(0),
             gif: Mutex::new(None),
+            unwrapping: Default::default(),
             jukebox: Default::default(),
             // A friend who comes back takes another place while the old connection times out.
             friends: Arc::new(Semaphore::new(2 * max_viewers + SPARE)),
@@ -560,20 +569,34 @@ impl Room {
 
     /// A viewer sent a sound of their own. Only paired friends can, so that a yes counts for somebody.
     fn unwrap_gift(self: &Arc<Self>, viewer: u64, sent: Vec<u8>) {
-        let members = self.members.lock().unwrap();
-        let Some(member) = members.iter().find(|m| m.id == viewer) else { return };
-        let Some((friend, tag)) = member.friend.clone() else { return };
-        if !self.jukebox.lock().unwrap().buttons(member.guest, Some(&tag)).brings {
-            return;
+        /// Of each friend: the one that is opened and the one after it. More at once come from no beam.
+        const MOST: usize = 2;
+        let (friend, tag) = {
+            let members = self.members.lock().unwrap();
+            let Some(member) = members.iter().find(|m| m.id == viewer) else { return };
+            let Some((friend, tag)) = member.friend.clone() else { return };
+            if !self.jukebox.lock().unwrap().buttons(member.guest, Some(&tag)).brings {
+                return;
+            }
+            (friend, tag)
+        };
+        {
+            let mut all = self.unwrapping.lock().unwrap();
+            if all.iter().filter(|t| **t == tag).count() >= MOST {
+                return;
+            }
+            all.push(tag.clone());
         }
-        let room = self.clone();
-        std::thread::spawn(move || {
+        let work = Unwrapping { room: self.clone(), tag };
+        // If this PC has no thread left, the sound is lost.
+        _ = std::thread::Builder::new().spawn(move || {
             // One after the other, because each takes a process of its own.
             static ONE: Mutex<()> = Mutex::new(());
             let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
             let Ok((label, bytes)) = talk::read_gift(&sent) else { return };
             let Ok(clip) = Clip::from_stranger(bytes) else { return };
-            room.tell(Event::Brought(Brought { tag, friend, label, print: clip::print(bytes), clip }));
+            let brought = Brought { tag: work.tag.clone(), friend, label, print: clip::print(bytes), clip };
+            work.room.tell(Event::Brought(brought));
         });
     }
 
@@ -674,20 +697,41 @@ impl Room {
         self.members.lock().unwrap().len() >= self.max_viewers
     }
 
-    /// Turns away everyone who comes from there.
-    pub fn keep_out(&self, others: HashSet<IpAddr>) {
-        *self.others.lock().unwrap() = others;
+    /// Turns away everyone in our Tailscale but these, if the share is private.
+    pub fn keep_out(&self, all_but: Pcs) {
+        *self.invited.lock().unwrap() = all_but;
     }
 
-    fn is_for(&self, connection: &Connection) -> bool {
-        Route::origin(connection).is_none_or(|ip| !self.others.lock().unwrap().contains(&ip))
+    /// What to say to somebody from there for whom this share is not. A private one has no other addresses of Tailscale
+    /// than those that it gives to PCs in IPv4.
+    fn keeps_out(&self, net: &Net, from: &TransportAddr) -> Option<Answer> {
+        let (Net::Private(networks), TransportAddr::Ip(from)) = (net, from) else { return None };
+        let from = from.ip().to_canonical();
+        if !networks.iter().any(|n| n.tailscale && n.contains(from)) {
+            return None;
+        }
+        match &*self.invited.lock().unwrap() {
+            // They come again by themselves, and by then it is known.
+            Pcs::Unknown => Some(Answer::Busy),
+            Pcs::Only(pcs) if !pcs.contains(&from) => Some(Answer::No),
+            _ => None,
+        }
+    }
+
+    /// What is decided about someone who has the code. None if they have to say who they are first. That is so for new
+    /// ones also where everybody gets in, because a paired friend may be among them.
+    fn known(&self, id: PublicKey) -> Option<Answer> {
+        if self.guests.is_open() && !self.guests.knows(id) && !self.faces.lock().unwrap().is_empty() {
+            return None;
+        }
+        self.guests.known(id)
     }
 
     pub fn has(&self, guest: PublicKey) -> bool {
         self.members.lock().unwrap().iter().any(|m| m.guest == guest)
     }
 
-    /// Hangs up on a viewer, whose identity cannot come back.
+    /// Hangs up on a viewer, whose identity cannot come back. With a new one they need a yes.
     pub fn remove_viewer(&self, id: u64) {
         let guest = self.members.lock().unwrap().iter().find(|m| m.id == id).map(|m| m.guest);
         guest.inspect(|g| self.remove(*g));
@@ -696,6 +740,7 @@ impl Room {
     /// Hangs up on a friend, and never lets them in again.
     pub fn remove(&self, friend: PublicKey) {
         self.removed.lock().unwrap().insert(friend);
+        self.guests.ask_from_now_on();
         for member in self.members.lock().unwrap().extract_if(.., |m| m.guest == friend) {
             Bye::Refused.say(&member.connection);
         }
@@ -713,6 +758,8 @@ impl Room {
         for member in self.members.lock().unwrap().drain(..) {
             Bye::Ended.say(&member.connection);
         }
+        // This PC would go on hearing what plays.
+        self.hush();
         self.orders.iter().for_each(|o| o.watched.store(false, Relaxed));
     }
 
@@ -787,7 +834,8 @@ impl Room {
         // One friend cannot take the places of the others.
         let own = Arc::new(Semaphore::new(TRIES_OF_A_FRIEND));
         while let Some(incoming) = endpoint.accept().await {
-            if !private::allows(&net, &incoming.remote_addr().into()) {
+            let from: TransportAddr = incoming.remote_addr().into();
+            if !private::allows(&net, &from) {
                 incoming.ignore();
                 continue;
             }
@@ -810,8 +858,7 @@ impl Room {
                 let _hang_up = Close(&connection);
                 tokio::spawn(private::guard(net.clone(), connection.clone()));
                 let known = match &entry.friend {
-                    None if !room.is_for(&connection) => Some(Answer::No),
-                    None => room.guests.known(connection.remote_id()),
+                    None => room.keeps_out(&net, &from).or_else(|| room.known(connection.remote_id())),
                     Some(friend) if room.removed.lock().unwrap().contains(&friend.id) => Some(Answer::No),
                     // Whoever lost the connection has the same identity as before, and may come back without a question.
                     Some(friend) if room.asks_about(friend.id, friend.ask.load(Relaxed)) => {
@@ -863,6 +910,9 @@ impl Room {
         ensure!(!matches!(net, Net::Private(_)), "not in a private share");
         // Its identity is as new as its port, because a relay knows only one place for each identity.
         let endpoint = net::endpoint(&net, SecretKey::generate()).await?;
+        // They say where they are, and it is not to be looked up. See `net::read_address`.
+        endpoint.address_lookup()?.clear();
+        let own_relay = if let Net::Internet { relay } = &net { relay.as_ref() } else { None };
         let id = endpoint.id();
         self.callers.lock().unwrap().push(endpoint.clone());
         tokio::spawn(net::refuse(endpoint.clone()));
@@ -871,7 +921,7 @@ impl Room {
             let options = ConnectOptions::new().with_transport_config(net::transport(flow.clone(), true));
             let checked = async {
                 say.write_all(id.as_bytes()).await?;
-                let address = net::read_address(&mut hear).await?;
+                let address = net::read_address(&mut hear, own_relay).await?;
                 net::ready(&net, &endpoint).await;
                 let connection = endpoint.connect_with_opts(address, net::ALPN, options).await?.await?;
                 let (connection, mut talk) = self.check(connection, &entry.secrets).await?;
@@ -923,7 +973,9 @@ impl Room {
         if known.is_none() {
             tokio::spawn(async move {
                 let friend = entry.friend.as_ref();
-                let answer = self.introduce(&connection, friend, number).await.unwrap_or(Answer::Silence);
+                // Where everybody gets in, they also do if they do not say who they are.
+                let nothing = |_| self.guests.known(connection.remote_id()).unwrap_or(Answer::Silence);
+                let answer = self.introduce(&connection, friend, number).await.unwrap_or_else(nothing);
                 let met = self.met.lock().unwrap().get(&connection.remote_id()).map(|(id, ..)| *id);
                 // With a new identity they could go on asking.
                 if let (Answer::No, Some(friend)) = (answer, friend.map(|f| f.id).or(met)) {
@@ -945,29 +997,48 @@ impl Room {
         friend: Option<&Known>,
         (mut say, mut hear): (SendStream, RecvStream),
     ) -> Result<Answer> {
-        let (mine, mut theirs, mut pairs) = (rand::random(), [0; 33], Vec::new());
+        let id = connection.remote_id();
+        let place = self.guests.place();
+        let (mine, mut theirs, mut pairs) = (rand::random(), [0; 32], Vec::new());
         let exchange = async {
+            let mut kind = [0];
+            hear.read_exact(&mut kind).await?;
+            let paired = kind == [net::NUMBER_AND_PAIRS] && friend.is_none();
+            // To them, half of a number without a question looks as if somebody sat in between. So without a place for the
+            // question it does not begin. Only a friend may need none, which shows later, so each can say that once.
+            let could_be_friend = paired && !self.faces.lock().unwrap().is_empty() && !self.crowded.lock().unwrap().contains(&id);
+            if place.is_none() && !could_be_friend && !self.guests.is_open() {
+                return Ok(false);
+            }
             say.write_all(&code::commitment(&mine)).await?;
             hear.read_exact(&mut theirs).await?;
-            if theirs[0] == net::NUMBER_AND_PAIRS && friend.is_none() {
+            if paired {
                 let mut blocks = [0];
                 hear.read_exact(&mut blocks).await?;
                 pairs.resize(code::introduction_size(blocks[0]).context("nobody says that")?, 0);
                 hear.read_exact(&mut pairs).await?;
             }
-            anyhow::Ok(())
+            anyhow::Ok(true)
         };
-        timeout(PATIENCE, exchange).await??;
-        let theirs = theirs[1..].try_into().unwrap();
+        if !timeout(PATIENCE, exchange).await?? {
+            return Ok(Answer::Busy);
+        }
         let met = self.meet(connection, &pairs);
-        if let Some((id, _, ask)) = &met {
-            if self.is_removed(*id) {
+        if let Some((friend, _, ask)) = &met {
+            if self.is_removed(*friend) {
                 return Ok(Answer::No);
             }
-            if !ask {
-                return Ok(self.guests.welcome(connection.remote_id(), &self.others_of(*id, connection.remote_id())));
+            if !ask || self.guests.is_open() {
+                return Ok(self.guests.welcome(id, &self.others_of(*friend, id)));
             }
         }
+        if let Some(answer) = self.guests.known(id) {
+            return Ok(answer);
+        }
+        let Some(place) = place else {
+            self.crowded.lock().unwrap().insert(id);
+            return Ok(Answer::Busy);
+        };
         let friend = friend.map(|f| f.name.clone()).or(met.map(|(_, name, _)| name));
         let who = async {
             // Until the way in is direct, only a relay's address is known.
@@ -978,7 +1049,7 @@ impl Room {
             tokio::spawn(async move { say.write_all(&mine).await });
             Ok((Route::origin(connection), number))
         };
-        Ok(self.guests.decide(connection.remote_id(), friend.as_deref(), who, async { _ = connection.closed().await }).await)
+        Ok(self.guests.decide(place, id, friend.as_deref(), who, async { _ = connection.closed().await }).await)
     }
 
     fn turn_away(answer: Answer, connection: &Connection) {
@@ -1000,7 +1071,7 @@ impl Room {
         av1: bool,
         mut asked: Asked,
     ) {
-        if asked.borrow().is_none() {
+        if timeout(SOON, asked.wait_for(Option::is_some)).await.is_err() {
             _ = say.write_all(&[net::WAIT]).await;
         }
         // Until the answer is yes, they get nothing, and take no seat.
@@ -1021,8 +1092,11 @@ impl Room {
         };
         let Format { width, height, fps, .. } = self.format(self.seen_by(seat.viewer.id));
         let welcome = [&[net::ENTER][..], &Welcome { width, height, fps }.to_bytes()].concat();
-        if say.write_all(&welcome).await.is_ok() {
-            let result = self.stream(connection, &flow, &seat, packets, say, &mut hear).await;
+        if say.write_all(&welcome).await.is_ok()
+            && let Ok(route) = self.settled(connection, self.seen_by(seat.viewer.id)).await
+        {
+            self.announce(&seat.viewer, &route, true);
+            let result = self.stream(connection, route, &flow, &seat, packets, say, &mut hear).await;
             let too_slow = match (result, Bye::from(connection)) {
                 (Ok(Verdict::TooSlow), _) => {
                     let relayed = Route::of(connection).is_some_and(|r| r.relayed);
@@ -1036,9 +1110,11 @@ impl Room {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn stream(
         self: &Arc<Self>,
         connection: &Connection,
+        mut route: Route,
         flow: &Arc<Flow>,
         seat: &Seat<'_>,
         mut packets: mpsc::Receiver<(usize, Packet)>,
@@ -1048,8 +1124,6 @@ impl Room {
         let _punctual = Punctual::new();
         // The place of what they see.
         let mut seen = self.seen_by(seat.viewer.id);
-        let mut route = self.settled(connection, seen).await?;
-        self.announce(&seat.viewer, &route, true);
         // Unless others already watch.
         let orders = &self.orders[seen];
         let start = if orders.watched.load(Relaxed) { orders.bitrate.load(Relaxed) } else { self.start(&route, seen) };
@@ -1225,6 +1299,21 @@ impl Room {
         let seen = self.seen_by(viewer.id);
         let (viewer, route, format, most) = (viewer.clone(), route.clone(), self.format(seen), self.most(route, seen));
         self.tell(if new { Event::Joined { viewer, route, format, most } } else { Event::Moved { viewer, route, format, most } });
+    }
+}
+
+/// A friend's sound that is being opened.
+struct Unwrapping {
+    room: Arc<Room>,
+    tag: String,
+}
+
+impl Drop for Unwrapping {
+    fn drop(&mut self) {
+        let mut all = self.room.unwrapping.lock().unwrap();
+        if let Some(at) = all.iter().position(|t| *t == self.tag) {
+            all.swap_remove(at);
+        }
     }
 }
 
@@ -1812,6 +1901,79 @@ mod tests {
         assert_eq!(ben.news().await, ["Door bell by You"]);
         rig.room.sounds(some_sounds());
         assert_eq!(ben.news().await, [r#"1111 ["Long", "Short"]"#, "hushed"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn one_friend_cannot_keep_this_pc_busy_with_sounds() {
+        let (tell, events) = std::sync::mpsc::channel();
+        let tell = Mutex::new(tell);
+        let tell = Arc::new(move |event| {
+            if let Event::Brought(gift) = event {
+                _ = tell.lock().unwrap().send(gift.label.name);
+            }
+        });
+        let rig = Rig::with(4, Guests::anyone(100).telling(tell)).await;
+        rig.room.sounds(some_sounds());
+        let ben = Listener::new(&rig, None).await;
+        rig.room.members.lock().unwrap()[0].friend = Some(("ben".into(), "tag of ben".into()));
+        let clip = some_sounds().own[1].clip.clone();
+        let gift = |name: &str| talk::write_gift(&clip::Label::new(name, "🔔"), &clip);
+        // Two in a row arrive, and of a flood nothing else is even begun.
+        (0..100).for_each(|n| rig.room.unwrap_gift(ben.viewer, gift(&n.to_string())));
+        assert_eq!(rig.room.unwrapping.lock().unwrap().len(), 2);
+        let mut names = [0; 2].map(|_| events.recv_timeout(Duration::from_secs(20)).unwrap());
+        names.sort();
+        assert_eq!(names, ["0", "1"]);
+        while !rig.room.unwrapping.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(events.try_recv().is_err());
+        rig.room.unwrap_gift(ben.viewer, gift("later"));
+        assert_eq!(events.recv_timeout(Duration::from_secs(20)).unwrap(), "later");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_host_that_says_too_much_is_not_listened_to() {
+        let rig = Rig::new(1).await;
+        let mut session = rig.door(CODE, false).await.join().await.unwrap();
+        let ((give, frames), told) = (std::sync::mpsc::channel(), Arc::new(AtomicUsize::new(0)));
+        let shared = Shared::new(false, {
+            let told = told.clone();
+            Arc::new(move |event| _ = matches!(event, Event::Played(_)).then(|| told.fetch_add(1, Relaxed)))
+        });
+        tokio::spawn({
+            let shared = shared.clone();
+            async move { watch::receive(&mut session, &give, &shared).await }
+        });
+        rig.settled().await;
+        let mouth = rig.room.members.lock().unwrap()[0].mouth.clone().unwrap();
+        let said = talk::write_played(1, &Played { id: 1, label: Default::default(), by: By::Host, length: Duration::ZERO });
+        let say = async |times: usize| {
+            for _ in 0..times {
+                (0..50).for_each(|_| mouth.say(talk::PLAYED, &said));
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        };
+        // Far more than an honest one says.
+        say(6).await;
+        assert_eq!(told.load(Relaxed), 300);
+        say(40).await;
+        let heard = told.load(Relaxed);
+        assert!((500..=600).contains(&heard), "{heard}");
+        // The picture goes on.
+        rig.play().await;
+        assert!(frames.try_iter().count() > 5);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sound_ends_with_the_share() {
+        let rig = Rig::new(1).await;
+        rig.room.sounds(some_sounds());
+        rig.room.play(None, 1);
+        assert!(rig.room.soundboard().now.is_some());
+        rig.room.end().await;
+        assert!(rig.room.soundboard().now.is_none());
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -2466,18 +2628,125 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn whoever_was_not_chosen_gets_nothing_for_the_code() {
-        let rig = Rig::with(4, Guests::ask(4)).await;
-        rig.room.keep_out([Ipv4Addr::LOCALHOST.into()].into());
-        let refused = timeout(Duration::from_secs(3), rig.door(CODE, false).await.join()).await.unwrap();
-        assert_eq!(refused.err().unwrap().downcast_ref(), Some(&Bye::Refused));
+    async fn a_private_share_over_tailscale_is_only_for_those_who_are_chosen() {
+        /// A share in this network, and doors to it from two PCs there.
+        async fn share(tailscale: bool) -> (Arc<Room>, [Door; 2]) {
+            let near = private::Near { address: "127.0.0.1/8".parse().unwrap(), name: "test".into(), tailscale };
+            let room = Room::new(FORMAT, 4, false, Guests::ask(4));
+            let host = open(&Net::Private([near].into()), &room, Entry::code(Secrets::derive(CODE))).await.unwrap();
+            let address = EndpointAddr::new(host.id()).with_ip_addr(host.bound_sockets()[0]);
+            let door = async |last| {
+                let net = Net::Loopback((Ipv4Addr::new(127, 0, 0, last), 0).into());
+                Door::new(net, address.clone(), Secrets::derive(CODE), false, SecretKey::generate()).await.unwrap()
+            };
+            (room, [door(2).await, door(3).await])
+        }
+        let refused = |joined: Result<watch::Session>| joined.err().unwrap().downcast_ref().copied();
+        let patience = Duration::from_secs(9);
+        let (room, [anna, other]) = share(true).await;
+        // Nobody gets in before Tailscale has answered. Whoever is early comes again by themselves.
+        assert_eq!(refused(anna.join().await), Some(Bye::Busy));
+        let chosen = async {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            assert!(room.guests.question().is_none());
+            room.keep_out(Pcs::Only([Ipv4Addr::new(127, 0, 0, 2).into()].into()));
+            decide(&room, true).await
+        };
+        let (session, _) = tokio::join!(anna.persist(patience), chosen);
+        let session = session.unwrap();
+        assert_eq!(room.watchers()[0].viewer.from, Some(Ipv4Addr::new(127, 0, 0, 2).into()));
+        // Somebody there of whom we know nothing has no use for the code.
+        assert_eq!(refused(timeout(Duration::from_secs(3), other.persist(patience)).await.unwrap()), Some(Bye::Refused));
+        assert!(room.guests.question().is_none() && session.connection.close_reason().is_none());
+        // For everyone means for them too.
+        let (room, [_, other]) = share(true).await;
+        room.keep_out(Pcs::All);
+        let (session, _) = tokio::join!(other.join(), decide(&room, true));
+        session.unwrap();
+        // The choice is one of people in Tailscale, and not of those in the same house.
+        let (room, [_, other]) = share(false).await;
+        room.keep_out(Pcs::Only(Default::default()));
+        let (session, _) = tokio::join!(other.join(), decide(&room, true));
+        session.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn whoever_was_thrown_out_does_not_come_back_as_somebody_else() {
+        let rig = Rig::with(4, Guests::anyone(9)).await;
+        let (bad, good) = (rig.door(CODE, false).await, rig.door(CODE, false).await);
+        let gone = bad.join().await.unwrap();
+        let stays = good.join().await.unwrap();
+        rig.settled().await;
+        let id = rig.room.watchers()[0].viewer.id;
+        rig.room.remove_viewer(id);
+        gone.connection.closed().await;
+        assert_eq!(bad.join().await.err().unwrap().downcast_ref(), Some(&Bye::Refused));
+        // Now the host decides about new ones.
+        let anew = rig.door(CODE, false).await;
+        let refused = timeout(Duration::from_secs(5), async { tokio::join!(anew.join(), decide(&rig.room, false)) }).await;
+        assert_eq!(refused.expect("there is no question").0.err().unwrap().downcast_ref(), Some(&Bye::Refused));
+        let friend = rig.door(CODE, false).await;
+        let (session, _) = tokio::join!(friend.join(), decide(&rig.room, true));
+        session.unwrap();
+        // Whoever was in before is not affected, also when their connection drops.
+        assert!(stays.connection.close_reason().is_none());
+        stays.connection.close(VarInt::from_u32(0), b"");
+        timeout(Duration::from_secs(3), good.join()).await.unwrap().unwrap();
         assert!(rig.room.guests.question().is_none());
-        // The others are asked about as always.
-        rig.room.keep_out([Ipv4Addr::new(100, 64, 0, 9).into()].into());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_friend_is_recognised_also_where_everybody_gets_in() {
+        let (anna, ben) = (friend("anna"), Friend { ask: true, ..friend("ben") });
+        let rig = Rig::with(4, Guests::anyone(4)).await;
+        rig.room.recognise(&[anna.clone(), ben.clone()]);
+        let mut sessions = Vec::new();
+        for ours in [&[&anna][..], &[&ben], &[&friend("cleo")], &[]] {
+            // Nobody reads that they have to wait.
+            let door = with_code(&rig, ours)
+                .await
+                .telling(Arc::new(|e| assert!(!matches!(e, Event::Waiting | Event::Announced { .. }))));
+            sessions.push(timeout(Duration::from_secs(3), door.join()).await.unwrap().unwrap());
+        }
+        let names = rig.room.watchers().into_iter().map(|w| w.viewer.friend).collect::<Vec<_>>();
+        assert_eq!(names, [Some("anna".into()), Some("ben".into()), None, None]);
+        assert!(rig.room.guests.question().is_none());
+        // Whoever is not a friend any more has to go.
+        rig.room.recognise(std::slice::from_ref(&anna));
+        timeout(Duration::from_secs(3), sessions[1].connection.closed()).await.unwrap();
+        assert_eq!(Bye::from(&sessions[1].connection), Some(Bye::Refused));
+        assert_eq!(rig.room.watchers().len(), 3);
+        // Somebody with another version may say nothing at all, and still gets in.
+        let rig = Rig::with(4, Guests::anyone(4)).await;
+        rig.room.recognise(std::slice::from_ref(&anna));
         let door = rig.door(CODE, false).await;
-        let (session, _) = tokio::join!(door.join(), rig.answer(true));
-        assert_eq!(session.unwrap().welcome.width, FORMAT.width);
-        assert_eq!(rig.room.watchers()[0].viewer.from, Some(Ipv4Addr::LOCALHOST.into()));
+        let (connection, talk, (mut say, _hear)) = unknown(&rig, &door).await;
+        say.write_all(b"?").await.unwrap();
+        timeout(2 * PATIENCE, door.come_in(connection, talk)).await.unwrap().unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_fifth_who_waits_is_not_warned_of_somebody_in_between() {
+        let anna = friend("anna");
+        let rig = Rig::with(9, Guests::ask(9)).await;
+        rig.room.recognise(std::slice::from_ref(&anna));
+        let mut waiting = JoinSet::new();
+        for _ in 0..4 {
+            let door = rig.door(CODE, false).await;
+            waiting.spawn(async move { door.join().await.map(|_| ()) });
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        // With friends of their own or without.
+        let (alone, paired) = (rig.door(CODE, false).await, with_code(&rig, &[&friend("cleo")]).await);
+        let patience = Duration::from_secs(5);
+        let (alone, paired) = tokio::join!(alone.persist(patience), paired.persist(patience));
+        for busy in [alone, paired] {
+            assert_eq!(busy.err().unwrap().downcast_ref(), Some(&Bye::Busy));
+        }
+        // A friend who needs no question does not wait behind them.
+        let door = with_code(&rig, &[&anna]).await;
+        timeout(Duration::from_secs(3), door.join()).await.unwrap().unwrap();
+        assert!(waiting.try_join_next().is_none());
     }
 
     #[tokio::test(flavor = "multi_thread")]
