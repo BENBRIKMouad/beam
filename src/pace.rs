@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
+use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 
 /// One connection's speed. The app sets it and the congestion controller obeys.
 #[derive(Debug)]
@@ -40,6 +41,23 @@ impl Flow {
 impl ControllerFactory for Flow {
     fn build(self: Arc<Self>, _: Instant, mtu: u16) -> Box<dyn Controller> {
         Box::new(Follow { flow: self, rtt: Duration::from_millis(100), mtu })
+    }
+}
+
+/// While this lives, waits end within a millisecond or two. Windows rounds them up to 15 otherwise, and QUIC, which waits
+/// after every few packets, took 200 ms for a keyframe on a link that could have had it in 40.
+pub struct Punctual;
+
+impl Punctual {
+    pub fn new() -> Self {
+        unsafe { timeBeginPeriod(1) };
+        Self
+    }
+}
+
+impl Drop for Punctual {
+    fn drop(&mut self) {
+        unsafe { timeEndPeriod(1) };
     }
 }
 
@@ -241,7 +259,9 @@ impl Adapt {
         // Just after trying for more than the link had, a short queue is enough to know better.
         let trying = self.capacity.is_some() && since(self.rose) < Duration::from_secs(3);
         let queued = s.rtt > quiet + (quiet / 2).max(Duration::from_millis(30)) / if trying { 2 } else { 1 };
-        let losing = lost * 100 > sent * 12 && sent > 200_000;
+        // Far below the rate, it is not to blame. Before the first picture, the two PCs only look for the best way to each
+        // other, and a few lost packets are most of what they send.
+        let losing = lost * 100 > sent * 12 && sent > 200_000.max(self.want / 4);
         if late || queued || losing {
             let began = *self.trouble.get_or_insert(s.at);
             let waiting =
@@ -405,6 +425,21 @@ mod tests {
         let start = Instant::now();
         settle(&mut short, |_| 13e6, 0.0, 10.0);
         assert!(short.is_held_back(start + Duration::from_secs(10)));
+    }
+
+    /// Measured between two PCs, before the first picture: about three packets lost while they still looked for the best
+    /// way to each other.
+    #[test]
+    fn a_few_packets_lost_before_the_first_picture_say_nothing_about_the_link() {
+        let mut adapt = Adapt::new(13_000_000, 3_300_000, 300_000);
+        let (start, rtt) = (Instant::now(), Duration::from_millis(16));
+        for step in 0..60u64 {
+            let (sent, lost) = (step.min(12) * 1_700, step.min(12) * 1_400);
+            let at = start + Duration::from_millis(step * 50);
+            let arrived = sent - lost;
+            let verdict = adapt.update(Sample { at, rtt, oldest: Duration::ZERO, sent, lost, arrived, burst: false, waiting: 0 });
+            assert_eq!((verdict, adapt.want), (Verdict::Fine, 3_300_000), "after {step} steps");
+        }
     }
 
     #[test]

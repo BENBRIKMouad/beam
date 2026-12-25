@@ -8,7 +8,7 @@ use beam::jukebox::Sounds;
 use beam::net::{Net, Route};
 use beam::nudge::Hello;
 use beam::pause::{self, Pause};
-use beam::{bench, capture, code, gifs, moving, private};
+use beam::{bench, capture, code, far, gifs, moving, private};
 use clap::{Args, Parser, Subcommand};
 use iroh::RelayUrl;
 use std::io::IsTerminal;
@@ -137,6 +137,31 @@ enum Command {
         #[arg(long)]
         detach: bool,
     },
+    /// Shares the pictures of `bench` with viewers on other PCs, who use `far-watch`
+    #[command(hide = true)]
+    FarHost {
+        code: String,
+        #[arg(value_parser = parse_size)]
+        size: (u32, u32),
+        fps: u32,
+        seconds: u32,
+        viewers: usize,
+        /// Two pictures at once
+        #[arg(long)]
+        two: bool,
+    },
+    /// Watches them, and checks every picture
+    #[command(hide = true)]
+    FarWatch {
+        code: String,
+        #[arg(value_parser = parse_size)]
+        size: (u32, u32),
+        fps: u32,
+        seconds: u32,
+        /// The second picture
+        #[arg(long)]
+        other: bool,
+    },
     #[command(hide = true)]
     MovingPicture { work_ms: f32 },
 }
@@ -165,6 +190,12 @@ fn run(cli: Cli) -> Result<()> {
         Some(Command::Clicks { seconds, detach }) => bench::click(seconds, detach),
         Some(Command::BenchHost { code, size: (width, height), fps, bitrate, seconds, clicker, relay }) => {
             bench::host_process(&code, Format { width, height, fps, bitrate }, seconds, clicker, relay)
+        }
+        Some(Command::FarHost { code, size, fps, seconds, viewers, two }) => {
+            far::host(&code, engine::format(size, fps, None), seconds, viewers, two)
+        }
+        Some(Command::FarWatch { code, size, fps, seconds, other }) => {
+            far::watch(&code, engine::format(size, fps, None), seconds, other)
         }
         Some(Command::Bench { video, capture: true, load, seconds, .. }) => {
             bench::captured(video.fps, bitrate(&video), seconds, load)

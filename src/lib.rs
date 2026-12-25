@@ -1,5 +1,5 @@
 //! The engine of beam: captures, encodes, sends, receives and shows. It says what happens as `Event`s. Only
-//! `bench` prints. The command line is one user of it, and the app another.
+//! `bench` and `far` print. The command line is one user of it, and the app another.
 mod audio;
 mod bell;
 pub mod bench;
@@ -11,6 +11,7 @@ pub mod codec;
 mod draw;
 pub mod engine;
 pub mod event;
+pub mod far;
 pub mod firewall;
 pub mod friends;
 pub mod gifs;

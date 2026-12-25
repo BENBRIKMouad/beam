@@ -8,7 +8,7 @@ use crate::guest::{Answer, Guests};
 use crate::host::Orders;
 use crate::jukebox::{Begun, Jukebox, Sounds, State};
 use crate::net::{self, Bye, Net, Route, WANT_KEY, Welcome, frame_header};
-use crate::pace::{Adapt, Flow, Sample, Verdict};
+use crate::pace::{Adapt, Flow, Punctual, Sample, Verdict};
 use crate::pause::Pausing;
 use crate::private;
 use crate::sound::{self, Quality};
@@ -1045,6 +1045,7 @@ impl Room {
         say: SendStream,
         hear: &mut RecvStream,
     ) -> Result<Verdict> {
+        let _punctual = Punctual::new();
         // The place of what they see.
         let mut seen = self.seen_by(seat.viewer.id);
         let mut route = self.settled(connection, seen).await?;

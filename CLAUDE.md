@@ -1,0 +1,58 @@
+# The stripes test
+
+"The stripes test" is `beam bench`: moving bands of text-like detail, where each picture has its own number burned in. It
+counts lost, late and wrong pictures. Run it after every change to capture, encoding, the network, decoding or the
+viewer, and whenever the user asks for a thorough test. It adds to a try in the real app and does not replace it: it
+skips the app's windows and buttons, and only `--capture` captures the screen.
+
+Compare the new version with the one before the change. Build both with `cargo build --release`, each with its own
+`CARGO_TARGET_DIR`, then do all three parts.
+
+## 1. On the desktop
+
+Run each version over `clean`, `lossy`, `wifi`, `squeeze` and `outage`:
+
+    beam bench --link wifi --size 3440x1440 --fps 120 --seconds 20
+
+After a change to capture, also run `beam bench --capture`, alone and with `--load 8`, which acts like a heavy game.
+
+## 2. On the laptop alone
+
+The laptop has AMD graphics and shows faults that the desktop's NVIDIA card hides. Run each version for 15 seconds at
+1920x1080 and 2560x1440 with 60 fps, and at 1920x1080 with 120 fps:
+
+    beam bench --size 1920x1080 --fps 120 --seconds 15
+
+Its screen shows 60 pictures a second, so about 60 is the best result there, even at 120 fps.
+
+## 3. Between the two PCs
+
+Reach the laptop through its linked T3 Code environment, and send it files with Tailscale (`tailscale file cp`). An agent
+there runs its half. Leave the user's own beam running on both PCs.
+
+`beam bench` stays on one PC, so this part uses two hidden commands from `src/far.rs`. Give both sides the same code,
+size, fps and seconds. The viewer can start first and waits up to 5 minutes, the host up to 10:
+
+    beam far-host CODE 2560x1440 60 20 1      # shares; the last number says how many viewers it waits for
+    beam far-watch CODE 2560x1440 60 20       # on the other PC
+
+For two pictures at once, the host takes `2 --two`, and a second viewer runs `far-watch` with `--other`. Both PCs go
+through the same list of runs, with a new throwaway code for each run. A version from before `src/far.rs` needs that
+file and its two commands copied into it.
+
+- Share from the laptop, then from the desktop: one picture, then two at once.
+- Repeat the start: at least 10 short runs of 10 seconds for each version, at 2560x1440 with 60 fps. A slow start shows
+  up only in some of them.
+
+## Reading the result
+
+- `0 wrong` in the line that starts with `checked` is a must. One wrong picture is a fault.
+  Only over `crawl` some numbers cannot be read (`None`), because the picture is so small.
+- Compare `fps delivered`, `made to on screen`, `freeze`, and the table with a row for each second. The average hides a
+  slow start and short freezes. `far-host` also prints when the size of the picture changes.
+- Results over `wifi` differ a lot between runs of the same version (66 to 116 fps seen). Before you call a difference
+  real, run old and new in turns, at least 8 times each, and compare the averages.
+- Run one test at a time on a PC. Two at once slow each other down.
+
+A start can go wrong without any picture being lost: beam slows down before the first one. So also look at the size and
+the rate in the first second, and at how many keyframes there are. A good start has 3.
