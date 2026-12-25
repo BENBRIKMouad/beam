@@ -13,7 +13,7 @@ use crate::private;
 use crate::speed::{self, Outcome, Progress};
 use crate::strangers::Strangers;
 use crate::tailscale;
-use crate::talk::{Ear, Mouth};
+use crate::talk::{Count, Ear, Mouth, PART};
 use anyhow::{Result, ensure};
 use iroh::endpoint::{
     ConnectOptions, Connection, ConnectionError, IdleTimeout, QuicTransportConfig, RecvStream, SendStream, VarInt,
@@ -34,6 +34,11 @@ const ALPN: &[u8] = b"beam-line/1";
 const LOOK: Duration = Duration::from_secs(20);
 /// Before a friend who is not there is tried again. Whoever opens their beam calls as well, so this hardly matters.
 const AGAIN: [u64; 5] = [5, 20, 60, 120, 300];
+/// Links to one friend at once. Two are usual, and when a network comes and goes, dead ones stay for half a minute.
+const MOST_LINKS: usize = 4;
+/// So many words and calls from one friend in ten seconds. A beam says a few things when it connects, and then one for
+/// each click.
+const MOST_SAID: usize = 100;
 
 // What goes over it.
 const ALLOWS: u8 = 1;
@@ -136,6 +141,8 @@ struct Post {
     links: Mutex<Vec<Link>>,
     changed: Notify,
     count: AtomicU64,
+    /// What they say, over every link.
+    said: Mutex<Count>,
 }
 
 struct Link {
@@ -205,15 +212,15 @@ impl Line {
     pub fn test(&self, friend: &str) -> bool {
         let post = self.all.posts.lock().unwrap().iter().find(|p| p.friend.name == friend).cloned();
         let Some(post) = post.filter(|p| p.is_linked()) else { return false };
-        let Some(stop) = self.all.begin(friend, None) else { return false };
+        let Some(turn) = self.all.begin(&post, None) else { return false };
         let (net, book, all) = (self.net.clone(), self.book.clone(), self.all.clone());
         self.runtime.spawn(async move {
             let test = ask_for_test(&net, &book, &post, &all);
             let how = tokio::select! {
                 how = test => how,
-                _ = stop.notified() => Test::Stopped,
+                _ = turn.stop.notified() => Test::Stopped,
             };
-            all.end(&post, how);
+            turn.end(how);
         });
         true
     }
@@ -255,20 +262,15 @@ impl All {
         self.allows.lock().unwrap().get(name).copied().unwrap_or(0)
     }
 
-    /// Makes room for a test. None if there is one already. Returns what stops it.
-    fn begin(&self, friend: &str, answer: Option<oneshot::Sender<Answer>>) -> Option<Arc<Notify>> {
+    /// Makes room for a test. None if there is one already.
+    fn begin(self: &Arc<Self>, post: &Arc<Post>, answer: Option<oneshot::Sender<Answer>>) -> Option<Turn> {
         let mut trial = self.trial.lock().unwrap();
         if trial.is_some() {
             return None;
         }
         let stop = Arc::new(Notify::new());
-        *trial = Some(Trial { friend: friend.into(), answer, stop: stop.clone() });
-        Some(stop)
-    }
-
-    fn end(&self, post: &Post, how: Test) {
-        self.trial.lock().unwrap().take();
-        self.tell(post, Word::Test(how));
+        *trial = Some(Trial { friend: post.friend.name.clone(), answer, stop: stop.clone() });
+        Some(Turn { all: self.clone(), post: post.clone(), stop, how: Test::Stopped })
     }
 
     fn tell(&self, post: &Post, word: Word) {
@@ -276,7 +278,39 @@ impl All {
     }
 }
 
+/// The one test that goes on. However it ends, also in the middle, there is room for another one, and it is told.
+struct Turn {
+    all: Arc<All>,
+    post: Arc<Post>,
+    /// Stops it.
+    stop: Arc<Notify>,
+    how: Test,
+}
+
+impl Turn {
+    fn end(mut self, how: Test) {
+        self.how = how;
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.all.trial.lock().unwrap().take();
+        self.all.tell(&self.post, Word::Test(self.how.clone()));
+    }
+}
+
 impl Post {
+    fn new(friend: Friend) -> Arc<Self> {
+        let said = Mutex::new(Count::new());
+        Arc::new(Self { friend, links: Default::default(), changed: Notify::new(), count: 0.into(), said })
+    }
+
+    /// Something came from them. False if it is far more than a beam says.
+    fn hears(&self) -> bool {
+        self.said.lock().unwrap().stays_below(MOST_SAID)
+    }
+
     /// Over every link, because one of them may be dead without anybody knowing yet.
     fn say(&self, kind: u8, what: &[u8]) -> bool {
         let links = self.links.lock().unwrap();
@@ -334,7 +368,7 @@ async fn attend(net: Net, book: Book, all: Arc<All>) {
                 let port = if matches!(net, Net::Private(_)) { port(&secrets) } else { 0 };
                 let Ok(endpoint) = net::endpoint_at(&net, secrets.host.clone(), port).await else { continue };
                 endpoint.set_alpns(endpoint_alpns(all.hear));
-                let post = Arc::new(Post { friend, links: Default::default(), changed: Notify::new(), count: 0.into() });
+                let post = Post::new(friend);
                 all.posts.lock().unwrap().push(post.clone());
                 let (say, shares) = watch::channel(false);
                 let tasks = [
@@ -401,6 +435,10 @@ async fn serve(net: Net, endpoint: Endpoint, secrets: Arc<Secrets>, post: Arc<Po
             }
             Some(checked) = checking.join_next() => {
                 let Ok(Ok(Ok((connection, mut send, hear, flow)))) = checked else { continue };
+                if !post.hears() {
+                    connection.close(0u32.into(), b"");
+                    continue;
+                }
                 tokio::spawn(private::guard(net.clone(), connection.clone()));
                 if connection.alpn() == bell::ALPN {
                     _ = send.finish();
@@ -410,7 +448,7 @@ async fn serve(net: Net, endpoint: Endpoint, secrets: Arc<Secrets>, post: Arc<Po
                     let most = most(&net);
                     held.spawn(tested(post.clone(), all.clone(), connection, flow, send, hear, most));
                 } else {
-                    held.spawn(hold(post.clone(), all.clone(), connection, Mouth::new(send, || 500_000), hear));
+                    held.spawn(hold(post.clone(), all.clone(), connection, Mouth::new(send, PART, || 500_000), hear));
                 }
             }
             _ = held.join_next(), if !held.is_empty() => {}
@@ -449,6 +487,9 @@ async fn hold(post: Arc<Post>, all: Arc<All>, connection: Connection, mouth: Mou
     mouth.say(ALLOWS, &[all.allowed(&post.friend.name)]);
     let first = {
         let mut links = post.links.lock().unwrap();
+        if links.len() >= MOST_LINKS {
+            links.remove(0).connection.close(0u32.into(), b"");
+        }
         links.push(Link { id, connection: connection.clone(), mouth });
         links.len() == 1
     };
@@ -456,7 +497,7 @@ async fn hold(post: Arc<Post>, all: Arc<All>, connection: Connection, mouth: Mou
     if first {
         all.tell(&post, Word::Here(true));
     }
-    let mut ear = Ear::default();
+    let (mut ear, mut allows) = (Ear::default(), None);
     let mut bytes = [0; 1024];
     while let Ok(Some(length)) = hear.read(&mut bytes).await {
         ear.hear(&bytes[..length]);
@@ -466,9 +507,17 @@ async fn hold(post: Arc<Post>, all: Arc<All>, connection: Connection, mouth: Mou
                 Ok(None) => break,
                 Err(_) => return,
             };
-            if let Some(word) = word(kind, &said) {
-                all.tell(&post, word);
+            let Some(word) = word(kind, &said) else { continue };
+            // This one comes with every change of their settings, mostly without being new.
+            if let Word::Allows(now) = word
+                && allows.replace(now) == Some(now)
+            {
+                continue;
             }
+            if !post.hears() {
+                return;
+            }
+            all.tell(&post, word);
         }
     }
 }
@@ -499,7 +548,7 @@ async fn call(net: Net, own: Endpoint, book: Book, post: Arc<Post>, all: Arc<All
         }
         let flow = Flow::new(1_000_000);
         if let Some((endpoint, connection, say, hear)) = reach(&net, Some(&own), &book, &post.friend, ALPN, &flow).await {
-            let mouth = Mouth::new(say, || 500_000);
+            let mouth = Mouth::new(say, PART, || 500_000);
             hold(post.clone(), all.clone(), connection, mouth, hear).await;
             if endpoint.id() != own.id() {
                 endpoint.close().await;
@@ -533,7 +582,7 @@ async fn tested(
     most: impl Fn(&Connection) -> u64,
 ) {
     let (answer, answered) = oneshot::channel();
-    let Some(stop) = all.begin(&post.friend.name, Some(answer)) else {
+    let Some(turn) = all.begin(&post, Some(answer)) else {
         _ = say.write_all(&[Answer::Busy as u8]).await;
         _ = say.finish();
         _ = timeout(PATIENCE, connection.closed()).await;
@@ -543,20 +592,20 @@ async fn tested(
     let answer = tokio::select! {
         answer = answered => answer.unwrap_or(Answer::NotNow),
         _ = sleep(speed::PATIENCE) => Answer::Late,
-        _ = connection.closed() => return all.end(&post, Test::Stopped),
+        _ = connection.closed() => return,
         // Whoever stops it before it has begun says no.
-        _ = stop.notified() => Answer::NotNow,
+        _ = turn.stop.notified() => Answer::NotNow,
     };
     _ = say.write_all(&[answer as u8]).await;
     if answer != Answer::Yes {
         _ = say.finish();
-        all.end(&post, if answer == Answer::Late { Test::Unanswered } else { Test::Refused });
+        turn.end(if answer == Answer::Late { Test::Unanswered } else { Test::Refused });
         // They hang up once they know.
         _ = timeout(PATIENCE, connection.closed()).await;
         return;
     }
-    let how = measured(&post, &all, &connection, &flow, (say, hear), false, most, &stop).await;
-    all.end(&post, how);
+    let how = measured(&post, &all, &connection, &flow, (say, hear), false, most, &turn.stop).await;
+    turn.end(how);
     // For the last words on their way.
     _ = timeout(PATIENCE, connection.closed()).await;
 }
@@ -733,6 +782,7 @@ mod tests {
         post: Arc<Post>,
         all: Arc<All>,
         heard: Arc<Mutex<Vec<Word>>>,
+        serving: AbortHandle,
     }
 
     /// One friend's way in, and what is heard there.
@@ -747,11 +797,10 @@ mod tests {
         });
         let allows = Mutex::new([(friend.name.clone(), allows)].into());
         let all = Arc::new(All { look: Notify::new(), posts: Default::default(), allows, tell, hear, trial: Default::default() });
-        let post = Post { friend: friend.clone(), links: Default::default(), changed: Notify::new(), count: 0.into() };
-        let post = Arc::new(post);
+        let post = Post::new(friend.clone());
         all.posts.lock().unwrap().push(post.clone());
-        tokio::spawn(serve(loopback(), endpoint.clone(), secrets.into(), post.clone(), watch::channel(false).0, all.clone()));
-        Side { endpoint, post, all, heard }
+        let serving = serve(loopback(), endpoint.clone(), secrets.into(), post.clone(), watch::channel(false).0, all.clone());
+        Side { endpoint, post, all, heard, serving: tokio::spawn(serving).abort_handle() }
     }
 
     impl Side {
@@ -774,7 +823,7 @@ mod tests {
             let at = other.endpoint.bound_sockets()[0];
             let ours = net::endpoint(&loopback(), SecretKey::generate()).await.unwrap();
             let (connection, mouth, hear) = dial(&ours, &secrets, &[at], ALPN, &Flow::new(1_000_000)).await.unwrap();
-            let mouth = Mouth::new(mouth, || 500_000);
+            let mouth = Mouth::new(mouth, PART, || 500_000);
             let (post, all) = (self.post.clone(), self.all.clone());
             tokio::spawn(async move {
                 hold(post, all, connection, mouth, hear).await;
@@ -866,6 +915,103 @@ mod tests {
         // Nor is it a way to watch.
         assert!(ours.connect(known, net::ALPN).await.is_err());
         assert!(side.heard.lock().unwrap().is_empty());
+    }
+
+    /// The call of another beam than ours, which says whatever it wants.
+    async fn strange_call(sam: &Side, ben: &Friend, alpn: &[u8]) -> (Endpoint, Connection, SendStream, RecvStream) {
+        let ours = net::endpoint(&loopback(), SecretKey::generate()).await.unwrap();
+        // As fast as it can.
+        let (flow, at) = (Flow::new(2_000_000_000), sam.endpoint.bound_sockets()[0]);
+        let (connection, say, hear) = dial(&ours, &ben.bell(true, today()), &[at], alpn, &flow).await.unwrap();
+        (ours, connection, say, hear)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_friend_who_never_stops_talking_is_left() {
+        let ben = friend("ben");
+        let sam = side(&ben, false, MAY_ASK).await;
+        let (_ours, connection, mut say, _hear) = strange_call(&sam, &other(&ben), ALPN).await;
+        // The same again is no news, however often it comes.
+        let allows = [ALLOWS, 0, 0, 1, MAY_ASK].repeat(1000);
+        say.write_all(&allows).await.unwrap();
+        say.write_all(&[ASK, 0, 0, 4, 0, 0, 0, 7]).await.unwrap();
+        sam.until(&[Word::Here(true), Word::Allows(MAY_ASK), Word::Ask(7)]).await;
+        // But this is work each time.
+        let flood = async {
+            for n in 0..5000u32 {
+                let [a, b, c, d] = n.to_be_bytes();
+                say.write_all(&[ASK, 0, 0, 4, a, b, c, d]).await?;
+            }
+            anyhow::Ok(())
+        };
+        _ = flood.await;
+        timeout(Duration::from_secs(3), connection.closed()).await.expect("they are hung up on");
+        sleep(Duration::from_millis(100)).await;
+        let heard = sam.heard.lock().unwrap().len();
+        assert!((MOST_SAID / 2..MOST_SAID + 5).contains(&heard), "{heard}");
+        // Nor does it help to call again before a while has passed.
+        let ours = net::endpoint(&loopback(), SecretKey::generate()).await.unwrap();
+        let (secrets, at) = (other(&ben).bell(true, today()), sam.endpoint.bound_sockets()[0]);
+        if let Ok((connection, ..)) = dial(&ours, &secrets, &[at], ALPN, &Flow::new(1_000_000)).await {
+            timeout(Duration::from_secs(3), connection.closed()).await.expect("they are hung up on again");
+        }
+        assert_eq!(sam.heard.lock().unwrap().len(), heard);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_friend_holds_only_a_few_links() {
+        let ben = friend("ben");
+        let sam = side(&ben, false, 0).await;
+        let mut calls = Vec::new();
+        for _ in 0..3 * MOST_LINKS {
+            calls.push(strange_call(&sam, &other(&ben), ALPN).await);
+            sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(sam.post.links.lock().unwrap().len(), MOST_LINKS);
+        // The newest ones are left.
+        let open = calls.iter().map(|(_, connection, ..)| connection.close_reason().is_none()).collect::<Vec<_>>();
+        assert!(open.iter().rev().take(MOST_LINKS).all(|o| *o) && open.iter().filter(|o| **o).count() == MOST_LINKS, "{open:?}");
+        sam.until(&[Word::Here(true)]).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_test_that_is_cut_short_makes_room_for_the_next_one() {
+        let ben = friend("ben");
+        let (sam, ben) = (side(&ben, false, 0).await, side(&other(&ben), false, 0).await);
+        let _test = asks_for_test(&ben, &sam, Default::default());
+        sam.until(&[Word::Test(Test::Wanted)]).await;
+        // As when the friend is renamed or removed, or when a new day begins.
+        sam.serving.abort();
+        sam.until(&[Word::Test(Test::Wanted), Word::Test(Test::Stopped)]).await;
+        assert!(sam.all.trial.lock().unwrap().is_none());
+        // Nobody is told twice.
+        sleep(Duration::from_millis(200)).await;
+        sam.until(&[Word::Test(Test::Wanted), Word::Test(Test::Stopped)]).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_test_uses_no_more_than_it_may_whatever_they_send() {
+        let ben = friend("ben");
+        let sam = side(&ben, false, 0).await;
+        let (_ours, connection, _say, mut hear) = strange_call(&sam, &other(&ben), speed::ALPN).await;
+        sam.until(&[Word::Test(Test::Wanted)]).await;
+        sam.answers(Answer::Yes);
+        hear.read_exact(&mut [0]).await.unwrap();
+        // They allow a stream only once it has begun.
+        let mut out = connection.open_uni().await.unwrap();
+        let (noise, mut sent) = (vec![7; 1 << 16], 0);
+        while sent < 200_000_000 && out.write_all(&noise).await.is_ok() {
+            sent += noise.len();
+        }
+        // A bit more than what arrived was under way.
+        assert!((40_000_000..60_000_000).contains(&sent), "{sent}");
+        let broke = async {
+            while !matches!(sam.heard.lock().unwrap().last(), Some(Word::Test(Test::Broke(_)))) {
+                sleep(Duration::from_millis(10)).await;
+            }
+        };
+        timeout(Duration::from_secs(3), broke).await.expect("it ends at once");
+        assert!(sam.all.trial.lock().unwrap().is_none());
     }
 
     /// Asks for a test, until `back` takes the question back.

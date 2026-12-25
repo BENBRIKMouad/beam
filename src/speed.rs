@@ -1,5 +1,6 @@
 //! How good the connection between two friends is: ten seconds in which one PC sends as fast as it gets through, and then
-//! the other. Nothing but noise goes over it, and never more than 80 MB.
+//! the other. Nothing but noise goes over it, and never more than 80 MB, or hardly more if the other beam does not keep to
+//! that.
 use crate::net::Route;
 use crate::pace::Flow;
 use anyhow::{Result, bail, ensure};
@@ -21,6 +22,8 @@ pub const PINGS: Duration = Duration::from_secs(2);
 const WAY: Duration = Duration::from_secs(4);
 /// Bits per second. More makes no difference for a picture, and with it there are 40 MB each way.
 pub const MOST: u64 = 80_000_000;
+/// Bytes that may come from them. Honest ones stay below 40 MB, and this is a tenth more.
+const MOST_CAUGHT: u64 = MOST / 8 * WAY.as_secs() * 11 / 10;
 /// What is tried first.
 const START: u64 = 4_000_000;
 const STEP: Duration = Duration::from_millis(200);
@@ -227,10 +230,20 @@ pub async fn run(
         _ = timeout(Duration::from_secs(3), say.stopped()).await;
         Ok(())
     };
+    // Whoever sends far more than they should does not get to use up the data of this PC.
+    let take = |bytes: usize| {
+        let all = got.fetch_add(bytes as u64, Relaxed) + bytes as u64;
+        if all > MOST_CAUGHT {
+            connection.close(0u32.into(), b"");
+            bail!("they sent more than they may");
+        }
+        Ok(())
+    };
     let listen = async {
         loop {
             let mut said = [0; 5];
             hear.read_exact(&mut said).await?;
+            take(said.len())?;
             back.store(u32::from_be_bytes([said[1], said[2], said[3], said[4]]) as u64 * 1000, Relaxed);
             if said[0] == END {
                 return anyhow::Ok(());
@@ -241,7 +254,7 @@ pub async fn run(
         let Ok(mut from) = connection.accept_uni().await else { return Ok(()) };
         // They reset it when their time is over.
         while let Ok(Some(chunk)) = from.read_chunk(1 << 16).await {
-            got.fetch_add(chunk.len() as u64, Relaxed);
+            take(chunk.len())?;
         }
         anyhow::Ok(())
     };

@@ -413,7 +413,7 @@ impl Room {
     /// A viewer who understands more is told more.
     fn converse(&self, viewer: u64, say: SendStream, flow: Arc<Flow>) {
         // A tenth of what their link takes, so that the picture does not suffer.
-        let mouth = Mouth::new(say, move || flow.rate() / 10);
+        let mouth = Mouth::new(say, talk::PART, move || flow.rate() / 10);
         // The lock is held, so that nobody gets the old one after the new one.
         let gif = self.gif.lock().unwrap();
         if let Some(member) = self.members.lock().unwrap().iter_mut().find(|m| m.id == viewer) {
