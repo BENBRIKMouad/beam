@@ -91,6 +91,16 @@ iroh = { path = "vendor/iroh" }
 [profile.release]
 debug = "line-tables-only"
 
-# The made-up pictures of the app take long to draw otherwise, and its tests draw many.
-[profile.dev.package.beam-app]
-opt-level = 1
+# Making keys out of a code is slow on purpose, and without this it takes the tests seconds each time.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
+# The tests of the app open thousands of windows.
+[profile.dev.package.i-slint-core]
+opt-level = 2
+
+[profile.dev.package.i-slint-backend-testing]
+opt-level = 2

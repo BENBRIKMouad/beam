@@ -1669,10 +1669,43 @@ pub mod tests {
         }
     }
 
-    #[test]
-    fn everything_works_with_the_keyboard() {
+    /// What Enter does on a screen, or Space, with so many times Tab. For the mouse, both are a click on everything.
+    type Does<'a> = &'a dyn Fn(&str, usize) -> Vec<String>;
+
+    fn with_the_keyboard(works: fn(Does, Does)) {
         init_no_event_loop();
         works(&|screen, tabs| reach(screen, Key::Return, tabs), &|screen, tabs| reach(screen, Key::Space, tabs));
+    }
+
+    fn with_the_mouse(works: fn(Does, Does)) {
+        init_no_event_loop();
+        // Some screens are asked about several times, and a click does the same each time.
+        let known = RefCell::new(std::collections::HashMap::new());
+        let all = |screen: &str, _| known.borrow_mut().entry(screen.to_string()).or_insert_with(|| clicks(screen)).clone();
+        works(&all, &all);
+    }
+
+    /// Each part is a test of its own, so that they run at the same time.
+    macro_rules! everything_works {
+        ($($part:ident)*) => {$(
+            mod $part {
+                #[test]
+                fn works_with_the_keyboard() {
+                    super::with_the_keyboard(super::$part);
+                }
+
+                #[test]
+                fn works_with_the_mouse() {
+                    super::with_the_mouse(super::$part);
+                }
+            }
+        )*};
+    }
+    everything_works!(home_and_picker sounds_work crew_and_sharing settings_work questions_and_updates);
+
+    #[test]
+    fn the_keyboard_goes_on_behind_small_windows() {
+        init_no_event_loop();
         has(&reach("home-code", Key::Space, 8), &["page Settings", "join", "chosen 1"]);
         // With the mouse, the first click beside a small window only closes it. The keyboard goes on behind it.
         for (screen, tabs, wanted) in [
@@ -1717,25 +1750,7 @@ pub mod tests {
         }
     }
 
-    #[test]
-    fn everything_works_with_the_mouse() {
-        init_no_event_loop();
-        works(&|screen, _| clicks(screen), &|screen, _| clicks(screen));
-    }
-
-    #[test]
-    fn the_rest_works_with_the_mouse_too() {
-        init_no_event_loop();
-        works_too(&|screen, _| clicks(screen), &|screen, _| clicks(screen));
-    }
-
-    #[test]
-    fn the_rest_works_with_the_keyboard_too() {
-        init_no_event_loop();
-        works_too(&|screen, tabs| reach(screen, Key::Return, tabs), &|screen, tabs| reach(screen, Key::Space, tabs));
-    }
-
-    fn works(enter: &dyn Fn(&str, usize) -> Vec<String>, space: &dyn Fn(&str, usize) -> Vec<String>) {
+    fn home_and_picker(enter: Does, space: Does) {
         has(&enter("home", 13), &["panel Code", "page Settings", "chosen 1", "page Picker", "panel Friend Anna", "page Pair"]);
         has(&enter("home", 13), &["panel Who", "go", "panel Manner", "adding true"]);
         has(&enter("home-code", 12), &["join"]);
@@ -1769,8 +1784,7 @@ pub mod tests {
         has(&enter("crew", 6), &["all friends", "friends only true"]);
     }
 
-    /// The rest of them, so that both parts can run at once.
-    fn works_too(enter: &dyn Fn(&str, usize) -> Vec<String>, space: &dyn Fn(&str, usize) -> Vec<String>) {
+    fn sounds_work(enter: Does, space: Does) {
         has(&enter("sounds-many", 28), &["play 0", "play 7", "view People", "add a sound", "turn deaf"]);
         has(&enter("sounds-none", 24), &["add a sound", "bring back"]);
         // One plays, so nothing but that one can be clicked.
@@ -1789,6 +1803,9 @@ pub mod tests {
         let settings = space("now-settings-sounds", 36);
         has(&settings, &["deaf", "add a sound"]);
         has(&settings, &["set keys 0", "no keys 0", "throw away 0", "undo 2", "throw away 20"]);
+    }
+
+    fn crew_and_sharing(enter: Does, space: Does) {
         has(&space("crew-choose", 8), &["turn 0", "turn 1", "turn 2", "turn 4"]);
         // Mika's PC is off.
         assert!(!space("crew-choose", 20).contains(&"turn 3".into()));
@@ -1809,6 +1826,9 @@ pub mod tests {
         has(&enter("sharing-watch", 6), &["watch Anna", "watch Mika"]);
         // Whoever watches can be sent away.
         has(&enter("sharing-viewer", 4), &["send away"]);
+    }
+
+    fn settings_work(enter: Does, space: Does) {
         has(&enter("now-home", 6), &["page Settings"]);
         // Of several that belong together, Tab only gets to one, see below.
         has(&space("now-settings", 9), &["page Home", "start"]);
@@ -1828,6 +1848,9 @@ pub mod tests {
         has(&space("now-settings-found", 16), &["visible", "tell", "hear"]);
         assert!(!space("now-settings-found", 16).contains(&"start".to_string()));
         has(&space("now-settings-nothing", 9), &["tab 0"]);
+    }
+
+    fn questions_and_updates(enter: Does, space: Does) {
         has(&enter("home-asks", 22), &["panel Friend Jo", "watch Sana", "watch Theo"]);
         assert!(!enter("home-asks", 22).contains(&"ask Ben".to_string()), "too soon");
         has(&space("home-asked", 12), &["Show Ben: false", "Show Ben: true", "Show Anna: true"]);
