@@ -46,7 +46,7 @@ export global Maker {
     pure public function no-sound() -> string { @tr("There is no sound in that") }
     pure public function no-sound-more(file: string) -> string { @tr("beam cannot play {}. Take a sound file, such as an MP3.", file) }
     pure public function full() -> string { @tr("Your soundboard is full") }
-    pure public function full-more() -> string { @tr("Throw one of your sounds away in the settings first.") }
+    pure public function full-more() -> string { @tr("Delete one of your sounds in the settings first.") }
     pure public function not-kept() -> string { @tr("That could not be saved") }
     pure public function is-there(name: string) -> string { @tr("{} is on your soundboard", name) }
     pure public function can-set-keys() -> string { @tr("You can set keys for it in the settings.") }
@@ -146,7 +146,7 @@ export component Adder inherits VerticalLayout {
     HorizontalLayout {
         height: 40px;
         spacing: 8px;
-        IconButton { icon: Icons.back; name: @tr("Back"); init => { self.focus(); } clicked => { Maker.back(); } reached => { root.reached(self.absolute-position.y, self.height); } }
+        IconButton { icon: Icons.back; name: @tr("Go back"); init => { self.focus(); } clicked => { Maker.back(); } reached => { root.reached(self.absolute-position.y, self.height); } }
         Title { text: Maker.friend == "" ? @tr("Add a sound") : @tr("Bring a sound"); horizontal-stretch: 1; overflow: elide; }
     }
     if Maker.friend != "" && Maker.step != Making.done: Small {

@@ -31,7 +31,9 @@ pub const HUSHED: u8 = 6;
 pub const PLAY: u8 = 7;
 /// From a viewer: a part of a sound of their own. See `write_gift`.
 pub const GIFT: u8 = 8;
-/// How many bytes that has at most.
+/// From a viewer: they can put pictures with full colours together. See `Packet::full`.
+pub const FULL: u8 = 9;
+/// How many bytes a sound of their own has at most.
 pub const HEAVIEST_GIFT: usize = clip::HEAVIEST + 2 * 0xff + 2;
 /// How many letters the name of a shared thing may have.
 const LONGEST: usize = 60;

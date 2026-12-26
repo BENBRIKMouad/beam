@@ -127,24 +127,32 @@ mod tests {
             ("theme", "Theme"),
             ("dark mode", "Theme"),
             ("DARK", "Theme"),
-            ("hotkey", "Pause shortcut"),
+            ("hotkey", "Shortcuts"),
             ("autostart", "Start with Windows"),
             ("boot", "Start with Windows"),
-            ("bandwidth", "Upload limit"),
-            ("mbps", "Upload limit"),
-            ("teamspeak", "Voice app to leave out"),
-            ("parsec", "Keep beam visible while I share a monitor"),
-            ("notification", "Tell me when a friend shares"),
-            ("vpn", "Private mode"),
-            ("permission", "Ask before paired friends join"),
+            ("bandwidth", "Total upload limit"),
+            ("mbps", "Total upload limit"),
+            ("teamspeak", "Voice app to exclude"),
+            ("parsec", "Show beam while sharing a monitor"),
+            ("notification", "Paired-friend sharing alerts"),
+            ("vpn", "Private network mode"),
+            ("permission", "Approval for paired friends"),
             ("espanol", "Language"),
             ("deutsch", "Language"),
-            ("update", "Look for new versions"),
+            ("update", "Check for updates"),
+            // What something was called before.
+            ("corner", "In-app pop-ups"),
+            ("remember", "Default audio and picture quality"),
+            ("soundboard", "Who can use the soundboard while I share"),
+            ("keep running", "When I close the main window"),
+            ("friends can choose", "When I share two windows or monitors, viewers see"),
+            ("tell my friends", "Paired-friend sharing alerts"),
+            ("gif", "Pause"),
             // Slips, also in what is not finished yet.
-            ("shortcit", "Pause shortcut"),
+            ("shortcit", "Shortcuts"),
             ("langauge", "Language"),
-            ("notifcation", "Tell me when a friend shares"),
-            ("privte", "Private mode"),
+            ("notifcation", "Paired-friend sharing alerts"),
+            ("privte", "Private network mode"),
         ] {
             let names = found(typed, "");
             assert!(names.iter().any(|n| n == wanted), "{typed} finds only {names:?}");
@@ -172,7 +180,7 @@ mod tests {
                 assert!(!entry.words.is_empty());
             }
         }
-        assert!(found("tastenkurzel", "de").len() >= 3);
+        assert!(found("tastenkurzel", "de").len() >= 2);
     }
 
     #[test]

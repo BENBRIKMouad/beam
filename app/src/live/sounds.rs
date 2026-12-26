@@ -6,7 +6,7 @@ use beam::clip::{self, Clip, Label, Playing, SIGNS, Tape, Unfit};
 use beam::event::{Brought, By, Played as Heard};
 use beam::jukebox::{Sounds, WAIT};
 use beam::pause::Key;
-use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
+use slint::winit_030::winit::event::WindowEvent;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU32;
 
@@ -89,9 +89,22 @@ fn keys(key: Option<Key>) -> SharedString {
     key.map(|k| k.to_string()).unwrap_or_default().into()
 }
 
+/// Takes the files that somebody holds over the window or drops there.
+pub(super) fn takes(event: &WindowEvent) {
+    match event {
+        WindowEvent::HoveredFile(_) => later(|app| app.window.global::<Maker>().set_over(app.takes_files())),
+        WindowEvent::HoveredFileCancelled => later(|app| app.window.global::<Maker>().set_over(false)),
+        WindowEvent::DroppedFile(file) => {
+            let file = file.clone();
+            later(move |app| app.dropped(file));
+        }
+        _ => {}
+    }
+}
+
 impl App {
     pub(super) fn connect_sounds(&self) {
-        let (w, board, maker) = (&self.window, self.window.global::<Board>(), self.window.global::<Maker>());
+        let (board, maker) = (self.window.global::<Board>(), self.window.global::<Maker>());
         lists(&board);
         self.connect_board(&board);
         board.on_add(|| later(App::add_sound));
@@ -118,18 +131,6 @@ impl App {
         maker.on_again(|| later(App::begin_new));
         maker.on_set_keys(|| later(|app| app.listen_for(-1)));
         maker.on_back(|| later(App::leave_new));
-        w.window().on_winit_window_event(|_, event| {
-            match event {
-                WindowEvent::HoveredFile(_) => later(|app| app.window.global::<Maker>().set_over(app.takes_files())),
-                WindowEvent::HoveredFileCancelled => later(|app| app.window.global::<Maker>().set_over(false)),
-                WindowEvent::DroppedFile(file) => {
-                    let file = file.clone();
-                    later(move |app| app.dropped(file));
-                }
-                _ => {}
-            }
-            EventResult::Propagate
-        });
         // Making and reading them takes a moment.
         std::thread::spawn(|| {
             let shelf = Shelf::open(Settings::place("sounds"));
@@ -157,6 +158,7 @@ impl App {
                 app.show_window();
                 app.window.set_page(Page::Sharing);
                 app.window.global::<Board>().set_view(View::People);
+                app.window.global::<Room>().set_panel(Panel::Sounds);
             })
         });
     }
@@ -520,6 +522,7 @@ impl App {
         self.begin_new();
         if self.window.get_page() == Page::Sharing {
             self.window.global::<Board>().set_view(View::Add);
+            self.window.global::<Room>().set_panel(Panel::Sounds);
         } else {
             self.window.set_page(Page::Sound);
         }
@@ -558,7 +561,7 @@ impl App {
             self.window.global::<Wish>().set_tab(1);
             self.window.set_page(if settings { Page::Settings } else { Page::Home });
         } else {
-            self.window.global::<Board>().set_view(View::Code);
+            self.window.global::<Board>().set_view(View::Play);
         }
     }
 
@@ -885,7 +888,7 @@ mod tests {
         window.set_shown(true);
         started(window.window(), 1360.0, 720.0);
         for deaf in [true, false] {
-            let button = targets(&window).into_iter().find(|(name, _)| name == "Mute the sounds").unwrap();
+            let button = targets(&window).into_iter().find(|(name, _)| name == "Mute soundboard sounds").unwrap();
             click(window.window(), button.1);
             catch_up();
             assert_eq!(app.watch.borrow().as_ref().unwrap().deaf, deaf);

@@ -44,7 +44,7 @@ Up to 5120x2160 at 120 fps, encrypted. No account, no subscription, no ads.
 | 🔒 **Private** | You let each person in. [Private mode](GUIDE.md#private-mode) uses no public server at all |
 | 🤝 **Friends** | Pair once, and never type a code again |
 | 🎺 **Soundboard** | Everyone who watches hears it. Friends can play it too, until you say no |
-| 📶 **Adapts by itself** | The picture follows your connection, within the upload limit you set |
+| 📶 **Adapts by itself** | The picture follows your connection, within the total upload limit you set |
 | 🔄 **Signed updates** | One click, and the old version returns if the new one does not start |
 
 ## Smooth, even on a bad connection

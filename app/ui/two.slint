@@ -1,7 +1,7 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Say } from "trouble.slint";
-import { Words, Small, Silent, Button, IconButton, Press, Kind, Tip } from "widgets.slint";
+import { Words, Small, Silent, IconButton, Press, Tip } from "widgets.slint";
 
 // One of two things that can be shared. The name is the one that friends may see.
 export struct Part { name: string, picture: image }
@@ -54,70 +54,35 @@ export component Badge inherits Rectangle {
     Silent { text: root.number; font-size: Theme.small; font-weight: 700; color: root.loud ? #17171a : #f4f4f5; accessible-role: none; }
 }
 
-component Small-picture inherits Rectangle {
-    in property <image> picture;
-    width: 64px;
-    height: 40px;
-    border-radius: 6px;
-    background: #000000;
-    clip: true;
-    Image { source: root.picture; width: 100%; height: 100%; image-fit: cover; accessible-role: none; }
-}
-
 component Named inherits HorizontalLayout {
-    in property <Part> part;
+    in property <string> name;
     in property <int> number;
-    in property <string> about;
-    spacing: 10px;
-    horizontal-stretch: 1;
-    VerticalLayout { alignment: center; Small-picture { picture: root.part.picture; } }
-    VerticalLayout {
-        alignment: center;
-        horizontal-stretch: 1;
-        Words { text: root.number + "  " + root.part.name; font-size: Theme.small; font-weight: 600; overflow: elide; }
-        Small { text: root.about; overflow: elide; }
-    }
+    in property <length> most;
+    in property <bool> loud;
+    spacing: 8px;
+    VerticalLayout { alignment: center; Badge { number: root.number; loud: root.loud; } }
+    Words { width: min(self.preferred-width, root.most); text: root.name; font-weight: 600; overflow: elide; }
 }
 
-// Under the pictures of the picker.
-export component Pair inherits Rectangle {
-    in property <bool> any;
-    height: 60px;
-    border-radius: Theme.round;
-    background: Theme.raised;
-    HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 8px;
-        spacing: 6px;
-        if Both.adding: VerticalLayout {
-            alignment: center;
-            horizontal-stretch: 1;
-            Words { text: @tr("Click the second one"); font-size: Theme.small; font-weight: 600; overflow: elide; accessible-live-region: AccessibleLiveness.polite; }
-            Small { text: @tr("Nobody sees it until you swap."); overflow: elide; }
-        }
-        if Both.adding: VerticalLayout { alignment: center; Button { text: @tr("Cancel"); clicked => { Both.begin(false); } } }
-        if !Both.adding && Both.next.name != "": Named { part: Both.first; number: 1; about: @tr("On show first"); }
-        if !Both.adding && Both.next.name != "": VerticalLayout { alignment: center; IconButton { icon: Icons.swap; name: @tr("Show the other one first"); clicked => { Both.turn(); } } }
-        if !Both.adding && Both.next.name != "": Named { part: Both.next; number: 2; about: Both.choose ? @tr("Friends can choose it") : @tr("Not seen yet"); }
-        if !Both.adding && Both.next.name != "": VerticalLayout { alignment: center; IconButton { icon: Icons.cross; name: @tr("Share only one"); clicked => { Both.add(-1); } } }
-        if !Both.adding && Both.next.name == "": Small { text: @tr("Want to swap between two?"); horizontal-stretch: 1; overflow: elide; }
-        if !Both.adding && Both.next.name == "": VerticalLayout { alignment: center; Button { text: @tr("Add a second thing"); icon: Icons.plus; enabled: root.any; clicked => { Both.begin(true); } } }
-    }
+// Both of them, below the screen, before they are shared.
+export component Couple inherits HorizontalLayout {
+    in property <length> most;
+    alignment: center;
+    spacing: 8px;
+    Named { name: Both.first.name; number: 1; most: root.most; loud: true; }
+    IconButton { height: 36px; icon: Icons.swap; name: @tr("Show the second source first"); clicked => { Both.turn(); } }
+    Named { name: Both.next.name; number: 2; most: root.most; }
+    IconButton { height: 36px; icon: Icons.cross; name: @tr("Remove the second source from this share"); clicked => { Both.add(-1); } }
 }
 
-// The thing that waits, on the page of a share.
-export component Waits inherits Rectangle {
-    callback reached;
-    height: 56px;
-    border-radius: Theme.round;
-    background: Theme.raised;
-    HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 6px;
-        spacing: 6px;
-        Named { part: Both.other; number: 3 - Both.shown; about: Both.who; }
-        VerticalLayout { alignment: center; IconButton { icon: Icons.cross; name: @tr("Take away"); said: @tr("Take {} away", Both.other.name); tip: Tip.left; clicked => { Both.take-away(); } reached => { root.reached(); } } }
-    }
+// The one that friends see now, and the one that waits.
+export component Shown inherits HorizontalLayout {
+    in property <length> most;
+    alignment: center;
+    spacing: 14px;
+    Named { name: Both.name; number: Both.shown; most: root.most; loud: true; }
+    Named { name: Both.other.name; number: 3 - Both.shown; most: root.most; }
+    Small { text: Both.who; }
 }
 
 component One inherits Press {

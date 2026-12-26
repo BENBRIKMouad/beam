@@ -109,9 +109,10 @@ if (-not $failed) {
     return
 }
 
-# Packages without a source are our own.
+# Packages without a source are our own, except for iroh in the folder vendor.
 $libraries = @((Get-Content -Raw -LiteralPath $LockFile) -split '(?m)^\[\[package\]\]\s*$' | ForEach-Object {
-        if ($_ -match '(?m)^source = ' -and $_ -match '(?m)^name = "(.+)"') {
+        $foreign = $_ -match '(?m)^source = '
+        if ($_ -match '(?m)^name = "(.+)"' -and ($foreign -or $Matches[1] -eq 'iroh')) {
             $name = $Matches[1]
             if ($_ -notmatch '(?m)^version = "(.+)"') { throw "$name has no version in $LockFile" }
             @{ name = $name; version = $Matches[1] }

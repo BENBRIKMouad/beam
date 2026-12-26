@@ -1,4 +1,5 @@
 //! `beam far-host` and `beam far-watch`: the pictures of `bench` between two PCs, one or two at once.
+use crate::care::Care;
 use crate::code::Secrets;
 use crate::codec::{Coding, Format, can_decode};
 use crate::event::{Event, Tell};
@@ -35,6 +36,7 @@ fn tell(from: Instant) -> Tell {
         let at = from.elapsed().as_secs_f64();
         match event {
             Event::Calmer(name) => println!("{at:6.1} s  beam says: fewer pictures of {name:?}"),
+            Event::Looks(look) => println!("{at:6.1} s  {look}"),
             Event::Undecodable(e) => println!("{at:6.1} s  cannot decode: {e}"),
             Event::Overwhelmed => println!("{at:6.1} s  this PC cannot keep up at all"),
             _ => {}
@@ -42,10 +44,11 @@ fn tell(from: Instant) -> Tell {
     })
 }
 
-pub fn host(code: &str, format: Format, seconds: u32, viewers: usize, two: bool) -> Result<()> {
+pub fn host(code: &str, format: Format, care: Care, seconds: u32, viewers: usize, two: bool) -> Result<()> {
     let from = Instant::now();
     let runtime = Runtime::new()?;
     let room = Room::new(format, viewers, false, Guests::anyone(viewers).telling(tell(from)));
+    room.orders.iter().for_each(|o| *o.aim.lock().unwrap() = care.into());
     room.put(0, "first".into());
     if two {
         room.put(1, "second".into());
@@ -152,7 +155,8 @@ pub fn watch(code: &str, format: Format, seconds: u32, other: bool) -> Result<()
     let session = runtime.block_on(door.persist(Duration::from_secs(300)))?;
     println!("in after {:.1} s, {}", from.elapsed().as_secs_f64(), if av1 { "AV1" } else { "HEVC" });
     // Locked down, as in the app.
-    let shared = Shared::new(true, tell(from));
+    let mut shared = Shared::new(true, tell(from));
+    shared.full = true;
     shared.choose(other.then_some(1));
     let usage = Usage::start()?;
     let (tx, packets) = channel();

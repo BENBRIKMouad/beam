@@ -1,6 +1,7 @@
 //! Tests of the connection to a friend. The engine measures, see speed.rs there, and this says what it means.
 use super::*;
 use crate::{Fit, Testing, Tip, Trial};
+use beam::care::Care;
 use beam::engine::Limits;
 use beam::line::{Answer, Test};
 use beam::net::Route;
@@ -30,9 +31,14 @@ pub(super) struct Tested {
     wifi: bool,
 }
 
+/// What suits a picture in motion. More only helps with hard ones.
+fn usual(size: (u32, u32), fps: u32) -> u64 {
+    Limits { aim: Care::Motion.into(), ..Default::default() }.suit(size, fps).bitrate
+}
+
 /// Mbps that a picture needs, and whether so many bits a second carry it. A little has to be left over.
 fn fits((_, size, fps): (&str, (u32, u32), u32), reach: u64) -> (i32, bool) {
-    let needs = Limits::default().suit(size, fps).bitrate;
+    let needs = usual(size, fps);
     ((needs as f64 / 1e6).round() as i32, needs <= reach / 10 * 9)
 }
 
@@ -193,14 +199,12 @@ impl App {
         }
     }
 
-    /// The picker comes up for this friend. A share that runs stays for whom it was.
+    /// The room comes up for this friend. A share that runs stays for whom it was.
     fn share_with(&self, name: &str) {
         if self.share.borrow().is_some() {
             return self.window.set_page(Page::Sharing);
         }
-        self.only.replace(Some((name.into(), false)));
-        self.window.set_instead(false);
-        self.window.set_page(Page::Picker);
+        self.begin_choosing(Some((name.into(), false)));
     }
 
     pub(super) fn heard_test(&self, name: String, how: Test) {
@@ -312,7 +316,7 @@ mod tests {
         trial.set_friend("Anna".into());
         trial.invoke_share();
         catch_up();
-        assert_eq!((app.window.get_page(), app.only.take()), (Page::Picker, Some(("Anna".into(), false))));
+        assert_eq!((app.window.get_page(), app.only.take()), (Page::Home, Some(("Anna".into(), false))));
         share(&app, true);
         trial.invoke_share();
         catch_up();
@@ -368,7 +372,7 @@ mod tests {
     fn what_fits_needs_a_little_less_than_there_is() {
         assert_eq!(best(80_000_000), Some(("4K", 120)));
         assert_eq!(best(500_000), None);
-        let needs = Limits::default().suit((1920, 1080), 60).bitrate;
+        let needs = usual((1920, 1080), 60);
         assert_eq!(best(needs), None);
         assert_eq!(best(needs * 6 / 5), Some(("1080p", 60)));
         // The list goes from the best one down, and each needs less than the one before.

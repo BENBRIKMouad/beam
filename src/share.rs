@@ -1,9 +1,10 @@
 //! The host's network side: lets viewers in, sends each one every frame, and watches their links.
+use crate::care::Care;
 use crate::clip::{self, Clip};
 use crate::code::{self, Secrets};
 use crate::codec::{Format, Packet};
 use crate::event::{Brought, Buttons, By, Event, Failure, Offer, Played, Viewer, Watcher};
-use crate::friends::Friend;
+use crate::friends::{Asks, Friend};
 use crate::guest::{Answer, Guests};
 use crate::host::Orders;
 use crate::jukebox::{Begun, Jukebox, Sounds, State};
@@ -141,8 +142,8 @@ pub struct Room {
     faces: Mutex<Vec<Face>>,
     /// Who of those who came is one of them, by their network identity: what we know them by, their name and their tag.
     met: Mutex<HashMap<PublicKey, (PublicKey, String, String)>>,
-    /// Asks about every paired friend, whatever is set for them.
-    ask_all: AtomicBool,
+    /// About which paired friends to ask.
+    asks: Mutex<Asks>,
     /// Friends for whom this share is, so that nobody has to be asked about them.
     expected: Mutex<HashSet<PublicKey>>,
     /// PCs in our Tailscale for which this share is, if it is private. The code alone does not help the others.
@@ -182,6 +183,8 @@ struct Member {
     flow: Arc<Flow>,
     /// Can decode AV1.
     av1: bool,
+    /// Can show pictures with full colours.
+    colours: bool,
     /// The rate for this link. Nothing while its route is not settled yet.
     want: Option<u64>,
     /// When this link last filled up.
@@ -202,8 +205,9 @@ impl Member {
 impl Room {
     pub fn new(format: Format, max_viewers: usize, own_relay: bool, guests: Guests) -> Arc<Self> {
         let pausing = Arc::new(Pausing::default());
+        let tell = guests.tell.clone();
         Arc::new(Self {
-            orders: [0; 2].map(|_| Orders::new(format, false, pausing.clone())),
+            orders: [0; 2].map(|_| Orders { tell: tell.clone(), ..Orders::new(format, false, pausing.clone()) }),
             pausing,
             names: Mutex::new([None, None]),
             shown: 0.into(),
@@ -218,7 +222,7 @@ impl Room {
             removed: Mutex::new(HashSet::new()),
             faces: Mutex::new(Vec::new()),
             met: Mutex::new(HashMap::new()),
-            ask_all: false.into(),
+            asks: Mutex::new(Asks::Each),
             expected: Default::default(),
             invited: Default::default(),
             crowded: Default::default(),
@@ -645,9 +649,9 @@ impl Room {
         members.iter().filter(|m| m.friend.is_some()).filter_map(|m| Some((m.guest, Route::origin(&m.connection)?))).collect()
     }
 
-    /// Asks about every paired friend from now on, or only about those for whom it is set.
-    pub fn ask_about_all(&self, all: bool) {
-        self.ask_all.store(all, Relaxed);
+    /// About which paired friends to ask from now on.
+    pub fn ask_about(&self, asks: Asks) {
+        *self.asks.lock().unwrap() = asks;
     }
 
     /// Lets a friend in without a question, whatever is set for them.
@@ -656,7 +660,12 @@ impl Room {
     }
 
     fn asks_about(&self, friend: PublicKey, ask: bool) -> bool {
-        (ask || self.ask_all.load(Relaxed)) && !self.expected.lock().unwrap().contains(&friend)
+        let asks = match *self.asks.lock().unwrap() {
+            Asks::Everyone => true,
+            Asks::Each => ask,
+            Asks::Nobody => false,
+        };
+        asks && !self.expected.lock().unwrap().contains(&friend)
     }
 
     /// Recognises these friends when they come with the code. Those who are not friends any more have to go.
@@ -801,6 +810,7 @@ impl Room {
             mouth: None,
             flow,
             av1,
+            colours: false,
             want: None,
             full: None,
             held_back: false,
@@ -817,11 +827,13 @@ impl Room {
                 continue;
             };
             for member in here() {
+                member.flow.even.store(orders.aim.lock().unwrap().care == Care::Sharp, Relaxed);
                 member.flow.set(target, member.full.is_some_and(|t| t.elapsed() < Duration::from_secs(1)));
             }
             // Sound comes first where there is little room, because it is worse to miss.
             let video = target.saturating_sub(Quality::suits(target).cost());
             orders.bitrate.store(if target < SPACIOUS { video.max(100_000) } else { target }, Relaxed);
+            orders.full.store(here().filter(|m| m.want.is_some()).all(|m| m.colours), Relaxed);
             orders.av1.store(here().filter(|m| m.want.is_some()).all(|m| m.av1), Relaxed);
             // Last, because the encoder starts with what it finds then.
             orders.watched.store(true, Release);
@@ -1140,6 +1152,9 @@ impl Room {
         // Until when to send nothing, and whether a new rate, lower or not, has yet to take effect.
         let mut hold = Some(Instant::now());
         let mut news = Some(false);
+        // When confirmations last came another way, and until when the round trip changes because of that. The first ones
+        // may still come that way after a switch.
+        let (mut came_around, mut around, mut unsettled) = (0, Instant::now(), Instant::now());
         loop {
             tokio::select! {
                 packet = packets.recv() => {
@@ -1178,6 +1193,7 @@ impl Room {
                         match kind {
                             WANT_KEY => self.orders[seen].key.store(true, Relaxed),
                             talk::PICK => self.pick(seat.viewer.id, talk::read_pick(&what)?),
+                            talk::FULL => self.can_show_all(seat.viewer.id),
                             talk::PLAY => self.play(Some(seat.viewer.id), talk::read_number(&what)?),
                             talk::GIFT => {
                                 if let Some(whole) = gift.take(&what, talk::HEAVIEST_GIFT)? {
@@ -1199,9 +1215,21 @@ impl Room {
                         }
                         news = Some(false);
                         others = elsewhere(&now);
+                        around = Instant::now();
+                    }
+                    let before = std::mem::replace(&mut came_around, net::came_around(connection));
+                    if came_around > before {
+                        if around.elapsed() > Duration::from_secs(1) {
+                            unsettled = Instant::now() + Duration::from_millis(700);
+                        }
+                        around = Instant::now();
+                    }
+                    if Instant::now() < unsettled {
+                        adapt.new_round_trip(now.rtt);
                     }
                     route = now;
                     let before = adapt.want;
+                    adapt.wait = self.care(seen).policy().wait;
                     adapt.limit(self.most(&route, seen).min(self.part()), self.least(seen));
                     // No more can have arrived here than was sent. What was under way at the switch counted wrong.
                     others = others.max(elsewhere(&route));
@@ -1258,6 +1286,20 @@ impl Room {
         }
     }
 
+    fn care(&self, seen: usize) -> Care {
+        self.orders[seen].aim.lock().unwrap().care
+    }
+
+    fn can_show_all(&self, viewer: u64) {
+        self.members.lock().unwrap().iter_mut().filter(|m| m.id == viewer).for_each(|m| m.colours = true);
+    }
+
+    /// The highest rate, or what suits quick motion if that is less. Slow links are measured by it.
+    fn usual(&self, seen: usize) -> u64 {
+        let Format { width, height, fps, bitrate } = self.format(seen);
+        bitrate.min(Format::default_bitrate(width, height, fps))
+    }
+
     fn adapt(&self, route: &Route, start: u64, seen: usize) -> Adapt {
         Adapt::new(self.most(route, seen).min(self.part()), start, self.least(seen))
     }
@@ -1266,12 +1308,12 @@ impl Room {
     /// stream, so one bad link may not take the others below about a twelfth of the full rate.
     fn least(&self, seen: usize) -> u64 {
         let company = self.members.lock().unwrap().iter().filter(|m| self.seen(m) == seen).count() > 1;
-        if company { (self.format(seen).bitrate / 12).max(1_000_000) } else { 300_000 }
+        if company { (self.usual(seen) / 12).max(1_000_000) } else { 300_000 }
     }
 
     /// Low at first, because the link is unknown. A good one has everything after a second.
     fn start(&self, route: &Route, seen: usize) -> u64 {
-        if route.relayed && !self.own_relay { 400_000 } else { self.most(route, seen) / 4 }
+        if route.relayed && !self.own_relay { 400_000 } else { self.most(route, seen).min(self.usual(seen)) / 4 }
     }
 
     /// The highest rate for this route.
@@ -1529,6 +1571,7 @@ mod tests {
             coding: Coding::Hevc,
             paused: false,
             away: false,
+            full: false,
             size: (1280, 720),
             made: 0,
             arrived: 0,
@@ -2394,7 +2437,7 @@ mod tests {
     async fn whoever_the_share_is_for_gets_in_without_a_question_and_nobody_else_does() {
         let (anna, ben) = (friend("anna"), friend("ben"));
         let room = Room::new(FORMAT, 2, false, Guests::ask(2));
-        room.ask_about_all(true);
+        room.ask_about(Asks::Everyone);
         let (at_anna, id) = paired(&anna, &room).await;
         let (at_ben, _) = paired(&ben, &room).await;
         room.expect(id);
@@ -2495,18 +2538,37 @@ mod tests {
         let anna = friend("anna");
         let rig = Rig::with(2, Guests::ask(2)).await;
         rig.room.recognise(std::slice::from_ref(&anna));
-        rig.room.ask_about_all(true);
+        rig.room.ask_about(Asks::Everyone);
         let door = with_code(&rig, &[&anna]).await;
         let (session, question) = tokio::join!(door.join(), decide(&rig.room, true));
         assert_eq!((session.is_ok(), question.friend.as_deref()), (true, Some("anna")));
         // The same without a code.
         let room = Room::new(FORMAT, 2, false, Guests::friends());
-        room.ask_about_all(true);
+        room.ask_about(Asks::Everyone);
         let (host, _) = paired(&anna, &room).await;
         let door = paired_door(&anna, &host).await;
         let (session, question) = tokio::join!(door.join(), decide(&room, false));
         assert_eq!(session.err().unwrap().downcast_ref(), Some(&Bye::Refused));
         assert_eq!(question.friend.as_deref(), Some("anna"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn no_paired_friend_is_asked_about_if_that_is_wanted_but_everybody_else_is() {
+        let anna = Friend { ask: true, ..friend("anna") };
+        let rig = Rig::with(2, Guests::ask(2)).await;
+        rig.room.recognise(std::slice::from_ref(&anna));
+        rig.room.ask_about(Asks::Nobody);
+        let door = with_code(&rig, &[&anna]).await;
+        let _anna = timeout(Duration::from_secs(5), door.join()).await.expect("nobody was to be asked").unwrap();
+        let door = rig.door(CODE, false).await;
+        let (session, question) = tokio::join!(door.join(), decide(&rig.room, true));
+        assert_eq!((session.is_ok(), question.friend), (true, None));
+        // The same without a code.
+        let room = Room::new(FORMAT, 2, false, Guests::friends());
+        room.ask_about(Asks::Nobody);
+        let (host, _) = paired(&anna, &room).await;
+        let door = paired_door(&anna, &host).await;
+        timeout(Duration::from_secs(5), door.join()).await.expect("nobody was to be asked").unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]

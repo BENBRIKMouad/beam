@@ -287,8 +287,9 @@ impl Welcome {
     }
 }
 
-/// Number, the number it builds on, when it was made, its size, and whether it is a keyframe, AV1, a pause, and one because
-/// nobody is there. Versions before 0.3.0 do not look at the last.
+/// Number, the number it builds on, when it was made, its size, and whether it is a keyframe, AV1, a pause, one because
+/// nobody is there, and one with full colours. Versions before 0.3.0 do not look at the fourth, and nobody gets the last
+/// before saying `talk::FULL`.
 const HEADER: usize = 21;
 
 pub fn frame_header(packet: &Packet) -> Bytes {
@@ -299,7 +300,11 @@ pub fn frame_header(packet: &Packet) -> Bytes {
     out.extend((packet.size.0 as u16).to_be_bytes());
     out.extend((packet.size.1 as u16).to_be_bytes());
     out.push(
-        packet.key as u8 | ((packet.coding == Coding::Av1) as u8) << 1 | (packet.paused as u8) << 2 | (packet.away as u8) << 3,
+        packet.key as u8
+            | ((packet.coding == Coding::Av1) as u8) << 1
+            | (packet.paused as u8) << 2
+            | (packet.away as u8) << 3
+            | (packet.full as u8) << 4,
     );
     out.into()
 }
@@ -326,6 +331,7 @@ pub async fn read_frame(mut stream: RecvStream, room: Arc<Semaphore>) -> Result<
         key: header[20] & 1 != 0,
         paused: header[20] & 4 != 0,
         away: header[20] & 8 != 0,
+        full: header[20] & 16 != 0,
         coding: if header[20] & 2 != 0 { Coding::Av1 } else { Coding::Hevc },
         arrived: micros(now()),
         data: data.into(),
@@ -374,6 +380,11 @@ pub async fn direct(connection: &Connection, patience: Duration) -> bool {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     false
+}
+
+/// How many confirmations have come through the relay although another path carries the traffic. See `detour`.
+pub fn came_around(connection: &Connection) -> u64 {
+    connection.paths().iter().filter(|p| p.is_relay() && !p.is_selected()).map(|p| p.stats().frame_rx.path_acks).sum()
 }
 
 /// The path that carries the traffic.

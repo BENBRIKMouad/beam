@@ -5,17 +5,20 @@ If Windows warns about an unknown app: More info, then Run anyway. If the firewa
 networks, then Allow.
 
 SHARE
-  1. Click "Share my screen", pick a monitor or a window, then click "Share".
-  2. Click "Copy code" and send the five words to your friend, privately.
+  1. The screen on the first page shows what you would share. Pick something else with the arrows below it, then click
+     "Start sharing".
+  2. Click the five-word share code to copy it, and send it to your friend, privately.
   3. When they join, compare the number on both screens. If it matches, click "Let in".
-  4. Click "Stop sharing" when you are done.
+  4. Click "Stop" when you are done.
   Ctrl+Alt+P pauses: viewers see a GIF and hear nothing.
-  Close the window, and a small bar stays on top with pause and stop.
-  You can pick two things. Ctrl+Alt+S swaps what friends see.
-  The sounds below play for everyone who watches. Paired friends can play them too: Settings > "Paired friends can play sounds".
+  Close the window, and a small beam bar stays on top with pause and stop.
+  You can pick two things with "+". Ctrl+Alt+S swaps what friends see.
+  "Soundboard" plays sounds for everyone who watches. Paired friends can play them too: Settings > "Who can use the
+  soundboard while I share".
+  "Maximum people allowed to join" counts everyone you let in, also those who have left.
 
 WATCH
-  1. Paste the code and click "Watch".
+  1. Click "Enter a code", paste the five-word share code and click "Watch".
   2. F11 is fullscreen, M mutes, P makes a small player that you can drag, Esc twice stops.
 
 PAIR (once for each friend, then neither of you needs a code again)
@@ -23,9 +26,10 @@ PAIR (once for each friend, then neither of you needs a code again)
   2. One clicks "Make a code" and sends it, privately. The other pastes it and clicks "Pair".
   3. Both compare the number, best by voice, and click "It is the same" if it is.
   4. Both type a name for the other one.
-  To watch: click your friend's name. They have to be sharing with "My paired friends" at that moment.
+  To watch: click your friend, then "Watch". They have to be sharing with "My paired friends" at that moment.
 
-  To hear of it by yourself: Settings > "Tell me when a friend shares" on your PC, "Tell my friends when I share" on theirs.
+  To hear of it by yourself: Settings > "Notify me when a friend shares" on your PC, "Notify friends that I'm
+  sharing" on theirs.
 
 UPDATING
   When there is a newer version, beam says so on its first page. Click it, then "Update now". Friends and settings stay.
@@ -33,13 +37,13 @@ UPDATING
 
 CLOSING
   The window closes, but beam stays beside the clock. Click its icon to open it, or right-click it and choose Quit.
-  Settings > "Keep running when I close the window" changes that.
+  Settings > "When I close the main window" changes that.
 
-If it says "Detour", there was no direct way between your PCs, and the picture will be small and choppy.
+If it says "Relay connection" or "Detour", your PCs could not connect directly, and the picture will be small and choppy.
 Being on the same network, or both using Tailscale, helps.
 
 If you control this PC through Parsec or something like it, beam vanishes there while you share a whole monitor, so that
-viewers do not see your code. To keep it, first turn on Settings > "Keep beam visible while I share a monitor".
+viewers do not see your share code. To keep it, first turn on Settings > "Show beam while sharing a monitor".
 
 Deutsch, Español, Français: Settings > Language.
 

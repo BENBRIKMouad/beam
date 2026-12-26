@@ -1,10 +1,11 @@
 //! The sharing side: a steady clock pulls pictures from the source and encodes them.
-use crate::codec::{Coding, Encoder, Format, Packet};
-use crate::event::Rest;
+use crate::care::{Aim, Care};
+use crate::codec::{Coding, Encoder, Format, HIGHEST, Packet, Style};
+use crate::event::{Event, Look, Rest, Tell, silent};
 use crate::gpu::{Gpu, Pass, ToNv12, go_first, texture_desc};
 use crate::ladder::{self, Ladder};
 use crate::pause::Pausing;
-use crate::peek::{Peeker, Small};
+use crate::peek::{Peeker, SMALL, Small};
 use crate::sound;
 use crate::telemetry::{Stage, micros, now};
 use anyhow::Result;
@@ -96,14 +97,20 @@ pub struct Orders {
     pub stopped: AtomicBool,
     /// Everyone watching can decode AV1.
     pub av1: AtomicBool,
+    /// Everyone watching can put pictures with full colours together. See `Packet::full`.
+    pub full: AtomicBool,
+    /// What counts when there is no room for everything.
+    pub aim: Mutex<Aim>,
+    /// Who hears how the stream changes.
+    pub tell: Tell,
     /// Send fewer pictures, because this PC is too slow for all of them.
     pub calm: AtomicBool,
     /// How many pictures were made, and how many are missing because this PC was too slow. Those that are missing because
     /// nothing moved do not count.
     pub made: AtomicU32,
     pub missed: AtomicU32,
-    /// Someone here wants to see what viewers get. Small, and twice a second.
-    pub peek: AtomicBool,
+    /// Someone here wants to see what viewers get: how wide and how high at most, in 16 bits each. 0 is not at all.
+    pub peek: AtomicU32,
     pub seen: Mutex<Option<Small>>,
     /// What the stream looks like now. The bitrate in it is the highest one worth sending.
     pub format: Mutex<Format>,
@@ -118,10 +125,13 @@ impl Orders {
             pausing,
             stopped: false.into(),
             av1: false.into(),
+            full: false.into(),
+            aim: Mutex::new(Care::Motion.into()),
+            tell: silent(),
             calm: false.into(),
             made: 0.into(),
             missed: 0.into(),
-            peek: false.into(),
+            peek: 0.into(),
             seen: None.into(),
             format: format.into(),
         }
@@ -148,7 +158,8 @@ struct Aside {
 
 impl Aside {
     fn pass(&mut self, gpu: &Gpu, orders: &Orders, picture: &Picture) {
-        if !orders.peek.load(Relaxed) {
+        let peek = orders.peek.load(Relaxed);
+        if peek == 0 {
             // Then the next one is new.
             self.last = None;
             return;
@@ -160,9 +171,31 @@ impl Aside {
         if let Ok(Some(small)) = peeker.fetch(gpu, false) {
             *orders.seen.lock().unwrap() = Some(small);
         }
-        if self.last.is_none_or(|t| t.elapsed() > Duration::from_millis(500)) {
+        // A large one is for somebody who looks at it right now. A small one is for later.
+        let room = (peek >> 16, peek & 0xffff);
+        let rest = Duration::from_millis(if room > SMALL { 95 } else { 500 });
+        if self.last.is_none_or(|t| t.elapsed() > rest) {
             self.last = Some(Instant::now());
-            _ = peeker.take(gpu, picture);
+            _ = peeker.take(gpu, picture, room);
+        }
+    }
+}
+
+/// Says how the stream looks now, if that is news.
+#[derive(Default)]
+struct Diary(Option<(Look, Instant)>);
+
+impl Diary {
+    fn note(&mut self, tell: &Tell, look: Look) {
+        let news = self.0.as_ref().is_none_or(|(old, at)| {
+            // The rate alone changes all the time.
+            let rate = look.format.bitrate as f64 / old.format.bitrate.max(1) as f64;
+            let far = !(0.75..1.34).contains(&rate) && at.elapsed() > Duration::from_secs(1);
+            far || Look { coarse: old.coarse, format: Format { bitrate: old.format.bitrate, ..look.format }, ..look } != *old
+        });
+        if news {
+            self.0 = Some((look, Instant::now()));
+            tell(Event::Looks(look));
         }
     }
 }
@@ -186,12 +219,33 @@ pub fn run(
     /// A window being dragged changes size all the time. Wait until it is done.
     const SETTLE: Duration = Duration::from_millis(300);
     let mut full = *orders.format.lock().unwrap();
-    let mut ladder = Ladder::new(full, Instant::now());
+    let mut aim = *orders.aim.lock().unwrap();
+    let begin = |full, aim| {
+        let mut ladder = Ladder::new(full, Instant::now());
+        ladder.mind(aim);
+        ladder
+    };
+    let mut ladder = begin(full, aim);
     let mut format = full;
     let (mut stepped, mut idle, mut resting) = (false, true, false);
     let mut av1 = orders.av1.load(Relaxed);
-    let open = |format, av1, frugal| Encoder::best(gpu, Format { bitrate: orders.bitrate.load(Relaxed), ..format }, av1, frugal);
-    let mut encoder = open(format, av1, false)?;
+    // This encoder could not do pictures with full colours of this size.
+    let mut refused = None;
+    let mut open = |format: Format, av1, style: Style| {
+        let format = Format { bitrate: orders.bitrate.load(Relaxed), ..format };
+        if style.full && refused != Some((format.width, format.height)) {
+            match Encoder::best(gpu, format, av1, style) {
+                Err(_) => refused = Some((format.width, format.height)),
+                made => return made,
+            }
+        }
+        Encoder::best(gpu, format, av1, Style { full: false, ..style })
+    };
+    let colourful =
+        |aim: Aim, format: Format| aim.care == Care::Sharp && orders.full.load(Relaxed) && format.height * 2 <= HIGHEST;
+    let mut style = Style { care: aim.care, frugal: false, each: ladder.each(), full: colourful(aim, format) };
+    let mut encoder = open(format, av1, style)?;
+    let mut diary = Diary::default();
     let mut size = ((full.width, full.height), Instant::now());
     let convert = ToNv12::new(gpu)?;
     let black = black(gpu)?;
@@ -221,21 +275,31 @@ pub fn run(
         if std::mem::take(&mut idle) {
             // Whoever comes now has another link than those before.
             stepped |= ladder.reduced();
-            ladder = Ladder::new(full, Instant::now());
+            ladder = begin(full, aim);
             ladder.calm(orders.calm.load(Relaxed));
             ladder.begin(orders.bitrate.load(Relaxed));
             stepped |= ladder.reduced() || ladder.format() != format;
             excess = 0.0;
         }
         stepped |= ladder.calm(orders.calm.load(Relaxed));
+        let wish = *orders.aim.lock().unwrap();
+        if wish != aim {
+            aim = wish;
+            stepped |= ladder.mind(aim);
+        }
         let due = Duration::from_secs(1) * number / full.fps;
         clock.sleep(due.saturating_sub(start.elapsed()));
 
         // On a hard picture the encoder can miss a low bitrate. Then leave some out until the ladder reacts.
         let bitrate = orders.bitrate.load(Relaxed);
-        excess = (excess - (bitrate * 5 / 4) as f64 / 8.0 * counted.elapsed().as_secs_f64()).max(0.0);
+        let each = ladder.each();
+        let paid = if each.is_some() { bitrate } else { bitrate * 5 / 4 } as f64 / 8.0;
+        excess = (excess - paid * counted.elapsed().as_secs_f64()).max(0.0);
         counted = Instant::now();
-        let over = excess > 3.0 * bitrate as f64 / 8.0 / format.fps as f64;
+        // Where every picture gets what it needs, the next one waits until the last one is nearly through. So it is always
+        // the newest that goes out, and nothing queues.
+        let most = if each.is_some() { 0.05 } else { 2.0 * Format { bitrate, ..format }.most_at_once(aim.care) };
+        let over = excess > most * bitrate as f64 / 8.0;
 
         let begun = Instant::now();
         let picture = if over { None } else { source.next(gpu, number)? };
@@ -269,23 +333,27 @@ pub fn run(
                 format = ladder.format();
             }
             let wanted = orders.av1.load(Relaxed);
-            let changed = resized || stepped || wanted != av1;
-            if changed || (bitrate != encoder.bitrate() && !encoder.set_bitrate(bitrate)) {
-                av1 = wanted;
+            let asked = Style { care: aim.care, frugal: ladder.reduced(), each: ladder.each(), full: colourful(aim, format) };
+            let changed = resized || stepped || wanted != av1 || (asked.care, asked.full) != (style.care, style.full);
+            // Every new rate costs a keyframe. Where pictures wait for their bits anyway, only a large step is worth it.
+            let share = bitrate as f64 / encoder.bitrate() as f64;
+            let another = if each.is_some() { !(0.5..=2.0).contains(&share) } else { bitrate != encoder.bitrate() };
+            if changed || (another && !encoder.set_bitrate(bitrate)) {
+                (av1, style) = (wanted, asked);
                 // For another bitrate alone, do not try again what this GPU could not do before.
                 let coding = if changed { av1 } else { encoder.coding == Coding::Av1 };
-                encoder = match open(format, coding, ladder.reduced()) {
+                encoder = match open(format, coding, style) {
                     Ok(new) => new,
                     // Perhaps there was no room for two at a time.
                     Err(_) => {
                         drop(encoder);
-                        open(format, coding, ladder.reduced())?
+                        open(format, coding, style)?
                     }
                 };
                 last_key = None;
             }
             let frame = encoder.frame()?;
-            convert.run(gpu, &picture, &frame.texture(), (format.width, format.height))?;
+            convert.run(gpu, &picture, &frame.texture(), (format.width, format.height), encoder.style.full)?;
             let key = last_key.is_none_or(|t| t.elapsed() > KEY_SPACING && orders.key.load(Relaxed));
             if key {
                 // Cleared before encoding, so a request made meanwhile gets the next one.
@@ -295,6 +363,15 @@ pub fn run(
             (packet.paused, packet.away) = (resting, rest == Rest::Away);
             excess += packet.data.len() as f64;
             let coarse = encoder.coarse.unwrap_or_else(|| ladder::guess(format, bitrate, packet.data.len()));
+            let look = Look {
+                format: Format { bitrate, ..format },
+                each,
+                coding: encoder.coding,
+                full: encoder.style.full,
+                aim,
+                coarse,
+            };
+            diary.note(&orders.tell, look);
             stepped = ladder.encoded(Instant::now(), coarse, packet.key, bitrate);
             if packet.key {
                 last_key = Some(Instant::now());

@@ -83,6 +83,10 @@ features = [
     "Win32_UI_WindowsAndMessaging",
 ]
 
+# iroh with one small opening, see vendor/iroh.md.
+[patch.crates-io]
+iroh = { path = "vendor/iroh" }
+
 [profile.release]
 debug = "line-tables-only"
 

@@ -1,94 +1,59 @@
 import { Theme } from "theme.slint";
-import { Icon, Icons } from "icons.slint";
-import { Mark } from "home.slint";
-import { Words, Small, Title, Button, Kind, Switch } from "widgets.slint";
+import { Words, Silent, Small, Switch } from "widgets.slint";
+import { Room, Dock, Main } from "room.slint";
 
-component Point inherits HorizontalLayout {
-    in property <string> icon;
-    in property <string> name;
-    in property <string> about;
-    spacing: 16px;
-    Rectangle {
-        width: 44px;
-        VerticalLayout {
-            alignment: start;
-            Rectangle {
-                width: 44px;
-                height: 44px;
-                border-radius: Theme.round;
-                background: Theme.raised;
-                Icon { shape: root.icon; ink: Theme.text; size: 22px; }
-            }
-        }
-    }
-    VerticalLayout {
-        horizontal-stretch: 1;
-        spacing: 2px;
-        Words { text: root.name; font-weight: 600; }
-        Small { text: root.about; wrap: word-wrap; }
-    }
-}
-
-// Seen once, before anything is set.
+// Seen once, before anything is set. The light in the room goes on, and says what this is for.
 export component Welcome inherits Rectangle {
     // What the graphics card can do. Empty while that is tried.
     in property <string> able;
     // Whether to look for newer versions from now on.
     callback go(bool);
+    property <length> line: Room.base(root.width, root.height);
+    property <length> side: Room.side(root.width, root.height);
+    // The screen is lit in both themes, so what is on it is always dark.
     VerticalLayout {
+        x: (parent.width - self.width) / 2;
+        y: root.line - root.side * 9 / 16;
+        width: root.side - 48px;
+        height: root.side * 9 / 16;
         alignment: center;
+        spacing: 6px;
+        Text { text: @tr("Share a window or monitor with a friend."); font-size: root.side < 520px ? 26px : 36px; font-weight: 600; color: #2a0a14; horizontal-alignment: center; wrap: word-wrap; }
+        Text { text: @tr("Choose whether viewers need your approval before they can watch."); font-size: Theme.body; color: #5b2a3a; horizontal-alignment: center; wrap: word-wrap; }
+        Rectangle { height: 6px; }
+        Text { text: root.able == "" ? @tr("Trying your graphics card") : root.able; font-size: Theme.small; color: #5b2a3a; horizontal-alignment: center; wrap: word-wrap; }
+    }
+    VerticalLayout {
+        x: (parent.width - self.width) / 2;
+        y: root.line + 8px;
+        width: min(720px, parent.width - 48px);
+        height: root.height - root.line - 100px;
+        alignment: center;
+        spacing: 12px;
+        Small {
+            text: @tr("No account required. The connection is encrypted between the PCs. Public servers help the PCs find each other and can relay encrypted video when a direct connection is unavailable.");
+            // It lies on the light.
+            color: Theme.text;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
         HorizontalLayout {
-            alignment: center;
+            spacing: 24px;
             VerticalLayout {
-                width: 560px;
-                spacing: 24px;
-                HorizontalLayout {
-                    spacing: 14px;
-                    VerticalLayout { alignment: center; Mark { } }
-                    Title { text: @tr("Welcome to beam"); horizontal-stretch: 1; }
-                }
-                Point {
-                    icon: Icons.monitor;
-                    name: @tr("Show a window or a whole monitor");
-                    about: @tr("Up to 4K and 120 pictures a second, if your PC, your screen and your upload allow it. With the sound.");
-                }
-                Point {
-                    icon: Icons.check;
-                    name: @tr("You decide who watches");
-                    about: @tr("A friend needs your code, and you are asked before they see anything. Pair once, and neither of you needs a code again.");
-                }
-                Point {
-                    icon: Icons.swap;
-                    name: @tr("From PC to PC");
-                    about: @tr("No account. Everything is encrypted between you two. Public servers help the PCs find each other, and pass the encrypted picture on where there is no direct way.");
-                }
-                Point {
-                    icon: Icons.play;
-                    name: @tr("This PC");
-                    about: root.able == "" ? @tr("Trying your graphics card") : root.able;
-                }
-                HorizontalLayout {
-                    spacing: 24px;
-                    Point {
-                        icon: Icons.down;
-                        name: look.name;
-                        about: look.about;
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        look := Switch {
-                            name: @tr("Look for new versions");
-                            about: @tr("Friends need the same version. Once a day, beam asks GitHub, which sees the address of this PC then. Nothing is downloaded before you click.");
-                            on: true;
-                        }
-                    }
-                }
-                HorizontalLayout {
-                    alignment: start;
-                    padding-left: 60px;
-                    Button { text: @tr("Start"); kind: Kind.main; large: true; min-width: 160px; clicked => { root.go(look.on); } }
+                horizontal-stretch: 1;
+                spacing: 1px;
+                Words { text: look.name; font-size: Theme.small; font-weight: 600; }
+                Small { text: look.about; color: Theme.text; wrap: word-wrap; }
+            }
+            VerticalLayout {
+                alignment: center;
+                look := Switch {
+                    name: @tr("Check for updates");
+                    about: @tr("Friends need the same version. beam checks GitHub when it starts and once a day, and GitHub sees this PC's IP address. Nothing is downloaded before you click.");
+                    on: true;
                 }
             }
         }
     }
+    Dock { Main { name: @tr("Choose what to show"); clicked => { root.go(look.on); } } }
 }

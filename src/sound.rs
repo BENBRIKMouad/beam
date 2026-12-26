@@ -698,6 +698,7 @@ impl Mixer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::MutexGuard;
 
     #[test]
     fn volume_only_ever_softens() {
@@ -904,6 +905,12 @@ mod tests {
             .unwrap()
     }
 
+    /// What one test plays disturbs what another one records, so they take turns.
+    fn my_turn() -> MutexGuard<'static, ()> {
+        static TURN: Mutex<()> = Mutex::new(());
+        TURN.lock().unwrap_or_else(|failed| failed.into_inner())
+    }
+
     /// Records, encodes and decodes for a second. Returns how loud each pitch is.
     fn loudness(heard: Heard, pitches: [u32; 2]) -> [f64; 2] {
         let begun = Instant::now();
@@ -935,7 +942,7 @@ mod tests {
     /// A friend would hear a sound of the soundboard twice, or one that is only for us.
     #[test]
     fn our_own_sounds_stay_out_of_a_shared_monitor() {
-        // Not the tones of the test below, which may run at the same time.
+        let _turn = my_turn();
         let pitches = [1307, 2203];
         let mut other = play_tone(pitches[1]);
         std::thread::sleep(Duration::from_millis(3000));
@@ -957,6 +964,7 @@ mod tests {
     /// A friend would hear themselves if we share a window of File Explorer, because that has usually started us.
     #[test]
     fn our_own_sounds_stay_out_of_what_has_started_us() {
+        let _turn = my_turn();
         // Whatever runs the tests is still there, because it waits for them.
         let parent = ancestors()[0];
         let pitches = [1409; 2];
@@ -986,6 +994,7 @@ mod tests {
 
     #[test]
     fn an_excluded_program_stays_out_of_the_stream() {
+        let _turn = my_turn();
         let pitches = [1013, 1721];
         let mut players = pitches.map(play_tone);
         // The other tests keep the PC so busy at first that a recording has gaps.

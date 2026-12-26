@@ -37,13 +37,13 @@ export global Say {
         if t == Trouble.they-are-older { return @tr("Your friend has to update beam"); }
         if t == Trouble.they-are-newer { return @tr("You have to update beam"); }
         if t == Trouble.other-version { return @tr("You have different versions of beam"); }
-        if t == Trouble.wrong-code { return @tr("This code is not right"); }
-        if t == Trouble.used { return @tr("This code is used up"); }
-        if t == Trouble.refused { return @tr("Your friend refused"); }
+        if t == Trouble.wrong-code { return @tr("This share code is not valid"); }
+        if t == Trouble.used { return @tr("This share code has reached its admission limit"); }
+        if t == Trouble.refused { return @tr("You cannot join this share"); }
         if t == Trouble.unanswered { return @tr("Your friend did not answer"); }
         if t == Trouble.busy { return @tr("Others are waiting already"); }
         if t == Trouble.full { return @tr("There is no room left"); }
-        if t == Trouble.suspicious { return @tr("The connection broke off three times"); }
+        if t == Trouble.suspicious { return @tr("The connection stopped three times before you were let in"); }
         if t == Trouble.nothing-there { return @tr("Nobody answers at that address"); }
         if t == Trouble.tailscale-apart { return @tr("Tailscale does not reach their PC"); }
         if t == Trouble.tailscale-off { return @tr("Tailscale is not switched on"); }
@@ -53,11 +53,11 @@ export global Say {
         if t == Trouble.lost { return @tr("The connection is lost"); }
         if t == Trouble.not-back { return @tr("Your friend did not come back"); }
         if t == Trouble.too-slow { return @tr("The connection is too slow"); }
-        if t == Trouble.no-route { return @tr("There is no direct way to your friend"); }
+        if t == Trouble.no-route { return @tr("The direct connection is unavailable, and the relay is too slow"); }
         if t == Trouble.again { return @tr("You are watching somewhere else"); }
-        if t == Trouble.overwhelmed { return @tr("This PC cannot keep up"); }
-        if t == Trouble.cannot-watch { return @tr("This PC cannot show the picture"); }
-        if t == Trouble.cannot-watch-size { return @tr("The picture is too large for this PC"); }
+        if t == Trouble.overwhelmed { return @tr("This PC cannot process the video fast enough"); }
+        if t == Trouble.cannot-watch { return @tr("This graphics card cannot decode the shared video format"); }
+        if t == Trouble.cannot-watch-size { return @tr("This graphics card cannot decode the selected picture size"); }
         if t == Trouble.window-gone { return @tr("The window was closed"); }
         if t == Trouble.monitor-gone { return @tr("The monitor is gone"); }
         if t == Trouble.cannot-share { return @tr("This PC cannot share"); }
@@ -69,21 +69,21 @@ export global Say {
         if t == Trouble.pair-they-stopped { return @tr("Your friend stopped pairing"); }
         if t == Trouble.pair-different { return @tr("You are not paired"); }
         if t == Trouble.no-partner { return @tr("The other PC cannot be found"); }
-        return @tr("Something went wrong");
+        return @tr("beam could not complete this action");
     }
 
     pure public function why(t: Trouble, detail: string) -> string {
-        if t == Trouble.unreachable { return @tr("Either they are not sharing any more, or the code belongs to another share. Ask them for the code they see now. If they use private mode, you need the address as well."); }
+        if t == Trouble.unreachable { return @tr("Either they are not sharing any more, or the code belongs to another share. Ask them for the code they see now. If they use Private mode, you need the address as well."); }
         if t == Trouble.they-are-older { return @tr("Their beam is older than yours, and the two do not understand each other. They find the update under Settings, About beam."); }
         if t == Trouble.they-are-newer { return @tr("Your beam is older than theirs, and the two do not understand each other. The update takes a minute."); }
         if t == Trouble.other-version { return @tr("The two do not understand each other. Both of you should get the newest one."); }
         if t == Trouble.wrong-code { return @tr("Ask your friend for the code they see now."); }
-        if t == Trouble.used { return @tr("Everyone your friend expected has joined. They have to share again to get a new code."); }
-        if t == Trouble.refused { return @tr("If that was a mistake, they have to share again."); }
+        if t == Trouble.used { return @tr("The share has admitted the maximum number of people. Ask the person sharing to start a new share and send you its code."); }
+        if t == Trouble.refused { return @tr("This happens after a refusal, a removal or too many refused requests. If it was a mistake, ask the person sharing to start a new share."); }
         if t == Trouble.unanswered { return @tr("They were asked, but nobody clicked. Tell them that you are here, then try again."); }
         if t == Trouble.busy { return @tr("Your friend is being asked about several others. Try again in a minute."); }
         if t == Trouble.full { return @tr("As many are watching as your friend allows. Try again when somebody has left."); }
-        if t == Trouble.suspicious { return @tr("Each time it was just before your friend was asked. They may be busy, or someone may be sitting in between. Ask them before you try again."); }
+        if t == Trouble.suspicious { return @tr("Each time, the connection stopped before the person sharing could let you in. They may be busy, or someone may be interfering with the connection. Contact them before trying again."); }
         if t == Trouble.nothing-there { return @tr("Check that they are still sharing and that {} is right. The firewall of Windows on their PC may also block beam. If their beam shows \"Let friends connect\", they should click it.", detail); }
         if t == Trouble.tailscale-apart { return @tr("Their PC may be off or asleep, or Tailscale is not connected there yet. Ask them to look at its icon beside the clock, and then try again."); }
         if t == Trouble.tailscale-off { return @tr("Your friend shares through Tailscale, a private network between your PCs. Switch it on here, then try again. It is free, from tailscale.com."); }
@@ -93,22 +93,22 @@ export global Say {
         if t == Trouble.lost { return @tr("beam tried to get back for a minute. Your friend may be offline, or may have stopped sharing."); }
         if t == Trouble.not-back { return @tr("beam waited for one hour. Join again when they are there."); }
         if t == Trouble.too-slow { return @tr("Even the smallest picture did not get through in time. A cable instead of Wi-Fi often helps."); }
-        if t == Trouble.no-route { return @tr("Your routers do not let the two PCs talk directly, and the detour is too slow for video. Tailscale is a free program that connects them. You both need it."); }
+        if t == Trouble.no-route { return @tr("The two PCs could not connect directly, and the relay connection is too slow for video. Tailscale can create a private network between the PCs; both of you need to install and connect it."); }
         if t == Trouble.again { return @tr("You joined this share a second time, so the first one ended."); }
-        if t == Trouble.overwhelmed { return @tr("The picture came faster than this PC could show it. Close other programs, or ask your friend to choose Save upload."); }
-        if t == Trouble.cannot-watch { return @tr("The graphics card ({}) cannot decode this kind of video. Newer drivers sometimes help.", detail); }
-        if t == Trouble.cannot-watch-size { return @tr("The graphics card cannot decode {}. Ask your friend to choose a smaller size under Fine-tune.", detail); }
+        if t == Trouble.overwhelmed { return @tr("This PC cannot decode or display the video fast enough. Close other apps, or ask the person sharing to choose Save upload."); }
+        if t == Trouble.cannot-watch { return @tr("The graphics card ({}) cannot decode this video format. Updating its driver may help.", detail); }
+        if t == Trouble.cannot-watch-size { return @tr("The graphics card cannot decode {}. Ask the person sharing to lower \"Maximum picture size\" under \"Set custom limits\".", detail); }
         if t == Trouble.window-gone { return @tr("So the share has ended, and nobody sees anything any more."); }
         if t == Trouble.monitor-gone { return @tr("It was unplugged or switched off, so the share has ended."); }
         if t == Trouble.cannot-share { return @tr("The graphics card ({}) cannot encode video. You can still watch your friends.", detail); }
         if t == Trouble.already-shared { return @tr("Another beam does that, perhaps in a terminal. Stop it first, or share with a code instead."); }
-        if t == Trouble.not-sharing { return @tr("{} cannot be reached. They have to be sharing right now, with My paired friends. If they are: one of you may have private mode on or a wrong date, or they have another version of beam or have removed you.", detail); }
-        if t == Trouble.not-paired { return @tr("The friend was removed from the list on this PC. Pair again, and it works as before."); }
+        if t == Trouble.not-sharing { return @tr("{} cannot be reached. They have to be sharing right now, with My paired friends. If they are: one of you may have Private mode on or a wrong date, or they have another version of beam or have forgotten you.", detail); }
+        if t == Trouble.not-paired { return @tr("The friend was forgotten on this PC. Pair again, and it works as before."); }
         if t == Trouble.nobody-came { return @tr("The code was good for ten minutes. Make a new one when both of you have beam open."); }
         if t == Trouble.pair-late { return @tr("Nobody is paired. Start again with a new code, and compare the number at the same time."); }
         if t == Trouble.pair-they-stopped { return @tr("They said that the numbers differ, or closed beam, or the connection broke. Nobody is paired. Ask them, and start again with a new code."); }
         if t == Trouble.pair-different { return @tr("If the numbers were different, someone else may have the code. Start again with a new one, and send it another way."); }
-        if t == Trouble.no-partner { return @tr("Their code may be used up or older than ten minutes, or it is one for watching. Ask for a new pairing code. If they use private mode, you need the address as well."); }
+        if t == Trouble.no-partner { return @tr("Their code may be used up or older than ten minutes, or it is one for watching. Ask for a new pairing code. If they use Private mode, you need the address as well."); }
         return detail;
     }
 
@@ -140,8 +140,8 @@ export global Say {
         if n == Notice.no-relay { return @tr("Only friends whom this PC can reach directly will get in, because no go-between server answered."); }
         if n == Notice.missed { return @tr("Someone wanted to watch, but you did not answer. They can try again."); }
         if n == Notice.gave-up { return @tr("Someone wanted to watch, but left before you answered."); }
-        if n == Notice.shut { return @tr("You refused so many that the code lets nobody new in. Share again for a new one."); }
-        if n == Notice.complete { return @tr("Everyone you expected is here, so the code is used up."); }
+        if n == Notice.shut { return @tr("This code reached its refusal limit. Start a new share to create a new code."); }
+        if n == Notice.complete { return @tr("This share has reached its admission limit. The code cannot admit anyone else."); }
         if n == Notice.no-sound { return @tr("The sound has stopped. beam is trying to get it back."); }
         if n == Notice.not-switched { return @tr("That could not be shared, so viewers still see the same as before."); }
         if n == Notice.slow-route { return @tr("Someone could only join by a detour, so the picture is small and slow. Tailscale on both PCs fixes that."); }
@@ -155,7 +155,7 @@ export global Say {
     pure public function manner(sound: bool, quality: int, fps: int, longest: int, mbps: int) -> string {
         (sound ? @tr("Sound on") : @tr("Sound off")) + ", "
             + (fps == 0 ? self.quality(quality)
-                : @tr("{} pictures a second", fps) + (longest > 0 ? ", " + @tr("up to {} pixels wide", longest) : "") + (mbps > 0 ? ", " + @tr("{} Mbps", mbps) : ""))
+                : @tr("{} fps", fps) + (longest > 0 ? ", " + @tr("up to {} pixels wide", longest) : "") + (mbps > 0 ? ", " + @tr("{} Mbps", mbps) : ""))
     }
 
     // About two things that are shared at once.
@@ -167,7 +167,7 @@ export global Say {
     pure public function sees(what: string, delay: string) -> string { delay == "" ? @tr("Sees {}", what) : @tr("Sees {}, {}", what, delay) }
     pure public function friends-see(what: string) -> string { @tr("Friends see {} now", what) }
     pure public function was-closed(what: string) -> string { @tr("{} was closed", what) }
-    pure public function calmer(what: string) -> string { @tr("{} has fewer pictures a second now, because this PC cannot make more of both", what) }
+    pure public function calmer(what: string) -> string { @tr("{} is running at a lower frame rate because this PC cannot encode both sources at full speed.", what) }
     pure public function a-window() -> string { @tr("Window") }
 
     // Over the video.
@@ -194,15 +194,15 @@ export global Say {
     pure public function gif-too-wide() -> string { @tr("This GIF is more than 2000 pixels wide or high.") }
     pure public function gifs() -> string { @tr("GIFs") }
     pure public function lost() -> string { @tr("Connection lost, reconnecting") }
-    pure public function slower() -> string { @tr("The connection is slow, so the picture is smaller for now") }
-    pure public function doubt() -> string { @tr("Has your friend not let you in yet? Then this is not their screen, so close it") }
+    pure public function slower() -> string { @tr("beam has reduced the picture size temporarily, usually because the connection is slow.") }
+    pure public function doubt() -> string { @tr("If your friend has not approved you yet, this may not be their PC. Close the video and contact them.") }
     pure public function came(name: string) -> string { name == "" ? @tr("Someone is watching") : @tr("{} is watching", name) }
     pure public function echo() -> string { @tr("If your friend hears themselves, press M to mute") }
     pure public function screen() -> string { @tr("Your friend's screen") }
     pure public function screen-of(name: string) -> string { @tr("{}'s screen", name) }
     pure public function figures(fps: int, size: string, rate: string, relayed: bool, delay: int, buffer: int) -> string {
-        @tr("{} fps, {}, {} Mbps", fps, size, rate) + "\n"
-            + (relayed ? @tr("by a detour, {} ms, {} ms buffer", delay, buffer) : @tr("direct, {} ms, {} ms buffer", delay, buffer))
+        @tr("{} fps · {} · {} Mbps", fps, size, rate) + "\n"
+            + (relayed ? @tr("Relay connection · {} ms delay · {} ms buffer", delay, buffer) : @tr("Direct connection · {} ms delay · {} ms buffer", delay, buffer))
     }
 
     // About someone who watches.
@@ -256,7 +256,7 @@ export global Say {
     // About tests of the connection.
     pure public function test-costs() -> string { @tr("10 seconds, up to 80 MB.") }
     pure public function seconds-left(seconds: int) -> string { @tr("{} s left", seconds) }
-    pure public function picture(name: string, fps: int) -> string { @tr("{} at {}", name, fps) }
+    pure public function picture(name: string, fps: int) -> string { @tr("{} at {} fps", name, fps) }
     pure public function test-done(name: string) -> string { @tr("Test with {} is done", name) }
     pure public function test-done-more(name: string, best: string) -> string {
         best == "" ? @tr("When {} shares, you get a small picture.", name) : @tr("When {} shares, you get {}.", name, best)

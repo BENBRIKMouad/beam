@@ -17,12 +17,12 @@ use anyhow::Result;
 use beam::engine::{self, Control, Host, Led, Options, Remote, Share, Signs, Watch, Who};
 use beam::event::{Act, Event, Place, Tell};
 use beam::firewall::Door;
-use beam::friends::Book;
+use beam::friends::{Asks, Book};
 use beam::gifs::Gif;
 use beam::line::Line as Phone;
 use beam::nudge::Hello as Whom;
 use beam::pause::Pause;
-use beam::peek::Small;
+use beam::peek::{SMALL, Small};
 use beam::private;
 use beam::release::Release;
 use beam::tailscale::Person;
@@ -97,7 +97,7 @@ pub fn show_settings(window: &MainWindow, settings: &Settings) {
     let keys = |key: Option<beam::pause::Key>| SharedString::from(key.map(|k| k.to_string()).unwrap_or_default());
     wish.set_open(keys(settings.open_key));
     wish.set_mute(keys(settings.mute_key));
-    wish.set_ask_all(settings.ask_all);
+    wish.set_join(settings.join as i32);
     wish.set_usual_sound(settings.usual.sound);
     wish.set_usual_quality(settings.usual.quality as i32);
     wish.set_remember(settings.remember);
@@ -154,6 +154,14 @@ fn judge(window: &MainWindow, text: &str, own: Option<&str>, private: bool) -> (
     }
 }
 
+/// What is chosen right now: nothing, what is shared next, or something else for the share that runs.
+#[derive(Clone, Copy, PartialEq)]
+enum Choosing {
+    Nothing,
+    Next,
+    Instead,
+}
+
 /// What can be tried again.
 #[derive(Clone)]
 enum Goal {
@@ -172,6 +180,7 @@ struct App {
     light: Light,
     picks: RefCell<Picks>,
     looker: RefCell<Option<Looker>>,
+    chooses: Cell<Choosing>,
     /// What is chosen there, for each of them.
     drafts: RefCell<Drafts>,
     settings: RefCell<Settings>,
@@ -209,6 +218,7 @@ struct App {
     /// Tells apart what is over from what came after it.
     count: Cell<u64>,
     clock: Timer,
+    glances: Timer,
     /// Runs while new keys for a pause are waited for.
     ear: Timer,
     ticks: Cell<u32>,
@@ -325,7 +335,7 @@ pub fn run(motion: Motion, light: Option<bool>, aside: bool, updated: Option<boo
         app.welcome();
     }
     app.begin_around();
-    motion.allow(&app.window, &app.light, |w| w.get_live());
+    motion.allow_and(&app.window, &app.light, |w| w.get_live(), sounds::takes);
     let window = app.window.as_weak();
     let light = app.light.clone();
     slint::spawn_local(async move {
@@ -367,6 +377,7 @@ impl App {
             light: Rc::new(light.or(settings.light).into()),
             picks: Default::default(),
             looker: Default::default(),
+            chooses: Choosing::Nothing.into(),
             drafts: Default::default(),
             settings: settings.into(),
             known: Default::default(),
@@ -388,6 +399,7 @@ impl App {
             echo_said: Default::default(),
             count: Default::default(),
             clock: Default::default(),
+            glances: Default::default(),
             ear: Default::default(),
             ticks: Default::default(),
             tray: Default::default(),
@@ -457,7 +469,7 @@ impl App {
             };
             on_weigh() => |app| app.weigh();
             on_as_usual() => |app| app.as_usual();
-            on_step(which, by) => |app, which: i32, by: i32| app.step(which, by);
+            on_step_tune(which, by) => |app, which: i32, by: i32| app.step(which, by);
             on_go() => |app| app.go();
             on_copy() => |app| app.copy();
             on_pause() => |app| app.control(Control::pause);
@@ -482,7 +494,9 @@ impl App {
         wish.on_use_relay(|| later(App::use_relay));
         wish.on_visit(native::open);
         wish.on_choose_gif(|| later(App::choose_gif));
-        wish.on_usual_gif(|| later(App::usual_gif));
+        wish.on_use_gif(|own| later(move |app| app.use_gif(own)));
+        // What stands still sends no new picture by itself, and would stay as small as it was.
+        w.global::<Room>().on_resized(|| later(App::look_closely));
         wish.on_look(|| later(App::look));
         wish.on_look_outside(|| later(App::look_outside));
         wish.on_update(|| later(App::update));
@@ -507,13 +521,17 @@ impl App {
         self.connect_two();
         self.connect_sounds();
         self.connect_people();
+        stage::connect(w);
         self.load_gif();
         self.typed("");
     }
 
     fn went(&self, page: Page) {
-        // Looking around costs something, so it ends with the picker.
-        let looker = (page == Page::Picker).then(|| {
+        let (choosing, before) = (self.choosing(page), self.chooses.get());
+        self.chooses.set(choosing);
+        let begins = choosing != before && choosing != Choosing::Nothing;
+        // Looking around costs something, so it ends with the choosing.
+        let looker = begins.then(|| {
             picks::look(|seen| {
                 later(|app| match seen {
                     Seen::All(all) => {
@@ -523,15 +541,22 @@ impl App {
                         app.show_picks();
                     }
                     Seen::Picture(id, small) => app.show_picture(id, small),
+                    Seen::Sharp(id, sharp) => app.show_sharp(id, sharp),
                 })
             })
         });
-        let closed = self.looker.replace(looker).is_some() && page != Page::Picker;
-        if closed || page == Page::Picker {
+        if choosing != before {
+            self.looker.replace(looker);
             // Nothing old, and nothing chosen from the last time.
             self.picks.take();
             self.drafts.take();
             self.open_two();
+            self.window.set_search("".into());
+            self.show_picks();
+        } else if page == Page::Home && !self.window.get_search().is_empty() {
+            // Back in the room, where everything is beside each other again.
+            self.weigh();
+            self.picks.borrow_mut().search("");
             self.window.set_search("".into());
             self.show_picks();
         }
@@ -539,13 +564,13 @@ impl App {
         if listening != Keys::None {
             self.listen(listening);
         }
-        if page == Page::Picker {
+        if begins {
             // Nobody gets in without a question because of something that was chosen for another share.
             self.window.set_ask(true);
             self.window.set_sure(false);
             self.window.global::<Board>().set_friends_play(self.settings.borrow().friends_play);
         }
-        if page != Page::Picker {
+        if choosing != Choosing::Next {
             self.only.take();
         }
         if page != Page::Test {
@@ -554,7 +579,9 @@ impl App {
         if matches!(page, Page::Friend | Page::Test) {
             self.tend();
         }
-        self.meet(page);
+        if begins || choosing == Choosing::Nothing {
+            self.meet(page);
+        }
         self.pair_page(page == Page::Pair);
         if page == Page::Settings {
             self.open_memory();
@@ -575,6 +602,27 @@ impl App {
             self.window.set_offer(false);
         }
         self.tick();
+    }
+
+    /// What is chosen on this page: what is shared next, in the room or among all windows, or something for this share.
+    fn choosing(&self, page: Page) -> Choosing {
+        match page {
+            Page::Picker if self.window.get_instead() => Choosing::Instead,
+            Page::Home | Page::Picker if !self.away.get() && self.share.borrow().is_none() => Choosing::Next,
+            _ => Choosing::Nothing,
+        }
+    }
+
+    /// The room for a new share, perhaps for only this friend. Nothing is shared before somebody clicks there.
+    fn begin_choosing(&self, only: Option<(String, bool)>) {
+        self.only.replace(only);
+        self.window.set_instead(false);
+        self.chooses.set(Choosing::Nothing);
+        if self.window.get_page() == Page::Home {
+            self.went(Page::Home);
+        } else {
+            self.window.set_page(Page::Home);
+        }
     }
 
     // The code of a friend.
@@ -655,6 +703,29 @@ impl App {
         self.show_pair();
     }
 
+    /// The one in the middle of the room.
+    fn show_sharp(&self, id: isize, sharp: Small) {
+        let room = self.window.global::<Room>();
+        room.set_sharp_id(id.to_string().into());
+        room.set_sharp(picture(sharp.size, &sharp.rgba));
+        // The room may have another size by now.
+        self.look_closely();
+    }
+
+    /// Only what is in the middle of the room has to be sharp.
+    fn look_closely(&self) {
+        let picks = self.picks.borrow();
+        let found = picks.chosen().filter(|_| self.window.get_page() == Page::Home && !self.window.window().is_minimized());
+        let what = found.map(|f| (f.target.id(), self.sharp_size()));
+        self.looker.borrow().as_ref().inspect(|l| l.look_at(what));
+    }
+
+    /// How large the screen in the room is. A few more pixels than there are make letters easier to read.
+    fn sharp_size(&self) -> (u32, u32) {
+        let wide = self.window.global::<Room>().get_sharp_wide().max(320) as u32 * 5 / 4;
+        (wide, wide)
+    }
+
     /// Takes over what is chosen in the picker, and shows what that needs.
     fn weigh(&self) {
         let w = &self.window;
@@ -704,6 +775,7 @@ impl App {
         });
         w.set_program(name);
         self.show_pair();
+        self.look_closely();
     }
 
     /// Something else in a share goes on in the same manner.
@@ -783,7 +855,7 @@ impl App {
                 sound: manner.sound,
                 people: Some(people),
                 who,
-                ask_all: settings.ask_all,
+                asks: settings.join,
                 without_key: "Go on in the beam window",
                 pause_key: settings.pause,
                 when_away: settings.away,
@@ -846,7 +918,11 @@ impl App {
         let before = std::mem::take(&mut *self.leaving.borrow_mut());
         let running = Arc::new(Running::default());
         let (private, relay) = (self.is_private() && !self.window.get_apart(), self.relay());
-        let tell: Tell = Arc::new(move |event| later(move |app| app.share_told(id, event)));
+        let diary = std::sync::Mutex::new(crate::diary::Diary::new());
+        let tell: Tell = Arc::new(move |event| match event {
+            Event::Looks(look) => diary.lock().unwrap().note(&look),
+            event => later(move |app| app.share_told(id, event)),
+        });
         let thread = std::thread::spawn({
             let running = running.clone();
             move || {
@@ -870,11 +946,13 @@ impl App {
         });
         self.window.set_since(native::time_of_day().into());
         self.window.set_copied(false);
-        self.window.set_preview(Image::default());
+        // What was on the screen of the room stays there until there is a picture of the share itself.
+        let shown = state.now().map(|p| self.picture_of(p.id)).unwrap_or_default();
+        self.window.set_preview(shown);
         fill::<Viewer>(&self.window.get_viewers(), Vec::new());
         let minds = self.settings.borrow().away;
         self.window.set_minds(minds);
-        self.window.global::<Board>().set_view(View::Code);
+        self.window.global::<Board>().set_view(View::Play);
         let playful = sounds::Playful::new(options_play);
         let choose = self.settings.borrow().choose;
         self.window.global::<Both>().set_choose(choose);
@@ -1058,6 +1136,11 @@ impl App {
         let part = self.settings.borrow().most().map_or(u64::MAX, |all| all * 8 / 10 / watchers.len().max(1) as u64);
         let sees = |w: &beam::event::Watcher| share.state.parts[w.sees].as_ref();
         self.show_who(share, &watchers);
+        // Whoever has no name has a number.
+        let letter = |w: &beam::event::Watcher| match &w.viewer.friend {
+            Some(name) => hello::letter(name).into(),
+            None => w.viewer.id.to_string().into(),
+        };
         let row = |w: &beam::event::Watcher| Viewer {
             id: w.viewer.id.to_string().into(),
             name: self.name_of(&w.viewer),
@@ -1068,6 +1151,8 @@ impl App {
             about: sees(w)
                 .filter(|_| w.picked)
                 .map_or_else(Default::default, |p| say.invoke_sees(p.name.as_str().into(), "".into())),
+            letter: letter(w),
+            hue: hello::hue(&self.name_of(&w.viewer)),
             ..Default::default()
         };
         let mut rows: Vec<Viewer> = watchers.iter().map(row).collect();
@@ -1081,6 +1166,7 @@ impl App {
             }
         }
         fill(&all, rows);
+        self.window.global::<Room>().invoke_look();
     }
 
     // Watching.
@@ -1338,10 +1424,7 @@ impl App {
                 let goal = self.last.borrow().clone().expect("just seen");
                 self.watch(goal);
             }
-            Help::Again | Help::Other => {
-                self.window.set_instead(false);
-                self.window.set_page(Page::Picker);
-            }
+            Help::Again | Help::Other => self.begin_choosing(None),
         }
     }
 
@@ -1357,7 +1440,7 @@ impl App {
             (now.visible, now.private, now.light) = (wish.get_visible(), wish.get_private(), light);
             now.upload = UPLOADS.get(wish.get_upload() as usize).copied().unwrap_or(0);
             now.voice = (wish.get_voice() as usize).min(VOICES.len() - 1);
-            now.ask_all = wish.get_ask_all();
+            now.join = [Asks::Everyone, Asks::Each, Asks::Nobody][wish.get_join().clamp(0, 2) as usize];
             now.remember = wish.get_remember();
             now.away = wish.get_away();
             now.choose = wish.get_choose();
@@ -1381,7 +1464,9 @@ impl App {
             }
         }
         _ = self.settings.borrow().save();
-        if self.light.replace(light) != light {
+        // What was said at the start counts until something else is chosen here.
+        if light != before.light {
+            self.light.set(light);
             motion::dress(&self.window, light);
             self.corner.borrow().as_ref().inspect(|corner| corner.dress(light));
             self.bar.borrow().as_ref().inspect(|bar| motion::dress(*bar, light));
@@ -1431,7 +1516,7 @@ impl App {
             c.leave_out(settings.leave_out());
             c.set_pause_key(settings.pause);
             c.set_swap_key(settings.swap);
-            c.ask_about_all(settings.ask_all);
+            c.ask_about(settings.join);
         });
         if let Some(share) = self.share.borrow().as_ref() {
             share.running.control.get().inspect(|c| {
@@ -1451,7 +1536,7 @@ impl App {
             wish.set_relay(text.as_str().into());
             wish.set_relay_used(text.as_str().into());
             self.settings.borrow_mut().relay = text;
-            _ = self.settings.borrow().save();
+            wish.set_relay_saved(self.settings.borrow().save().is_ok());
             self.hang_line();
         }
     }
@@ -1466,25 +1551,56 @@ impl App {
     /// Runs only while there is something to look at.
     fn start_clock(&self) {
         self.clock.start(TimerMode::Repeated, Duration::from_millis(500), || later(App::tick));
+        // Whoever looks at the room sees what they share as it moves.
+        self.glances.start(TimerMode::Repeated, Duration::from_millis(100), || {
+            later(|app| {
+                if native::in_front() {
+                    app.glance(false);
+                }
+            })
+        });
     }
 
     fn tick(&self) {
         let ticks = self.ticks.get().wrapping_add(1);
         self.ticks.set(ticks);
         if self.share.borrow().is_none() && self.watch.borrow().is_none() {
+            self.glances.stop();
             return self.clock.stop();
         }
         self.steer();
+        self.glance(ticks % 8 < 2);
+        let w = &self.window;
+        self.show_viewers();
+        self.show_share();
+        self.show_board();
+        self.play();
+        if let Some(watch) = self.watch.borrow_mut().as_mut() {
+            if let Some((figures, _)) = watch.remote.figures() {
+                watch.state.note(&figures);
+            }
+            watch.write(w);
+        }
+    }
+
+    /// Fetches the newest pictures of what is shared. While they use another program, one every few seconds is enough,
+    /// and that is a `small` one.
+    fn glance(&self, small: bool) {
         let w = &self.window;
         let visible = w.get_page() == Page::Sharing && !w.window().is_minimized() && !self.away.get();
-        // While they use another program, every few seconds are enough.
-        let wanted = visible && (native::in_front() || ticks % 8 < 2);
+        let front = native::in_front();
         let mut news = None;
         if let Some(share) = self.share.borrow_mut().as_mut()
             && let Some(control) = share.running.control.get()
         {
-            let small = control.peek(wanted).map(|s| s.filter(|_| visible).map(|s| picture(s.size, &s.rgba)));
             let shown = share.state.shown;
+            let room = |place| match () {
+                _ if !visible => None,
+                _ if front && place == shown => Some(self.sharp_size()),
+                _ if front || small => Some(SMALL),
+                _ => None,
+            };
+            let small = control.peek([room(0), room(1)]).map(|s| s.filter(|_| visible).map(|s| picture(s.size, &s.rgba)));
             let other = std::mem::replace(&mut share.large, shown) != shown;
             news = small[shown].clone();
             small.into_iter().enumerate().for_each(|(place, s)| _ = s.map(|s| share.pictures[place] = s));
@@ -1492,18 +1608,8 @@ impl App {
                 news = Some(share.pictures[shown].clone());
             }
         }
-        self.show_viewers();
-        self.show_share();
-        self.show_board();
-        self.play();
         if let Some(news) = news.filter(|_| !w.global::<Theme>().get_paused()) {
             w.set_preview(news);
-        }
-        if let Some(watch) = self.watch.borrow_mut().as_mut() {
-            if let Some((figures, _)) = watch.remote.figures() {
-                watch.state.note(&figures);
-            }
-            watch.write(w);
         }
     }
 }
@@ -1688,7 +1794,7 @@ mod tests {
         app.share_ended(id, Err(anyhow::anyhow!("odd")));
         assert_eq!((app.window.get_page(), app.window.get_trouble()), (Page::Trouble, Trouble::Other));
         app.help(Help::Again);
-        assert_eq!(app.window.get_page(), Page::Picker);
+        assert_eq!(app.window.get_page(), Page::Home);
         watch(&app, "Anna");
         let id = app.watch.borrow().as_ref().unwrap().id;
         app.watch_ended(id, Err(anyhow::anyhow!("odd")));

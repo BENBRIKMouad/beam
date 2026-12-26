@@ -24,6 +24,16 @@ pub struct Friend {
     pub ask: bool,
 }
 
+/// Which paired friends need a yes before they get in.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Asks {
+    #[default]
+    Everyone,
+    /// Those for whom it is set.
+    Each,
+    Nobody,
+}
+
 impl Friend {
     /// Changes every day, so that the public servers cannot recognise a PC by it.
     pub fn secrets(&self, we_share: bool, day: u64) -> Secrets {

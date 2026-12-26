@@ -197,7 +197,8 @@ impl App {
     pub(super) fn meet(&self, page: Page) {
         let hello = self.window.global::<Hello>();
         self.eyes.stop();
-        if page == Page::Picker && !self.window.get_instead() {
+        let next = self.chooses.get() == Choosing::Next;
+        if next {
             self.window.set_apart(false);
             // Nobody is taken over from the last share. But whoever asked is chosen.
             let only = self.only.borrow().clone();
@@ -208,11 +209,10 @@ impl App {
             self.window.set_only_asked(asked);
             self.window.set_people(PEOPLE);
         }
-        if !matches!(page, Page::Picker | Page::Pair) || page == Page::Picker && self.window.get_instead() {
+        if !next && page != Page::Pair {
             return;
         }
         hello.set_search("".into());
-        hello.set_more(false);
         hello.set_crowd(Crowd::Looking);
         hello.set_door(Doorway::Open);
         self.gate().set_asked(Asked::No);
@@ -224,7 +224,7 @@ impl App {
         self.look_for_people();
         self.eyes.start(TimerMode::Repeated, LOOK, || {
             later(|app| {
-                if !app.window.window().is_minimized() {
+                if !app.window.window().is_minimized() && native::in_front() {
                     app.look_for_people();
                 }
             })
@@ -328,7 +328,10 @@ impl App {
                 None => say.invoke_watches(row.delay.clone()),
             };
             if let Some(owner) = owner {
-                (row.hue, row.mine) = (hue(&owner.id), owner.mine);
+                row.mine = owner.mine;
+                if watcher.viewer.friend.is_none() {
+                    row.hue = hue(&owner.id);
+                }
                 there.insert(owner.id);
             }
         }

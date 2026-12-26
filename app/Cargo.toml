@@ -12,6 +12,8 @@ anyhow = "1"
 beam = { path = ".." }
 clap = { version = "4", features = ["derive"] }
 png = "0.18"
+# Slint brings it along anyway. The room is drawn with it, see scene.rs.
+glow = "0.18"
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "accessibility", "unstable-winit-030"] }
 # The inside of Slint, in it anyway. Only its core can be told to move when Windows is set not to.
 i-slint-core = { version = "=1.19.1", default-features = false }

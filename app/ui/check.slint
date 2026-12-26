@@ -196,7 +196,7 @@ component Results inherits Rectangle {
                         for fit in Trial.fits: HorizontalLayout {
                             spacing: 12px;
                             VerticalLayout {
-                                width: 96px;
+                                width: 124px;
                                 Text { text: fit.name; font-size: Theme.small; font-weight: 600; color: Theme.text; }
                                 Small { text: fit.size; font-size: 12px; }
                             }
@@ -321,7 +321,7 @@ export component TestPage inherits Rectangle {
                 height: 40px;
                 spacing: 8px;
                 padding-right: 16px;
-                IconButton { icon: Icons.back; name: @tr("Back"); clicked => { root.back(); } }
+                IconButton { icon: Icons.back; name: @tr("Go back"); clicked => { root.back(); } }
                 Title { text: root.shown ? @tr("Connection to {}", Trial.friend) : Trial.friend; horizontal-stretch: 1; overflow: elide; }
                 if root.shown: Small { text: Trial.now == Testing.done ? @tr("Tested at {}, {} MB used", Trial.at, Trial.used) : @tr("{} MB used so far", Trial.used); vertical-alignment: center; }
             }

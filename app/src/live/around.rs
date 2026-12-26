@@ -59,6 +59,10 @@ impl App {
             self.window.window().set_minimized(false);
             native::to_front(handle);
         }
+        // The room looks around again.
+        if self.window.get_page() == Page::Home && self.chooses.get() == Choosing::Nothing {
+            self.went(Page::Home);
+        }
         self.tick();
         self.tend();
     }
@@ -70,6 +74,8 @@ impl App {
             self.stop_watching();
         }
         self.window.set_page(if self.share.borrow().is_some() { Page::Sharing } else { Page::Home });
+        // Nor does the room look at anything.
+        self.went(self.window.get_page());
         native::handle(self.window.window()).inspect(|h| native::set_visible(*h, false));
     }
 
@@ -221,8 +227,11 @@ impl App {
             Pick::Open => self.show_window(),
             Pick::Share => {
                 self.show_window();
-                self.window.set_instead(false);
-                self.window.set_page(if self.share.borrow().is_some() { Page::Sharing } else { Page::Picker });
+                if self.share.borrow().is_some() {
+                    self.window.set_page(Page::Sharing);
+                } else {
+                    self.begin_choosing(None);
+                }
             }
             Pick::Pause => self.control(Control::pause),
             Pick::Stop => {
@@ -231,8 +240,10 @@ impl App {
             }
             Pick::Quit => self.quit(),
             Pick::Note => {
+                // The room asks everybody anew, so this is found out before.
+                let friend = self.note.take().filter(|n| self.is_sharing(n));
                 self.show_window();
-                if let Some(name) = self.note.take().filter(|n| self.is_sharing(n)) {
+                if let Some(name) = friend {
                     self.watch_friend(&name);
                 }
             }

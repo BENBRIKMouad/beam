@@ -268,17 +268,11 @@ impl App {
         }
     }
 
-    /// The picker comes up, for only this friend. Nothing is shared before something is chosen there.
+    /// The room comes up, for only this friend. Nothing is shared before something is chosen there.
     fn pick_for(&self, name: &str) {
-        self.only.replace(Some((name.into(), true)));
         self.wants.borrow_mut().iter_mut().filter(|w| w.friend == name).for_each(|w| w.missed = true);
         self.show_window();
-        self.window.set_instead(false);
-        if self.window.get_page() == Page::Picker {
-            self.meet(Page::Picker);
-        } else {
-            self.window.set_page(Page::Picker);
-        }
+        self.begin_choosing(Some((name.into(), true)));
     }
 
     fn not_now(&self, name: &str) {
@@ -512,7 +506,7 @@ impl App {
         // It is right there, so it needs no time.
         let line =
             if matches!(about, About::Show(_)) { self.window.global::<Say>().invoke_nothing_yet("".into()) } else { ask.line };
-        let size = (356.0, if ask.number.is_empty() { 160.0 } else { 320.0 });
+        let size = (356.0, if ask.number.is_empty() { 160.0 } else { 344.0 });
         window.set_ask(Ask { line, ..ask });
         window.set_most(most.as_secs() as i32);
         window.set_left(most.as_secs() as i32);

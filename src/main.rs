@@ -1,9 +1,10 @@
 //! The command line of beam: reads what is asked for, and puts what happens into words.
 use anyhow::{Context, Result, bail, ensure};
+use beam::care::{Aim, Care};
 use beam::codec::Format;
 use beam::engine::{self, Control, DISCORD, Host, Limits, Options, Pairing, Remote, Share, Watch, Who};
 use beam::event::{Back, By, Event, Failure, Invitation, NoAnswer, Place, Tell, Unasked, Viewer};
-use beam::friends::Book;
+use beam::friends::{Asks, Book};
 use beam::jukebox::Sounds;
 use beam::net::{Net, Route};
 use beam::nudge::Hello;
@@ -17,14 +18,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// croc, but for screen sharing. Without a code it shares, with one it watches.
+/// Share a window or monitor from the terminal, or watch a share by entering its code.
 #[derive(Parser)]
 #[command(version, args_conflicts_with_subcommands = true)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
     /// Code of the share to watch, like copper-otter-lantern-walnut-quill
-    #[arg(num_args = 1.., conflicts_with_all = ["monitor", "window", "list", "size", "fps", "bitrate", "no_audio", "max_viewers", "no_ask", "no_away", "gif"])]
+    #[arg(num_args = 1.., conflicts_with_all = ["monitor", "window", "list", "size", "fps", "bitrate", "prefer", "coarse", "log", "no_audio", "max_viewers", "no_ask", "no_away", "gif"])]
     code: Vec<String>,
     /// Monitor to share, as numbered by --list
     #[arg(long, value_name = "N", default_value_t = 1)]
@@ -35,31 +36,46 @@ struct Cli {
     /// List what can be shared
     #[arg(long)]
     list: bool,
-    /// Picture size to send, like 1920x1080 [default: the source's own]
+    /// Output video dimensions, such as 1920x1080 [default: the source's original dimensions]
     #[arg(long, value_name = "WxH", value_parser = parse_size)]
     size: Option<(u32, u32)>,
     #[command(flatten)]
     video: Video,
-    /// Share the picture only
+    /// Choose what the stream preserves when bandwidth is limited: auto lowers frame rate before picture size; motion
+    /// aims for at least 30 fps by reducing detail and size; text preserves detail and lowers frame rate first, with
+    /// full colour where every PC supports it [default: auto]
+    #[arg(long, value_name = "WHAT", value_enum)]
+    prefer: Option<Care>,
+    /// How much picture detail may be reduced before beam lowers the frame rate, or for text the picture size (1-50).
+    /// Lower values preserve more detail [default: 32 for auto, 42 for motion, 45 for text]
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(1..=50))]
+    coarse: Option<u8>,
+    /// Say how the stream changes: its size, fps, bitrate and coding
+    #[arg(long)]
+    log: bool,
+    /// Share video without audio
     #[arg(long)]
     no_audio: bool,
-    /// How many friends you expect. Once that many were let in, the code lets in nobody else [default: 4]
+    /// Maximum number of people allowed to join this share. Once this many people have been admitted, the code cannot
+    /// admit anyone else [default: 4]
     #[arg(long, value_name = "N")]
     max_viewers: Option<usize>,
-    /// Let in everyone who has the code, without asking you first
+    /// Let anyone with the share code join immediately, without approval. Anyone the code is forwarded to can also join
     #[arg(long)]
     no_ask: bool,
-    /// Go on sharing while this PC is locked. Otherwise viewers see a GIF and hear nothing until you are back
+    /// Continue sharing while this PC is locked. Otherwise, sharing pauses and viewers see a GIF with no shared audio
+    /// until you return
     #[arg(long)]
     no_away: bool,
     /// Show viewers this GIF during a pause, instead of the one from beam
     #[arg(long, value_name = "FILE")]
     gif: Option<PathBuf>,
-    /// Your own iroh relay, for when no direct connection is possible. Give it on both sides
+    /// URL of a custom iroh relay to use when a direct connection cannot be established. Configure the same relay on
+    /// both PCs
     #[arg(long, value_name = "URL")]
     relay: Option<RelayUrl>,
-    /// Only over Tailscale or the local network, without any public server. To watch, use the command that the
-    /// host sees, which adds an address
+    /// Use only Tailscale or the local network; public discovery and relay servers are not used. To watch, run the full
+    /// command shown by the person sharing, including its network address
     #[arg(long, value_name = "ADDRESS", num_args = 0..=1, require_equals = true, conflicts_with = "relay")]
     private: Option<Option<String>>,
     /// What it asked for is always so now: the video is decoded in a locked-down process
@@ -84,10 +100,11 @@ struct Cli {
 
 #[derive(Args)]
 struct Video {
-    /// Frames per second
+    /// Maximum video frame rate, in frames per second (fps)
     #[arg(long, default_value_t = 120, value_parser = clap::value_parser!(u32).range(1..=240))]
     fps: u32,
-    /// Highest bitrate in Mbps [default: from size and fps]
+    /// Maximum video bitrate for each viewer, in megabits per second (Mbps) [default: based on picture size, frame rate
+    /// and --prefer]
     #[arg(long, value_name = "MBPS", value_parser = clap::value_parser!(u64).range(1..=1000))]
     bitrate: Option<u64>,
 }
@@ -118,6 +135,9 @@ enum Command {
         sandbox: bool,
         #[arg(long, default_value_t = 60, hide = true)]
         seconds: u32,
+        /// What counts when there is no room for everything
+        #[arg(long, value_enum, default_value = "motion", conflicts_with = "capture")]
+        prefer: Care,
     },
     #[command(hide = true)]
     BenchHost {
@@ -130,6 +150,8 @@ enum Command {
         clicker: u32,
         #[arg(long)]
         relay: bool,
+        #[arg(long, value_enum, default_value = "motion")]
+        prefer: Care,
     },
     #[command(hide = true)]
     Clicks {
@@ -149,6 +171,8 @@ enum Command {
         /// Two pictures at once
         #[arg(long)]
         two: bool,
+        #[arg(long, value_enum, default_value = "motion")]
+        prefer: Care,
     },
     /// Watches them, and checks every picture
     #[command(hide = true)]
@@ -188,11 +212,11 @@ fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Some(Command::MovingPicture { work_ms }) => moving::run(work_ms),
         Some(Command::Clicks { seconds, detach }) => bench::click(seconds, detach),
-        Some(Command::BenchHost { code, size: (width, height), fps, bitrate, seconds, clicker, relay }) => {
-            bench::host_process(&code, Format { width, height, fps, bitrate }, seconds, clicker, relay)
+        Some(Command::BenchHost { code, size: (width, height), fps, bitrate, seconds, clicker, relay, prefer }) => {
+            bench::host_process(&code, Format { width, height, fps, bitrate }, prefer, seconds, clicker, relay)
         }
-        Some(Command::FarHost { code, size, fps, seconds, viewers, two }) => {
-            far::host(&code, engine::format(size, fps, None), seconds, viewers, two)
+        Some(Command::FarHost { code, size, fps, seconds, viewers, two, prefer }) => {
+            far::host(&code, engine::format(size, fps, None), prefer, seconds, viewers, two)
         }
         Some(Command::FarWatch { code, size, fps, seconds, other }) => {
             far::watch(&code, engine::format(size, fps, None), seconds, other)
@@ -200,10 +224,12 @@ fn run(cli: Cli) -> Result<()> {
         Some(Command::Bench { video, capture: true, load, seconds, .. }) => {
             bench::captured(video.fps, bitrate(&video), seconds, load)
         }
-        Some(Command::Bench { video, size, seconds, link: Some(kind), hevc, sandbox, .. }) => {
-            bench::networked(format(size, &video), seconds, kind, hevc, sandbox)
+        Some(Command::Bench { video, size, seconds, link: Some(kind), hevc, sandbox, prefer, .. }) => {
+            bench::networked(format(size, &video), prefer, seconds, kind, hevc, sandbox)
         }
-        Some(Command::Bench { video, size, seconds, sandbox, .. }) => bench::synthetic(format(size, &video), seconds, sandbox),
+        Some(Command::Bench { video, size, seconds, sandbox, prefer, .. }) => {
+            bench::synthetic(format(size, &video), prefer, seconds, sandbox)
+        }
         None if cli.list => {
             for (n, monitor) in capture::monitors().iter().enumerate() {
                 println!("monitor {}  {}", n + 1, monitor.name);
@@ -272,12 +298,17 @@ fn run(cli: Cli) -> Result<()> {
                 second: None,
                 let_choose: false,
                 swap_key: pause::Key::SWAP,
-                limits: Limits { size: cli.size, longest: None, bitrate: bitrate(&cli.video) },
+                limits: Limits {
+                    size: cli.size,
+                    longest: None,
+                    bitrate: bitrate(&cli.video),
+                    aim: Aim { care: cli.prefer.unwrap_or_default(), coarse: cli.coarse },
+                },
                 fps: cli.video.fps,
                 sound: !cli.no_audio,
                 people: cli.max_viewers,
                 who,
-                ask_all: false,
+                asks: Asks::Each,
                 without_key: "Go on in the terminal",
                 pause_key: pause::Key::USUAL,
                 when_away: !cli.no_away,
@@ -290,7 +321,7 @@ fn run(cli: Cli) -> Result<()> {
                 expects: None,
                 hello: Hello::Everyone,
             };
-            share(net, options)
+            share(net, options, cli.log)
         }
     }
 }
@@ -320,7 +351,7 @@ fn network(relay: Option<RelayUrl>, private: Option<Option<String>>, watching: b
     }
 }
 
-fn share(net: Net, options: Options) -> Result<()> {
+fn share(net: Net, options: Options, log: bool) -> Result<()> {
     let name = options.target.name.clone();
     let whole_monitor = options.target.program().is_none();
     let asks = !matches!(options.who, Who::Code { ask: false, .. });
@@ -350,6 +381,7 @@ fn share(net: Net, options: Options) -> Result<()> {
                 }
             }
         }
+        Event::Looks(look) if log => aside(format!("    {look}")),
         event => say(event),
     });
     let share = Share::open(net, options, tell)?;
@@ -589,6 +621,8 @@ fn say(event: Event) {
         Event::NotSwitched(_) | Event::Open | Event::Invitation(_) => {}
         // Only the app shares two things.
         Event::NotAdded(_) | Event::Swapped { .. } | Event::Closed { .. } | Event::Calmer(_) => {}
+        // Only for those who ask for it.
+        Event::Looks(_) => {}
     }
 }
 

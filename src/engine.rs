@@ -3,11 +3,12 @@ pub use crate::audio::{App, DISCORD};
 use crate::bell::Ringing;
 use crate::cage;
 use crate::capture::{Capture, Target};
+use crate::care::Aim;
 use crate::clip::{Clip, Label};
 use crate::code::Secrets;
-use crate::codec::{Coding, Encoder, Format, can_decode};
+use crate::codec::{Coding, Encoder, Format, HIGHEST, can_decode};
 use crate::event::{Event, Failure, Figures, Invitation, NoAnswer, Place, Question, Tell, Watcher};
-use crate::friends::{self, Book, Friend};
+use crate::friends::{self, Asks, Book, Friend};
 use crate::gpu::Gpu;
 use crate::guest::Guests;
 use crate::host::{self, Picture, Source};
@@ -54,8 +55,8 @@ pub struct Options {
     /// How many people are expected. None for four, or for all friends.
     pub people: Option<usize>,
     pub who: Who,
-    /// Asks about every paired friend, and not only about those for whom it is set.
-    pub ask_all: bool,
+    /// About which paired friends to ask.
+    pub asks: Asks,
     /// What the sign says during a pause if the key belongs to another program.
     pub without_key: &'static str,
     pub pause_key: Key,
@@ -85,8 +86,10 @@ pub struct Limits {
     pub size: Option<(u32, u32)>,
     /// The most for the longer side of the source's own size.
     pub longest: Option<u32>,
-    /// Bits per second. None for what suits the size and the frame rate.
+    /// Bits per second. None for what suits the size, the frame rate and the aim.
     pub bitrate: Option<u64>,
+    /// What counts when there is no room for everything.
+    pub aim: Aim,
 }
 
 /// Who may watch.
@@ -116,7 +119,10 @@ impl Limits {
             let shrink = self.longest.map_or(1.0, |most| most as f64 / size.0.max(size.1).max(1) as f64).min(1.0);
             ((size.0 as f64 * shrink).round() as u32, (size.1 as f64 * shrink).round() as u32)
         });
-        format(suitable(size), fps, self.bitrate)
+        let (width, height) = suitable(size);
+        let suits = |fps| Format::default_bitrate(width, height, fps);
+        let bitrate = self.bitrate.unwrap_or_else(|| self.aim.care.bitrate(suits(fps), suits(120)));
+        Format { width, height, fps, bitrate }
     }
 }
 
@@ -318,6 +324,7 @@ impl Control {
 
     pub fn limit(&self, limits: Limits) {
         *self.0.limits.lock().unwrap() = limits;
+        self.0.room.orders.iter().for_each(|o| *o.aim.lock().unwrap() = limits.aim);
     }
 
     /// The most that all viewers together may take.
@@ -335,9 +342,9 @@ impl Control {
         }
     }
 
-    /// Asks about every paired friend from now on, or only about those for whom it is set.
-    pub fn ask_about_all(&self, all: bool) {
-        self.0.room.ask_about_all(all);
+    /// About which paired friends to ask from now on.
+    pub fn ask_about(&self, asks: Asks) {
+        self.0.room.ask_about(asks);
     }
 
     pub fn set_pause_key(&self, key: Key) {
@@ -353,10 +360,13 @@ impl Control {
         self.0.room.remove_viewer(viewer);
     }
 
-    /// Whether to make small copies of what viewers get of the things in both places, and the newest ones.
-    pub fn peek(&self, wanted: bool) -> [Option<Small>; 2] {
-        self.0.room.orders.each_ref().map(|orders| {
-            orders.peek.store(wanted, Relaxed);
+    /// The newest copies of what viewers get of the things in both places. From now on, they fit into `room`, and
+    /// without that there are none.
+    pub fn peek(&self, room: [Option<(u32, u32)>; 2]) -> [Option<Small>; 2] {
+        [0, 1].map(|place| {
+            let orders = &self.0.room.orders[place];
+            let room = room[place].map_or(0, |(w, h)| w.clamp(1, 0xffff) << 16 | h.clamp(1, 0xffff));
+            orders.peek.store(room, Relaxed);
             orders.seen.lock().unwrap().take()
         })
     }
@@ -445,7 +455,7 @@ impl Share {
             sound,
             people,
             who,
-            ask_all,
+            asks,
             without_key,
             pause_key,
             when_away,
@@ -480,8 +490,9 @@ impl Share {
             Who::Paired(_) => Guests::friends(),
         };
         let room = Room::new(format, most, own_relay, guests.telling(tell));
+        room.orders.iter().for_each(|o| *o.aim.lock().unwrap() = limits.aim);
         room.limit_upload(upload);
-        room.ask_about_all(ask_all);
+        room.ask_about(asks);
         room.set_gif(gif);
         room.sounds(sounds);
         room.pausing.minds_away.store(when_away, Relaxed);
@@ -962,7 +973,9 @@ impl Watch {
             bail!(cannot(Some(size))?);
         }
         tell(Event::Watching(session.welcome));
-        let shared = Shared::new(caged, tell);
+        let full = can_decode(&gpu, Coding::Hevc, (4096, HIGHEST));
+        let mut shared = Shared::new(caged, tell);
+        shared.full = full;
         _ = remote.0.begun.set(shared.clone());
         // It may have come after the last look and before there was a window to close.
         shared.board.close.store(remote.0.stopped.load(SeqCst), SeqCst);
@@ -1397,7 +1410,7 @@ mod tests {
             sound: false,
             people: None,
             who: Who::Code { code: CODE.into(), ask: false, recognise: false },
-            ask_all: false,
+            asks: Asks::Each,
             without_key: "",
             pause_key: "Ctrl+Alt+Shift+F24".parse().unwrap(),
             when_away: false,
@@ -1472,7 +1485,7 @@ mod tests {
         let mut dark = None;
         let mut peek = |wanted: bool, what: &str| {
             until(what, || {
-                let [seen, _] = control.peek(true);
+                let [seen, _] = control.peek([Some(crate::peek::SMALL); 2]);
                 dark = seen.map(|s| (s.size, s.rgba.as_chunks::<4>().0.iter().all(|p| p[..3] == [0; 3]))).or(dark);
                 dark == Some(((480, 270), wanted))
             })
@@ -1482,7 +1495,7 @@ mod tests {
         peek(true, "black");
         control.pause();
         peek(false, "a picture again");
-        control.peek(false);
+        control.peek([None; 2]);
         control.limit(Limits { longest: Some(512), ..Default::default() });
         size((512, 288));
         control.limit(Limits::default());
@@ -1490,7 +1503,7 @@ mod tests {
         size((800, 450));
         control.switch(gone, "Three".into());
         hear(&events, "a refusal", |e| matches!(e, Event::NotSwitched(_)).then_some(()));
-        control.limit(Limits { size: Some((400, 226)), longest: None, bitrate: Some(1_500_000) });
+        control.limit(Limits { size: Some((400, 226)), longest: None, bitrate: Some(1_500_000), ..Default::default() });
         size((400, 226));
         until("a lower rate", || control.0.room.orders[0].bitrate.load(Relaxed) <= 1_500_000);
         seen.try_iter().for_each(drop);
@@ -1566,8 +1579,8 @@ mod tests {
         size((640, 360));
         until("both", || control.things().names == named("One", "Two"));
         // Both are ready to be looked at here, although nobody else sees the second one.
-        until("a small copy", || control.peek(true)[1].is_some());
-        control.peek(false);
+        until("a small copy", || control.peek([Some(crate::peek::SMALL); 2])[1].is_some());
+        control.peek([None; 2]);
         assert!(!control.0.room.orders[1].watched.load(Relaxed));
 
         control.swap();

@@ -2,6 +2,7 @@
 use crate::clip::{Clip, Label};
 use crate::code::{self, Secrets};
 use crate::codec::Packet;
+use crate::detour::{self, Detour};
 use crate::event::{Buttons, Event, Failure, Figures, Offer, Rest, Tell, silent};
 use crate::gifs;
 use crate::net::{self, Bye, MOST_ARRIVING, Net, Route, WANT_KEY, Welcome, read_frame};
@@ -291,6 +292,8 @@ pub struct Shared {
     /// Sound as it arrives. Two seconds at most can wait, whatever a host sends.
     pub sound: SyncSender<Bytes>,
     pub muted: Arc<AtomicBool>,
+    /// This PC can show pictures with full colours. The host hears that when we get in.
+    pub full: bool,
     /// How loud, from 0 to 100.
     pub volume: Arc<AtomicU32>,
     /// The decoder cannot continue without a keyframe.
@@ -345,6 +348,7 @@ impl Shared {
             playout,
             sound,
             muted,
+            full: false,
             volume,
             want_key: Default::default(),
             pick: Default::default(),
@@ -408,6 +412,7 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
     let mut reading = JoinSet::new();
     let room = Arc::new(Semaphore::new(MOST_ARRIVING));
     let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let (mut detour, mut look) = (Detour::default(), tokio::time::interval(detour::EVERY));
     let mut newest = None;
     let Some((mut say, mut hear)) = session.talk.take() else { return End::Lost };
     // Versions that do not understand it take no notice.
@@ -415,6 +420,9 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
         return Bye::from(&connection).map_or(End::Lost, End::Told);
     }
     let mouth = Mouth::new(say, talk::SMALL_PART, || 1_000_000);
+    if shared.full {
+        mouth.say(talk::FULL, &[]);
+    }
     // This host does not know yet what we chose, and we do not know what there is now.
     shared.offered(Offer::default());
     shared.dealt(Buttons::default());
@@ -437,7 +445,7 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
                 // The host takes back frames that would come too late, which shows up here as an error.
                 let Ok(Ok(packet)) = read else { continue };
                 bytes += packet.data.len();
-                size = packet.size;
+                size = packet.shown();
                 // They can overtake each other.
                 if newest.is_none_or(|n| packet.number > n) {
                     newest = Some(packet.number);
@@ -495,6 +503,7 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
                     }
                 }
             }
+            _ = look.tick() => detour.look(&connection),
             _ = tick.tick() => {
                 shared.rested();
                 let mbps = bytes as f64 * 8.0 / since.elapsed().as_secs_f64() / 1e6;
@@ -688,6 +697,7 @@ mod tests {
             key,
             paused: false,
             away: false,
+            full: false,
             coding: Coding::Hevc,
             size: (1280, 720),
             made: 0,

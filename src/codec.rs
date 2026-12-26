@@ -1,5 +1,6 @@
 //! Encoding and decoding through FFmpeg, video on D3D11 textures. All FFmpeg calls live here.
 use crate::audio::{RATE, Sample};
+use crate::care::Care;
 use crate::event::Failure;
 use crate::gpu::Gpu;
 use crate::sound::PIECE;
@@ -41,6 +42,9 @@ pub struct Packet {
     pub paused: bool,
     /// Nobody is at the PC that shares, which may fall asleep at any moment.
     pub away: bool,
+    /// The colours have the full size too. What does not fit into a usual picture is in a second one below it, so
+    /// `size` is twice as high.
+    pub full: bool,
     pub size: (u32, u32),
     /// When the picture was picked up for encoding, by the host's clock in microseconds.
     pub made: i64,
@@ -48,6 +52,28 @@ pub struct Packet {
     pub arrived: i64,
     pub data: Bytes,
 }
+
+impl Packet {
+    /// The size of the picture that people see.
+    pub fn shown(&self) -> (u32, u32) {
+        (self.size.0, if self.full { self.size.1 / 2 } else { self.size.1 })
+    }
+}
+
+/// How to encode.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Style {
+    pub care: Care,
+    /// The link has no room for all pictures.
+    pub frugal: bool,
+    /// Share the bits out for so many pictures a second. All of them if None.
+    pub each: Option<u32>,
+    /// See `Packet::full`.
+    pub full: bool,
+}
+
+/// The highest picture that every graphics card can decode, whatever its maker.
+pub const HIGHEST: u32 = 4320;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Format {
@@ -62,6 +88,16 @@ impl Format {
     /// need more, because theirs is mostly text.
     pub fn default_bitrate(width: u32, height: u32, fps: u32) -> u64 {
         (width as u64 * height as u64 * fps as u64 * 6 / 100).max(8_000_000)
+    }
+
+    /// How many seconds of its bitrate one picture may take. Usually those of a frame and a half, so that a keyframe does
+    /// not flood the link. The scarcer the bits, the more: a picture that comes a bit later is better than one of a few
+    /// coarse blocks. `care` says how much later.
+    pub fn most_at_once(&self, care: Care) -> f64 {
+        let policy = care.policy();
+        let usual = Self::default_bitrate(self.width, self.height, self.fps);
+        let scarce = 1.0 - (self.bitrate as f64 / usual as f64).min(1.0);
+        (1.5 / self.fps as f64).max(scarce * policy.scarce).max(policy.always)
     }
 }
 
@@ -80,6 +116,10 @@ pub trait Decoded: Send {
     fn slice(&self) -> u32;
     fn number(&self) -> u32;
     fn size(&self) -> (u32, u32);
+    /// Whether the colours have the full size too. See `Packet::full`.
+    fn full(&self) -> bool {
+        false
+    }
     /// The same for all pictures that share textures.
     fn pool(&self) -> usize;
 }
@@ -191,12 +231,30 @@ struct Make {
     /// Longest distance between keyframes that this encoder takes. They come only when asked for.
     gop: c_int,
     options: &'static [(&'static str, &'static str)],
+    /// More options for when quality counts more than speed.
+    fine: &'static [(&'static str, &'static str)],
+    /// And for when nothing else counts.
+    sharp: &'static [(&'static str, &'static str)],
     /// More options for when bits are scarce.
     frugal: &'static [(&'static str, &'static str)],
     /// The bitrate can change without starting over.
     live_rate: bool,
     /// Textures have to be passed through Intel's own kind of frame.
     intel: bool,
+}
+
+impl Make {
+    /// The options that depend on what counts.
+    fn options_for(&self, style: Style) -> Vec<(&'static str, &'static str)> {
+        let mut options = if style.frugal { self.frugal.to_vec() } else { Vec::new() };
+        if style.care != Care::Motion {
+            options.extend(self.fine);
+        }
+        if style.care == Care::Sharp {
+            options.extend(self.sharp);
+        }
+        options
+    }
 }
 
 const NVIDIA: Make = Make {
@@ -213,6 +271,10 @@ const NVIDIA: Make = Make {
         ("forced-idr", "1"),
         ("split_encode_mode", "2"),
     ],
+    // With up to 120 pictures a second, slower presets made nothing better that could be measured.
+    fine: &[],
+    // For text they do, up to P4. P6 is too slow for full colours. With `cbr` it would take no notice of `finest`.
+    sharp: &[("preset", "p4"), ("tune", "hq"), ("rc", "vbr"), ("multipass", "fullres")],
     // Otherwise a keyframe takes several times the room that it should, and everything after it is late.
     // With a large picture this takes too long, and its bitrate has room for that keyframe.
     frugal: &[("multipass", "fullres")],
@@ -220,7 +282,6 @@ const NVIDIA: Make = Make {
     intel: false,
 };
 
-/// Never run yet, for want of an AMD GPU.
 const AMD: Make = Make {
     hevc: c"hevc_amf",
     av1: c"av1_amf",
@@ -233,6 +294,10 @@ const AMD: Make = Make {
         ("forced_idr", "1"),
         ("filler_data", "0"),
     ],
+    // The better preset takes half a millisecond more. Without `vbaq`, text and faces come out clearer. The last one makes
+    // it say how coarse each picture came out.
+    fine: &[("quality", "quality"), ("vbaq", "0"), ("enforce_hrd", "1"), ("qp_stats", "1")],
+    sharp: &[],
     frugal: &[],
     live_rate: false,
     intel: false,
@@ -244,6 +309,8 @@ const INTEL: Make = Make {
     av1: c"av1_qsv",
     gop: u16::MAX as c_int,
     options: &[("preset", "veryfast"), ("async_depth", "1"), ("low_delay_brc", "1"), ("forced_idr", "1")],
+    fine: &[],
+    sharp: &[],
     frugal: &[],
     // It can, but FFmpeg's buffer for the result would stay too small for a higher rate.
     live_rate: false,
@@ -257,6 +324,7 @@ pub struct Encoder {
     pool: Shared,
     make: &'static Make,
     fps: u64,
+    pub style: Style,
     /// The frame before, which the next one builds on.
     last: u32,
     /// How coarse the last picture came out, from 0 to 51, if the encoder tells.
@@ -265,18 +333,17 @@ pub struct Encoder {
 
 impl Encoder {
     pub fn new(gpu: &Gpu, format: Format, coding: Coding) -> Result<Self> {
-        Self::with(gpu, format, coding, false, &[])
+        Self::with(gpu, format, coding, Style { care: Care::Motion, ..Default::default() }, &[])
     }
 
     /// With AV1 if `av1` and this GPU can, and HEVC otherwise.
-    /// `frugal` is for when bits are scarce.
-    pub fn best(gpu: &Gpu, format: Format, av1: bool, frugal: bool) -> Result<Self> {
-        let first = if av1 { Self::with(gpu, format, Coding::Av1, frugal, &[]).ok() } else { None };
-        first.map_or_else(|| Self::with(gpu, format, Coding::Hevc, frugal, &[]), Ok)
+    pub fn best(gpu: &Gpu, format: Format, av1: bool, style: Style) -> Result<Self> {
+        let first = if av1 { Self::with(gpu, format, Coding::Av1, style, &[]).ok() } else { None };
+        first.map_or_else(|| Self::with(gpu, format, Coding::Hevc, style, &[]), Ok)
     }
 
     /// `changes` override the usual options.
-    pub fn with(gpu: &Gpu, format: Format, coding: Coding, frugal: bool, changes: &[(&str, &str)]) -> Result<Self> {
+    pub fn with(gpu: &Gpu, format: Format, coding: Coding, style: Style, changes: &[(&str, &str)]) -> Result<Self> {
         let (maker, name) = gpu.maker()?;
         let make = match maker {
             0x10de => &NVIDIA,
@@ -284,15 +351,26 @@ impl Encoder {
             0x8086 => &INTEL,
             _ => bail!(Failure::CannotEncode { gpu: name }),
         };
-        let mut options = if frugal { make.frugal.to_vec() } else { Vec::new() };
+        let mut options = make.options_for(style);
         options.extend(changes);
-        Self::open(gpu, format, coding, make, &options).with_context(|| {
+        Self::open(gpu, format, coding, make, style, &options).with_context(|| {
             format!("{name} cannot encode {coding} video at {}x{}, or needs a newer driver", format.width, format.height)
         })
     }
 
-    fn open(gpu: &Gpu, format: Format, coding: Coding, make: &'static Make, changes: &[(&str, &str)]) -> Result<Self> {
+    fn open(
+        gpu: &Gpu,
+        format: Format,
+        coding: Coding,
+        make: &'static Make,
+        style: Style,
+        changes: &[(&str, &str)],
+    ) -> Result<Self> {
         ensure!(format.width.is_multiple_of(2) && format.height.is_multiple_of(2), "video size must be even");
+        // What is encoded. The limits for the bits go by what is seen.
+        let policy = style.care.policy();
+        let fps = style.each.map_or(format.fps, |each| each.min(format.fps));
+        let coded = Format { height: if style.full { format.height * 2 } else { format.height }, fps, ..format };
         unsafe {
             let name = if coding == Coding::Hevc { make.hevc } else { make.av1 };
             let found = avcodec_find_encoder_by_name(name.as_ptr());
@@ -300,9 +378,9 @@ impl Encoder {
             let codec = Codec::new(found)?;
             let c = &mut *codec.ctx;
             c.width = format.width as c_int;
-            c.height = format.height as c_int;
-            c.time_base = AVRational { num: 1, den: format.fps as c_int };
-            c.framerate = AVRational { num: format.fps as c_int, den: 1 };
+            c.height = coded.height as c_int;
+            c.time_base = AVRational { num: 1, den: fps as c_int };
+            c.framerate = AVRational { num: fps as c_int, den: 1 };
             c.pix_fmt = if make.intel { AVPixelFormat::AV_PIX_FMT_QSV } else { AVPixelFormat::AV_PIX_FMT_D3D11 };
             c.color_range = AVColorRange::AVCOL_RANGE_MPEG;
             c.colorspace = AVColorSpace::AVCOL_SPC_BT709;
@@ -310,8 +388,12 @@ impl Encoder {
             c.color_trc = AVColorTransferCharacteristic::AVCOL_TRC_BT709;
             c.gop_size = make.gop;
             c.max_b_frames = 0;
-            set_rate(c, format.bitrate, format.fps as u64);
-            let pool = frame_pool(gpu, format, make.intel)?;
+            set_rate(c, format, style.care);
+            if let Some(finest) = policy.finest.filter(|_| std::ptr::eq(make, &NVIDIA)) {
+                // AV1 counts to 255. FFmpeg takes no notice of one limit without the other.
+                (c.qmin, c.qmax) = if coding == Coding::Av1 { (finest as c_int * 5, 255) } else { (finest as c_int, 51) };
+            }
+            let pool = frame_pool(gpu, coded, make.intel)?;
             c.hw_frames_ctx = if make.intel { for_intel(&pool)? } else { pool.another() };
             // Keyframes have to start with the headers, for viewers who join later. And AMD's first
             // AV1 encoders only do sizes that are multiples of 64x16 without a border.
@@ -330,7 +412,7 @@ impl Encoder {
                 check(av_opt_set(c.priv_data, k.as_ptr(), v.as_ptr(), 0), key)?;
             }
             check(avcodec_open2(codec.ctx, found, null_mut()), "could not start")?;
-            Ok(Self { codec, coding, pool, make, fps: format.fps as u64, last: 0, coarse: None })
+            Ok(Self { codec, coding, pool, make, fps: format.fps as u64, style, last: 0, coarse: None })
         }
     }
 
@@ -338,7 +420,9 @@ impl Encoder {
     /// encoder has to be opened anew instead.
     pub fn set_bitrate(&mut self, bitrate: u64) -> bool {
         if self.make.live_rate {
-            set_rate(unsafe { &mut *self.codec.ctx }, bitrate, self.fps);
+            let c = unsafe { &mut *self.codec.ctx };
+            let height = c.height as u32 / if self.style.full { 2 } else { 1 };
+            set_rate(c, Format { width: c.width as u32, height, fps: self.fps as u32, bitrate }, self.style.care);
         }
         self.make.live_rate
     }
@@ -390,6 +474,7 @@ impl Encoder {
                 coding: self.coding,
                 paused: false,
                 away: false,
+                full: self.style.full,
                 size: ((*ctx).width as u32, (*ctx).height as u32),
                 made,
                 arrived: 0,
@@ -409,11 +494,11 @@ impl Encoder {
     }
 }
 
-/// Constant bitrate with room for a frame and a half, so a keyframe does not flood the link.
-fn set_rate(ctx: &mut AVCodecContext, bitrate: u64, fps: u64) {
-    ctx.bit_rate = bitrate as i64;
-    ctx.rc_max_rate = bitrate as i64;
-    ctx.rc_buffer_size = (bitrate * 3 / 2 / fps) as c_int;
+/// Constant bitrate, with little room for more at once.
+fn set_rate(ctx: &mut AVCodecContext, format: Format, care: Care) {
+    ctx.bit_rate = format.bitrate as i64;
+    ctx.rc_max_rate = format.bitrate as i64;
+    ctx.rc_buffer_size = (format.bitrate as f64 * format.most_at_once(care)) as c_int;
 }
 
 fn frame_pool(gpu: &Gpu, format: Format, intel: bool) -> Result<Shared> {

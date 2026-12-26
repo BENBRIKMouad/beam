@@ -2,7 +2,6 @@
 use super::*;
 use beam::engine::{Pairing, Partner};
 use beam::event::{Failure, Invitation, Place};
-use beam::friends::Book;
 
 /// A pairing that goes on. There is none without its page.
 pub(super) struct Paired {
@@ -16,14 +15,18 @@ pub(super) struct Paired {
 /// A friend on the first page, of whom only this is known.
 pub fn card(name: &str, sharing: bool, for_us: bool) -> Friend {
     let letter = name.chars().take(1).collect::<String>().to_uppercase().into();
-    Friend { name: name.into(), letter, sharing, for_us, ..Default::default() }
+    Friend { name: name.into(), letter, hue: super::hello::hue(name), sharing, for_us, ..Default::default() }
 }
 
 /// Puts the friends onto the first page. Only what is different changes.
 pub fn show_friends(window: &MainWindow, friends: Vec<Friend>) {
     if window.get_friends().as_any().downcast_ref::<VecModel<Friend>>().is_none() {
         window.set_friends(ModelRc::new(VecModel::<Friend>::default()));
+        window.set_sharers(ModelRc::new(VecModel::<Friend>::default()));
     }
+    let sharers: Vec<Friend> = friends.iter().filter(|f| f.sharing).cloned().collect();
+    window.global::<Room>().set_caller(sharers.first().map(|f| f.name.clone()).unwrap_or_default());
+    fill(&window.get_sharers(), sharers);
     fill(&window.get_friends(), friends);
 }
 
@@ -84,8 +87,9 @@ impl App {
 
     /// Whether the pages have to say that some friends get in without a question.
     pub(super) fn show_free(&self) {
-        let ask_all = self.settings.borrow().ask_all;
-        let free = !ask_all && Book::open().and_then(|b| b.friends()).is_ok_and(|all| all.iter().any(|f| !f.ask));
+        let join = self.settings.borrow().join;
+        let free = |f: &beam::friends::Friend| join == Asks::Nobody || join == Asks::Each && !f.ask;
+        let free = Book::open().and_then(|b| b.friends()).is_ok_and(|all| all.iter().any(free));
         self.window.global::<Wish>().set_free(free);
     }
 

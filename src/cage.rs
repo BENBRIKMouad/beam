@@ -742,6 +742,7 @@ fn decode(video: &mut Option<Video>, ear: &mut impl Read) -> Result<Vec<u8>> {
         after: 0,
         paused: false,
         away: false,
+        full: false,
         made: 0,
         arrived: 0,
     };

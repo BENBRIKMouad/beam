@@ -4,7 +4,7 @@ use crate::codec::{Decoded, Decoder, Packet};
 use crate::draw::Text;
 use crate::event::{Act, Event, Figures, Offer, Rest, Tell};
 use crate::gifs::{self, Gif};
-use crate::gpu::{Gpu, Pass, fit};
+use crate::gpu::{Canvas, Gpu, Pass, fit};
 use crate::host::Clock;
 use crate::telemetry::{Stage, Telemetry, micros, now};
 use crate::watch::Shared;
@@ -27,7 +27,7 @@ use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_C, VK_ESCAPE, VK_F11, VK_M, VK_P, VK_S, VK_TAB};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BOOL, HSTRING, Interface, PCWSTR, s, w};
+use windows::core::{BOOL, HSTRING, Interface, PCSTR, PCWSTR, s, w};
 
 pub type Picture = Box<dyn Decoded>;
 
@@ -43,10 +43,90 @@ impl Decoding {
     }
 
     pub fn decode(&mut self, packet: &Packet) -> Result<Option<Picture>> {
-        match self {
-            Self::Here(decoder) => Ok(decoder.decode(packet)?.map(|f| Box::new(f) as Picture)),
-            Self::Caged(decoder) => decoder.decode(packet),
+        let picture = match self {
+            Self::Here(decoder) => decoder.decode(packet)?.map(|f| Box::new(f) as Picture),
+            Self::Caged(decoder) => decoder.decode(packet)?,
+        };
+        Ok(picture.map(|p| if packet.full { Box::new(Full(p)) } else { p }))
+    }
+}
+
+/// A picture with full colours. See `Packet::full`.
+struct Full(Picture);
+
+impl Decoded for Full {
+    fn texture(&self) -> ID3D11Texture2D {
+        self.0.texture()
+    }
+    fn slice(&self) -> u32 {
+        self.0.slice()
+    }
+    fn number(&self) -> u32 {
+        self.0.number()
+    }
+    fn size(&self) -> (u32, u32) {
+        let (width, height) = self.0.size();
+        (width, height / 2)
+    }
+    fn full(&self) -> bool {
+        true
+    }
+    fn pool(&self) -> usize {
+        self.0.pool()
+    }
+}
+
+/// Draws decoded pictures in any size.
+pub struct Show {
+    usual: Kind,
+    full: Kind,
+    rows: Canvas,
+}
+
+/// The passes for one kind of picture: in its own size, and first the rows and then the columns for any other.
+struct Kind {
+    same: Pass,
+    rows: Pass,
+    columns: Pass,
+    between: DXGI_FORMAT,
+}
+
+impl Show {
+    pub fn new(gpu: &Gpu) -> Result<Self> {
+        let kind = |[same, rows, columns]: [PCSTR; 3], between| -> Result<Kind> {
+            Ok(Kind { same: Pass::new(gpu, same)?, rows: Pass::new(gpu, rows)?, columns: Pass::new(gpu, columns)?, between })
+        };
+        Ok(Self {
+            usual: kind([s!("ps_show"), s!("ps_show_rows"), s!("ps_show_columns")], DXGI_FORMAT_R16_UNORM)?,
+            full: kind([s!("ps_full"), s!("ps_full_rows"), s!("ps_full_columns")], DXGI_FORMAT_R16G16B16A16_UNORM)?,
+            rows: Default::default(),
+        })
+    }
+
+    /// Fits it into a target of this size. `views` are those of its two planes.
+    pub fn draw(
+        &self,
+        gpu: &Gpu,
+        frame: &dyn Decoded,
+        views: &[Option<ID3D11ShaderResourceView>; 2],
+        target: &ID3D11RenderTargetView,
+        size: (u32, u32),
+    ) -> Result<()> {
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        unsafe { frame.texture().GetDesc(&mut desc) };
+        let (w, h) = (frame.size().0 as f32, frame.size().1 as f32);
+        let (tex_w, tex_h) = (desc.Width as f32, desc.Height as f32);
+        let area = fit(frame.size(), size);
+        let constants = [w / tex_w, h / tex_h, 1.0 / tex_w, 1.0 / tex_h, w, h, w / area[2], h / area[3]].map(f32::to_bits);
+        let kind = if frame.full() { &self.full } else { &self.usual };
+        if (area[2], area[3]) == (w, h) {
+            kind.same.draw(gpu, views, constants, target, area);
+            return Ok(());
         }
+        let (rows, view) = self.rows.of(gpu, (area[2] as u32, frame.size().1), kind.between)?;
+        kind.rows.draw(gpu, views, constants, &rows, [0.0, 0.0, area[2], h]);
+        kind.columns.draw(gpu, &[views[0].clone(), views[1].clone(), Some(view)], constants, target, area);
+        Ok(())
     }
 }
 
@@ -471,7 +551,7 @@ struct Window {
     ready: HANDLE,
     target: Option<ID3D11RenderTargetView>,
     size: (u32, u32),
-    pass: Pass,
+    pass: Show,
     text: Text,
     views: HashMap<(usize, u32), [Option<ID3D11ShaderResourceView>; 2]>,
     /// Where the textures of these views come from.
@@ -557,7 +637,7 @@ impl Window {
                 ready,
                 target: None,
                 size: (0, 0),
-                pass: Pass::new(gpu, s!("ps_show"))?,
+                pass: Show::new(gpu)?,
                 text: Text::new(gpu)?,
                 views: HashMap::new(),
                 pool: 0,
@@ -646,14 +726,9 @@ impl Window {
                 Some(gpu.slice_view(&texture, frame.slice(), DXGI_FORMAT_R8G8_UNORM)?),
             ]),
         };
-        let mut desc = D3D11_TEXTURE2D_DESC::default();
-        unsafe { texture.GetDesc(&mut desc) };
-        let (w, h) = frame.size();
-        let (tex_w, tex_h) = (desc.Width as f32, desc.Height as f32);
-        let constants = [w as f32 / tex_w, h as f32 / tex_h, 1.0 / tex_w, 1.0 / tex_h].map(f32::to_bits);
         let target = self.target.as_ref().context("window has no surface")?;
         unsafe { gpu.ctx.ClearRenderTargetView(target, &[0.0, 0.0, 0.0, 1.0]) };
-        self.pass.draw(gpu, views, constants, target, fit((w, h), self.size));
+        self.pass.draw(gpu, frame, views, target, self.size)?;
         self.text.draw(words)?;
         unsafe { self.swap.Present(1, DXGI_PRESENT(0)).ok()? };
         Ok(())
@@ -893,7 +968,7 @@ mod tests {
                     break picture;
                 }
             };
-            peeker.take(&gpu, &picture).unwrap();
+            peeker.take(&gpu, &picture, crate::peek::SMALL).unwrap();
             peeker.fetch(&gpu, true).unwrap().unwrap()
         };
         // Night, and not black.

@@ -2,6 +2,7 @@
 use crate::manner::{Kept, Manner, Thing};
 use anyhow::Result;
 use beam::engine::{App, DISCORD};
+use beam::friends::Asks;
 use beam::net::Net;
 use beam::nudge::Hello;
 use beam::pause::Key;
@@ -58,8 +59,8 @@ pub struct Settings {
     pub visible: bool,
     /// Only through Tailscale or the local network, without any public server.
     pub private: bool,
-    /// Asks about paired friends too, every time, whatever is set for them.
-    pub ask_all: bool,
+    /// Which paired friends need a yes before they get in.
+    pub join: Asks,
     /// Who hears of a private share. By what Tailscale calls them, and without their names.
     pub hello: Hello,
     pub upload: u32,
@@ -125,7 +126,7 @@ impl Default for Settings {
         Self {
             visible: false,
             private: false,
-            ask_all: true,
+            join: Asks::Everyone,
             hello: Hello::Everyone,
             upload: 0,
             usual: Manner::default(),
@@ -212,11 +213,17 @@ impl Settings {
     }
 
     fn write(&self) -> String {
-        let Self { visible, private, ask_all, upload, voice, pause, light, tray, explained, start, tell, hear, relay, .. } = self;
+        let Self { visible, private, upload, voice, pause, light, tray, explained, start, tell, hear, relay, .. } = self;
+        // An older beam asks about everybody if it does not know the word.
+        let ask = match self.join {
+            Asks::Everyone => "true",
+            Asks::Each => "false",
+            Asks::Nobody => "never",
+        };
         let theme = light.map_or("windows", |l| if l { "light" } else { "dark" });
         let voice = VOICES[*voice].0;
         let mut text = format!(
-            "visible {visible}\nprivate {private}\nask {ask_all}\nupload {upload}\nvoice {voice}\npause {pause}\ntheme {theme}\n"
+            "visible {visible}\nprivate {private}\nask {ask}\nupload {upload}\nvoice {voice}\npause {pause}\ntheme {theme}\n"
         );
         text += &format!("tray {tray}\nexplained {explained}\nstart {start}\ntell {tell}\nhear {hear}\n");
         text += &format!("away {}\ngif {}\nchoose {}\nswap {}\n", self.away, self.gif, self.choose, self.swap);
@@ -256,8 +263,14 @@ impl Settings {
         match name {
             "visible" => self.visible = value == "true",
             "private" => self.private = value == "true",
-            // Only a clear no lets anybody in without a question.
-            "ask" => self.ask_all = value != "false",
+            // Only a clear word lets anybody in without a question.
+            "ask" => {
+                self.join = match value {
+                    "false" => Asks::Each,
+                    "never" => Asks::Nobody,
+                    _ => Asks::Everyone,
+                }
+            }
             "hello" => {
                 let mut words = value.split(' ');
                 let is_id = |id: &&str| !id.is_empty() && id.len() < 21 && id.bytes().all(|b| b.is_ascii_digit());
@@ -414,7 +427,7 @@ pub mod tests {
             let settings = Settings {
                 visible: true,
                 private: true,
-                ask_all: voice % 2 == 0,
+                join: [Asks::Everyone, Asks::Each, Asks::Nobody][voice % 3],
                 hello: Hello::Only(["17", "4132091516275892"].iter().take(voice % 3).map(|id| id.to_string()).collect()),
                 upload: 20,
                 usual: Manner { sound: voice % 2 == 0, quality: voice % 4, tune: None },
@@ -470,6 +483,7 @@ pub mod tests {
             "theme pink",
             "private",
             "private 1",
+            "ask maybe",
             "language Klingon",
             "relay http://a.example",
             "relay https://",
