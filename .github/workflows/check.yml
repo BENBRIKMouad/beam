@@ -55,7 +55,7 @@ jobs:
             ~\.cargo\registry\cache
             ~\.cargo\registry\index
             target
-          key: check-${{ matrix.what }}-${{ env.RUST }}-${{ hashFiles('Cargo.lock') }}
+          key: check-${{ matrix.what }}-${{ env.RUST }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
       - if: matrix.what != 'tests'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # The PCs of GitHub have no graphics card and no sound. What needs one is left out by name, and said so.
