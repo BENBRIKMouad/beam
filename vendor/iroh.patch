@@ -1,0 +1,46 @@
+--- a/src/endpoint.rs
++++ b/src/endpoint.rs
+@@ -107,7 +107,7 @@
+         ConnectionClose, ConnectionError, ConnectionStats, Controller, ControllerFactory,
+         ControllerMetrics, CryptoError, DecryptedInitial, Dir, ExportKeyingMaterialError,
+         FrameStats, FrameType, HandshakeTokenKey, HeaderKey, IdleTimeout, IncomingAlpns, Keys,
+-        MtuDiscoveryConfig, OpenBi, OpenUni, PacketKey, PathId, PathStats, QuicConnectError,
++        MtuDiscoveryConfig, OpenBi, OpenUni, PacketKey, PathId, PathStats, PathStatus, QuicConnectError, QuicPath,
+         QuicTransportConfig, QuicTransportConfigBuilder, ReadDatagram, ReadError, ReadExactError,
+         ReadManyDatagrams, ReadToEndError, RecvStream, ResetError, RttEstimator, SendDatagram,
+         SendDatagramError, SendStream, ServerConfig, ServerConfigBuilder, Side, StoppedError,
+--- a/src/endpoint/connection.rs
++++ b/src/endpoint/connection.rs
+@@ -1063,6 +1063,14 @@
+         self.inner.rtt(path_id)
+     }
+ 
++    /// Added for beam: the QUIC path itself, to say which one carries what this side sends, and to ping it.
++    ///
++    /// Selecting another path sets the status of all of them again.
++    #[inline]
++    pub fn quic_path(&self, path_id: PathId) -> Option<noq::Path> {
++        self.inner.path(path_id)
++    }
++
+     /// Returns connection statistics.
+     #[inline]
+     pub fn stats(&self) -> ConnectionStats {
+--- a/src/endpoint/quic.rs
++++ b/src/endpoint/quic.rs
+@@ -25,6 +25,7 @@
+     MtuDiscoveryConfig,   // iroh::endpoint::quic::QuicTransportConfig
+     OpenBi,               // iroh::endpoint::Connection
+     OpenUni,              // iroh::endpoint::Connection
++    Path as QuicPath,     // iroh::endpoint::Connection::quic_path, added for beam
+     PathStats,            // iroh::socket::remote_map::remote_state::PathInfo
+     ReadDatagram,         // iroh::endpoint::Connection
+     ReadError,            // noq::RecvStream
+@@ -57,6 +58,7 @@
+     FrameStats,                       // noq::ConnectionStats
+     FrameType,                        // noq_proto::TransportError
+     IncomingAlpns,                    // iroh::endpoint::DecryptedInitial
++    PathStatus,                       // noq::Path::set_status, added for beam
+     PathId,                           // noq_proto::crypto::PacketKey
+     RttEstimator,                     // noq_proto::congestion::Controller
+     TimeSource,                       // iroh::endpoint::quic::ServerConfig

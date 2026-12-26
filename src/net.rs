@@ -234,8 +234,18 @@ pub fn address_bytes(address: &EndpointAddr) -> Vec<u8> {
 }
 
 const MAX_PLACES: usize = 2048;
+/// How many addresses of one viewer are tried. A PC with many networks has about ten.
+const MOST_TRIED: usize = 16;
 
-pub async fn read_address(stream: &mut RecvStream) -> Result<EndpointAddr> {
+/// Whether the host may be sent to this relay: one of n0's, whichever they have by then, or its `own`.
+fn is_known(relay: &RelayUrl, own: Option<&RelayUrl>) -> bool {
+    let n0 = relay.host_str().is_some_and(|h| h.trim_end_matches('.').ends_with(".relay.n0.iroh.link"));
+    own == Some(relay) || n0 && relay.scheme() == "https" && relay.port().is_none()
+}
+
+/// `own` is the relay that this side uses, if it is not one of n0's. Others are left out, because whoever says this has
+/// not been let in yet, and could send us anywhere. A friend with such a relay is still tried at their addresses.
+pub async fn read_address(stream: &mut RecvStream, own: Option<&RelayUrl>) -> Result<EndpointAddr> {
     let (mut id, mut length) = ([0; 32], [0; 2]);
     stream.read_exact(&mut id).await?;
     stream.read_exact(&mut length).await?;
@@ -245,14 +255,21 @@ pub async fn read_address(stream: &mut RecvStream) -> Result<EndpointAddr> {
     }
     let mut places = vec![0; length];
     stream.read_exact(&mut places).await?;
-    let mut address = EndpointAddr::new(PublicKey::from_bytes(&id)?);
-    for place in std::str::from_utf8(&places)?.split_whitespace() {
-        address = match place.parse() {
-            Ok(ip) => address.with_ip_addr(ip),
-            Err(_) => address.with_relay_url(place.parse()?),
-        };
+    let places = worth_trying(std::str::from_utf8(&places)?, own)?;
+    Ok(EndpointAddr::new(PublicKey::from_bytes(&id)?).with_addrs(places))
+}
+
+fn worth_trying(places: &str, own: Option<&RelayUrl>) -> Result<Vec<TransportAddr>> {
+    let (mut all, mut relay) = (Vec::<SocketAddr>::new(), None);
+    for place in places.split_whitespace() {
+        match place.parse() {
+            Ok(ip) => all.push(ip),
+            Err(_) => relay = Some(place.parse()?).filter(|r| is_known(r, own)).or(relay),
+        }
     }
-    Ok(address)
+    // The public ones first, because this is for friends on the other side of a router.
+    all.sort_by_key(|a| !public(a.ip()));
+    Ok(all.into_iter().take(MOST_TRIED).map(TransportAddr::Ip).chain(relay.map(TransportAddr::Relay)).collect())
 }
 
 /// What the host tells a viewer it accepts.
@@ -283,9 +300,9 @@ impl Welcome {
     }
 }
 
-/// Number, the number it builds on, when it was made, its size, and whether it is a keyframe, AV1, a pause, and one because
-/// nobody is there. Versions before 0.3.0 do not look at the last. And whether it is in full colour, which goes only to
-/// those who said that they can show it.
+/// Number, the number it builds on, when it was made, its size, and whether it is a keyframe, AV1, a pause, one because
+/// nobody is there, and one with full colours. Versions before 0.3.0 do not look at the fourth, and nobody gets the last
+/// before saying `talk::FULL`.
 const HEADER: usize = 21;
 
 pub fn frame_header(packet: &Packet) -> Bytes {
@@ -300,7 +317,7 @@ pub fn frame_header(packet: &Packet) -> Bytes {
             | ((packet.coding == Coding::Av1) as u8) << 1
             | (packet.paused as u8) << 2
             | (packet.away as u8) << 3
-            | (packet.vivid as u8) << 4,
+            | (packet.full as u8) << 4,
     );
     out.into()
 }
@@ -327,7 +344,7 @@ pub async fn read_frame(mut stream: RecvStream, room: Arc<Semaphore>) -> Result<
         key: header[20] & 1 != 0,
         paused: header[20] & 4 != 0,
         away: header[20] & 8 != 0,
-        vivid: header[20] & 16 != 0,
+        full: header[20] & 16 != 0,
         coding: if header[20] & 2 != 0 { Coding::Av1 } else { Coding::Hevc },
         arrived: micros(now()),
         data: data.into(),
@@ -403,6 +420,11 @@ pub async fn direct(connection: &Connection, patience: Duration) -> bool {
     false
 }
 
+/// How many confirmations have come through the relay although another path carries the traffic. See `detour`.
+pub fn came_around(connection: &Connection) -> u64 {
+    connection.paths().iter().filter(|p| p.is_relay() && !p.is_selected()).map(|p| p.stats().frame_rx.path_acks).sum()
+}
+
 /// The path that carries the traffic.
 #[derive(Clone, Debug)]
 pub struct Route {
@@ -452,6 +474,36 @@ mod tests {
         assert_eq!(Welcome::from_bytes(good.to_bytes()).unwrap(), good);
         assert!(Welcome::from_bytes([0xff; Welcome::SIZE]).is_err());
         assert!(Welcome::from_bytes([0; Welcome::SIZE]).is_err());
+    }
+
+    #[test]
+    fn a_viewer_cannot_send_the_host_just_anywhere() {
+        let own: RelayUrl = "https://relay.example.com/".parse().unwrap();
+        // What an honest one says comes through whole.
+        let mut address = EndpointAddr::new(SecretKey::generate().public());
+        for ip in ["203.0.113.7:4000", "192.168.1.5:5000", "100.64.0.2:5000", "[2001:db8::1]:5000"] {
+            address = address.with_ip_addr(ip.parse().unwrap());
+        }
+        for relay in iroh::defaults::prod::default_relay_map().urls::<Vec<_>>().into_iter().chain([own.clone()]) {
+            let said = address_bytes(&address.clone().with_relay_url(relay.clone()));
+            let tried = worth_trying(std::str::from_utf8(&said[34..]).unwrap(), Some(&own)).unwrap();
+            assert_eq!(EndpointAddr::new(address.id).with_addrs(tried), address.clone().with_relay_url(relay));
+        }
+        // Another relay is left out, and the addresses still count.
+        for relay in [
+            own.as_str(),
+            "https://use1-1.relay.n0.iroh.link:8443/",
+            "http://use1-1.relay.n0.iroh.link/",
+            "https://relay.n0.iroh.link.example.com/",
+            "https://192.0.2.1/",
+        ] {
+            let tried = worth_trying(&format!("{relay} 192.0.2.9:1"), None).unwrap();
+            assert_eq!(tried, [TransportAddr::Ip("192.0.2.9:1".parse().unwrap())], "{relay}");
+        }
+        // Of many addresses, those that lead through the internet come first.
+        let near = (0..150).map(|n| format!("10.0.0.{n}:1 "));
+        let tried = worth_trying(&near.chain(["203.0.113.7:4000".into()]).collect::<String>(), None).unwrap();
+        assert_eq!((tried.len(), &tried[0]), (MOST_TRIED, &TransportAddr::Ip("203.0.113.7:4000".parse().unwrap())));
     }
 
     #[tokio::test(flavor = "multi_thread")]

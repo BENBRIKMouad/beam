@@ -1,6 +1,6 @@
 //! Whether the firewall of Windows lets friends come to a private share, and the button for when it does not.
 use super::*;
-use crate::{Asked, Doorway, Gate, Hello, Way};
+use crate::{Asked, Doorway, Gate, Hello, Panel, Room, Way};
 use beam::firewall;
 
 fn doorway(door: Option<&Door>, tailscale: bool) -> Doorway {
@@ -53,9 +53,16 @@ impl App {
     }
 
     pub(super) fn show_doors(&self, doors: HashMap<IpAddr, Door>) {
-        self.doors.replace(doors);
+        let is_shut = |doors: &HashMap<IpAddr, Door>| doors.iter().any(|(ip, door)| *door == Door::Shut && !is_tailscale(ip));
+        let news = is_shut(&doors);
+        let news = !is_shut(&self.doors.replace(doors)) && news;
         if let Some(share) = self.share.borrow().as_ref() {
             self.show_ways(&share.state);
+            // Nobody can come before that is solved, and the way to do it is beside the addresses.
+            let room = self.window.global::<Room>();
+            if news && room.get_panel() == Panel::None {
+                room.set_panel(Panel::Invite);
+            }
         }
         self.show_pair_ways();
         // The choice of who can join says it too.

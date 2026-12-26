@@ -90,12 +90,51 @@ export component Changing inherits Rectangle {
     }
 }
 
+// What is said about the thing under the mouse, or about the one with the keyboard, and where that thing is.
+export global Hint {
+    in-out property <string> text;
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <length> width;
+    in-out property <length> height;
+}
+
+// Shows it above everything else. Belongs into a window once, as the last thing in it.
+export component Hints inherits Rectangle {
+    if Hint.text != "": Rectangle {
+        // Something wide has it beside itself, so that it does not cover what comes next.
+        property <bool> wide: Hint.width > 200px;
+        property <bool> right: Hint.x + Hint.width + 10px + self.width <= root.width - 8px;
+        property <bool> aside: self.wide && (self.right || Hint.x - 10px - self.width >= 8px);
+        width: min(320px, all.preferred-width + 24px);
+        height: said.preferred-height + 16px;
+        x: self.aside ? (self.right ? Hint.x + Hint.width + 10px : Hint.x - 10px - self.width)
+            : clamp(Hint.x + (Hint.width - self.width) / 2, 8px, root.width - self.width - 8px);
+        y: self.aside ? clamp(Hint.y + (Hint.height - self.height) / 2, 8px, root.height - self.height - 8px)
+            : Hint.y - self.height - 8px >= 8px ? Hint.y - self.height - 8px : Hint.y + Hint.height + 8px;
+        border-radius: 8px;
+        background: #f4f4f5;
+        drop-shadow-blur: 16px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: #00000059;
+        // Not at once, because the mouse passes many things on its way.
+        property <float> there: 0;
+        init => { there = 1; }
+        animate there { delay: Theme.still ? 0ms : 350ms; duration: Theme.quick; }
+        opacity: there;
+        all := Silent { visible: false; font-size: Theme.small; text: Hint.text; accessible-role: none; }
+        said := Silent { x: 12px; y: 8px; width: parent.width - 24px; font-size: Theme.small; text: Hint.text; color: #17171a; wrap: word-wrap; accessible-role: none; }
+    }
+}
+
 // Anything that can be clicked: with the mouse, with Enter or Space, and by a screen reader.
 export component Press {
     in property <string> name;
     // Said instead of the name, where it would not be clear on its own: "Watch Anna".
     in property <string> said;
     in property <string> about;
+    // Shown beside it for the mouse and the keyboard, and said by a screen reader too.
+    in property <string> more;
     in property <bool> enabled: true;
     // Enter does nothing where a yes must not happen by accident.
     in property <bool> only-space: false;
@@ -115,9 +154,25 @@ export component Press {
 
     accessible-role: button;
     accessible-label: said != "" ? said : name;
-    accessible-description: about;
+    accessible-description: more == "" || (more == name && said == "") ? about : about == "" ? more : about + " " + more;
     accessible-enabled: enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    property <bool> tells: root.more != "" && (root.hover || root.focused);
+    // It can move while it has the keyboard, because the page follows.
+    property <length> from-left: root.tells ? root.absolute-position.x : 0px;
+    property <length> from-top: root.tells ? root.absolute-position.y : 0px;
+    function tell() {
+        Hint.x = root.absolute-position.x;
+        Hint.y = root.absolute-position.y;
+        Hint.width = root.width;
+        Hint.height = root.height;
+        Hint.text = root.more;
+    }
+    changed tells => { if root.tells { root.tell(); } else if Hint.text == root.more { Hint.text = ""; } }
+    changed more => { if root.tells { root.tell(); } }
+    changed from-left => { if root.tells && Hint.text == root.more { Hint.x = root.from-left; } }
+    changed from-top => { if root.tells && Hint.text == root.more { Hint.y = root.from-top; } }
     forward-focus: scope;
 
     scope := FocusScope {
@@ -126,6 +181,7 @@ export component Press {
         focus-on-tab-navigation: root.stop;
         key-pressed(event) => {
             if event.text == " " || (event.text == Key.Return && !root.only-space) {
+                Hint.text = "";
                 root.clicked();
                 return accept;
             }
@@ -134,7 +190,10 @@ export component Press {
         touch := TouchArea {
             enabled: root.enabled;
             mouse-cursor: root.enabled ? pointer : default;
-            clicked => { root.clicked(); }
+            clicked => {
+                Hint.text = "";
+                root.clicked();
+            }
             double-clicked => { root.double-clicked(); }
         }
     }
@@ -185,8 +244,10 @@ export component Button inherits Press {
 
 export enum Tip { none, above, left }
 
-// The name shows up beside it, because an icon alone leaves people guessing.
+// The name shows up beside it, because an icon alone leaves people guessing. Without a place for it, the window shows it
+// where there is room, see Hints.
 export component IconButton inherits Press {
+    more: root.tip == Tip.none ? root.name : "";
     in property <string> icon;
     in property <Tip> tip: none;
     in property <color> ink: Theme.text;
@@ -217,6 +278,17 @@ export component IconButton inherits Press {
         opacity: there;
         said := Silent { font-size: Theme.small; text: root.name; color: #17171a; accessible-role: none; }
     }
+}
+
+// A small sign behind a name, for what would be too long to stand there all the time.
+export component Info inherits Press {
+    in property <string> title;
+    name: @tr("More about {}", root.title);
+    width: 32px;
+    height: 32px;
+    around: 12px;
+    clicked => { Hint.text = root.more; }
+    Icon { shape: Icons.about; ink: root.hover ? Theme.text : Theme.quiet; size: 16px; }
 }
 
 export component Switch inherits Press {
@@ -294,6 +366,7 @@ export component Field inherits Rectangle {
     in property <string> name;
     in property <string> icon;
     in property <bool> mono: false;
+    in property <bool> enabled: true;
     in property <bool> wrong: false;
     // The keys that lead here, and what the cross behind a text is called. Without a name there is none.
     in property <string> hint;
@@ -348,14 +421,16 @@ export component Field inherits Rectangle {
                 font-family: root.mono ? Theme.mono : Theme.face;
             }
             input := TextInput {
+                enabled: root.enabled;
                 font-size: root.mono ? Theme.small : Theme.body;
                 font-family: root.mono ? Theme.mono : Theme.face;
-                color: Theme.text;
+                color: root.enabled ? Theme.text : Theme.quiet;
                 selection-background-color: Theme.line;
                 selection-foreground-color: Theme.text;
                 vertical-alignment: center;
                 single-line: true;
                 accessible-role: text-input;
+                accessible-enabled: root.enabled;
                 accessible-label: root.name;
                 accessible-placeholder-text: root.placeholder;
             }

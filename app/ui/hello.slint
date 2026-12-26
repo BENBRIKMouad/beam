@@ -1,7 +1,7 @@
 import { Theme } from "theme.slint";
 import { Wish } from "wish.slint";
 import { Icon, Icons } from "icons.slint";
-import { Doorway, Asked, Gate } from "sharing.slint";
+import { Doorway, Asked, Gate } from "gate.slint";
 import { Words, Small, Button, Kind, Field, Row, Either, Face, Along } from "widgets.slint";
 
 export struct Someone {
@@ -30,8 +30,6 @@ export global Hello {
     in property <[Someone]> people;
     in property <int> count;
     in-out property <string> search;
-    // Everything else about the share is shown, which is not needed each time.
-    in-out property <bool> more;
     // The first three, and how they are called for short.
     in property <[Someone]> faces;
     in property <[string]> names;
@@ -180,8 +178,8 @@ export component Crew inherits VerticalLayout {
     spacing: 14px;
     Words { text: @tr("Who can join?"); font-weight: 600; }
     if root.paired && Hello.usable: Small {
-        text: @tr("Your paired friends. They need no code, but each needs an address of their own.")
-            + (root.choice ? " " + @tr("beam does not know yet who all of them are in Tailscale. Until they have joined once, it says hello to:") : "");
+        text: @tr("Paired friends can join without a share code. In Private mode, each friend also needs a network address of their own, which you send them.")
+            + (root.choice ? " " + @tr("Until each friend has connected once, beam sends a small network message to:") : "");
         wrap: word-wrap;
     }
     if root.choice: Either {
@@ -239,9 +237,9 @@ export component Crew inherits VerticalLayout {
     if !root.choice && Hello.usable: Rectangle { vertical-stretch: 1; }
     if !Hello.usable: Middle {
         vertical-stretch: 1;
-        title: Hello.crowd == Crowd.nobody ? @tr("No friends here yet") : Hello.crowd == Crowd.off ? @tr("Tailscale is off") : @tr("Tailscale is not on this PC");
+        title: Hello.crowd == Crowd.nobody ? @tr("No friends here yet") : Hello.crowd == Crowd.off ? @tr("Tailscale is not connected") : @tr("Tailscale is not installed on this PC");
         about: Hello.crowd == Crowd.nobody ? @tr("Private mode finds friends through Tailscale. Share this PC with one there, or just send a code.")
-            : @tr("In private mode, beam needs it to find your friends.");
+            : @tr("To find friends over Tailscale, beam needs Tailscale installed and connected on this PC.");
         HorizontalLayout {
             alignment: center;
             padding-bottom: 10px;
@@ -250,11 +248,11 @@ export component Crew inherits VerticalLayout {
     }
     if !Hello.usable: VerticalLayout {
         spacing: 8px;
-        if Hello.crowd == Crowd.nobody: Button { text: @tr("Invite a friend"); kind: Kind.light; min-height: 44px; clicked => { Hello.invite(); } }
+        if Hello.crowd == Crowd.nobody: Button { text: @tr("Invite a friend to Tailscale"); kind: Kind.light; min-height: 44px; clicked => { Hello.invite(); } }
         if Hello.crowd == Crowd.off: Button { text: @tr("Open Tailscale"); kind: Kind.light; min-height: 44px; clicked => { Hello.open-tailscale(); } }
         if Hello.crowd == Crowd.missing: Button { text: @tr("Get Tailscale"); kind: Kind.light; min-height: 44px; clicked => { Hello.get-tailscale(); } }
-        Button { text: @tr("Share without private mode"); min-height: 44px; clicked => { root.apart(); } }
-        if Hello.near: Button { text: @tr("Share in my own network"); kind: Kind.bare; min-height: 44px; clicked => { root.near(); } }
+        Button { text: @tr("Share without Private mode"); min-height: 44px; clicked => { root.apart(); } }
+        if Hello.near: Button { text: @tr("Share on my local network only"); kind: Kind.bare; min-height: 44px; clicked => { root.near(); } }
     }
 }
 
@@ -262,7 +260,7 @@ export component Crew inherits VerticalLayout {
 export component Hearers inherits VerticalLayout {
     callback reached(length, length);
     spacing: 12px;
-    Small { text: @tr("So that your firewall lets them in, beam says hello to:"); wrap: word-wrap; }
+    Small { text: @tr("So that your firewall lets them in, beam sends a small network message to:"); wrap: word-wrap; }
     HorizontalLayout {
         alignment: start;
         Either {

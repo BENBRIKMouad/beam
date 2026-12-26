@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
-use tokio::sync::{Semaphore, oneshot};
+use tokio::sync::{Semaphore, SemaphorePermit, oneshot};
 use tokio::time::timeout;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -24,8 +24,8 @@ pub enum Answer {
 }
 
 pub struct Guests {
-    /// The code is enough.
-    open: bool,
+    /// The code is enough, until somebody is thrown out.
+    open: AtomicBool,
     /// How many people the code is for.
     most: usize,
     /// After so many a no is for everyone.
@@ -75,7 +75,7 @@ const MOST_QUIET: Duration = Duration::from_secs(48);
 impl Guests {
     /// Lets in everyone who has the code.
     pub fn anyone(most: usize) -> Self {
-        Self { open: true, ..Self::ask(most) }
+        Self { open: true.into(), ..Self::ask(most) }
     }
 
     pub fn ask(most: usize) -> Self {
@@ -89,11 +89,24 @@ impl Guests {
 
     pub fn ask_first(most: usize, patience: Duration) -> Self {
         let (places, turn) = (Semaphore::new(PLACES), Semaphore::new(1));
-        Self { open: false, most, most_refused: MOST_REFUSED, patience, places, turn, list: Default::default(), tell: silent() }
+        let (open, list) = (false.into(), Default::default());
+        Self { open, most, most_refused: MOST_REFUSED, patience, places, turn, list, tell: silent() }
     }
 
     pub fn telling(self, tell: Tell) -> Self {
         Self { tell, ..self }
+    }
+
+    /// Whether everyone who has the code gets in.
+    pub fn is_open(&self) -> bool {
+        self.open.load(Relaxed)
+    }
+
+    /// From now on nobody new gets in without a question. Whoever is in may still come back.
+    pub fn ask_from_now_on(&self) {
+        if self.open.swap(false, Relaxed) {
+            (self.tell)(Event::AsksNow);
+        }
     }
 
     /// What is already decided about someone.
@@ -101,12 +114,17 @@ impl Guests {
         self.settled(&mut self.list.lock().unwrap(), id)
     }
 
+    /// Whether something was decided about them, and not only that everyone gets in.
+    pub fn knows(&self, id: PublicKey) -> bool {
+        self.list.lock().unwrap().welcome.contains(&id)
+    }
+
     fn settled(&self, list: &mut List, id: PublicKey) -> Option<Answer> {
         if list.welcome.contains(&id) {
             Some(Answer::Yes)
         } else if list.welcome.len() >= self.most {
             Some(Answer::Used)
-        } else if self.open {
+        } else if self.is_open() {
             Some(self.let_in(list, id))
         } else if list.refused.contains(&id) || list.refused.len() >= self.most_refused {
             Some(Answer::No)
@@ -123,16 +141,21 @@ impl Guests {
         self.settled(&mut list, id).unwrap_or_else(|| self.let_in(&mut list, id))
     }
 
+    /// A place to wait for an answer. None if too many others do.
+    pub fn place(&self) -> Option<SemaphorePermit<'_>> {
+        self.places.try_acquire().ok()
+    }
+
     /// Asks about someone, unless it is decided already. Others wait for their turn. `gone` ends when the
     /// one who asks has given up. `friend` is their name, if they are paired. `who` is their address and number, and only asked for when their turn has come.
     pub async fn decide(
         &self,
+        _place: SemaphorePermit<'_>,
         id: PublicKey,
         friend: Option<&str>,
         who: impl Future<Output = Result<(Option<IpAddr>, String)>>,
         gone: impl Future<Output = ()>,
     ) -> Answer {
-        let Ok(_place) = self.places.try_acquire() else { return Answer::Busy };
         let shown = AtomicBool::new(false);
         let asked = async {
             let _turn = self.turn.acquire().await.expect("never closed");
@@ -266,7 +289,10 @@ mod tests {
 
     fn ask(guests: &Arc<Guests>, id: PublicKey) -> tokio::task::JoinHandle<Answer> {
         let guests = guests.clone();
-        tokio::spawn(async move { guests.decide(id, None, someone(), pending()).await })
+        tokio::spawn(async move {
+            let Some(place) = guests.place() else { return Answer::Busy };
+            guests.decide(place, id, None, someone(), pending()).await
+        })
     }
 
     #[tokio::test]
@@ -328,11 +354,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn once_somebody_was_thrown_out_the_code_is_not_enough() {
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let heard = told.clone();
+        let tell: Tell = Arc::new(move |event| heard.lock().unwrap().push(event));
+        let guests = Guests::anyone(9).telling(tell.clone());
+        let [early, late] = [0; 2].map(|_| SecretKey::generate().public());
+        assert_eq!(guests.known(early), Some(Answer::Yes));
+        guests.ask_from_now_on();
+        assert_eq!((guests.known(late), guests.known(early)), (None, Some(Answer::Yes)));
+        // That is said once, and only where it is new.
+        guests.ask_from_now_on();
+        Guests::ask(9).telling(tell).ask_from_now_on();
+        assert!(matches!(told.lock().unwrap()[..], [Event::AsksNow]));
+    }
+
     #[tokio::test]
     async fn a_question_goes_away_with_the_one_who_asked() {
         let guests = Guests::ask(4);
         let gone = tokio::time::sleep(Duration::from_millis(50));
-        assert_eq!(guests.decide(SecretKey::generate().public(), None, someone(), gone).await, Answer::Silence);
+        let place = guests.place().unwrap();
+        assert_eq!(guests.decide(place, SecretKey::generate().public(), None, someone(), gone).await, Answer::Silence);
         assert!(!asking(&guests));
     }
 

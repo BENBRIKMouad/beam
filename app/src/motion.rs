@@ -58,11 +58,25 @@ impl Motion {
     where
         for<'a> Theme<'a>: Global<'a, T>,
     {
+        self.allow_and(window, light, calm, |_| {});
+    }
+
+    /// The same, and `also` hears of everything that happens to the window: Slint tells only one place of it.
+    pub fn allow_and<T: ComponentHandle + 'static>(
+        self,
+        window: &T,
+        light: &Light,
+        calm: impl Fn(&T) -> bool + 'static,
+        also: impl Fn(&WindowEvent) + 'static,
+    ) where
+        for<'a> Theme<'a>: Global<'a, T>,
+    {
         let calm = Rc::new(calm);
         let weak = window.as_weak();
         dress(window, light.get());
         let light = light.clone();
         window.window().on_winit_window_event(move |_, event| {
+            also(event);
             if let (WindowEvent::ThemeChanged(_), None, Some(window)) = (event, light.get(), weak.upgrade()) {
                 window.global::<Theme>().set_dark(!windows_is_light());
             }
@@ -101,7 +115,8 @@ where
     }
     let seen = Rc::new(RefCell::new(Seen::default()));
     let (noting, weak) = (seen.clone(), window.as_weak());
-    window.window().set_rendering_notifier(move |state, _| {
+    let mut room_moves = false;
+    crate::stage::note(Box::new(move |state, moves| {
         let mut seen = noting.borrow_mut();
         match state {
             RenderingState::BeforeRendering => {
@@ -111,20 +126,24 @@ where
                 }
                 seen.started = Some(now);
                 seen.drawn += 1;
+                room_moves = moves;
             }
             RenderingState::AfterRendering => {
                 let started = seen.started;
                 seen.work.extend(started.map(|s| s.elapsed().as_secs_f64() * 1000.0));
-                seen.before = started.filter(|_| weak.upgrade().is_some_and(|w| w.window().has_active_animations()));
+                seen.before =
+                    started.filter(|_| room_moves || weak.upgrade().is_some_and(|w| w.window().has_active_animations()));
             }
             _ => {}
         }
-    })?;
+    }));
     window.show()?;
     Motion::Always.tell(window);
     window.global::<Theme>().set_still(false);
-    let (timer, mut turn) = (Timer::default(), 0);
+    let (timer, mut turn, weak) = (Timer::default(), 0, window.as_weak());
     timer.start(TimerMode::Repeated, Duration::from_millis(300), move || {
+        // Slint has looked at Windows again since then.
+        weak.upgrade().inspect(|w| Motion::Always.tell(w));
         if turn == acts {
             _ = slint::quit_event_loop();
         } else {

@@ -43,7 +43,7 @@ export global Wish {
     in property <image> gif;
     in property <string> gif-note;
     callback choose-gif;
-    callback usual-gif;
+    callback use-gif(bool);
     // Which of these.
     in-out property <int> voice;
     in property <[string]> voices: ["Discord"];
@@ -66,8 +66,8 @@ export global Wish {
     // What was wrong with those that were pressed, and for which they were meant.
     in property <string> keys-note;
     in property <Keys> keys-noted;
-    // Asks about paired friends too, whatever their page says.
-    in-out property <bool> ask-all: true;
+    // Which paired friends need a yes: all of them, as the page of each says, or none of them.
+    in-out property <int> join;
     // Some paired friends get in without a question now.
     in property <bool> free;
     // Friends hear when we share, and we hear when they do.
@@ -75,7 +75,7 @@ export global Wish {
     in-out property <bool> hear;
     // Friends can ask to see this screen, and we can ask them.
     in-out property <bool> asks;
-    // How questions from friends come: in the corner of the screen, with a sound, and also over full-screen games.
+    // How questions come: as a pop-up in the corner of the screen, with a sound, and also over full-screen games.
     in-out property <bool> corner: true;
     in-out property <bool> corner-sound;
     in-out property <bool> corner-games: true;
@@ -92,6 +92,8 @@ export global Wish {
     in-out property <string> relay;
     in property <string> relay-used;
     in property <bool> relay-wrong;
+    // The one that is used was typed just now, and is written down.
+    in property <bool> relay-saved;
     in-out property <bool> updates;
     in property <Version> version;
     in property <string> here: "0.0.0";

@@ -1,8 +1,9 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { Words, Silent, Small, Title, IconButton, Button, Switch, Field, Kind, Tip, Press, Cover, Along, Slider } from "widgets.slint";
+import { Words, Silent, Small, Title, IconButton, Button, Switch, Field, Kind, Tip, Press, Cover, Along, Slider, Info } from "widgets.slint";
 import { Wish, Remembered, Keys, Site, Version, Stage, Broke } from "wish.slint";
 import { Index, Entry, Hits } from "index.slint";
+import { Next } from "choices.slint";
 import { Board, Sound } from "board.slint";
 
 export { Wish, Remembered, Keys, Site, Version, Stage, Broke }
@@ -17,6 +18,10 @@ export component Told inherits VerticalLayout {
     in property <string> name;
     in property <string> about;
     in property <string> warning;
+    // What stands behind the sign beside the name.
+    in property <string> more;
+    // It does not count now.
+    in property <bool> dim;
     horizontal-stretch: 1;
     spacing: 4px;
     Rectangle {
@@ -29,10 +34,13 @@ export component Told inherits VerticalLayout {
             hit := Silent { visible: false; text: mark.hit; font-weight: 600; accessible-role: none; }
         }
         HorizontalLayout {
-            title := Words { text: root.name; font-weight: 600; wrap: word-wrap; }
+            spacing: 4px;
+            title := Words { text: root.name; font-weight: 600; wrap: word-wrap; color: root.dim ? Theme.quiet : Theme.text; horizontal-stretch: root.more == "" ? 1 : 0; }
+            if root.more != "": VerticalLayout { alignment: start; Info { title: root.name; more: root.more; } }
+            if root.more != "": Rectangle { horizontal-stretch: 1; }
         }
     }
-    Small { text: root.about; wrap: word-wrap; }
+    if root.about != "": Small { text: root.about; wrap: word-wrap; }
     if root.warning != "": Small { text: root.warning; color: Theme.text; wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
 }
 
@@ -40,6 +48,7 @@ export component OnOff inherits Card {
     in property <string> name;
     in property <string> about;
     in property <string> warning;
+    in property <string> more;
     in-out property <bool> on <=> switch.on;
     // The keyboard comes here.
     in property <bool> wanted;
@@ -55,7 +64,7 @@ export component OnOff inherits Card {
     HorizontalLayout {
         padding: 20px;
         spacing: 32px;
-        Told { name: root.name; about: root.about; warning: root.warning; }
+        Told { name: root.name; about: root.about; warning: root.warning; more: root.more; }
         VerticalLayout {
             alignment: center;
             switch := Switch { name: root.name; about: root.about; }
@@ -124,104 +133,200 @@ component Look inherits Rectangle {
 }
 
 // One of several. Tab gets to the one that is on, and the arrows go from one to the next.
-component OneOf inherits Card {
-    in property <Entry> entry;
+component Choices inherits Rectangle {
+    in property <string> name;
     in property <[string]> all;
-    in-out property <int> chosen;
+    in property <int> chosen;
     in property <length> least: 120px;
     in property <bool> wanted;
     // They are pictures of the two looks instead of buttons.
     in property <bool> looks;
-    callback picked;
+    callback picked(int);
     callback reached;
-    // Along with one switch, which has a name of its own.
-    in property <string> switch-name;
-    in-out property <bool> on;
-    callback switched;
-    property <int> across: looks ? 3 : max(1, min(root.all.length, floor((area.width + 8px) / (root.least + 8px))));
+    property <int> across: looks ? 3 : max(1, min(root.all.length, floor((root.width + 8px) / (root.least + 8px))));
     property <length> pitch: looks ? 110px : 44px;
     property <bool> moved;
-    function pick(i: int) {
-        root.chosen = i;
-        root.picked();
+    function go(i: int) {
+        root.moved = true;
+        root.picked(mod(i, root.all.length));
     }
+    height: ceil(root.all.length / root.across) * root.pitch - 8px;
+    accessible-role: radio-group;
+    accessible-label: root.name;
+    FocusScope {
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.RightArrow || event.text == Key.DownArrow {
+                root.go(root.chosen + 1);
+                return accept;
+            }
+            if event.text == Key.LeftArrow || event.text == Key.UpArrow {
+                root.go(root.chosen + root.all.length - 1);
+                return accept;
+            }
+            reject
+        }
+        for name[i] in root.all: one := Press {
+            property <bool> on: root.chosen == i;
+            property <bool> called: self.on && (root.moved || root.wanted);
+            changed called => {
+                if self.called {
+                    self.focus();
+                    root.moved = false;
+                }
+            }
+            x: mod(i, root.across) * (root.width + 8px) / root.across;
+            y: floor(i / root.across) * root.pitch;
+            width: (root.width + 8px) / root.across - 8px;
+            height: root.pitch - 8px;
+            name: name;
+            said: root.name + ": " + name;
+            stop: self.on;
+            accessible-role: radio-button;
+            accessible-checkable: true;
+            accessible-checked: self.on;
+            reached => { root.reached(); }
+            clicked => { root.picked(i); }
+            if !root.looks: Rectangle {
+                transform-scale-x: one.give * 100%;
+                transform-scale-y: one.give * 100%;
+                border-radius: Theme.round;
+                background: one.on ? Theme.text : one.hover ? Theme.line : Theme.high;
+                animate background { duration: Theme.quick; }
+                Silent {
+                    width: parent.width - 4px;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                    text: name;
+                    font-size: Theme.small;
+                    font-weight: one.on ? 600 : 400;
+                    color: one.on ? Theme.ground : Theme.text;
+                    accessible-role: none;
+                }
+            }
+            if root.looks: Look { name: name; on: one.on; hover: one.hover; night: i < 2; day: i != 1; }
+        }
+    }
+}
+
+export component OneOf inherits Card {
+    in property <Entry> entry;
+    in property <[string]> all;
+    in property <int> chosen;
+    in property <length> least: 120px;
+    in property <bool> wanted;
+    in property <bool> looks;
+    // What the one that is chosen means.
+    in property <string> note;
+    in property <string> more;
+    callback picked(int);
+    callback reached;
     VerticalLayout {
         padding: 20px;
         spacing: 14px;
-        Told { name: root.entry.name; about: root.entry.about; }
-        if root.switch-name != "": HorizontalLayout {
-            Small { text: root.switch-name; color: Theme.text; horizontal-stretch: 1; }
-            Switch {
-                name: root.switch-name;
-                said: root.entry.name + ": " + root.switch-name;
-                on <=> root.on;
-                changed on => { root.switched(); }
+        Told { name: root.entry.name; about: root.entry.about; more: root.more; }
+        Choices {
+            name: root.entry.name;
+            all: root.all;
+            chosen: root.chosen;
+            least: root.least;
+            wanted: root.wanted;
+            looks: root.looks;
+            picked(i) => { root.picked(i); }
+            reached => { root.reached(); }
+        }
+        if root.note != "": Small { text: root.note; wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
+    }
+}
+
+// What a part of a card is about, above its choices.
+component Part inherits Small {
+    color: Theme.text;
+    font-weight: 600;
+}
+
+// A switch among other things on one card. The whole line is for the mouse.
+component Line inherits Rectangle {
+    in property <string> name;
+    in property <string> about;
+    in property <string> warning;
+    in property <string> more;
+    in property <string> card;
+    in property <bool> on;
+    in property <bool> wanted;
+    callback turned(bool);
+    callback reached;
+    changed wanted => { if root.wanted { switch.focus(); } }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.turned(!root.on); }
+    }
+    HorizontalLayout {
+        spacing: 32px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 4px;
+                Part { text: root.name; }
+                if root.more != "": VerticalLayout { alignment: center; Info { title: root.name; more: root.more; } }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if root.about != "": Small { text: root.about; wrap: word-wrap; }
+            if root.warning != "": Small { text: root.warning; color: Theme.text; wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
+        }
+        VerticalLayout {
+            alignment: center;
+            switch := Switch {
+                name: root.name;
+                said: root.card + ": " + root.name;
+                about: root.about;
+                led: true;
+                on: root.on;
+                wanted(on) => { root.turned(on); }
                 reached => { root.reached(); }
             }
         }
-        area := Rectangle {
-            height: ceil(root.all.length / root.across) * root.pitch - 8px;
-            accessible-role: radio-group;
-            accessible-label: root.entry.name;
-            FocusScope {
-                focus-on-tab-navigation: false;
-                focus-on-click: false;
-                key-pressed(event) => {
-                    if event.text == Key.RightArrow || event.text == Key.DownArrow {
-                        root.moved = true;
-                        root.pick(mod(root.chosen + 1, root.all.length));
-                        return accept;
-                    }
-                    if event.text == Key.LeftArrow || event.text == Key.UpArrow {
-                        root.moved = true;
-                        root.pick(mod(root.chosen + root.all.length - 1, root.all.length));
-                        return accept;
-                    }
-                    reject
-                }
-                for name[i] in root.all: one := Press {
-                    property <bool> on: root.chosen == i;
-                    property <bool> called: self.on && (root.moved || root.wanted);
-                    changed called => {
-                        if self.called {
-                            self.focus();
-                            root.moved = false;
-                        }
-                    }
-                    x: mod(i, root.across) * (area.width + 8px) / root.across;
-                    y: floor(i / root.across) * root.pitch;
-                    width: (area.width + 8px) / root.across - 8px;
-                    height: root.pitch - 8px;
-                    name: name;
-                    said: root.entry.name + ": " + name;
-                    stop: self.on;
-                    accessible-role: radio-button;
-                    accessible-checkable: true;
-                    accessible-checked: self.on;
-                    reached => { root.reached(); }
-                    clicked => { root.pick(i); }
-                    if !root.looks: Rectangle {
-                        transform-scale-x: one.give * 100%;
-                        transform-scale-y: one.give * 100%;
-                        border-radius: Theme.round;
-                        background: one.on ? Theme.text : one.hover ? Theme.line : Theme.high;
-                        animate background { duration: Theme.quick; }
-                        Silent {
-                            width: parent.width - 4px;
-                            horizontal-alignment: center;
-                            overflow: elide;
-                            text: name;
-                            font-size: Theme.small;
-                            font-weight: one.on ? 600 : 400;
-                            color: one.on ? Theme.ground : Theme.text;
-                            accessible-role: none;
-                        }
-                    }
-                    if root.looks: Look { name: name; on: one.on; hover: one.hover; night: i < 2; day: i != 1; }
-                }
+    }
+}
+
+// A box to tick, one of several that can all be on.
+component Tick inherits Press {
+    in property <bool> on;
+    in property <string> warning;
+    accessible-role: checkbox;
+    accessible-checkable: true;
+    accessible-checked: on;
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            alignment: start;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: 5px;
+                border-width: root.on ? 0px : 1.5px;
+                border-color: root.hover ? Theme.text : Theme.quiet;
+                background: root.on ? Theme.text : transparent;
+                animate background, border-color { duration: Theme.quick; }
+                Icon { shape: Icons.check; ink: Theme.ground; size: 16px; visible: root.on; }
             }
         }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Silent { text: root.name; font-size: Theme.small; font-weight: 600; accessible-role: none; }
+            Silent { text: root.about; font-size: Theme.small; color: Theme.quiet; wrap: word-wrap; accessible-role: none; }
+            if root.warning != "": Small { text: root.warning; color: Theme.text; wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
+        }
     }
+}
+
+component Rule inherits Rectangle {
+    height: 1px;
+    background: Theme.line;
 }
 
 component Heading inherits Words {
@@ -243,94 +348,222 @@ component Cap inherits Rectangle {
 }
 
 // A shortcut, and a way to change it.
-component Shortcut inherits Card {
-    in property <Entry> entry;
+component Shortcut inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> about;
     in property <string> keys;
     in property <Keys> which;
     in property <bool> removable;
     in property <bool> wanted;
     property <bool> listening: Wish.listening == root.which;
+    property <string> warning: Wish.keys-noted == root.which && Wish.keys-note != "" ? Wish.keys-note
+        : root.listening ? @tr("Press the new keys now: two of Ctrl, Alt and Shift with a letter, a digit or an F key.") : "";
     changed wanted => { if root.wanted { change.focus(); } }
     callback reached;
-    HorizontalLayout {
-        padding: 20px;
-        spacing: 24px;
-        Told {
-            name: root.entry.name;
-            about: root.entry.about;
-            warning: Wish.keys-noted == root.which && Wish.keys-note != "" ? Wish.keys-note
-                : root.listening ? @tr("Press the new keys now: two of Ctrl, Alt and Shift with a letter, a digit or an F key.") : "";
-        }
-        VerticalLayout {
-            alignment: center;
-            HorizontalLayout {
+    padding-top: 14px;
+    padding-bottom: 14px;
+    spacing: 24px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 2px;
+        Part { text: root.name; }
+        Small { text: root.about; wrap: word-wrap; }
+        if root.warning != "": Small { text: root.warning; color: Theme.text; wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
+    }
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: end;
+            if !root.listening: HorizontalLayout {
                 spacing: 4px;
-                if !root.listening: HorizontalLayout {
-                    spacing: 4px;
-                    padding-top: 4px;
-                    padding-bottom: 4px;
-                    padding-right: 8px;
-                    accessible-role: text;
-                    accessible-label: root.keys;
-                    for key in Index.caps(root.keys): Cap { key: key; }
-                }
-                change := Button {
-                    text: root.listening ? @tr("Cancel") : root.keys == "" ? @tr("Set keys") : @tr("Change");
-                    said: root.listening ? @tr("Keep it: {}", root.entry.name) : @tr("Change: {}", root.entry.name);
-                    about: root.keys;
-                    clicked => { Wish.listen(root.which); }
+                padding-top: 4px;
+                padding-bottom: 4px;
+                padding-right: 8px;
+                accessible-role: text;
+                accessible-label: root.keys;
+                for key in Index.caps(root.keys): Cap { key: key; }
+            }
+            change := Button {
+                text: root.listening ? @tr("Cancel") : root.keys == "" ? @tr("Set keys") : @tr("Change");
+                said: root.listening ? @tr("Keep it: {}", root.name) : @tr("Change: {}", root.name);
+                about: root.keys;
+                clicked => { Wish.listen(root.which); }
+                reached => { root.reached(); }
+            }
+            if root.removable && root.keys != "" && !root.listening: IconButton {
+                width: 36px;
+                height: 36px;
+                icon: Icons.cross;
+                ink: Theme.quiet;
+                tip: Tip.above;
+                room: self.width;
+                name: @tr("No keys");
+                said: @tr("No keys: {}", root.name);
+                clicked => { Wish.without(root.which); }
+                reached => { root.reached(); }
+            }
+        }
+    }
+}
+
+// All of them.
+component Shortcuts inherits Card {
+    in property <bool> wanted;
+    callback reached;
+    VerticalLayout {
+        padding: 20px;
+        padding-bottom: 6px;
+        Told { name: Index.keys.name; about: Index.keys.about; }
+        Rectangle { height: 8px; }
+        Shortcut { name: @tr("Pause"); about: @tr("While you share. Viewers see a GIF and hear nothing until you press it again."); keys: Wish.pause; which: Keys.pause; wanted: root.wanted; reached => { root.reached(); } }
+        Rule {}
+        Shortcut { name: @tr("Swap"); about: @tr("While you share two things. Friends who picked for themselves stay."); keys: Wish.swap; which: Keys.swap; reached => { root.reached(); } }
+        Rule {}
+        Shortcut { name: @tr("Open beam"); about: @tr("Brings this window to the front."); keys: Wish.open; which: Keys.open; removable: true; reached => { root.reached(); } }
+        Rule {}
+        Shortcut { name: @tr("Mute what I watch"); about: @tr("Press it again to hear them."); keys: Wish.mute; which: Keys.mute; removable: true; reached => { root.reached(); } }
+    }
+}
+
+// When a share pauses by itself, and the GIF that friends see in any pause.
+component Rest inherits Card {
+    in property <bool> wanted;
+    callback reached;
+    VerticalLayout {
+        padding: 20px;
+        spacing: 16px;
+        Told { name: Index.rest.name; about: Index.rest.about; }
+        Line {
+            card: Index.rest.name;
+            more: @tr("If you return within one hour, sharing resumes automatically. After one hour, select Go on to continue.");
+            name: @tr("Pause sharing when this PC is locked");
+            about: @tr("Sharing also pauses when this PC sleeps or another person signs in to Windows. A pause you started manually stays paused.");
+            warning: Wish.away ? "" : @tr("Viewers keep hearing your PC while it is locked, and may still see it.");
+            on: Wish.away;
+            turned(on) => {
+                Wish.away = on;
+                Wish.chosen();
+            }
+            wanted: root.wanted;
+            reached => { root.reached(); }
+        }
+        Rule {}
+        HorizontalLayout {
+            spacing: 24px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: start;
+                spacing: 10px;
+                Part { text: @tr("What viewers see during a pause"); }
+                Choices {
+                    name: @tr("What viewers see during a pause");
+                    least: 150px;
+                    all: [@tr("The GIF from beam"), @tr("My own GIF")];
+                    chosen: Wish.own-gif ? 1 : 0;
+                    picked(i) => { Wish.use-gif(i == 1); }
                     reached => { root.reached(); }
                 }
-                if root.removable && root.keys != "" && !root.listening: IconButton {
-                    width: 36px;
-                    height: 36px;
-                    icon: Icons.cross;
-                    ink: Theme.quiet;
-                    tip: Tip.above;
-                    room: self.width;
-                    name: @tr("Remove");
-                    said: @tr("Remove: {}", root.entry.name);
-                    clicked => { Wish.without(root.which); }
-                    reached => { root.reached(); }
+                if Wish.gif-note != "": Small { text: Wish.gif-note; color: Theme.text; wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
+                if Wish.own-gif: HorizontalLayout {
+                    alignment: start;
+                    Button { text: @tr("Choose another GIF"); clicked => { Wish.choose-gif(); } reached => { root.reached(); } }
+                }
+            }
+            VerticalLayout {
+                alignment: start;
+                Rectangle {
+                    width: 160px;
+                    height: 90px;
+                    border-radius: Theme.round;
+                    clip: true;
+                    background: #000000;
+                    Image { source: Wish.gif; width: 100%; height: 100%; image-fit: contain; accessible-role: none; }
                 }
             }
         }
     }
 }
 
-// The GIF for a pause, and a way to another one.
-component Interval inherits Card {
+// Who hears of a share: friends of ours, and we of theirs.
+component Alerts inherits Card {
+    in property <bool> wanted;
+    // Why nobody hears of it now.
+    in property <string> unheard;
+    callback reached;
+    changed wanted => { if root.wanted { first.focus(); } }
+    VerticalLayout {
+        padding: 20px;
+        spacing: 16px;
+        Told { name: Index.alerts.name; about: Index.alerts.about; more: @tr("A Windows alert is sent only when the sender enables outgoing alerts and the recipient enables incoming alerts."); warning: root.unheard; }
+        first := Tick {
+            name: @tr("Notify friends that I'm sharing");
+            about: @tr("Applies to shares set to My paired friends, and only friends who enabled sharing alerts. They are told that you are sharing, not what you are showing. Applies to new shares.");
+            on: Wish.tell;
+            clicked => {
+                Wish.tell = !Wish.tell;
+                Wish.chosen();
+            }
+            reached => { root.reached(); }
+        }
+        Tick {
+            name: @tr("Notify me when a friend shares");
+            about: @tr("You receive alerts only from paired friends who enabled \"Notify friends that I'm sharing\". While beam is running, your paired friends can reach this PC. The public servers that connect you can see this PC's IP address, but not your name or friend list.");
+            warning: root.unheard == "" && Wish.silent ? @tr("Windows is set to show no notifications on this PC, so only the green dot in beam tells you.") : "";
+            on: Wish.hear;
+            clicked => {
+                Wish.hear = !Wish.hear;
+                Wish.chosen();
+            }
+            reached => { root.reached(); }
+        }
+    }
+}
+
+// How questions come.
+component Notify inherits Card {
     in property <bool> wanted;
     callback reached;
-    changed wanted => { if root.wanted { choose.focus(); } }
-    HorizontalLayout {
+    VerticalLayout {
         padding: 20px;
-        spacing: 24px;
+        spacing: 16px;
+        Told { name: Index.notify.name; about: Index.notify.about; more: @tr("This controls beam's corner pop-ups. Windows notifications are controlled separately by Windows."); }
         VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: 14px;
-            Told { name: Index.gif.name; about: Index.gif.about; warning: Wish.gif-note; }
-            HorizontalLayout {
-                alignment: start;
-                spacing: 8px;
-                choose := Button {
-                    text: Wish.own-gif ? @tr("Choose another GIF") : @tr("Choose my own GIF");
-                    clicked => { Wish.choose-gif(); }
-                    reached => { root.reached(); }
+            spacing: 10px;
+            Part { text: @tr("Pop-ups"); }
+            Choices {
+                name: @tr("Pop-ups");
+                least: 180px;
+                all: [@tr("Always"), @tr("Not during full-screen games"), @tr("Never")];
+                chosen: !Wish.corner ? 2 : Wish.corner-games ? 0 : 1;
+                picked(i) => {
+                    Wish.corner = i != 2;
+                    Wish.corner-games = i == 0;
+                    Wish.chosen();
                 }
-                if Wish.own-gif: Button { text: @tr("Use the one from beam"); clicked => { Wish.usual-gif(); } reached => { root.reached(); } }
+                wanted: root.wanted;
+                reached => { root.reached(); }
+            }
+            Small {
+                wrap: word-wrap;
+                accessible-live-region: AccessibleLiveness.polite;
+                text: !Wish.corner ? @tr("Requests stay in beam until you open them.")
+                    : Wish.corner-games ? @tr("A small beam pop-up appears in the corner while you play. The game keeps control of the mouse and keyboard, though some games may still cover the pop-up.")
+                    : @tr("The pop-up appears after you leave the full-screen game. The request stays in beam until then.");
             }
         }
-        VerticalLayout {
-            alignment: start;
-            Rectangle {
-                width: 160px;
-                height: 90px;
-                border-radius: Theme.round;
-                clip: true;
-                background: #000000;
-                Image { source: Wish.gif; width: 100%; height: 100%; image-fit: contain; accessible-role: none; }
+        Rule {}
+        Line {
+            card: Index.notify.name;
+            name: @tr("Play a sound");
+            about: @tr("The notification sound plays on this PC only. Viewers do not hear it.");
+            on: Wish.corner-sound;
+            turned(on) => {
+                Wish.corner-sound = on;
+                Wish.chosen();
             }
+            reached => { root.reached(); }
         }
     }
 }
@@ -395,11 +628,11 @@ component Kept inherits Rectangle {
             }
             if root.sound.note == "" && !root.theirs: VerticalLayout {
                 alignment: center;
-                IconButton { width: 36px; height: 36px; icon: Icons.bin; ink: Theme.quiet; tip: Tip.above; room: self.width; name: @tr("Throw away"); said: @tr("Throw {} away", root.sound.name); clicked => { Board.throw-away(root.sound.id); } reached => { root.reached(); } }
+                IconButton { width: 36px; height: 36px; icon: Icons.bin; ink: Theme.quiet; tip: Tip.above; room: self.width; name: @tr("Delete"); said: @tr("Delete {}", root.sound.name); clicked => { Board.throw-away(root.sound.id); } reached => { root.reached(); } }
             }
             if root.sound.note == "" && root.theirs: VerticalLayout {
                 alignment: center;
-                Button { text: @tr("Take back"); said: @tr("Take the yes for {} back", root.sound.name); clicked => { Board.throw-away(root.sound.id); } reached => { root.reached(); } }
+                Button { text: @tr("Remove sound"); said: @tr("Remove the sound {}", root.sound.name); clicked => { Board.throw-away(root.sound.id); } reached => { root.reached(); } }
             }
         }
         if root.noted: Small {
@@ -447,29 +680,68 @@ component Shelf inherits Card {
     }
 }
 
-// The programs that beam knows something about, below the switch for that.
+// What a share starts with, and the programs that beam knows something about.
 component Memory inherits Card {
     in property <bool> wanted;
     callback reached;
     // Forgetting all of them takes a second click.
     property <bool> sure;
     property <int> left: Wish.known.length;
-    background: Theme.raised;
     VerticalLayout {
-        OnOff {
-            name: Index.remember.name;
-            about: Index.remember.about;
-            on <=> Wish.remember;
-            changed on => { Wish.chosen(); }
-            wanted: root.wanted;
-            reached => { root.reached(); }
+        VerticalLayout {
+            padding: 20px;
+            spacing: 16px;
+            Told { name: Index.manner.name; about: Index.manner.about; }
+            Line {
+                card: Index.manner.name;
+                name: @tr("Share audio");
+                on: Wish.usual-sound;
+                turned(on) => {
+                    Wish.usual-sound = on;
+                    Wish.chosen();
+                }
+                wanted: root.wanted;
+                reached => { root.reached(); }
+            }
+            VerticalLayout {
+                spacing: 10px;
+                Part { text: @tr("Picture quality"); }
+                Choices {
+                    name: @tr("Picture quality");
+                    least: 128px;
+                    all: [@tr("Automatic"), @tr("Save upload"), @tr("Best motion"), @tr("Sharpest text")];
+                    chosen: Wish.usual-quality;
+                    picked(i) => {
+                        Wish.usual-quality = i;
+                        Wish.chosen();
+                    }
+                    reached => { root.reached(); }
+                }
+                Small { text: Next.about(Wish.usual-quality); wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
+            }
+            VerticalLayout {
+                spacing: 10px;
+                Part { text: @tr("When I share a program again"); }
+                Choices {
+                    name: @tr("When I share a program again");
+                    least: 150px;
+                    all: [@tr("Use my last choice"), @tr("Use my usual")];
+                    chosen: Wish.remember ? 0 : 1;
+                    picked(i) => {
+                        Wish.remember = i == 0;
+                        Wish.chosen();
+                    }
+                    reached => { root.reached(); }
+                }
+                Small { wrap: word-wrap; text: @tr("beam keeps only the name of the program, never what its windows are called, and only on this PC. It never remembers who may join."); }
+            }
         }
         VerticalLayout {
             padding-left: 20px;
             padding-right: 20px;
             padding-bottom: 12px;
             Rectangle { height: 1px; background: Theme.line; }
-            if !Wish.remember && Wish.known.length > 0: Small { height: 44px; text: @tr("Not used while this is off, and nothing new is added."); }
+            if !Wish.remember && Wish.known.length > 0: Small { height: 44px; text: @tr("Not used now, and nothing new is added."); }
             if Wish.known.length == 0: Small {
                 min-height: 56px;
                 wrap: word-wrap;
@@ -579,7 +851,7 @@ export component Settings inherits Rectangle {
     property <Hits> found: Index.find(Index.all, Wish.search);
     // Where the keyboard goes from the search.
     property <int> wanted: -1;
-    property <string> unheard: Wish.private ? @tr("Not while private mode is on, because it takes public servers to find each other.") : "";
+    property <string> unheard: Wish.private ? @tr("Not while Private mode is on, because it takes public servers to find each other.") : "";
     property <[string]> limits: [@tr("No limit"), @tr("3 Mbps"), @tr("5 Mbps"), @tr("10 Mbps"), @tr("20 Mbps"), @tr("40 Mbps"), @tr("80 Mbps")];
 
     function show(y: length, height: length) { list.content-y = Theme.seen(list.content-y, list.height, y, height); }
@@ -647,7 +919,7 @@ export component Settings inherits Rectangle {
                     HorizontalLayout {
                         height: 40px;
                         spacing: 4px;
-                        IconButton { icon: Icons.back; name: @tr("Back"); clicked => { root.back(); } }
+                        IconButton { icon: Icons.back; name: @tr("Go back"); clicked => { root.back(); } }
                         Title { text: @tr("Settings"); horizontal-stretch: 1; }
                     }
                     search := Field {
@@ -768,8 +1040,11 @@ export component Settings inherits Rectangle {
                                     entry: Index.theme;
                                     looks: true;
                                     all: [@tr("As Windows"), @tr("Dark"), @tr("Light")];
-                                    chosen <=> Wish.theme;
-                                    picked => { Wish.chosen(); }
+                                    chosen: Wish.theme;
+                                    picked(i) => {
+                                        Wish.theme = i;
+                                        Wish.chosen();
+                                    }
                                     wanted: root.wanted == self.entry.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
@@ -777,8 +1052,11 @@ export component Settings inherits Rectangle {
                                     entry: Index.language;
                                     least: 104px;
                                     all: Wish.languages;
-                                    chosen <=> Wish.language;
-                                    picked => { Wish.chosen(); }
+                                    chosen: Wish.language;
+                                    picked(i) => {
+                                        Wish.language = i;
+                                        Wish.chosen();
+                                    }
                                     wanted: root.wanted == self.entry.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
@@ -790,86 +1068,81 @@ export component Settings inherits Rectangle {
                                     wanted: root.wanted == Index.start.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
-                                if root.has(Index.tray): OnOff {
-                                    name: Index.tray.name;
-                                    about: Index.tray.about;
-                                    on <=> Wish.tray;
-                                    changed on => { Wish.chosen(); }
-                                    wanted: root.wanted == Index.tray.n;
+                                if root.has(Index.close): OneOf {
+                                    entry: Index.close;
+                                    more: @tr("Quit beam ends any share that is running. Keep beam running to leave it available from the notification area.");
+                                    least: 150px;
+                                    all: [@tr("Keep beam running"), @tr("Quit beam")];
+                                    chosen: Wish.tray ? 0 : 1;
+                                    picked(i) => {
+                                        Wish.tray = i == 0;
+                                        Wish.chosen();
+                                    }
+                                    wanted: root.wanted == self.entry.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
 
                                 if root.found.on && root.found.tabs[1] > 0: Heading { text: Index.tabs[1].name; }
-                                if root.has(Index.usual): OneOf {
-                                    entry: Index.usual;
-                                    least: 128px;
-                                    switch-name: @tr("Sound");
-                                    on <=> Wish.usual-sound;
-                                    switched => { Wish.chosen(); }
-                                    all: [@tr("Automatic"), @tr("Save upload"), @tr("Best motion"), @tr("Sharpest text")];
-                                    chosen <=> Wish.usual-quality;
-                                    picked => { Wish.chosen(); }
-                                    wanted: root.wanted == self.entry.n;
-                                    reached => { root.show(self.y, self.height); }
-                                }
-                                if root.has(Index.remember): Memory {
-                                    wanted: root.wanted == Index.remember.n;
+                                if root.has(Index.manner): Memory {
+                                    wanted: root.wanted == Index.manner.n;
                                     reached => { root.show(self.y, min(self.height, list.height - 16px)); }
                                 }
                                 if root.has(Index.upload): OneOf {
                                     entry: Index.upload;
+                                    more: @tr("This cap is shared by all viewers combined. It is different from the maximum bitrate allowed for each viewer.");
                                     least: 128px;
                                     all: root.limits;
-                                    chosen <=> Wish.upload;
-                                    picked => { Wish.chosen(); }
+                                    chosen: Wish.upload;
+                                    picked(i) => {
+                                        Wish.upload = i;
+                                        Wish.chosen();
+                                    }
                                     wanted: root.wanted == self.entry.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
                                 if root.has(Index.voice): OneOf {
                                     entry: Index.voice;
+                                    more: @tr("This option applies when sharing a monitor. Windows can exclude one app at a time, and only the listed apps can be chosen. Window sharing captures only the selected app's audio.");
                                     least: 150px;
                                     all: Wish.voices;
-                                    chosen <=> Wish.voice;
-                                    picked => { Wish.chosen(); }
+                                    chosen: Wish.voice;
+                                    picked(i) => {
+                                        Wish.voice = i;
+                                        Wish.chosen();
+                                    }
                                     wanted: root.wanted == self.entry.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
-                                if root.has(Index.away): OnOff {
-                                    name: Index.away.name;
-                                    about: Index.away.about;
-                                    warning: Wish.away ? "" : @tr("Viewers keep hearing your PC while it is locked, and may still see it.");
-                                    on <=> Wish.away;
-                                    changed on => { Wish.chosen(); }
-                                    wanted: root.wanted == Index.away.n;
+                                if root.has(Index.rest): Rest {
+                                    wanted: root.wanted == Index.rest.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
-                                if root.has(Index.gif): Interval {
-                                    wanted: root.wanted == Index.gif.n;
+                                if root.has(Index.choose): OneOf {
+                                    entry: Index.choose;
+                                    more: @tr("Letting viewers choose can make beam encode two video streams at once. This uses more GPU capacity, and the source with fewer viewers may drop to 30 fps.");
+                                    least: 150px;
+                                    all: [@tr("What I show"), @tr("What they pick")];
+                                    chosen: Wish.choose ? 1 : 0;
+                                    picked(i) => {
+                                        Wish.choose = i == 1;
+                                        Wish.chosen();
+                                    }
+                                    wanted: root.wanted == self.entry.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
-                                if root.has(Index.choose): OnOff {
-                                    name: Index.choose.name;
-                                    about: Index.choose.about;
-                                    on <=> Wish.choose;
-                                    changed on => { Wish.chosen(); }
-                                    wanted: root.wanted == Index.choose.n;
-                                    reached => { root.show(self.y, self.height); }
-                                }
-                                if root.has(Index.board): OnOff {
-                                    name: Index.board.name;
-                                    about: Index.board.about;
-                                    on <=> Wish.board;
-                                    changed on => { Wish.chosen(); }
-                                    wanted: root.wanted == Index.board.n;
-                                    reached => { root.show(self.y, self.height); }
-                                }
-                                if root.has(Index.friends-play): OnOff {
-                                    name: Index.friends-play.name;
-                                    about: Index.friends-play.about;
-                                    warning: Wish.board ? "" : @tr("The soundboard is off, so this changes nothing.");
-                                    on <=> Wish.friends-play;
-                                    changed on => { Wish.chosen(); }
-                                    wanted: root.wanted == Index.friends-play.n;
+                                if root.has(Index.plays): OneOf {
+                                    entry: Index.plays;
+                                    more: @tr("Off removes the soundboard for everyone. \"Only me\" keeps paired friends from playing sounds, unless you allow them during a share.");
+                                    least: 160px;
+                                    all: [@tr("Off"), @tr("Only me"), @tr("Me and paired friends")];
+                                    chosen: !Wish.board ? 0 : Wish.friends-play ? 2 : 1;
+                                    note: !Wish.board ? @tr("There is no soundboard then.") : Wish.friends-play ? @tr("Friends can play your sounds, and theirs that you allowed. Everyone who watches hears them.") : @tr("Everyone who watches hears them.");
+                                    picked(i) => {
+                                        Wish.board = i > 0;
+                                        Wish.friends-play = i == 2;
+                                        Wish.chosen();
+                                    }
+                                    wanted: root.wanted == self.entry.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
                                 if root.has(Index.hear-board): Hearing {
@@ -892,7 +1165,6 @@ export component Settings inherits Rectangle {
                                 if root.has(Index.visible): OnOff {
                                     name: Index.visible.name;
                                     about: Index.visible.about;
-                                    warning: @tr("People who watch can then see beam too, with your code.");
                                     on <=> Wish.visible;
                                     changed on => { Wish.chosen(); }
                                     wanted: root.wanted == Index.visible.n;
@@ -900,30 +1172,23 @@ export component Settings inherits Rectangle {
                                 }
 
                                 if root.found.on && root.found.tabs[2] > 0: Heading { text: Index.tabs[2].name; }
-                                if root.has(Index.ask): OnOff {
-                                    name: Index.ask.name;
-                                    about: Index.ask.about;
-                                    on <=> Wish.ask-all;
-                                    changed on => { Wish.chosen(); }
-                                    wanted: root.wanted == Index.ask.n;
+                                if root.has(Index.join): OneOf {
+                                    entry: Index.join;
+                                    more: @tr("This controls paired friends only. People joining with a share code follow the approval setting for that share.");
+                                    least: 160px;
+                                    all: [@tr("Always ask me"), @tr("Decide for each friend"), @tr("Never ask me")];
+                                    chosen: Wish.join;
+                                    note: Wish.join == 0 ? @tr("beam asks about every friend, every time.") : Wish.join == 1 ? @tr("The page of each friend decides.") : @tr("All paired friends get in without a question.");
+                                    picked(i) => {
+                                        Wish.join = i;
+                                        Wish.chosen();
+                                    }
+                                    wanted: root.wanted == self.entry.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
-                                if root.has(Index.tell): OnOff {
-                                    name: Index.tell.name;
-                                    about: Index.tell.about;
-                                    warning: root.unheard;
-                                    on <=> Wish.tell;
-                                    changed on => { Wish.chosen(); }
-                                    wanted: root.wanted == Index.tell.n;
-                                    reached => { root.show(self.y, self.height); }
-                                }
-                                if root.has(Index.hear): OnOff {
-                                    name: Index.hear.name;
-                                    about: Index.hear.about;
-                                    warning: root.unheard != "" ? root.unheard : Wish.silent ? @tr("Windows is set to show no notifications on this PC, so only the green dot in beam tells you.") : "";
-                                    on <=> Wish.hear;
-                                    changed on => { Wish.chosen(); }
-                                    wanted: root.wanted == Index.hear.n;
+                                if root.has(Index.alerts): Alerts {
+                                    unheard: root.unheard;
+                                    wanted: root.wanted == Index.alerts.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
                                 if root.has(Index.asks): OnOff {
@@ -934,61 +1199,14 @@ export component Settings inherits Rectangle {
                                     wanted: root.wanted == Index.asks.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
-                                if root.has(Index.corner): OnOff {
-                                    name: Index.corner.name;
-                                    about: Index.corner.about;
-                                    on <=> Wish.corner;
-                                    changed on => { Wish.chosen(); }
-                                    wanted: root.wanted == Index.corner.n;
-                                    reached => { root.show(self.y, self.height); }
-                                }
-                                if root.has(Index.corner-sound): OnOff {
-                                    name: Index.corner-sound.name;
-                                    about: Index.corner-sound.about;
-                                    on <=> Wish.corner-sound;
-                                    changed on => { Wish.chosen(); }
-                                    wanted: root.wanted == Index.corner-sound.n;
-                                    reached => { root.show(self.y, self.height); }
-                                }
-                                if root.has(Index.corner-games): OnOff {
-                                    name: Index.corner-games.name;
-                                    about: Index.corner-games.about;
-                                    warning: Wish.corner ? "" : @tr("Request notifications are off, so this changes nothing.");
-                                    on <=> Wish.corner-games;
-                                    changed on => { Wish.chosen(); }
-                                    wanted: root.wanted == Index.corner-games.n;
+                                if root.has(Index.notify): Notify {
+                                    wanted: root.wanted == Index.notify.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
 
                                 if root.found.on && root.found.tabs[3] > 0: Heading { text: Index.tabs[3].name; }
-                                if root.has(Index.pause): Shortcut {
-                                    entry: Index.pause;
-                                    keys: Wish.pause;
-                                    which: Keys.pause;
-                                    wanted: root.wanted == self.entry.n;
-                                    reached => { root.show(self.y, self.height); }
-                                }
-                                if root.has(Index.swap): Shortcut {
-                                    entry: Index.swap;
-                                    keys: Wish.swap;
-                                    which: Keys.swap;
-                                    wanted: root.wanted == self.entry.n;
-                                    reached => { root.show(self.y, self.height); }
-                                }
-                                if root.has(Index.open): Shortcut {
-                                    entry: Index.open;
-                                    keys: Wish.open;
-                                    which: Keys.open;
-                                    removable: true;
-                                    wanted: root.wanted == self.entry.n;
-                                    reached => { root.show(self.y, self.height); }
-                                }
-                                if root.has(Index.mute): Shortcut {
-                                    entry: Index.mute;
-                                    keys: Wish.mute;
-                                    which: Keys.mute;
-                                    removable: true;
-                                    wanted: root.wanted == self.entry.n;
+                                if root.has(Index.keys): Shortcuts {
+                                    wanted: root.wanted == Index.keys.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
 
@@ -996,6 +1214,8 @@ export component Settings inherits Rectangle {
                                 if root.has(Index.private): OnOff {
                                     name: Index.private.name;
                                     about: Index.private.about;
+                                    warning: @tr("Private network mode also turns off paired-friend sharing alerts, friend share requests, automatic update checks, and the custom relay.");
+                                    more: @tr("Uses Tailscale or the local network instead of public discovery and relay servers. Both PCs need a reachable private-network address.");
                                     on <=> Wish.private;
                                     changed on => { Wish.chosen(); }
                                     wanted: root.wanted == Index.private.n;
@@ -1018,13 +1238,19 @@ export component Settings inherits Rectangle {
                                         Told {
                                             name: Index.relay.name;
                                             about: Index.relay.about;
-                                            warning: Wish.relay-wrong ? @tr("That is not an address of a relay. It begins with https:// and nothing was changed.") : "";
+                                            more: @tr("Configure the same HTTPS relay URL on both PCs. The relay can see their network addresses, but cannot read the shared picture.");
+                                            dim: Wish.private;
+                                            warning: Wish.private ? @tr("Not used in Private mode.") : Wish.relay-wrong ? @tr("That is not an address of a relay. It begins with https:// and nothing was changed.")
+                                                : !Wish.relay-saved || Wish.relay != Wish.relay-used ? ""
+                                                : Wish.relay == "" ? @tr("Saved. The public relays will be used for shares and watching started after this change.")
+                                                : @tr("Relay URL saved. It will be used for shares and watching started after this change.");
                                         }
                                         HorizontalLayout {
                                             spacing: 8px;
                                             field := Field {
                                                 horizontal-stretch: 1;
                                                 mono: true;
+                                                enabled: !Wish.private;
                                                 name: @tr("Address of the relay");
                                                 placeholder: "https://relay.example.org";
                                                 text <=> Wish.relay;
@@ -1033,10 +1259,9 @@ export component Settings inherits Rectangle {
                                                 changed focused => { if self.focused { root.show(relay.y, relay.height); } }
                                             }
                                             Button {
-                                                text: @tr("Use");
-                                                said: @tr("Use this relay");
+                                                text: @tr("Save relay URL");
                                                 min-height: 40px;
-                                                enabled: Wish.relay != Wish.relay-used;
+                                                enabled: !Wish.private && Wish.relay != Wish.relay-used;
                                                 clicked => { Wish.use-relay(); }
                                                 reached => { root.show(relay.y, relay.height); }
                                             }
@@ -1049,7 +1274,7 @@ export component Settings inherits Rectangle {
                                     name: Index.updates.name;
                                     about: Index.updates.about;
                                     warning: !Wish.updates ? ""
-                                        : Wish.private ? @tr("Not while private mode is on.") + (Wish.age >= 0 ? " " + @tr("This version is {} days old.", Wish.age) : "")
+                                        : Wish.private ? @tr("Not while Private mode is on.") + (Wish.age >= 0 ? " " + @tr("This version is {} days old.", Wish.age) : "")
                                         : Wish.version == Version.asking ? @tr("Looking")
                                         : Wish.version == Version.newest ? @tr("This is the newest version.")
                                         : Wish.version == Version.newer ? @tr("Version {} is out.", Wish.newer)

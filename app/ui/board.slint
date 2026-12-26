@@ -2,8 +2,8 @@ import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Words, Silent, Small, Title, Button, IconButton, Slider, Switch, Press, Face, Kind, Tip, Changing } from "widgets.slint";
 
-// What stands where the code is, on the page of a share.
-export enum View { code, people, add }
+// What the panel with the sounds shows, on the page of a share.
+export enum View { play, people, add }
 
 // A sound, on a button or in a list. `cap` is the last of its keys. `by` is the friend who brought it, `other` that they
 // had one of the same name allowed, `heard` that it was listened to, and `note` what became of it just now.
@@ -231,7 +231,7 @@ export component Strip inherits VerticalLayout {
     HorizontalLayout {
         height: 40px;
         spacing: 12px;
-        Words { text: @tr("Sounds"); font-weight: 600; }
+        Words { text: @tr("Soundboard"); font-weight: 600; }
         Status { }
         HorizontalLayout {
             horizontal-stretch: 0;
@@ -242,8 +242,8 @@ export component Strip inherits VerticalLayout {
             }
             if Board.fresh > 0: Rectangle { width: 4px; }
             IconButton { icon: Icons.plus; name: @tr("Add a sound"); tip: Tip.above; on: Board.view == View.add; clicked => { Board.add(); } }
-            IconButton { icon: Board.deaf ? Icons.muted : Icons.speaker; name: Board.deaf ? @tr("Hear them again") : @tr("Mute for me"); tip: Tip.above; clicked => { Board.turn-deaf(); } }
-            IconButton { icon: Icons.settings; name: @tr("Friends and volume"); tip: Tip.above; room: self.width; on: Board.view == View.people; clicked => { Board.view = Board.view == View.people ? View.code : View.people; } }
+            IconButton { icon: Board.deaf ? Icons.muted : Icons.speaker; name: Board.deaf ? @tr("Turn soundboard sounds back on") : @tr("Mute soundboard sounds for me"); tip: Tip.above; clicked => { Board.turn-deaf(); } }
+            IconButton { icon: Icons.settings; name: @tr("Friends and volume"); tip: Tip.above; room: self.width; on: Board.view == View.people; clicked => { Board.view = Board.view == View.people ? View.play : View.people; } }
         }
     }
     if Board.all.length > 0: Tiles { seen: root.tall ? 152px : 72px; }
@@ -333,7 +333,7 @@ export component People inherits VerticalLayout {
     HorizontalLayout {
         height: 40px;
         spacing: 8px;
-        IconButton { icon: Icons.back; name: @tr("Back"); init => { self.focus(); } clicked => { Board.view = View.code; } reached => { root.reached(self.absolute-position.y, self.height); } }
+        IconButton { icon: Icons.back; name: @tr("Go back"); init => { self.focus(); } clicked => { Board.view = View.play; } reached => { root.reached(self.absolute-position.y, self.height); } }
         Title { text: @tr("Friends and volume"); horizontal-stretch: 1; overflow: elide; }
     }
     if Board.gifts.length > 0: VerticalLayout {
@@ -415,9 +415,9 @@ export component BarTray inherits Rectangle {
         HorizontalLayout {
             height: 40px;
             spacing: 12px;
-            Words { text: @tr("Sounds"); font-weight: 600; }
+            Words { text: @tr("Soundboard"); font-weight: 600; }
             Status { }
-            IconButton { icon: Board.deaf ? Icons.muted : Icons.speaker; name: Board.deaf ? @tr("Hear them again") : @tr("Mute for me"); clicked => { Board.turn-deaf(); } }
+            IconButton { icon: Board.deaf ? Icons.muted : Icons.speaker; name: Board.deaf ? @tr("Turn soundboard sounds back on") : @tr("Mute soundboard sounds for me"); clicked => { Board.turn-deaf(); } }
         }
         if Board.all.length > 0: Tiles { flat: true; most: 2; seen: root.seen; ground: Theme.raised; }
         if Board.all.length == 0: Small { height: root.seen; text: @tr("No sounds here"); }
@@ -444,8 +444,8 @@ export component Drawer inherits Rectangle {
         HorizontalLayout {
             height: 40px;
             spacing: 4px;
-            IconButton { icon: Board.deaf ? Icons.muted : Icons.speaker; ink: root.ink; under: root.under; name: Board.deaf ? @tr("Hear the sounds again") : @tr("Mute the sounds"); clicked => { Board.turn-deaf(); } }
-            Words { text: @tr("Sounds"); color: root.ink; font-size: Theme.small; horizontal-stretch: 1; }
+            IconButton { icon: Board.deaf ? Icons.muted : Icons.speaker; ink: root.ink; under: root.under; name: Board.deaf ? @tr("Turn soundboard sounds back on") : @tr("Mute soundboard sounds"); clicked => { Board.turn-deaf(); } }
+            Words { text: @tr("Soundboard"); color: root.ink; font-size: Theme.small; horizontal-stretch: 1; }
             VerticalLayout { alignment: center; Slider { name: @tr("Volume of the sounds"); ink: Board.deaf ? #8a8a93 : root.ink; under: root.under; value <=> Board.volume; changed value => { Board.turned(self.value); } } }
             if Board.brings && Board.plays: IconButton { icon: Icons.plus; ink: root.ink; under: root.under; name: @tr("Bring a sound"); tip: Tip.above; room: self.width; clicked => { root.bring(); } }
         }

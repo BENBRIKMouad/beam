@@ -333,34 +333,46 @@ fn windows_reads(file: &Path) -> Result<Vec<Sample>> {
         wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
         wanted.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_Float)?;
         reader.SetCurrentMediaType(first, None, &wanted).map_err(no_sound)?;
-        let is = reader.GetCurrentMediaType(first)?;
-        let (rate, channels) =
-            (is.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)?, is.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)? as usize);
-        ensure!((4000..=400_000).contains(&rate) && (1..=16).contains(&channels), Unfit::NoSound);
-        let most = (LONGEST_FILE.as_secs() + 1) as usize * rate as usize;
-        let mut samples: Vec<Sample> = Vec::new();
+        let kind = || -> Result<(u32, usize)> {
+            let is = reader.GetCurrentMediaType(first)?;
+            let (rate, channels) =
+                (is.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)?, is.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)? as usize);
+            ensure!((4000..=400_000).contains(&rate) && (1..=16).contains(&channels), Unfit::NoSound);
+            Ok((rate, channels))
+        };
+        let (mut rate, mut channels) = kind()?;
+        // What is ready, and what still has the rate of the file.
+        let (mut done, mut samples) = (Vec::<Sample>::new(), Vec::<Sample>::new());
         loop {
             let (mut flags, mut sample) = (0, None);
             reader.ReadSample(first, 0, None, Some(&mut flags), None, Some(&mut sample)).map_err(no_sound)?;
+            // What a file says about itself at the beginning can be wrong, or change on the way. It counts from this sample on.
+            if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 {
+                done.extend(resample(&samples, rate));
+                samples.clear();
+                (rate, channels) = kind()?;
+            }
             if let Some(sample) = sample {
                 let buffer = sample.ConvertToContiguousBuffer()?;
                 let (mut data, mut length) = (std::ptr::null_mut(), 0);
                 buffer.Lock(&mut data, None, Some(&mut length))?;
                 let bytes = std::slice::from_raw_parts(data, length as usize);
-                let values: Vec<f32> = bytes.as_chunks().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+                let fine = |v: f32| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 };
+                let values: Vec<f32> = bytes.as_chunks().0.iter().map(|b| fine(f32::from_le_bytes(*b))).collect();
                 buffer.Unlock()?;
                 // The first two are left and right, wherever there are more.
                 samples.extend(values.chunks_exact(channels).map(|c| [c[0], c[1.min(channels - 1)]]));
             }
-            if samples.len() > most {
+            let seconds = done.len() as f32 / RATE as f32 + samples.len() as f32 / rate as f32;
+            if seconds > LONGEST_FILE.as_secs_f32() + 1.0 {
                 bail!(Unfit::TooLong(LONGEST_FILE));
             }
             if flags & (MF_SOURCE_READERF_ENDOFSTREAM.0 | MF_SOURCE_READERF_ERROR.0) as u32 != 0 {
                 break;
             }
         }
-        samples.iter_mut().flatten().for_each(|v| *v = if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 });
-        Ok(resample(&samples, rate))
+        done.extend(resample(&samples, rate));
+        Ok(done)
     }
 }
 
@@ -539,6 +551,38 @@ mod tests {
         assert_eq!(why(&wav(&vec![[0.1; 2]; 8000 * 75], 8000, 1)), Some(Unfit::TooLong(Duration::from_secs(75))));
         assert_eq!(Tape::open(&folder).err().unwrap().downcast_ref(), Some(&Unfit::NoSound));
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Silence as AAC, in pieces of 1024 samples. `rate` is the place of the rate in the list that AAC has.
+    fn aac(rate: u8, channels: u8, pieces: usize) -> Vec<u8> {
+        let silence: &[u8] = match channels {
+            1 => &[0x00, 0xc8, 0x00, 0x80, 0x23, 0x80],
+            _ => &[0x21, 0x00, 0x49, 0x90, 0x02, 0x19, 0x00, 0x23, 0x80],
+        };
+        let size = silence.len() as u8 + 7;
+        let head = [0xff, 0xf1, 1 << 6 | rate << 2, channels << 6, size >> 3, size << 5 | 0x1f, 0xfc];
+        [&head, silence].concat().repeat(pieces)
+    }
+
+    /// It would play at the wrong speed, or cut off, if all of it was taken for the first kind.
+    #[test]
+    fn a_file_may_change_its_kind_on_the_way() {
+        let file = std::env::temp_dir().join(format!("beam clip {}.aac", rand::random::<u32>()));
+        let (at_44, at_22) = (1024.0 / 44_100.0, 1024.0 / 22_050.0);
+        let cases = [
+            (aac(4, 2, 80), 80.0 * at_44),
+            ([aac(4, 2, 80), aac(7, 2, 80)].concat(), 80.0 * (at_44 + at_22)),
+            ([aac(4, 2, 80), aac(4, 1, 80)].concat(), 160.0 * at_44),
+            ([aac(7, 1, 80), aac(4, 2, 80)].concat(), 80.0 * (at_44 + at_22)),
+        ];
+        for (n, (bytes, seconds)) in cases.into_iter().enumerate() {
+            std::fs::write(&file, bytes).unwrap();
+            let samples = windows_reads(&file).unwrap();
+            let got = samples.len() as f64 / RATE as f64;
+            // At the end, Windows may keep a piece or two.
+            assert!((got - seconds).abs() < 0.1, "{n}: {got} instead of {seconds}");
+        }
+        std::fs::remove_file(file).unwrap();
     }
 
     #[test]

@@ -61,7 +61,7 @@ component Who inherits HorizontalLayout {
 }
 
 component Compare inherits Words {
-    text: @tr("Ask your friend for the number on their screen. Let them in only if it is the same.") + " " + @tr("If they already see a picture, refuse: it is not yours.");
+    text: @tr("Compare the six-digit number on both PCs. Approve the viewer only if the numbers match.") + " " + @tr("If the viewer says they can already see a picture before you approve them, refuse the request. The picture may not be from your share.");
     wrap: word-wrap;
     font-size: Theme.small;
 }
@@ -116,8 +116,6 @@ component Both inherits HorizontalLayout {
 // The same questions on a page, where they wait for as long as they are open.
 export component Asks inherits VerticalLayout {
     in property <[Ask]> asks;
-    // There is little room.
-    in property <bool> narrow;
     in property <int> most: 2;
     callback answer(string, bool);
     spacing: 12px;
@@ -125,19 +123,22 @@ export component Asks inherits VerticalLayout {
     for ask[i] in root.asks: Rectangle {
         visible: i < root.most;
         height: i < root.most ? row.preferred-height : 0px;
-        border-radius: Theme.round;
+        border-radius: 22px;
+        border-width: 1px;
+        border-color: Theme.line;
         background: Theme.raised;
+        // What is below must not get the click.
+        TouchArea { }
         row := VerticalLayout {
-            padding: 16px;
+            padding: 18px;
             spacing: 12px;
             HorizontalLayout {
                 spacing: 12px;
                 Who { ask: ask; }
-                if ask.number != "": Text { text: ask.number; font-family: Theme.mono; font-size: Theme.title; font-weight: 700; color: Theme.text; vertical-alignment: center; accessible-label: @tr("Your number is {}", ask.number); }
-                if i < root.most && !root.narrow: Both { ask: ask; answer(yes) => { root.answer(ask.id, yes); } }
             }
+            if ask.number != "": Digits { text: ask.number; height: 48px; accessible-label: @tr("Your number is {}", ask.number); }
             if ask.number != "": Compare { }
-            if i < root.most && root.narrow: Both { ask: ask; answer(yes) => { root.answer(ask.id, yes); } }
+            if i < root.most: Both { ask: ask; answer(yes) => { root.answer(ask.id, yes); } }
         }
     }
 }

@@ -59,6 +59,10 @@ impl App {
             self.window.window().set_minimized(false);
             native::to_front(handle);
         }
+        // The room looks around again.
+        if self.window.get_page() == Page::Home && self.chooses.get() == Choosing::Nothing {
+            self.went(Page::Home);
+        }
         self.tick();
         self.tend();
     }
@@ -70,6 +74,8 @@ impl App {
             self.stop_watching();
         }
         self.window.set_page(if self.share.borrow().is_some() { Page::Sharing } else { Page::Home });
+        // Nor does the room look at anything.
+        self.went(self.window.get_page());
         native::handle(self.window.window()).inspect(|h| native::set_visible(*h, false));
     }
 
@@ -221,8 +227,11 @@ impl App {
             Pick::Open => self.show_window(),
             Pick::Share => {
                 self.show_window();
-                self.window.set_instead(false);
-                self.window.set_page(if self.share.borrow().is_some() { Page::Sharing } else { Page::Picker });
+                if self.share.borrow().is_some() {
+                    self.window.set_page(Page::Sharing);
+                } else {
+                    self.begin_choosing(None);
+                }
             }
             Pick::Pause => self.control(Control::pause),
             Pick::Stop => {
@@ -231,8 +240,10 @@ impl App {
             }
             Pick::Quit => self.quit(),
             Pick::Note => {
+                // The room asks everybody anew, so this is found out before.
+                let friend = self.note.take().filter(|n| self.is_sharing(n));
                 self.show_window();
-                if let Some(name) = self.note.take().filter(|n| self.sharing.borrow().contains(n)) {
+                if let Some(name) = friend {
                     self.watch_friend(&name);
                 }
             }
@@ -258,6 +269,7 @@ impl App {
         }
         // It says goodbye, which may take a moment.
         self.line.take().map(|old| std::thread::spawn(move || drop(old)));
+        self.lose_test();
         let (private, hear) = (wanted.0, wanted.3);
         let net = if private {
             let networks: Vec<_> = beam::private::networks().into_iter().filter(|n| n.tailscale).collect();
@@ -265,7 +277,8 @@ impl App {
         } else {
             Some(self.internet())
         };
-        if let Some(net) = net {
+        // Tests stay on this PC.
+        if let Some(net) = net.filter(|_| !cfg!(test)) {
             let tell = |name, word| later(move |app| app.heard(name, word));
             let line = Book::open().and_then(|book| Phone::open(net, book, hear, tell));
             self.line.replace(line.ok().map(|line| (wanted, line)));
@@ -278,6 +291,11 @@ impl App {
         self.list_friends();
     }
 
+    /// Something about them has popped up not long ago.
+    pub(super) fn was_noted(&self, name: &str) -> bool {
+        self.noted.borrow().get(name).is_some_and(|t| t.elapsed() < PATIENCE)
+    }
+
     pub(super) fn friend_shares(&self, name: String, shares: bool) {
         if shares {
             self.sharing.borrow_mut().insert(name.clone());
@@ -286,8 +304,7 @@ impl App {
         }
         self.show_cards();
         let watched = self.watch.borrow().as_ref().is_some_and(|w| w.friend.as_ref() == Some(&name));
-        let lately = self.noted.borrow().get(&name).is_some_and(|t| t.elapsed() < PATIENCE);
-        if !shares || watched || lately || native::in_front() {
+        if !shares || watched || self.was_noted(&name) || native::in_front() {
             return;
         }
         self.noted.borrow_mut().insert(name.clone(), Instant::now());
@@ -412,5 +429,30 @@ impl App {
         show_settings(&self.window, &self.settings.borrow());
         self.steer();
         self.set_shortcuts();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{app, catch_up};
+    use super::*;
+    use beam::line::Word;
+
+    #[test]
+    fn a_click_on_the_answer_of_a_friend_watches_them() {
+        let (app, _own) = app();
+        app.asked_before("Anna");
+        app.note_word("Anna".into(), Word::Come(true));
+        assert_eq!(app.note.borrow().as_deref(), Some("Anna"));
+        app.picked(Pick::Note);
+        assert_eq!(app.window.get_page(), Page::Waiting);
+        assert_eq!(app.watch.borrow().as_ref().unwrap().friend.as_deref(), Some("Anna"));
+        app.stop_watching();
+        // Not any more once they have stopped.
+        app.note_word("Anna".into(), Word::Come(false));
+        app.note.replace(Some("Anna".into()));
+        app.picked(Pick::Note);
+        catch_up();
+        assert!(app.watch.borrow().is_none());
     }
 }

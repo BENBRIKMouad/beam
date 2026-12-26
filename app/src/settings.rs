@@ -2,6 +2,7 @@
 use crate::manner::{Kept, Manner, Thing};
 use anyhow::Result;
 use beam::engine::{App, DISCORD};
+use beam::friends::Asks;
 use beam::net::Net;
 use beam::nudge::Hello;
 use beam::pause::Key;
@@ -53,8 +54,8 @@ pub struct Settings {
     pub visible: bool,
     /// Only through Tailscale or the local network, without any public server.
     pub private: bool,
-    /// Asks about paired friends too, every time, whatever is set for them.
-    pub ask_all: bool,
+    /// Which paired friends need a yes before they get in.
+    pub join: Asks,
     /// Who hears of a private share. By what Tailscale calls them, and without their names.
     pub hello: Hello,
     pub upload: u32,
@@ -122,7 +123,7 @@ impl Default for Settings {
         Self {
             visible: false,
             private: false,
-            ask_all: true,
+            join: Asks::Everyone,
             hello: Hello::Everyone,
             upload: 0,
             usual: Manner::default(),
@@ -194,7 +195,9 @@ impl Settings {
     }
 
     pub fn load() -> Self {
-        Self::file().and_then(|f| std::fs::read_to_string(f).ok()).map_or_else(Self::default, |text| Self::read_all(&text))
+        let bytes = Self::file().and_then(|f| std::fs::read(f).ok());
+        // One damaged letter costs only the line that it is in.
+        bytes.map_or_else(Self::default, |bytes| Self::read_all(&String::from_utf8_lossy(&bytes)))
     }
 
     /// The internet, through the relay where there is no direct way.
@@ -206,15 +209,24 @@ impl Settings {
     pub fn save(&self) -> Result<()> {
         let Some(file) = Self::file() else { return Ok(()) };
         std::fs::create_dir_all(file.parent().unwrap_or(&file))?;
-        Ok(std::fs::write(file, self.write())?)
+        // All of them or nothing, whatever happens to the PC meanwhile.
+        let new = file.with_extension("new");
+        std::fs::write(&new, self.write())?;
+        Ok(std::fs::rename(new, file)?)
     }
 
     fn write(&self) -> String {
-        let Self { visible, private, ask_all, upload, voice, pause, light, tray, explained, start, tell, hear, relay, .. } = self;
+        let Self { visible, private, upload, voice, pause, light, tray, explained, start, tell, hear, relay, .. } = self;
+        // An older beam asks about everybody if it does not know the word.
+        let ask = match self.join {
+            Asks::Everyone => "true",
+            Asks::Each => "false",
+            Asks::Nobody => "never",
+        };
         let theme = light.map_or("windows", |l| if l { "light" } else { "dark" });
         let voice = VOICES[*voice].0;
         let mut text = format!(
-            "visible {visible}\nprivate {private}\nask {ask_all}\nupload {upload}\nvoice {voice}\npause {pause}\ntheme {theme}\n"
+            "visible {visible}\nprivate {private}\nask {ask}\nupload {upload}\nvoice {voice}\npause {pause}\ntheme {theme}\n"
         );
         text += &format!("tray {tray}\nexplained {explained}\nstart {start}\ntell {tell}\nhear {hear}\n");
         text += &format!("away {}\ngif {}\nchoose {}\nswap {}\n", self.away, self.gif, self.choose, self.swap);
@@ -254,8 +266,14 @@ impl Settings {
         match name {
             "visible" => self.visible = value == "true",
             "private" => self.private = value == "true",
-            // Only a clear no lets anybody in without a question.
-            "ask" => self.ask_all = value != "false",
+            // Only a clear word lets anybody in without a question.
+            "ask" => {
+                self.join = match value {
+                    "false" => Asks::Each,
+                    "never" => Asks::Nobody,
+                    _ => Asks::Everyone,
+                }
+            }
             "hello" => {
                 let mut words = value.split(' ');
                 let is_id = |id: &&str| !id.is_empty() && id.len() < 21 && id.bytes().all(|b| b.is_ascii_digit());
@@ -313,8 +331,70 @@ impl Settings {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+    use beam::friends::{Book, Friend};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    static ONE: Mutex<()> = Mutex::new(());
+
+    /// A folder of its own for whatever beam keeps, so that a test never gets at that of the user. For one test at a time.
+    pub struct Own(PathBuf, #[expect(dead_code)] MutexGuard<'static, ()>);
+
+    impl Own {
+        pub fn new() -> Self {
+            let turn = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+            let folder = std::env::temp_dir().join(format!("beam-own-{}", std::process::id()));
+            _ = std::fs::remove_dir_all(&folder);
+            // Nothing is unsafe about it on Windows.
+            unsafe { std::env::set_var("LOCALAPPDATA", &folder) };
+            Self(folder, turn)
+        }
+
+        pub fn befriend(&self, names: &[&str]) {
+            for (n, name) in names.iter().enumerate() {
+                let friend = Friend { name: name.to_string(), secret: [n as u8 + 1; 32], first: true, ask: true };
+                Book::open().unwrap().add(friend).unwrap();
+            }
+        }
+    }
+
+    impl Drop for Own {
+        fn drop(&mut self) {
+            _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_damaged_letter_costs_only_its_line() {
+        let _own = Own::new();
+        let settings = Settings { private: true, tray: false, relay: "https://a.example/".into(), ..Default::default() };
+        settings.save().unwrap();
+        let file = Settings::file().unwrap();
+        let mut bytes = std::fs::read(&file).unwrap();
+        let place = bytes.windows(9).position(|w| w == b"a.example").unwrap();
+        bytes[place] = 0xff;
+        std::fs::write(&file, bytes).unwrap();
+        assert_eq!(Settings::load(), Settings { relay: String::new(), ..settings });
+    }
+
+    #[test]
+    fn settings_that_cannot_be_written_stay_as_they_were() {
+        let own = Own::new();
+        assert_eq!(Settings::load(), Settings::default());
+        let (one, two) = (Settings { upload: 20, ..Default::default() }, Settings { upload: 40, ..Default::default() });
+        one.save().unwrap();
+        assert_eq!(Settings::load(), one);
+        // The new ones have no place to go to, and that is seen before the old ones are touched.
+        let new = own.0.join("beam").join("app.new");
+        std::fs::create_dir(&new).unwrap();
+        assert!(two.save().is_err());
+        assert_eq!(Settings::load(), one);
+        std::fs::remove_dir(&new).unwrap();
+        two.save().unwrap();
+        assert_eq!(Settings::load(), two);
+        assert!(!new.exists());
+    }
 
     fn read(text: &str) -> Settings {
         Settings::read_all(text)
@@ -351,7 +431,7 @@ mod tests {
             let settings = Settings {
                 visible: true,
                 private: true,
-                ask_all: voice % 2 == 0,
+                join: [Asks::Everyone, Asks::Each, Asks::Nobody][voice % 3],
                 hello: Hello::Only(["17", "4132091516275892"].iter().take(voice % 3).map(|id| id.to_string()).collect()),
                 upload: 20,
                 usual: Manner { sound: voice % 2 == 0, quality: voice % 4, tune: None },
@@ -408,6 +488,7 @@ mod tests {
             "theme pink",
             "private",
             "private 1",
+            "ask maybe",
             "language Klingon",
             "ports maybe",
             "relay http://a.example",

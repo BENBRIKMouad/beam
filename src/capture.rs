@@ -23,16 +23,32 @@ use windows::Win32::System::Threading::SetEvent;
 use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BOOL, Interface, factory};
+use windows::core::{BOOL, Interface, PCWSTR, factory};
 
 /// Something that can be shared. Handles are plain numbers so it can cross threads.
 #[derive(Clone, Debug)]
 pub struct Target {
     pub name: String,
-    /// What Windows calls a monitor, also after it was gone for a while.
+    /// What Windows calls the place of a monitor on the desktop, also after it was gone for a while. Another monitor can
+    /// get it meanwhile.
     device: [u16; 32],
+    /// Which monitor that is. Empty if Windows does not say.
+    screen: Vec<u16>,
     handle: isize,
     is_window: bool,
+}
+
+/// The path of the monitor that shows this part of the desktop. It is another one for each monitor and each port.
+fn screen_of(device: &[u16; 32]) -> Vec<u16> {
+    let device = PCWSTR(device.as_ptr());
+    let screen = |n| {
+        let mut screen = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+        let found = unsafe { EnumDisplayDevicesW(device, n, &mut screen, EDD_GET_DEVICE_INTERFACE_NAME) };
+        found.as_bool().then_some(screen)
+    };
+    let shows = |s: &DISPLAY_DEVICEW| s.StateFlags.0 & DISPLAY_DEVICE_ACTIVE.0 != 0;
+    let path = (0..).map_while(screen).find(shows).map(|s| s.DeviceID).unwrap_or([0; 128]);
+    path.into_iter().take_while(|c| *c != 0).collect()
 }
 
 pub fn monitors() -> Vec<Target> {
@@ -44,8 +60,9 @@ pub fn monitors() -> Vec<Target> {
             let info = more.monitorInfo;
             let (r, primary) = (info.rcMonitor, info.dwFlags & MONITORINFOF_PRIMARY != 0);
             let name = format!("{}x{}{}", r.right - r.left, r.bottom - r.top, if primary { ", primary" } else { "" });
+            let (device, screen) = (more.szDevice, screen_of(&more.szDevice));
             (*(list.0 as *mut Vec<(bool, Target)>))
-                .push((primary, Target { name, device: more.szDevice, handle: monitor.0 as isize, is_window: false }));
+                .push((primary, Target { name, device, screen, handle: monitor.0 as isize, is_window: false }));
         }
         true.into()
     }
@@ -67,7 +84,7 @@ pub fn windows() -> Vec<Target> {
             let length = GetWindowTextW(hwnd, &mut title) as usize;
             if IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() && cloaked == 0 && !tool && length > 0 {
                 let name = String::from_utf16_lossy(&title[..length]);
-                (*(list.0 as *mut Vec<Target>)).push(Target { name, device: [0; 32], handle: hwnd.0 as isize, is_window: true });
+                (*(list.0 as *mut Vec<Target>)).push(Target::window(name, hwnd.0 as isize));
             }
         }
         true.into()
@@ -93,7 +110,7 @@ pub fn com() {
 impl Target {
     /// The window with this handle, whether it is there or not.
     pub fn window(name: String, handle: isize) -> Self {
-        Self { name, device: [0; 32], handle, is_window: true }
+        Self { name, device: [0; 32], screen: Vec::new(), handle, is_window: true }
     }
 
     /// The same for as long as it exists.
@@ -105,9 +122,13 @@ impl Target {
         self.is_window
     }
 
-    /// The same monitor, which has another handle after it was gone. Never another one, on which there may be anything.
+    /// The same monitor, which has another handle after it was gone. Never another one, on which there may be anything, so
+    /// none if Windows does not say which one it is.
     pub fn again(&self) -> Option<Self> {
-        monitors().into_iter().find(|m| !self.is_window && m.device == self.device)
+        if self.is_window || self.screen.is_empty() {
+            return None;
+        }
+        monitors().into_iter().find(|m| m.device == self.device && m.screen == self.screen)
     }
 
     fn item(&self) -> Result<GraphicsCaptureItem> {
@@ -315,5 +336,43 @@ impl Source for Capture {
         }
         // Nothing moved: repeat the last picture.
         Ok(self.held.as_ref().map(|(_, p)| Picture { fresh: false, ..p.clone() }))
+    }
+}
+
+#[cfg(test)]
+impl Capture {
+    /// As if the monitor or window was not there any more.
+    pub fn lose(&mut self) {
+        self.target.handle = 0;
+    }
+}
+
+#[cfg(test)]
+impl Target {
+    /// Another monitor that has taken the place of this one.
+    pub fn replaced(&self) -> Self {
+        Self { screen: "another monitor".encode_utf16().collect(), ..self.clone() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_same_monitor_comes_back() {
+        let all = monitors();
+        for monitor in &all {
+            println!("{}: {}", monitor.name, String::from_utf16_lossy(&monitor.screen));
+            assert_eq!(monitor.again().map(|m| m.id()), Some(monitor.id()));
+            assert!(monitor.replaced().again().is_none());
+            assert!(Target { screen: Vec::new(), ..monitor.clone() }.again().is_none());
+            assert!(Target { device: [0; 32], ..monitor.clone() }.again().is_none());
+            assert!(Target::window(monitor.name.clone(), monitor.handle).again().is_none());
+            assert_eq!(all.iter().filter(|m| m.screen == monitor.screen).count(), 1);
+        }
+        let begun = Instant::now();
+        (0..100).for_each(|_| _ = monitors());
+        println!("looking for monitors takes {:?}", begun.elapsed() / 100);
     }
 }

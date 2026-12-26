@@ -5,7 +5,6 @@ use super::*;
 pub(super) fn show_manner(window: &MainWindow, manner: &Manner) {
     window.set_sound(manner.sound);
     window.set_quality(manner.quality as i32);
-    window.set_vivid(manner.tune.is_some_and(|tune| tune.vivid));
     window.set_tune(manner.tune.is_some());
 }
 
@@ -25,14 +24,7 @@ pub fn show_known(window: &MainWindow, known: &[(Thing, Manner, bool)]) {
         let (fps, longest, mbps) = tune.unwrap_or_default();
         Remembered {
             name: called(window, thing),
-            about: say.invoke_manner(
-                manner.sound,
-                manner.quality as i32,
-                fps,
-                longest,
-                mbps,
-                manner.tune.is_some_and(|t| t.vivid),
-            ),
+            about: say.invoke_manner(manner.sound, manner.quality as i32, fps, longest, mbps),
             gone: *gone,
         }
     };

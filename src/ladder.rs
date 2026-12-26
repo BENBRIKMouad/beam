@@ -2,35 +2,29 @@
 //!
 //! A bitrate alone says little: a still desktop looks perfect at 1 Mbps, and a game looks terrible. So
 //! this goes by how coarse the encoder had to make the picture. When that gets ugly, it first sends
-//! fewer pictures and then smaller ones, and goes back once there is room.
+//! fewer pictures and then smaller ones, and goes back once there is room. `care` says what is ugly.
+use crate::care::{Aim, Care, Step};
 use crate::codec::Format;
 use std::time::{Duration, Instant};
 
-/// Size as a share of the full one, and the most pictures per second.
-const STEPS: [(f64, u32); 6] = [(1.0, u32::MAX), (1.0, 60), (2.0 / 3.0, 60), (1.0 / 2.0, 60), (1.0 / 2.0, 30), (1.0 / 3.0, 30)];
 /// The most pictures per second while this PC has too much to do.
 const CALM: u32 = 30;
 /// Smaller than this, text cannot be read.
 const SMALLEST: f64 = 640.0 * 360.0;
-/// How coarse a picture may get, by HEVC's scale of 0 to 51. Halving the bits adds about 6.
-const UGLY: f64 = 47.0;
-const FINE: f64 = 41.0;
-/// Fine enough to try full colour again.
-const RICH: f64 = 34.0;
 /// How long to look before judging.
 const LOOK: Duration = Duration::from_millis(250);
 /// A keyframe is large and coarse, and the pictures after it too. They say nothing about the rest.
 const SETTLE: Duration = Duration::from_millis(150);
 /// With this many bits per pixel, a smaller picture gains nothing any more.
-const AMPLE: f64 = 0.08;
+const AMPLE: f64 = 0.06;
 /// The bitrate climbs at first, so only react to the worst.
-const START: Duration = Duration::from_secs(4);
-/// How long a better picture has to look possible before trying it. Longer each time it was not.
-const PATIENCE: Duration = Duration::from_secs(2);
+const START: Duration = Duration::from_secs(2);
+/// The longest patience before trying a better picture.
 const MOST_PATIENCE: Duration = Duration::from_secs(30);
 
 pub struct Ladder {
     full: Format,
+    aim: Aim,
     began: Instant,
     step: usize,
     changed: Instant,
@@ -46,6 +40,8 @@ pub struct Ladder {
     skipped: u32,
     /// Pictures may still be left out because of a keyframe.
     paying: bool,
+    /// Since when the pictures are ugly.
+    bad: Option<Instant>,
     /// Since when a better step looks possible.
     room: Option<Instant>,
     patience: Duration,
@@ -53,16 +49,13 @@ pub struct Ladder {
     rose: bool,
     /// This PC has too much to do, whatever the link takes.
     calm: bool,
-    /// In full colour, which is the first to go. Then since when there is none, and for how long at least.
-    vivid: bool,
-    pale: Option<Instant>,
-    pause: Duration,
 }
 
 impl Ladder {
     pub fn new(full: Format, now: Instant) -> Self {
         Self {
             full,
+            aim: Care::Motion.into(),
             began: now,
             step: 0,
             changed: now,
@@ -74,14 +67,29 @@ impl Ladder {
             coarse: 0.0,
             skipped: 0,
             paying: true,
+            bad: None,
             room: None,
-            patience: PATIENCE,
+            patience: Duration::ZERO,
             rose: false,
             calm: false,
-            vivid: false,
-            pale: None,
-            pause: PATIENCE,
         }
+    }
+
+    fn steps(&self) -> &'static [Step] {
+        self.aim.care.policy().steps
+    }
+
+    /// Something else counts from now on. True if that changes the format.
+    pub fn mind(&mut self, aim: Aim) -> bool {
+        if aim == self.aim {
+            return false;
+        }
+        let before = (self.format(), self.every());
+        if aim.care != self.aim.care {
+            (self.step, self.bad, self.room, self.patience) = (0, None, None, Duration::ZERO);
+        }
+        self.aim = aim;
+        (self.format(), self.every()) != before
     }
 
     /// Whether this PC has too much to do for all the pictures. True if that changes something.
@@ -91,18 +99,20 @@ impl Ladder {
         self.every() != before
     }
 
-    /// Whether the picture has room for full colour, if that is `wanted`.
-    pub fn vivid(&mut self, wanted: bool) -> bool {
-        self.vivid = wanted && self.step == 0 && self.pale.is_none();
-        self.vivid
-    }
-
     /// Starts small on a link that is known to be very slow. A large keyframe would block it for seconds.
     pub fn begin(&mut self, bitrate: u64) {
         let Format { width, height, fps, .. } = self.full;
-        if bitrate < Format::default_bitrate(width, height, fps) / 20 {
-            self.step = STEPS.len() - 1;
+        if bitrate >= Format::default_bitrate(width, height, fps) / 20 {
+            return;
         }
+        let steps = self.steps();
+        // The first picture gets this many bits for each pixel. With less, not even text can be read.
+        let room = bitrate as f64 * self.aim.care.policy().scarce / (width as f64 * height as f64);
+        self.step = if self.aim.care != Care::Motion && room > 0.06 {
+            steps.iter().rposition(|s| s.size == 1.0).unwrap_or(0)
+        } else {
+            steps.len() - 1
+        };
     }
 
     /// The picture that is shared has another size now.
@@ -117,7 +127,13 @@ impl Ladder {
 
     /// Take only one in this many pictures.
     pub fn every(&self) -> u32 {
-        self.full.fps.div_ceil(STEPS[self.step].1.min(if self.calm { CALM } else { u32::MAX }))
+        let most = self.aim.care.policy().floats.unwrap_or(self.steps()[self.step].fps);
+        self.full.fps.div_ceil(most.min(if self.calm { CALM } else { u32::MAX }))
+    }
+
+    /// Where pictures wait for their bits: share these out as if so many came each second.
+    pub fn each(&self) -> Option<u32> {
+        self.aim.care.policy().floats.map(|_| self.steps()[self.step].fps)
     }
 
     pub fn format(&self) -> Format {
@@ -125,7 +141,7 @@ impl Ladder {
         let (w, h) = (width as f64, height as f64);
         // Some encoders and decoders refuse very narrow pictures.
         let least = (SMALLEST / (w * h)).sqrt().max(256.0 / w).max(144.0 / h);
-        let scale = STEPS[self.step].0.max(least).min(1.0);
+        let scale = self.steps()[self.step].size.max(least).min(1.0);
         let even = |length: f64| if scale == 1.0 { length as u32 } else { (length * scale / 2.0).round() as u32 * 2 };
         Format { width: even(w), height: even(h), fps: (fps / self.every()).max(1), bitrate }
     }
@@ -135,7 +151,12 @@ impl Ladder {
     fn cost(&self, step: usize) -> f64 {
         let format = Self { step, ..*self }.format();
         let pixels = |f: Format| f.width as f64 * f.height as f64;
-        pixels(format) / pixels(self.full) * (format.fps as f64 / self.full.fps as f64).powf(0.7)
+        let steps = self.steps();
+        let share = match self.aim.care.policy().floats {
+            Some(_) => steps[step].fps as f64 / steps[0].fps as f64,
+            None => format.fps as f64 / self.full.fps as f64,
+        };
+        pixels(format) / pixels(self.full) * share.powf(0.7)
     }
 
     /// This bitrate is enough for anything at that step.
@@ -144,8 +165,9 @@ impl Ladder {
         bitrate as f64 >= AMPLE * width as f64 * height as f64 * fps as f64
     }
 
+    /// A picture was left out. Where each one waits for its bits, that is as it should be.
     pub fn skipped(&mut self) {
-        self.skipped += 1;
+        self.skipped += self.aim.care.policy().floats.is_none() as u32;
     }
 
     /// Notes how coarse a picture came out. True if the format changes with the next one.
@@ -175,45 +197,52 @@ impl Ladder {
         (self.since, self.judged, self.verdict) = (now, now, now);
         (self.encoded, self.coarse, self.skipped) = (0, 0.0, 0);
 
-        let hard = if now - self.began < START { fits < 0.5 } else { fits < 0.9 || coarse > FINE };
-        if self.vivid && hard {
-            // It waits longer each time that it was too much.
-            self.pause = (self.pause * 2).min(MOST_PATIENCE);
-            self.pale = Some(now);
-            // The usual colours may well fit, so nothing else goes yet.
-            return false;
-        } else if coarse < RICH && fits >= 0.9 {
-            self.pale.take_if(|since| now - *since > self.pause);
-        }
-
         // With this much, the link is not what makes a picture hard, and motion matters most.
+        let policy = self.aim.care.policy();
         let Format { width, height, fps, .. } = self.full;
-        let plenty = bitrate >= Format::default_bitrate(width, height, fps) * 8 / 10;
-        let bad = if now - self.began < START { fits < 0.5 } else { fits < 0.9 || coarse > UGLY };
+        let plenty = policy.rushes && bitrate >= Format::default_bitrate(width, height, fps) * 8 / 10;
+        let ugly = coarse > self.aim.ugly(self.step);
+        let bad = if now - self.began < START { fits < 0.5 } else { fits < 0.9 || ugly };
+        // How coarse the pictures would probably be at another step.
+        let costs: Vec<f64> = (0..policy.steps.len()).map(|s| self.cost(s)).collect();
+        let (at, aim) = (self.step, self.aim);
+        let expected = |s: usize, fits: f64| coarse + 6.0 * (costs[s] / (costs[at] * fits)).log2();
         if !plenty && bad {
             self.room = None;
             // Straight to a step that needs few enough bits.
-            let goal = self.cost(self.step) * fits * 2f64.powf((FINE - coarse).min(0.0) / 6.0);
-            let last = (0..STEPS.len()).find(|&s| self.ample(s, bitrate)).unwrap_or(STEPS.len() - 1).max(self.step);
-            let step = (self.step + 1..=last).find(|&s| self.cost(s) <= goal).unwrap_or(last);
+            let last = policy.steps.len() - 1;
+            let last =
+                if policy.rushes { (0..last).find(|&s| self.ample(s, bitrate)).unwrap_or(last) } else { last }.max(self.step);
+            let good = |s: &usize| expected(*s, fits) <= (aim.ugly(*s) - policy.fall).min(coarse);
+            let mut step = (self.step + 1..=last).find(good).unwrap_or(last);
+            let size = |s: usize| policy.steps[s].size;
+            let bad = now - *self.bad.get_or_insert(now);
+            if bad < policy.fewer {
+                return false;
+            }
+            if size(step) < size(at) && bad < policy.smaller {
+                // It may only be a moment. A smaller picture is the last thing to try.
+                step = (at..=last).rfind(|&s| size(s) == size(at)).unwrap_or(at);
+            }
             if step == self.step {
                 return false;
             }
             self.patience = if self.rose && now - self.changed < Duration::from_secs(10) {
-                (self.patience * 2).min(MOST_PATIENCE)
+                (self.patience.max(policy.patience) * 2).min(MOST_PATIENCE)
             } else {
-                PATIENCE
+                policy.patience
             };
-            (self.step, self.changed, self.rose) = (step, now, false);
+            (self.step, self.changed, self.bad, self.rose) = (step, now, self.bad.filter(|_| size(step) == size(at)), false);
             return true;
         }
+        self.bad = None;
         let better = (0..self.step)
-            .find(|&s| plenty || self.ample(s, bitrate) || coarse + 6.0 * (self.cost(s) / self.cost(self.step)).log2() < FINE);
+            .find(|&s| plenty || policy.rushes && self.ample(s, bitrate) || expected(s, 1.0) < aim.ugly(s) - policy.rise);
         let Some(step) = better else {
             self.room = None;
             return false;
         };
-        if now - *self.room.get_or_insert(now) < self.patience {
+        if now - *self.room.get_or_insert(now) < self.patience.max(policy.patience) {
             return false;
         }
         (self.step, self.changed, self.room, self.rose) = (step, now, None, true);
@@ -274,6 +303,76 @@ mod tests {
         steps
     }
 
+    /// The same with another aim. Returns the format at each tick.
+    fn watch_for(care: Care, room: impl Fn(f64) -> f64, needs: impl Fn(f64) -> f64, seconds: u32) -> Vec<Format> {
+        let start = Instant::now();
+        let full = Format { fps: if care == Care::Sharp { 60 } else { FULL.fps }, ..FULL };
+        // Where pictures wait for their bits, each gets as many as if there were only so many.
+        let mut ladder = Ladder::new(full, start);
+        ladder.mind(care.into());
+        let fewer = ladder.each().map_or(1.0, |each| (each as f64 / full.fps as f64).powf(0.7));
+        let mut formats = Vec::new();
+        for tick in 0..seconds * full.fps {
+            let format = ladder.format();
+            formats.push(Format { fps: ladder.each().unwrap_or(format.fps), ..format });
+            if tick.is_multiple_of(ladder.every()) {
+                let t = tick as f64 / full.fps as f64;
+                let share = room(t) / (needs(t) * fewer * ladder.cost(ladder.step));
+                let coarse = (30.0 - 6.0 * share.log2()).clamp(5.0, 51.0);
+                ladder.encoded(start + Duration::from_secs_f64(t), coarse, tick == 0, room(t) as u64);
+            }
+        }
+        formats
+    }
+
+    #[test]
+    fn full_size_goes_last_and_comes_back_first() {
+        for care in [Care::Quality, Care::Sharp] {
+            let last = |mbps: f64| *watch_for(care, |_| mbps * 1e6, |_| 30e6, 30).last().unwrap();
+            for mbps in [3.0, 6.0, 12.0, 24.0] {
+                let now = last(mbps);
+                assert_eq!((now.width, now.height), (FULL.width, FULL.height), "{care} at {mbps} Mbps: {now:?}");
+            }
+            assert!(last(3.0).fps <= 20, "{care}: {:?}", last(3.0));
+            // Hopeless for a while, and then better bit by bit.
+            let slow = |t: f64| if t < 10.0 { 2e5 } else { 2e5 * 1.12f64.powf(t - 10.0) };
+            let all = watch_for(care, slow, |_| 30e6, 70);
+            assert!(all.iter().any(|f| f.width < FULL.width), "{care} never got smaller");
+            let back = all.iter().rposition(|f| f.width < FULL.width).unwrap() + 1;
+            let least = all.iter().map(|f| f.fps).min().unwrap();
+            assert_eq!(all[back].fps, least, "{care} went back to more pictures before the full size");
+        }
+    }
+
+    #[test]
+    fn whoever_wants_quality_never_goes_back_and_forth() {
+        for care in [Care::Quality, Care::Sharp] {
+            for mbps in [0.4, 1.0, 2.0, 4.0, 8.0, 12.0, 16.0, 24.0, 35.0, 50.0] {
+                let formats = watch_for(care, |_| mbps * 1e6, |_| 30e6, 60);
+                let changes = formats[formats.len() / 10..].windows(2).filter(|w| w[0] != w[1]).count();
+                assert!(changes <= 2, "{care}: {changes} changes at {mbps} Mbps");
+            }
+        }
+    }
+
+    #[test]
+    fn a_calm_picture_keeps_all_its_pictures() {
+        for care in [Care::Quality, Care::Sharp] {
+            let most = watch_for(care, |_| 2e6, |_| 0.5e6, 20);
+            assert_eq!(most.iter().map(|f| f.fps).min(), Some(most[0].fps), "{care}");
+        }
+    }
+
+    #[test]
+    fn a_stricter_limit_moves_all_others_too() {
+        let aim = Aim { care: Care::Quality, coarse: Some(27) };
+        let usual = Aim::from(Care::Quality);
+        assert!((0..9).all(|s| aim.ugly(s) == usual.ugly(s) - 5.0));
+        let mut ladder = Ladder::new(FULL, Instant::now());
+        assert!(!ladder.mind(aim) && !ladder.mind(aim));
+        assert!(ladder.mind(Care::Sharp.into()), "at most 60 pictures a second");
+    }
+
     #[test]
     fn a_pc_with_too_much_to_do_makes_fewer_pictures() {
         let mut ladder = Ladder::new(FULL, Instant::now());
@@ -325,21 +424,6 @@ mod tests {
     }
 
     #[test]
-    fn full_colour_is_the_first_to_go_and_comes_back() {
-        let start = Instant::now();
-        let mut ladder = Ladder::new(FULL, start);
-        let at = |ladder: &mut Ladder, tick: u64, coarse| {
-            ladder.encoded(start + Duration::from_millis(tick * 10), coarse, tick == 0, 5_000_000);
-            ladder.vivid(true)
-        };
-        assert!(ladder.vivid(true) && !ladder.vivid(false) && ladder.vivid(true));
-        let gone = (0..1000).find(|&tick| !at(&mut ladder, tick, 51.0)).expect("it stayed");
-        assert!(!ladder.reduced(), "nothing else goes with it");
-        let back = (gone + 1..gone + 3000).find(|&tick| at(&mut ladder, tick, 20.0)).expect("it never came back");
-        assert!(back - gone > 100, "it came back after {} ms", (back - gone) * 10);
-    }
-
-    #[test]
     fn only_a_very_slow_link_starts_small() {
         for (bitrate, small) in [(400_000, true), (8_750_000, false)] {
             let mut ladder = Ladder::new(FULL, Instant::now());
@@ -351,7 +435,7 @@ mod tests {
     #[test]
     fn nothing_gets_too_narrow() {
         let mut ladder = Ladder::new(Format { width: 2560, height: 200, ..FULL }, Instant::now());
-        ladder.step = STEPS.len() - 1;
+        ladder.step = ladder.steps().len() - 1;
         let Format { width, height, .. } = ladder.format();
         assert!(width >= 256 && (144..=200).contains(&height), "{width}x{height}");
     }
@@ -359,7 +443,7 @@ mod tests {
     #[test]
     fn small_windows_stay_readable_and_sizes_even() {
         let mut ladder = Ladder::new(Format { width: 802, height: 602, ..FULL }, Instant::now());
-        ladder.step = STEPS.len() - 1;
+        ladder.step = ladder.steps().len() - 1;
         let Format { width, height, fps, .. } = ladder.format();
         assert!(width * height >= 220_000 && width % 2 == 0 && height % 2 == 0 && fps == 30, "{width}x{height}@{fps}");
     }

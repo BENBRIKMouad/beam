@@ -7,8 +7,9 @@ use crate::event::{Button, Buttons, By, Offer, Played};
 use anyhow::{Context, Result, bail, ensure};
 use iroh::endpoint::SendStream;
 use std::sync::Arc;
-use std::time::Duration;
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use std::time::{Duration, Instant};
+use tokio::sync::Notify;
+use tokio::sync::mpsc::{Receiver, Sender, UnboundedReceiver, UnboundedSender, channel, error::TrySendError, unbounded_channel};
 
 /// The first thing that a viewer says.
 pub const UNDERSTAND: u8 = b'G';
@@ -30,9 +31,9 @@ pub const HUSHED: u8 = 6;
 pub const PLAY: u8 = 7;
 /// From a viewer: a part of a sound of their own. See `write_gift`.
 pub const GIFT: u8 = 8;
-/// From a viewer: whether they can show full colour, as one byte. Nobody gets it who has not said so.
-pub const VIVID: u8 = 9;
-/// How many bytes a sound has at most.
+/// From a viewer: they can put pictures with full colours together. See `Packet::full`.
+pub const FULL: u8 = 9;
+/// How many bytes a sound of their own has at most.
 pub const HEAVIEST_GIFT: usize = clip::HEAVIEST + 2 * 0xff + 2;
 /// How many letters the name of a shared thing may have.
 const LONGEST: usize = 60;
@@ -40,9 +41,15 @@ const LONGEST: usize = 60;
 /// Its kind and three bytes for its length.
 const HEAD: usize = 4;
 /// Something large goes in parts of this size, so that it does not keep the rest waiting.
-const PART: usize = 1 << 13;
+pub const PART: usize = 1 << 13;
+/// For the way to a host, which takes in only 1 KB at a time. So whatever else a viewer has to say waits for one round
+/// trip at most.
+pub const SMALL_PART: usize = 1 << 9;
 /// Nobody has to say more at once.
 const MOST: usize = PART + 5;
+/// So many messages may wait for the other side to read them. Honest ones never come near that before the connection
+/// counts as lost.
+const MOST_WAITING: usize = 300;
 
 fn message(kind: u8, parts: &[&[u8]]) -> Vec<u8> {
     let length: usize = parts.iter().map(|p| p.len()).sum();
@@ -250,24 +257,61 @@ impl Pieces {
     }
 }
 
+/// Notices a side that says far more than any beam does.
+pub struct Count {
+    since: Instant,
+    said: usize,
+}
+
+impl Count {
+    const WHILE: Duration = Duration::from_secs(10);
+
+    pub fn new() -> Self {
+        Self { since: Instant::now(), said: 0 }
+    }
+
+    /// Counts one more. False if there were more than `most` in ten seconds.
+    pub fn stays_below(&mut self, most: usize) -> bool {
+        if self.since.elapsed() > Self::WHILE {
+            *self = Self::new();
+        }
+        self.said += 1;
+        self.said <= most
+    }
+}
+
 /// Says things to one other side, as long as there is one.
 #[derive(Clone)]
 pub struct Mouth {
-    short: UnboundedSender<Vec<u8>>,
+    short: Sender<Vec<u8>>,
     long: UnboundedSender<(u8, Arc<[u8]>)>,
+    /// They do not read what we say.
+    deaf: Arc<Notify>,
 }
 
 impl Mouth {
-    /// `rate` is how many bits per second all of this may take.
-    pub fn new(say: SendStream, rate: impl Fn() -> u64 + Send + 'static) -> Self {
-        let ((short, news), (long, large)) = (unbounded_channel(), unbounded_channel());
-        tokio::spawn(speak(say, news, large, rate));
-        Self { short, long }
+    /// Something large goes in parts of this size. `rate` is how many bits per second all of this may take.
+    pub fn new(mut say: SendStream, part: usize, rate: impl Fn() -> u64 + Send + 'static) -> Self {
+        let ((short, news), (long, large)) = (channel(MOST_WAITING), unbounded_channel());
+        let deaf = Arc::new(Notify::new());
+        tokio::spawn({
+            let deaf = deaf.clone();
+            async move {
+                tokio::select! {
+                    _ = speak(&mut say, news, large, part, rate) => {}
+                    _ = deaf.notified() => { _ = say.reset(0u32.into()); }
+                }
+            }
+        });
+        Self { short, long, deaf }
     }
 
+    /// Never waits. If they have not read hundreds of these, it ends the conversation.
     pub fn say(&self, kind: u8, what: &[u8]) {
         debug_assert!(what.len() <= MOST);
-        _ = self.short.send(message(kind, &[what]));
+        if let Err(TrySendError::Full(_)) = self.short.try_send(message(kind, &[what])) {
+            self.deaf.notify_one();
+        }
     }
 
     /// Something large goes on the side, while there is nothing else to say.
@@ -277,9 +321,10 @@ impl Mouth {
 }
 
 async fn speak(
-    mut say: SendStream,
-    mut news: UnboundedReceiver<Vec<u8>>,
+    say: &mut SendStream,
+    mut news: Receiver<Vec<u8>>,
     mut large: UnboundedReceiver<(u8, Arc<[u8]>)>,
+    size: usize,
     rate: impl Fn() -> u64,
 ) {
     // Pictures go first.
@@ -299,7 +344,7 @@ async fn speak(
             }
             _ = tokio::time::sleep_until(next), if now.is_some() => {
                 let Some((kind, what, at)) = now.take() else { continue };
-                let part = &what[at..(at + PART).min(what.len())];
+                let part = &what[at..(at + size).min(what.len())];
                 let length = (what.len() as u32).to_be_bytes();
                 let begun = [&[1][..], &length].concat();
                 let written = say.write_all(&message(kind, &[if at == 0 { &begun } else { &[0] }, part])).await;
@@ -338,6 +383,75 @@ mod tests {
         assert_eq!(heard, [abc(), (b'K', Vec::new()), abc()]);
         ear.hear(&[1, 0xff, 0xff, 0xff]);
         assert!(ear.next().is_err());
+    }
+
+    /// A viewer's stream to a host that has yet to read anything, and what it reads from.
+    async fn to_a_host() -> (SendStream, iroh::endpoint::RecvStream, [iroh::Endpoint; 2]) {
+        use crate::{net, pace::Flow};
+        let here = net::Net::Loopback((std::net::Ipv4Addr::LOCALHOST, 0).into());
+        let viewer = net::endpoint(&here, iroh::SecretKey::generate()).await.unwrap();
+        let host = net::endpoint(&here, iroh::SecretKey::generate()).await.unwrap();
+        let address = iroh::EndpointAddr::new(host.id()).with_ip_addr(host.bound_sockets()[0]);
+        let config = host.create_server_config_builder(vec![net::ALPN.to_vec()]);
+        let config = Arc::new(config.set_transport_config(net::transport(Flow::new(1_000_000), true)).build());
+        let (there, here) = tokio::join!(async { viewer.connect(address, net::ALPN).await.unwrap() }, async {
+            host.accept().await.unwrap().accept_with(config).unwrap().await.unwrap()
+        });
+        let (mut say, _) = there.open_bi().await.unwrap();
+        say.write_all(b"!").await.unwrap();
+        let (_, mut hear) = here.accept_bi().await.unwrap();
+        hear.read_exact(&mut [0]).await.unwrap();
+        // The connections live as long as the endpoints.
+        tokio::spawn(async move { tokio::join!(there.closed(), here.closed()) });
+        (say, hear, [viewer, host])
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn whoever_never_reads_is_not_told_for_ever() {
+        let (say, mut hear, _ends) = to_a_host().await;
+        let mouth = Mouth::new(say, PART, || 1_000_000);
+        // A lot at once is fine, in the right order.
+        (0..MOST_WAITING as u32 / 2).for_each(|n| mouth.say(PLAY, &n.to_be_bytes()));
+        let mut said = [0; HEAD + 4];
+        for n in 0..MOST_WAITING as u32 / 2 {
+            hear.read_exact(&mut said).await.unwrap();
+            assert_eq!(said[HEAD..], n.to_be_bytes());
+        }
+        // Several times what may wait, and what fits on the way.
+        (0..9 * MOST_WAITING).for_each(|_| mouth.say(PLAY, &[0; 4]));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let rest = tokio::time::timeout(Duration::from_secs(3), hear.read_to_end(1 << 20)).await;
+        assert!(rest.expect("it ends").is_err());
+        assert!(mouth.short.is_closed(), "and nothing is kept for them");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_keyframe_can_be_asked_for_while_a_sound_is_on_its_way() {
+        let (say, mut hear, _ends) = to_a_host().await;
+        let mouth = Mouth::new(say, SMALL_PART, || 1_000_000);
+        let gift: Vec<u8> = (0..5000).map(|n| n as u8).collect();
+        mouth.give(GIFT, gift.clone().into());
+        // By then the host has as much as it takes, and has read nothing of it.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        mouth.say(b'K', &[]);
+        let (mut ear, mut pieces, mut before, mut asked) = (Ear::default(), Pieces::default(), 0, None);
+        let whole = loop {
+            let mut some = [0; 100];
+            let length = hear.read(&mut some).await.unwrap().unwrap();
+            ear.hear(&some[..length]);
+            let mut whole = None;
+            while let Some((kind, what)) = ear.next().unwrap() {
+                match kind {
+                    GIFT => (before, whole) = (before + what.len(), pieces.take(&what, HEAVIEST_GIFT).unwrap()),
+                    _ => asked = Some(before),
+                }
+            }
+            if let Some(whole) = whole {
+                break whole;
+            }
+        };
+        assert_eq!(whole, gift);
+        assert!(asked.expect("it comes before the sound ends") <= 1600, "{asked:?}");
     }
 
     #[test]

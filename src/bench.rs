@@ -1,6 +1,7 @@
 //! `beam bench`: the whole pipeline on this machine, with every frame timed and checked.
 use crate::audio::{Heard, RATE, Speaker, Tap};
 use crate::capture::{self, Capture};
+use crate::care::Care;
 use crate::code::{self, Secrets};
 use crate::codec::{Coding, Format, Packet, can_decode};
 use crate::event::{Event, Tell};
@@ -28,6 +29,16 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
 
+/// Prints how the stream changes. Not where the numbers for the other process go.
+fn looks() -> Tell {
+    let from = Instant::now();
+    Arc::new(move |event| {
+        if let Event::Looks(look) = event {
+            eprintln!("{:6.1} s  {look}", from.elapsed().as_secs_f64());
+        }
+    })
+}
+
 /// What the host did, for the report.
 #[derive(Default)]
 struct Sent {
@@ -51,12 +62,12 @@ impl Sent {
 }
 
 /// Generated pictures, shown in a window.
-pub fn synthetic(format: Format, seconds: u32, caged: bool, vivid: bool) -> Result<()> {
+pub fn synthetic(format: Format, care: Care, seconds: u32, caged: bool) -> Result<()> {
     ensure!(format.width >= 1024 && format.height >= 64, "bench needs at least 1024x64");
     let telemetry = pipeline(
         format,
+        care,
         seconds,
-        vivid,
         |gpu| Synthetic::new(gpu, format.width, format.height),
         |gpu, packets, telemetry| {
             viewer::run(
@@ -96,7 +107,7 @@ pub fn captured(fps: u32, bitrate: Option<u64>, seconds: u32, work_ms: f32) -> R
     let watch = |gpu: &Gpu, packets, telemetry: &Arc<Telemetry>| {
         viewer::decode_all(gpu, Feed { packets, shared: None, caged: false, led: None }, Some(telemetry), |_| true)
     };
-    let telemetry = pipeline(format, seconds, false, |gpu| Capture::new(gpu, &target, fps), watch)?;
+    let telemetry = pipeline(format, Care::Motion, seconds, |gpu| Capture::new(gpu, &target, fps), watch)?;
 
     ensure!(moving.running(), "the moving picture was closed before the end, so these numbers mean nothing");
 
@@ -128,8 +139,8 @@ pub fn captured(fps: u32, bitrate: Option<u64>, seconds: u32, work_ms: f32) -> R
 
 fn pipeline<S: Source>(
     format: Format,
+    care: Care,
     seconds: u32,
-    vivid: bool,
     source: impl FnOnce(&Gpu) -> Result<S> + Send,
     watch: impl FnOnce(&Gpu, Receiver<Packet>, &Arc<Telemetry>) -> Result<()>,
 ) -> Result<Arc<Telemetry>> {
@@ -139,9 +150,9 @@ fn pipeline<S: Source>(
     let (host_gpu, viewer_gpu) = (Gpu::new()?, Gpu::new()?);
     let telemetry = Telemetry::new(&viewer_gpu, frames as usize)?;
     let sent = Mutex::new(Sent::default());
-    let orders = Orders::new(format, true, Default::default());
-    orders.vivid.store(vivid, Relaxed);
-    orders.can_be_vivid.store(vivid, Relaxed);
+    let orders = Orders { tell: looks(), ..Orders::new(format, true, Default::default()) };
+    *orders.aim.lock().unwrap() = care.into();
+    orders.full.store(true, Relaxed);
     let (tx, rx) = sync_channel::<Packet>(format.fps as usize);
 
     let usage = Usage::start()?;
@@ -211,7 +222,7 @@ pub enum LinkKind {
 }
 
 /// Generated pictures, sent to a viewer by a separate host process.
-pub fn networked(format: Format, seconds: u32, kind: LinkKind, hevc: bool, caged: bool, vivid: bool) -> Result<()> {
+pub fn networked(format: Format, care: Care, seconds: u32, kind: LinkKind, hevc: bool, caged: bool) -> Result<()> {
     describe(format, seconds);
     let code = code::generate();
     let size = format!("{}x{}", format.width, format.height);
@@ -228,8 +239,8 @@ pub fn networked(format: Format, seconds: u32, kind: LinkKind, hevc: bool, caged
     let mut child = Command::new(std::env::current_exe()?)
         .args(["bench-host", &code, &size])
         .args(numbers)
+        .args(["--prefer", care.name()])
         .args((kind == LinkKind::Relay).then_some("--relay"))
-        .args(vivid.then_some("--full-colour"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -276,8 +287,8 @@ pub fn networked(format: Format, seconds: u32, kind: LinkKind, hevc: bool, caged
     println!("{} video", if av1 { Coding::Av1 } else { Coding::Hevc });
     let door = Arc::new(runtime.block_on(Door::new(net, to, secrets, av1, SecretKey::generate()))?);
     let session = runtime.block_on(door.persist(Duration::from_secs(20)))?;
-    let shared = Shared::new(caged, trouble());
-    shared.vivid.0.store(vivid, Relaxed);
+    let mut shared = Shared::new(caged, trouble());
+    shared.full = true;
 
     let listening = Arc::new(AtomicBool::new(true));
     let sounds = [clicker, std::process::id()].map(|pid| clicks_from(pid, listening.clone()));
@@ -379,10 +390,10 @@ pub fn networked(format: Format, seconds: u32, kind: LinkKind, hevc: bool, caged
 }
 
 /// The other process: hosts generated pictures for one viewer, then prints what it measured.
-pub fn host_process(code: &str, format: Format, seconds: u32, clicker: u32, relay: bool, vivid: bool) -> Result<()> {
+pub fn host_process(code: &str, format: Format, care: Care, seconds: u32, clicker: u32, relay: bool) -> Result<()> {
     let runtime = Runtime::new()?;
-    let room = Room::new(format, 1, false, Guests::anyone(1));
-    room.orders[0].vivid.store(vivid, Relaxed);
+    let room = Room::new(format, 1, false, Guests::anyone(1).telling(looks()));
+    *room.orders[0].aim.lock().unwrap() = care.into();
     let net = if relay { Net::Relay } else { Net::Loopback((Ipv4Addr::LOCALHOST, 0).into()) };
     let endpoint = runtime.block_on(share::open(&net, &room, share::Entry::code(Secrets::derive(code))))?;
     let address = endpoint.bound_sockets().into_iter().find(|a| a.is_ipv4());

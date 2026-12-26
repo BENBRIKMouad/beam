@@ -434,6 +434,8 @@ A new version that does not start was tried with a broken program: the old one w
 
 ## Full colour and the router port (2026-12-25)
 
+The full colour measured here, a picture three times as high, was never released. Since 2026-12-26 beam sends one twice as high, so these numbers do not hold for it.
+
 The desktop, and the laptop with AMD Radeon graphics built into the processor (`0x1636`). The moving test picture is much harder than text.
 
 ### How much sharper

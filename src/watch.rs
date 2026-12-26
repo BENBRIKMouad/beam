@@ -2,13 +2,14 @@
 use crate::clip::{Clip, Label};
 use crate::code::{self, Secrets};
 use crate::codec::Packet;
+use crate::detour::{self, Detour};
 use crate::event::{Buttons, Event, Failure, Figures, Offer, Rest, Tell, silent};
 use crate::gifs;
 use crate::net::{self, Bye, MOST_ARRIVING, Net, Route, WANT_KEY, Welcome, read_frame};
 use crate::pause::LONG;
 use crate::private;
 use crate::sound;
-use crate::talk::{self, Ear, Mouth, Pieces};
+use crate::talk::{self, Count, Ear, Mouth, Pieces};
 use crate::telemetry::{micros, now};
 use crate::viewer::{Board, Notice};
 use anyhow::{Context, Result, bail, ensure};
@@ -28,6 +29,11 @@ use tokio::time::timeout;
 pub const TRIES: u32 = 3;
 /// How long to look for a host who was there a moment ago.
 const MINUTE: Duration = Duration::from_secs(60);
+/// How much a host may tell us in ten seconds, apart from its GIF. Most of it are answers to what we pick, and a key that
+/// is held down picks about 30 times a second.
+const MOST_TOLD: usize = 600;
+/// How often the app hears in ten seconds that a pause begins or ends. No hand is that quick.
+const MOST_RESTS: usize = 20;
 
 pub struct Session {
     pub connection: Connection,
@@ -288,6 +294,8 @@ pub struct Shared {
     /// Sound as it arrives. Two seconds at most can wait, whatever a host sends.
     pub sound: SyncSender<Bytes>,
     pub muted: Arc<AtomicBool>,
+    /// This PC can show pictures with full colours. The host hears that when we get in.
+    pub full: bool,
     /// How loud, from 0 to 100.
     pub volume: Arc<AtomicU32>,
     /// The decoder cannot continue without a keyframe.
@@ -297,11 +305,11 @@ pub struct Shared {
     /// How the soundboard is heard here, what we can do with it, and what we want from it.
     pub clips: Arc<sound::Ear>,
     buttons: Arc<Mutex<Buttons>>,
-    /// Whether this PC can show full colour, and that it cannot any more.
-    pub vivid: Arc<(AtomicBool, Notify)>,
     wishes: Arc<(Mutex<Vec<Wish>>, Notify)>,
     /// Bytes of video that wait to be decoded.
     pub waiting: Arc<AtomicUsize>,
+    /// What we have said about a pause of the host, and how often.
+    rest: Arc<Mutex<(Rest, Count)>>,
     /// Who hears what happens.
     pub tell: Tell,
 }
@@ -327,13 +335,6 @@ pub enum End {
 }
 
 impl Shared {
-    /// This PC cannot keep up with full colour. The host goes back to the usual one.
-    pub fn too_vivid(&self) {
-        if self.vivid.0.swap(false, Relaxed) {
-            self.vivid.1.notify_one();
-        }
-    }
-
     /// Starts playing sound as well.
     pub fn new(caged: bool, tell: Tell) -> Self {
         let (sound, pieces) = sync_channel(200);
@@ -349,14 +350,15 @@ impl Shared {
             playout,
             sound,
             muted,
+            full: false,
             volume,
             want_key: Default::default(),
             pick: Default::default(),
             clips,
             buttons: Default::default(),
-            vivid: Default::default(),
             wishes: Default::default(),
             waiting: Default::default(),
+            rest: Arc::new(Mutex::new((Rest::None, Count::new()))),
             tell,
         }
     }
@@ -387,6 +389,17 @@ impl Shared {
         }
     }
 
+    /// Says whether the host pauses, if that is new. If it changes too often, that has to wait for the next time.
+    fn rested(&self) {
+        let rest = self.board.rest();
+        let mut told = self.rest.lock().unwrap();
+        if told.0 != rest && told.1.stays_below(MOST_RESTS) {
+            told.0 = rest;
+            drop(told);
+            (self.tell)(Event::HostPaused(rest));
+        }
+    }
+
     fn offered(&self, offer: Offer) {
         if self.board.set_offer(offer.clone()) {
             (self.tell)(Event::Offered(offer));
@@ -401,25 +414,27 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
     let mut reading = JoinSet::new();
     let room = Arc::new(Semaphore::new(MOST_ARRIVING));
     let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let (mut detour, mut look) = (Detour::default(), tokio::time::interval(detour::EVERY));
     let mut newest = None;
     let Some((mut say, mut hear)) = session.talk.take() else { return End::Lost };
     // Versions that do not understand it take no notice.
     if say.write_all(&[talk::UNDERSTAND]).await.is_err() {
         return Bye::from(&connection).map_or(End::Lost, End::Told);
     }
-    let mouth = Mouth::new(say, || 1_000_000);
+    let mouth = Mouth::new(say, talk::SMALL_PART, || 1_000_000);
+    if shared.full {
+        mouth.say(talk::FULL, &[]);
+    }
     // This host does not know yet what we chose, and we do not know what there is now.
     shared.offered(Offer::default());
     shared.dealt(Buttons::default());
     shared.wishes.0.lock().unwrap().clear();
-    if shared.vivid.0.load(Relaxed) {
-        mouth.say(talk::VIVID, &[1]);
-    }
     let mut chosen = *shared.pick.0.lock().unwrap();
     if chosen.is_some() {
         mouth.say(talk::PICK, &talk::write_pick(chosen));
     }
     let (mut ear, mut gif, mut heard, mut listens) = (Ear::default(), Pieces::default(), vec![0; 1 << 13], true);
+    let mut told = Count::new();
     let (mut bytes, mut since, mut size) = (0, Instant::now(), (0, 0));
     shared.playout.lock().unwrap().restart();
     loop {
@@ -432,7 +447,7 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
                 // The host takes back frames that would come too late, which shows up here as an error.
                 let Ok(Ok(packet)) = read else { continue };
                 bytes += packet.data.len();
-                size = packet.size;
+                size = packet.shown();
                 // They can overtake each other.
                 if newest.is_none_or(|n| packet.number > n) {
                     newest = Some(packet.number);
@@ -442,7 +457,7 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
                         (true, true) => Rest::Away,
                     };
                     if shared.board.set_rest(rest) {
-                        (shared.tell)(Event::HostPaused(rest));
+                        shared.rested();
                     }
                 }
                 let (ready, jumped) = order.add(packet);
@@ -473,10 +488,9 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
                     continue;
                 };
                 ear.hear(&heard[..n]);
-                listens = attend(&mut ear, &mut gif, &mut chosen, shared).is_ok();
+                listens = attend(&mut ear, &mut gif, &mut chosen, &mut told, shared).is_ok();
             }
             _ = shared.want_key.notified() => mouth.say(WANT_KEY, &[]),
-            _ = shared.vivid.1.notified() => mouth.say(talk::VIVID, &[0]),
             _ = shared.pick.1.notified() => {
                 let wanted = *shared.pick.0.lock().unwrap();
                 if std::mem::replace(&mut chosen, wanted) != wanted {
@@ -491,7 +505,9 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
                     }
                 }
             }
+            _ = look.tick() => detour.look(&connection),
             _ = tick.tick() => {
+                shared.rested();
                 let mbps = bytes as f64 * 8.0 / since.elapsed().as_secs_f64() / 1e6;
                 (bytes, since) = (0, Instant::now());
                 let route = Route::of(&connection);
@@ -507,9 +523,11 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
     }
 }
 
-/// Does what the host has said. Whoever says nonsense is not listened to any more.
-fn attend(ear: &mut Ear, gif: &mut Pieces, chosen: &mut Option<usize>, shared: &Shared) -> Result<()> {
+/// Does what the host has said. Whoever says nonsense, or far too much, is not listened to any more.
+fn attend(ear: &mut Ear, gif: &mut Pieces, chosen: &mut Option<usize>, told: &mut Count, shared: &Shared) -> Result<()> {
     while let Some((kind, what)) = ear.next()? {
+        // The window has work with each of the others.
+        ensure!(kind == talk::GIF || told.stays_below(MOST_TOLD), "the host says too much");
         match kind {
             talk::GIF => {
                 if let Some(whole) = gif.take(&what, gifs::HEAVIEST)? {
@@ -681,7 +699,7 @@ mod tests {
             key,
             paused: false,
             away: false,
-            vivid: false,
+            full: false,
             coding: Coding::Hevc,
             size: (1280, 720),
             made: 0,
@@ -729,6 +747,45 @@ mod tests {
             let Some(Failure::OtherVersion { older: found }) = failed.downcast_ref() else { panic!("{failed:#}") };
             assert_eq!(*found, older, "they have {theirs}");
         }
+    }
+
+    #[test]
+    fn a_heavy_gif_is_not_too_much() {
+        let (heard, events) = std::sync::mpsc::channel();
+        let heard = Mutex::new(heard);
+        let shared = Shared::new(false, Arc::new(move |event| _ = heard.lock().unwrap().send(event)));
+        let (mut ear, mut gif, mut told) = (Ear::default(), Pieces::default(), Count::new());
+        let mut hear = |kind: u8, what: &[u8], times: usize| {
+            let message = [&[kind, 0, 0, what.len() as u8], what].concat();
+            ear.hear(&message.repeat(times));
+            attend(&mut ear, &mut gif, &mut None, &mut told, &shared)
+        };
+        hear(talk::GIF, &[0, 7], 10 * MOST_TOLD).unwrap();
+        hear(talk::HUSHED, &[0; 4], MOST_TOLD).unwrap();
+        assert!(hear(talk::HUSHED, &[0; 4], 1).is_err());
+        assert_eq!(events.try_iter().count(), MOST_TOLD);
+    }
+
+    #[test]
+    fn a_host_who_pauses_all_the_time_is_told_now_and_then() {
+        let (heard, events) = std::sync::mpsc::channel();
+        let heard = Mutex::new(heard);
+        let shared = Shared::new(false, Arc::new(move |event| _ = heard.lock().unwrap().send(event)));
+        let told =
+            || events.try_iter().map(|e| if let Event::HostPaused(rest) = e { rest } else { panic!() }).collect::<Vec<_>>();
+        for rest in [Rest::ByHand, Rest::None].repeat(500) {
+            shared.board.set_rest(rest);
+            shared.rested();
+        }
+        assert_eq!(told(), [Rest::ByHand, Rest::None].repeat(MOST_RESTS / 2));
+        // The last word gets there, only later.
+        shared.board.set_rest(Rest::Away);
+        shared.rested();
+        assert_eq!(told(), []);
+        shared.rest.lock().unwrap().1 = Count::new();
+        shared.rested();
+        shared.rested();
+        assert_eq!(told(), [Rest::Away]);
     }
 
     #[test]

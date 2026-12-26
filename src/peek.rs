@@ -9,8 +9,10 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
 use windows::Win32::Graphics::Dxgi::DXGI_ERROR_WAS_STILL_DRAWING;
 use windows::core::s;
 
-/// It fits into this.
-const MOST: (u32, u32) = (480, 270);
+/// A small one fits into this.
+pub const SMALL: (u32, u32) = (480, 270);
+/// No copy is larger than this, however large it is shown. Each has to come back from the graphics card.
+const MOST: (u32, u32) = (1920, 1080);
 
 pub struct Small {
     pub size: (u32, u32),
@@ -38,12 +40,13 @@ impl Peeker {
         Ok(Self { pass: Pass::new(gpu, s!("ps_small"))?, place: None, under_way: false })
     }
 
-    /// Starts a copy, unless one is under way.
-    pub fn take(&mut self, gpu: &Gpu, picture: &Picture) -> Result<()> {
+    /// Starts a copy that fits into `room`, unless one is under way. It is never larger than the picture.
+    pub fn take(&mut self, gpu: &Gpu, picture: &Picture, room: (u32, u32)) -> Result<()> {
         if self.under_way {
             return Ok(());
         }
-        let [_, _, w, h] = fit(picture.size, MOST);
+        let room = (room.0.min(MOST.0).min(picture.size.0.max(1)), room.1.min(MOST.1).min(picture.size.1.max(1)));
+        let [_, _, w, h] = fit(picture.size, room);
         let size = (w.max(1.0) as u32, h.max(1.0) as u32);
         if self.place.as_ref().is_none_or(|p| p.size != size) {
             let desc = texture_desc(size.0, size.1, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET);
@@ -58,7 +61,7 @@ impl Peeker {
             self.place = Some(Place { size, target, texture, near: gpu.texture(&near)? });
         }
         let place = self.place.as_ref().context("just made")?;
-        let constants = [picture.used[0], picture.used[1], 0.0, picture.white].map(f32::to_bits);
+        let constants = [picture.used[0], picture.used[1], 0.0, 0.0, 0.0, 0.0, picture.white].map(f32::to_bits);
         self.pass.draw(gpu, &[Some(picture.view.clone())], constants, &place.target, [0.0, 0.0, w, h]);
         unsafe { gpu.ctx.CopyResource(&place.near, &place.texture) };
         self.under_way = true;
@@ -88,21 +91,33 @@ impl Peeker {
     }
 }
 
-/// Looks at one window or monitor after the other.
+/// Looks at one window or monitor after the other, and all the time at one of them.
 pub struct Previews {
     gpu: Gpu,
     peeker: Peeker,
+    close: Option<Close>,
+}
+
+/// What somebody looks at closely.
+struct Close {
+    target: Target,
+    capture: Capture,
+    peeker: Peeker,
+    last: Vec<u8>,
 }
 
 impl Previews {
     pub fn new() -> Result<Self> {
         let gpu = Gpu::small()?;
-        Ok(Self { peeker: Peeker::new(&gpu)?, gpu })
+        Ok(Self { peeker: Peeker::new(&gpu)?, gpu, close: None })
     }
 
     /// Takes a few hundredths of a second. Afterwards, nothing goes on capturing.
     pub fn of(&mut self, target: &Target) -> Result<Small> {
         let small = self.look(target);
+        if self.close.is_some() {
+            return small;
+        }
         // Otherwise the graphics card keeps what each capture used for as long as we go on looking.
         unsafe {
             self.gpu.ctx.ClearState();
@@ -111,12 +126,43 @@ impl Previews {
         small
     }
 
+    /// A copy that fits into `room`, if `target` looks different from the last time. Its capture goes on until
+    /// something else is looked at, or nothing.
+    pub fn close_up(&mut self, target: Option<&Target>, room: (u32, u32)) -> Result<Option<Small>> {
+        let Some(target) = target else {
+            self.close = None;
+            return Ok(None);
+        };
+        if self.close.as_ref().is_none_or(|c| c.target.id() != target.id()) {
+            self.close = None;
+            let (capture, peeker) = (Capture::once(&self.gpu, target)?, Peeker::new(&self.gpu)?);
+            self.close = Some(Close { target: target.clone(), capture, peeker, last: Vec::new() });
+        }
+        let close = self.close.as_mut().context("just made")?;
+        let looked = (|| {
+            let Some(picture) = close.capture.next(&self.gpu, 0)? else { return Ok(None) };
+            close.peeker.take(&self.gpu, &picture, room)?;
+            close.peeker.fetch(&self.gpu, true)
+        })();
+        match looked {
+            Ok(Some(small)) if small.rgba != close.last => {
+                close.last.clone_from(&small.rgba);
+                Ok(Some(small))
+            }
+            Ok(_) => Ok(None),
+            Err(e) => {
+                self.close = None;
+                Err(e)
+            }
+        }
+    }
+
     fn look(&mut self, target: &Target) -> Result<Small> {
         let mut capture = Capture::once(&self.gpu, target)?;
         let begun = Instant::now();
         loop {
             if let Some(picture) = capture.next(&self.gpu, 0)? {
-                self.peeker.take(&self.gpu, &picture)?;
+                self.peeker.take(&self.gpu, &picture, SMALL)?;
                 return self.peeker.fetch(&self.gpu, true)?.context("nothing was copied");
             }
             anyhow::ensure!(begun.elapsed() < Duration::from_millis(500), "it shows nothing");
@@ -135,7 +181,7 @@ mod tests {
         let mut peeker = Peeker::new(&gpu).unwrap();
         for (size, small) in [((3440, 1440), (480, 201)), ((800, 1200), (180, 270))] {
             let picture = Synthetic::new(&gpu, size.0, size.1).unwrap().next(&gpu, 7).unwrap().unwrap();
-            peeker.take(&gpu, &picture).unwrap();
+            peeker.take(&gpu, &picture, SMALL).unwrap();
             let seen = peeker.fetch(&gpu, true).unwrap().unwrap();
             assert_eq!((seen.size, seen.rgba.len()), (small, (small.0 * small.1 * 4) as usize));
             // Dark with coloured letters, and all of it opaque.

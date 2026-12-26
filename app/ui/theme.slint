@@ -8,6 +8,11 @@ export global Theme {
     // Nothing moves: Windows is set that way, or somebody shares and uses another window.
     in property <bool> still: true;
 
+    // A window that is always dark, as the bar beside a game and the question in the corner are. It is black, like the
+    // place in the room where beam says something.
+    in-out property <bool> black;
+    property <bool> by-night: dark || black;
+
     // The two looks, wherever a picture shows both of them.
     out property <color> night: #0d0d0f;
     out property <color> night-raised: #26262b;
@@ -15,25 +20,37 @@ export global Theme {
     out property <color> day-raised: #ffffff;
 
     // Three steps of surface.
-    out property <color> ground: (dark ? night : day).mix(dark ? #1c1404 : #fff3d6, 1 - turned);
-    out property <color> raised: (dark ? #18181b : #ffffff).mix(dark ? #2a1f09 : #fffbf0, 1 - turned);
-    out property <color> high: (dark ? #26262b : #e6e6ea).mix(dark ? #3a2c10 : #fbe3ad, 1 - turned);
-    out property <color> line: (dark ? #34343b : #d3d3da).mix(dark ? #54411b : #e5c67c, 1 - turned);
+    out property <color> ground: (by-night ? night : day).mix(by-night ? #1c1404 : #fff3d6, 1 - turned);
+    out property <color> raised: (black ? #000000 : by-night ? #18181b : #ffffff).mix(by-night ? #2a1f09 : #fffbf0, 1 - turned);
+    out property <color> high: (black ? #222226 : by-night ? #26262b : #dddde3).mix(by-night ? #3a2c10 : #fbe3ad, 1 - turned);
+    // What lies over the room lets some of its light through.
+    out property <color> glass: raised.with-alpha(by-night ? 0.80 : 0.84);
+    out property <color> glass-edge: by-night ? #ffffff24 : #0000001a;
+    out property <color> line: (by-night ? #34343b : #d3d3da).mix(by-night ? #54411b : #e5c67c, 1 - turned);
 
-    out property <color> text: dark ? #f4f4f5 : #17171a;
-    out property <color> quiet: (dark ? #a9a9b2 : #56565f).mix(dark ? #d8c49a : #6b5417, 1 - turned);
+    // The room: its wall, its floor, the line around its screen, and the black place where beam says something.
+    out property <color> wall: (by-night ? #09090b : #eceef1).mix(by-night ? #0b0a07 : #f7f0e0, 1 - turned);
+    out property <color> floor: (by-night ? #131317 : #fbfbfc).mix(by-night ? #15120b : #fffaf0, 1 - turned);
+    out property <color> rim: by-night ? #ffffff : #17171a;
+    out property <color> island: #000000;
+    out property <color> on-island: #f5f5f7;
+    out property <color> edge: #ffffff22;
+
+    out property <color> text: by-night ? #f4f4f5 : #17171a;
+    out property <color> quiet: (by-night ? #a9a9b2 : #56565f).mix(by-night ? #d8c49a : #6b5417, 1 - turned);
 
     // Only for "you are live" and the main action.
     out property <color> rose: #e11d48;
     out property <color> rose-deep: #be123c;
+    out property <color> rose-bright: #f0305a;
     out property <color> on-rose: #ffffff;
     // Paused.
     out property <color> amber: #f5a524;
     out property <color> on-amber: #1c1404;
     // A friend is sharing.
-    out property <color> green: dark ? #4ade80 : #15803d;
+    out property <color> green: by-night ? #4ade80 : #15803d;
     // Something is wrong with what was typed.
-    out property <color> wrong: dark ? #fda4af : #be123c;
+    out property <color> wrong: by-night ? #fda4af : #be123c;
 
     // Behind the first letter of somebody's name, always with white on it.
     out property <[color]> faces: [#4f6bb5, #27776c, #96612c, #8a5a9e, #b0555f, #54733a];

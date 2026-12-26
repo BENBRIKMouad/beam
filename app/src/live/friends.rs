@@ -2,7 +2,6 @@
 use super::*;
 use beam::engine::{Pairing, Partner};
 use beam::event::{Failure, Invitation, Place};
-use beam::friends::Book;
 
 /// A pairing that goes on. There is none without its page.
 pub(super) struct Paired {
@@ -16,14 +15,18 @@ pub(super) struct Paired {
 /// A friend on the first page, of whom only this is known.
 pub fn card(name: &str, sharing: bool, for_us: bool) -> Friend {
     let letter = name.chars().take(1).collect::<String>().to_uppercase().into();
-    Friend { name: name.into(), letter, sharing, for_us, ..Default::default() }
+    Friend { name: name.into(), letter, hue: super::hello::hue(name), sharing, for_us, ..Default::default() }
 }
 
 /// Puts the friends onto the first page. Only what is different changes.
 pub fn show_friends(window: &MainWindow, friends: Vec<Friend>) {
     if window.get_friends().as_any().downcast_ref::<VecModel<Friend>>().is_none() {
         window.set_friends(ModelRc::new(VecModel::<Friend>::default()));
+        window.set_sharers(ModelRc::new(VecModel::<Friend>::default()));
     }
+    let sharers: Vec<Friend> = friends.iter().filter(|f| f.sharing).cloned().collect();
+    window.global::<Room>().set_caller(sharers.first().map(|f| f.name.clone()).unwrap_or_default());
+    fill(&window.get_sharers(), sharers);
     fill(&window.get_friends(), friends);
 }
 
@@ -84,8 +87,9 @@ impl App {
 
     /// Whether the pages have to say that some friends get in without a question.
     pub(super) fn show_free(&self) {
-        let ask_all = self.settings.borrow().ask_all;
-        let free = !ask_all && Book::open().and_then(|b| b.friends()).is_ok_and(|all| all.iter().any(|f| !f.ask));
+        let join = self.settings.borrow().join;
+        let free = |f: &beam::friends::Friend| join == Asks::Nobody || join == Asks::Each && !f.ask;
+        let free = Book::open().and_then(|b| b.friends()).is_ok_and(|all| all.iter().any(free));
         self.window.global::<Wish>().set_free(free);
     }
 
@@ -265,7 +269,7 @@ impl App {
                 self.pals().set_name(name.into());
                 self.pals().set_step(Step::Done);
             }
-            Err(error) => self.complain(state::trouble(&error, false)),
+            Err(error) => self.complain(state::trouble(&error, false), false),
         }
     }
 
@@ -338,7 +342,7 @@ impl App {
             pals.set_forgetting(false);
             return pals.set_name_note(self.name_trouble(&error));
         }
-        if self.watch.borrow().as_ref().is_some_and(|w| w.friend.as_deref() == Some(&name)) {
+        if self.watch.borrow().as_ref().is_some_and(|w| w.tag.is_some() && w.tag == tag) {
             self.stop_watching();
         }
         if let Some(tag) = tag {
@@ -353,5 +357,50 @@ impl App {
         self.sharing.borrow_mut().remove(name.as_str());
         self.list_friends();
         self.window.set_page(Page::Home);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{app, catch_up, share, watch};
+    use super::*;
+
+    #[test]
+    fn whoever_asked_for_a_share_can_be_renamed() {
+        let (app, own) = app();
+        own.befriend(&["Anna", "Ben"]);
+        share(&app, true);
+        app.share.borrow_mut().as_mut().unwrap().asker = Some("Anna".into());
+        for (old, new) in [("Ben", "Benny"), ("Anna", "Anne")] {
+            app.open_friend(old);
+            app.pals().set_name(new.into());
+            app.pals().invoke_rename();
+            catch_up();
+            let asker = app.share.borrow().as_ref().unwrap().asker.clone();
+            assert_eq!(asker.as_deref(), Some(if old == "Ben" { "Anna" } else { "Anne" }));
+        }
+    }
+
+    #[test]
+    fn a_friend_who_is_watched_can_be_renamed_and_forgotten() {
+        let (app, own) = app();
+        own.befriend(&["Anna", "Ben"]);
+        watch(&app, "Anna");
+        app.open_friend("Anna");
+        app.pals().set_name("Anne".into());
+        app.pals().invoke_rename();
+        catch_up();
+        assert_eq!(app.pals().get_friend(), "Anne");
+        assert_eq!(app.watch.borrow().as_ref().unwrap().friend.as_deref(), Some("Anne"));
+        assert!(matches!(app.last.borrow().as_ref(), Some(Goal::Friend(name, None)) if name == "Anne"));
+        // Forgetting somebody else ends nothing.
+        app.open_friend("Ben");
+        app.pals().invoke_forget();
+        catch_up();
+        assert!(app.watch.borrow().is_some());
+        app.open_friend("Anne");
+        app.pals().invoke_forget();
+        catch_up();
+        assert!(app.watch.borrow().is_none() && app.friends.borrow().is_empty());
     }
 }

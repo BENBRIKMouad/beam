@@ -1,17 +1,18 @@
 //! Tests that need a real GPU: pictures go through the same passes and codec as the live stream.
 use crate::capture::{self, Capture};
-use crate::codec::{Coding, Decoded, Decoder, Encoder, Format, Packet, can_decode};
-use crate::gpu::{Gpu, Pass, ToNv12, texture_desc};
+use crate::care::Care;
+use crate::codec::{Coding, Decoded, Decoder, Encoder, Format, Packet, Style, can_decode};
+use crate::gpu::{Gpu, ToNv12, texture_desc};
 use crate::host::{self, Orders, Picture, Source, Synthetic};
 use crate::telemetry::{Stage, Telemetry};
-use crate::viewer::Decoding;
+use crate::viewer::{Decoding, Show};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Gdi::CreateSolidBrush;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{Interface, s, w};
+use windows::core::{Interface, w};
 
 const SMALL: Format = Format { width: 1280, height: 720, fps: 120, bitrate: 40_000_000 };
 
@@ -25,15 +26,15 @@ struct Rig {
 
 impl Rig {
     fn new(format: Format, coding: Coding, changes: &[(&str, &str)]) -> Self {
-        Self::with(format, coding, false, changes)
+        Self::with(format, coding, Style { care: Care::Motion, ..Default::default() }, changes)
     }
 
-    fn with(format: Format, coding: Coding, frugal: bool, changes: &[(&str, &str)]) -> Self {
+    fn with(format: Format, coding: Coding, style: Style, changes: &[(&str, &str)]) -> Self {
         let gpu = Gpu::new().unwrap();
         Self {
             source: Synthetic::new(&gpu, format.width, format.height).unwrap(),
             convert: ToNv12::new(&gpu).unwrap(),
-            encoder: Encoder::with(&gpu, format, coding, frugal, changes).unwrap(),
+            encoder: Encoder::with(&gpu, format, coding, style, changes).unwrap(),
             gpu,
             format,
         }
@@ -41,7 +42,9 @@ impl Rig {
 
     fn encode(&mut self, picture: &Picture, number: u32, key: bool) -> Packet {
         let frame = self.encoder.frame().unwrap();
-        self.convert.run(&self.gpu, picture, &frame.texture(), (self.format.width, self.format.height)).unwrap();
+        self.convert
+            .run(&self.gpu, picture, &frame.texture(), (self.format.width, self.format.height), self.encoder.style.full)
+            .unwrap();
         self.encoder.encode(frame, number, key, 0).unwrap()
     }
 
@@ -54,8 +57,8 @@ impl Rig {
     fn round_trip(&mut self, picture: &Picture) -> Vec<[u8; 4]> {
         let packet = self.encode(picture, 0, true);
         let gpu = Gpu::new().unwrap();
-        let frame = Decoder::new(&gpu).decode(&packet).unwrap().unwrap();
-        show(&gpu, &frame)
+        let frame = Decoding::new(&gpu, false).unwrap().decode(&packet).unwrap().unwrap();
+        show(&gpu, &*frame, (self.format.width, self.format.height))
     }
 }
 
@@ -92,19 +95,13 @@ fn tally(telemetry: &Telemetry) -> (usize, usize) {
     (seen.len(), seen.iter().filter(|(n, read)| *read != [Some(*n); 2]).count())
 }
 
-/// Draws a decoded frame as the window would, and reads it back as BGRA.
-fn show(gpu: &Gpu, frame: &dyn Decoded) -> Vec<[u8; 4]> {
-    let (w, h) = frame.size();
+/// Draws a decoded frame as a window of this size would, and reads it back as BGRA.
+fn show(gpu: &Gpu, frame: &dyn Decoded, (w, h): (u32, u32)) -> Vec<[u8; 4]> {
     let texture = frame.texture();
-    let mut desc = D3D11_TEXTURE2D_DESC::default();
-    unsafe { texture.GetDesc(&mut desc) };
     let views = [DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8_UNORM].map(|f| Some(gpu.slice_view(&texture, frame.slice(), f).unwrap()));
     let target = gpu.texture(&texture_desc(w, h, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_RENDER_TARGET)).unwrap();
-    let (tw, th) = (desc.Width as f32, desc.Height as f32);
-    let constants = [w as f32 / tw, h as f32 / th, 1.0 / tw, 1.0 / th].map(f32::to_bits);
     let view = gpu.target(&target, DXGI_FORMAT_B8G8R8A8_UNORM).unwrap();
-    let pass = if frame.vivid() { s!("ps_show_vivid") } else { s!("ps_show") };
-    Pass::new(gpu, pass).unwrap().draw(gpu, &views, constants, &view, [0.0, 0.0, w as f32, h as f32]);
+    Show::new(gpu).unwrap().draw(gpu, frame, &views, &view, (w, h)).unwrap();
     read_back(gpu, &target, w, h)
 }
 
@@ -254,36 +251,6 @@ fn a_viewer_follows_a_new_size_and_a_new_codec() {
     }
 }
 
-/// A window in which nothing moves. The capture waits for that most of the time, so some pictures are always left out.
-struct Unmoved(Synthetic, Option<Picture>);
-
-impl Source for Unmoved {
-    fn next(&mut self, gpu: &Gpu, number: u32) -> anyhow::Result<Option<Picture>> {
-        match &self.1 {
-            None => self.1 = self.0.next(gpu, number)?,
-            Some(_) => std::thread::sleep(Duration::from_millis(15)),
-        }
-        Ok(self.1.clone())
-    }
-}
-
-#[test]
-fn a_still_picture_keeps_full_colour() {
-    let gpu = Gpu::new().unwrap();
-    let mut source = Unmoved(Synthetic::new(&gpu, 2560, 1440).unwrap(), None);
-    let orders = Orders::new(SMALL, true, Default::default());
-    orders.vivid.store(true, std::sync::atomic::Ordering::Relaxed);
-    orders.can_be_vivid.store(true, std::sync::atomic::Ordering::Relaxed);
-    let mut pale = 0;
-    let suit = |(width, height)| Format { width, height, fps: 60, bitrate: 20_000_000 };
-    let send = |packet: Packet| {
-        pale += !packet.vivid as u32;
-        true
-    };
-    host::run(&gpu, &mut source, suit, 330, &orders, |_, _, _| (), send).unwrap();
-    assert_eq!(pale, 0);
-}
-
 /// Not a single picture may still show something, and nobody may be left with the last one.
 #[test]
 fn nothing_shows_during_a_pause() {
@@ -312,7 +279,7 @@ fn nothing_shows_during_a_pause() {
     let gpu = Gpu::new().unwrap();
     let mut decoder = Decoder::new(&gpu);
     let brightest = |packet, decoder: &mut Decoder| {
-        let picture = show(&gpu, &decoder.decode(packet).unwrap().unwrap());
+        let picture = show(&gpu, &decoder.decode(packet).unwrap().unwrap(), (SMALL.width, SMALL.height));
         picture.iter().map(|p| p[..3].iter().copied().max().unwrap()).max().unwrap()
     };
     assert!(packets.len() > 70, "only {} pictures", packets.len());
@@ -488,12 +455,111 @@ fn late_start(coding: Coding) {
     assert_eq!(tally(&telemetry), (3, 0));
 }
 
+/// Letters of one pixel in colour, as editors draw them: the worst that can happen to small colours.
+fn coloured_text(w: usize, h: usize) -> Vec<[u8; 4]> {
+    const INK: [[u8; 4]; 4] = [[60, 60, 240, 255], [240, 120, 40, 255], [40, 200, 40, 255], [220, 220, 220, 255]];
+    let ink = |x: usize, y: usize| (x * 7 + y * 13 + x * y / 5).is_multiple_of(3) && !(y / 2).is_multiple_of(6);
+    (0..w * h)
+        .map(|i| (i % w, i / w))
+        .map(|(x, y)| if ink(x, y) { INK[(x / 40 + y / 20) % 4] } else { [30, 30, 30, 255] })
+        .collect()
+}
+
+/// How far two pictures are from each other. More is better, and from about 45 on nobody sees it.
+fn psnr(a: &[[u8; 4]], b: &[[u8; 4]]) -> f64 {
+    let error: f64 = a.iter().zip(b).map(|(a, b)| (0..3).map(|c| (a[c] as f64 - b[c] as f64).powi(2)).sum::<f64>()).sum();
+    10.0 * (255.0f64.powi(2) * (a.len() * 3) as f64 / error.max(1e-9)).log10()
+}
+
+/// What the encoder would get, as if it changed nothing.
+struct Untouched(ID3D11Texture2D, (u32, u32), bool);
+unsafe impl Send for Untouched {}
+
+impl Untouched {
+    fn new(gpu: &Gpu, picture: &Picture, (w, h): (u32, u32), full: bool) -> Self {
+        let bind = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        let texture = gpu.texture(&texture_desc(w, if full { 2 * h } else { h }, DXGI_FORMAT_NV12, bind)).unwrap();
+        ToNv12::new(gpu).unwrap().run(gpu, picture, &texture, (w, h), full).unwrap();
+        Self(texture, (w, h), full)
+    }
+}
+
+impl Decoded for Untouched {
+    fn texture(&self) -> ID3D11Texture2D {
+        self.0.clone()
+    }
+    fn slice(&self) -> u32 {
+        0
+    }
+    fn number(&self) -> u32 {
+        0
+    }
+    fn size(&self) -> (u32, u32) {
+        self.1
+    }
+    fn full(&self) -> bool {
+        self.2
+    }
+    fn pool(&self) -> usize {
+        0
+    }
+}
+
+#[test]
+fn full_colours_get_through_unharmed() {
+    let gpu = Gpu::new().unwrap();
+    let size = (640, 480);
+    let text = coloured_text(640, 480);
+    let picture = picture_of(&gpu, &text, size);
+    let [usual, full] = [false, true].map(|full| psnr(&text, &show(&gpu, &Untouched::new(&gpu, &picture, size, full), size)));
+    println!("{usual:.1} dB as usual, {full:.1} dB with full colours");
+    assert!(usual < 25.0 && full > 48.0, "{usual:.1} dB as usual, {full:.1} dB with full colours");
+    // A picture of another shape gets black bars, which have no colour either.
+    let out = show(&gpu, &Untouched::new(&gpu, &picture, (640, 640), true), (640, 640));
+    assert!(out[..640 * 78].iter().chain(&out[640 * 562..]).all(|p| p[..3].iter().all(|c| *c < 3)));
+    assert!(psnr(&text, &out[640 * 80..640 * 560]) > 48.0);
+}
+
+#[test]
+fn small_coloured_letters_keep_their_colours() {
+    let format = Format { bitrate: 200_000_000, fps: 30, ..SMALL };
+    let size = (format.width, format.height);
+    let text = coloured_text(size.0 as usize, size.1 as usize);
+    for coding in [Coding::Hevc, Coding::Av1] {
+        let [usual, full] = [false, true].map(|full| {
+            let mut rig = Rig::with(format, coding, Style { care: Care::Sharp, each: Some(10), full, ..Default::default() }, &[]);
+            let picture = picture_of(&rig.gpu, &text, size);
+            let gpu = Gpu::new().unwrap();
+            let (mut decoder, mut last) = (Decoding::new(&gpu, false).unwrap(), None);
+            for number in 0..8 {
+                let packet = rig.encode(&picture, number, number == 0);
+                assert_eq!((packet.shown(), packet.size.1), (size, if full { 2 * size.1 } else { size.1 }));
+                last = decoder.decode(&packet).unwrap();
+            }
+            psnr(&text, &show(&gpu, &*last.unwrap(), size))
+        });
+        println!("{coding}: {usual:.1} dB as usual, {full:.1} dB with full colours");
+        assert!(usual < 25.0 && full > 38.0, "{coding}: {usual:.1} dB as usual, {full:.1} dB with full colours");
+    }
+}
+
+#[test]
+fn a_picture_of_its_own_size_is_not_touched() {
+    // Without the encoder, what the shaders do is all there is.
+    let size = (SMALL.width, SMALL.height);
+    let grey: Vec<[u8; 4]> = coloured_text(size.0 as usize, size.1 as usize).iter().map(|[b, ..]| [*b, *b, *b, 255]).collect();
+    let mut rig = Rig::new(Format { bitrate: 400_000_000, fps: 30, ..SMALL }, Coding::Hevc, &[]);
+    let out = rig.round_trip(&picture_of(&rig.gpu, &grey, size));
+    let quality = psnr(&grey, &out);
+    assert!(quality > 45.0, "{quality:.1} dB");
+}
+
 /// On a slow link, everything after a large keyframe comes late.
 #[test]
 fn keyframes_stay_small_when_bits_are_scarce() {
     let format = Format { width: 2294, height: 960, fps: 60, bitrate: 12_000_000 };
     for coding in [Coding::Hevc, Coding::Av1] {
-        let mut rig = Rig::with(format, coding, true, &[]);
+        let mut rig = Rig::with(format, coding, Style { care: Care::Motion, frugal: true, ..Default::default() }, &[]);
         let usual = format.bitrate as usize / 8 / format.fps as usize;
         for number in 0..60 {
             if number == 30 {
@@ -512,48 +578,6 @@ fn keyframes_stay_small_when_bits_are_scarce() {
 fn a_late_viewer_can_start_at_a_forced_keyframe() {
     late_start(Coding::Hevc);
     late_start(Coding::Av1);
-}
-
-/// Thin lines in colours of about the same brightness, which the usual video washes out.
-#[test]
-fn full_colour_keeps_what_is_thin() {
-    let gpu = Gpu::new().unwrap();
-    let (w, h) = (640, 360);
-    let colours = [[230, 60, 40, 255], [40, 120, 230, 255], [30, 30, 30, 255], [60, 200, 60, 255]];
-    let pixels: Vec<[u8; 4]> = (0..w * h).map(|i| colours[((i % w + i / w * 3) % 4) as usize]).collect();
-    let picture = picture_of(&gpu, &pixels, (w, h));
-    let orders = Orders::new(Format { width: w, height: h, fps: 60, bitrate: 60_000_000 }, true, Default::default());
-    let error = |vivid: bool| {
-        orders.vivid.store(vivid, std::sync::atomic::Ordering::Relaxed);
-        orders.can_be_vivid.store(true, std::sync::atomic::Ordering::Relaxed);
-        let mut packets = Vec::new();
-        let format = *orders.format.lock().unwrap();
-        let send = |packet| {
-            packets.push(packet);
-            true
-        };
-        host::run(&gpu, &mut Still(picture.clone()), |_| format, 30, &orders, |_, _, _| (), send).unwrap();
-        [false, true].map(|caged| {
-            let gpu = Gpu::new().unwrap();
-            let mut decoder = Decoding::new(&gpu, caged).unwrap();
-            let last = packets.iter().map(|p| decoder.decode(p).unwrap().unwrap()).last().unwrap();
-            assert_eq!((last.size(), last.vivid()), ((w, h), vivid));
-            let seen = show(&gpu, &*last);
-            let off: u64 = seen.iter().zip(&pixels).map(|(a, b)| (0..3).map(|c| a[c].abs_diff(b[c]) as u64).sum::<u64>()).sum();
-            off as f64 / (pixels.len() * 3) as f64
-        })
-    };
-    let (usual, vivid) = (error(false), error(true));
-    println!("off by {usual:?} in the usual colours, and by {vivid:?} in all of them");
-    assert!(vivid.iter().all(|v| *v < 3.0) && usual.iter().all(|u| *u > 15.0));
-}
-
-struct Still(Picture);
-
-impl Source for Still {
-    fn next(&mut self, _: &Gpu, _: u32) -> anyhow::Result<Option<Picture>> {
-        Ok(Some(self.0.clone()))
-    }
 }
 
 /// Speed and quality of encoder settings. Run with `cargo test --release presets -- --ignored --nocapture`.
@@ -588,7 +612,7 @@ fn presets() {
             times.sort_by(f64::total_cmp);
             let source = rig.source.next(&rig.gpu, 89).unwrap().unwrap();
             let want = read_back(&rig.gpu, &texture_of(&source), width, height);
-            let got = show(&gpu, &last.unwrap());
+            let got = show(&gpu, &last.unwrap(), (width, height));
             let error: f64 =
                 want.iter().zip(&got).map(|(a, b)| (0..3).map(|c| (a[c] as f64 - b[c] as f64).powi(2)).sum::<f64>()).sum();
             let psnr = 10.0 * (255.0f64.powi(2) / (error / (want.len() * 3) as f64)).log10();

@@ -1,15 +1,45 @@
 # What is new
 
+## Next
+
+- **A new look.** The first page is a room with a screen in it. It shows live what you would share, and the picture throws its light on the wall and the floor. During a share the light reaches
+  everyone who watches, and a pause turns it amber.
+- **Sharing takes one click less.** What you share, who can watch, and the picture quality with the sound are all on the first page, around one **Start sharing** button.
+- **Picture quality and sound have a window of their own**, with a line about each quality. Everywhere, beam now says "fps".
+- **Everything during a share is in one bar**: Pause, Swap, Change, Soundboard, Invite, Minimize to bar and Stop. A click on somebody who watches shows their connection and **Remove viewer**.
+- **Clearer words everywhere.** Settings and warnings say exactly what they do. A button with only an icon says its name when the mouse is on it, and a small **i** explains more.
+- **A much clearer picture on weak Wi-Fi and slow connections.** beam took a ping that goes up and down for a full connection, and could fall to a few coarse blocks although there was plenty of room.
+  Now it stays. 
+- **No more long freezes when Tailscale changes its route.** For about five seconds, nothing got back to the PC that shares, and it stopped sending. Now the answers go through the relay for that long, and the picture
+  pauses for about half a second. The one who watches needs this version. If both have it, it works best.
+- **Automatic now puts a clear picture first.** On a slow connection it keeps the full size and sends fewer pictures, down to 10 fps, before it makes them smaller. When the connection recovers, the full size comes back
+  first. It may also use half as much more upload where a picture needs it. "Best motion" and "Save upload" work as before.
+- **Sharpest text is sharper than ever.** Small coloured letters keep their exact colours, and each picture gets all the bits it needs. While a whole page moves there may be only about 10 fps, and the picture can be up to
+  a second behind. For the exact colours, both of you need this version.
+- **Pictures that do not fit the window look sharper**, and thin letters no longer break up when they get smaller.
+- `beam --prefer auto`, `motion` or `text` chooses what counts, `--coarse` how strictly, and `--log` shows each change. The app keeps the changes of the last share in `picture.log`.
+- **Fewer settings.** What belongs together is one card with clear choices, such as "In-app pop-ups", "Paired-friend sharing alerts", "Pause" and "Default audio and picture quality". Everything you chose stays as it was.
+- **Never ask me**: paired friends can now all get in without a question, if you choose that in the settings under Friends.
+- **Buttons name what they act on**: Remove viewer, Remove sound, Forget a friend, and Stop showing the second thing.
+- The code can be typed as soon as its field is open, and when Windows keeps friends out, beam opens the way to solve it by itself.
+
 ## 0.3.1
 
 - **beam finds the next version after an update, too.** It stayed at "beam is now version ..." and offered nothing newer until it was closed and opened again.
 - **The four sounds of the soundboard are real recordings now**: an airhorn, applause, a snare drum with a cymbal, and a trombone.
-- **Coloured text stays sharp.** "Sharpest text" now keeps the colour of every pixel, so code in an editor looks much clearer. It works for pictures up to 1440 pixels
-  high, if the PCs and the connection are fast enough, and is a switch under Fine-tune, too. Everyone who watches needs this version.
 - **Sharing and joining start sooner.** The code is there right after the click, and a direct way through a strict router is found about three seconds faster.
 - **The router opens a port for your friends on more PCs.** beam asked for that before, but the question could leave through the wrong network adapter. The port closes when the share ends.
   Between two homes, a friend was in after 3.5 seconds instead of 6. If you do not want an open port, switch it off in the settings under Connection.
-- The settings for the small window in the corner speak of notifications for requests now, instead of questions.
+- **Removing somebody keeps them out.** In a share where the code alone was enough, beam asks you about everyone new from then on.
+- **A private share for friends you chose lets in only their PCs**, also in the first seconds and when Tailscale does not answer.
+- **A share survives a monitor that goes to sleep**, also with the pause for a locked PC switched off. beam never shows another monitor in its place.
+- A picture that stands still no longer makes beam think that your PC is too slow.
+- Sharing a window of File Explorer leaves out the sounds that beam itself plays.
+- A damaged file costs neither your settings nor your sounds.
+- A sound file that you drag into beam arrives again.
+- beam no longer crashes when you mute at the wrong moment. "Click to watch", "Share with" and "Try again" do what they say, a speed test that broke off does not stay on the screen, and the
+  page of a friend scrolls in a small window.
+- beam sets limits to what the other side can send, so that a broken or hostile beam cannot keep yours busy.
 
 ## 0.3.0
 

@@ -45,10 +45,12 @@ impl App {
         wish.set_gif_note(note);
     }
 
-    pub(super) fn usual_gif(&self) {
-        self.settings.borrow_mut().gif = false;
-        // It is only our copy.
-        _ = kept().map(std::fs::remove_file);
+    /// The one of one's own that was chosen before is still there. Without one, somebody has to choose it first.
+    pub(super) fn use_gif(&self, own: bool) {
+        if own && !kept().is_some_and(|file| gifs::load(&file).is_ok()) {
+            return self.choose_gif();
+        }
+        self.settings.borrow_mut().gif = own;
         self.window.global::<Wish>().set_gif_note("".into());
         self.other_gif();
     }

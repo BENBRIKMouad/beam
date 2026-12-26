@@ -1,5 +1,5 @@
 //! Made-up pictures for the demo, so that no real screen has to be shown anywhere.
-use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
+use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 type Colour = [f32; 3];
 
@@ -13,7 +13,7 @@ fn mix(a: Colour, b: Colour, t: f32) -> Colour {
 }
 
 fn paint(w: u32, h: u32, colour: impl Fn(f32, f32) -> Colour) -> Image {
-    let mut buffer = SharedPixelBuffer::<Rgb8Pixel>::new(w, h);
+    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(w, h);
     let k = h as f32;
     for (i, pixel) in buffer.make_mut_slice().iter_mut().enumerate() {
         // Four looks at each pixel, for smooth edges.
@@ -23,9 +23,9 @@ fn paint(w: u32, h: u32, colour: impl Fn(f32, f32) -> Colour) -> Image {
             let c = colour((x + dx) / k, (y + dy) / k);
             sum = [0, 1, 2].map(|i| sum[i] + c[i] / 4.0);
         }
-        *pixel = Rgb8Pixel::new(sum[0] as u8, sum[1] as u8, sum[2] as u8);
+        *pixel = Rgba8Pixel::new(sum[0] as u8, sum[1] as u8, sum[2] as u8, 255);
     }
-    Image::from_rgb8(buffer)
+    Image::from_rgba8(buffer)
 }
 
 /// Heights between 0 and 1 are measured from the top.

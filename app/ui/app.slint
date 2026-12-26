@@ -1,7 +1,10 @@
 import { Theme, Turn } from "theme.slint";
 import { Home, Friend, Askable } from "home.slint";
-import { Picker, Source, Before } from "picker.slint";
-import { Sharing, SmallBar, Viewer, Is, Way, Doorway, Asked, Gate } from "sharing.slint";
+import { Picker, Source } from "picker.slint";
+import { Before } from "choices.slint";
+import { Room, Panel, Shape, Stage as RoomStage } from "room.slint";
+import { Way, Doorway, Asked, Gate } from "gate.slint";
+import { Sharing, SmallBar, Viewer, Is } from "sharing.slint";
 import { Question, Waiting, Ask } from "question.slint";
 import { Watching, Controls } from "watching.slint";
 import { Say, Notice, Returned, Wants, Trouble, Help, TroublePage } from "trouble.slint";
@@ -15,9 +18,9 @@ import { Welcome } from "welcome.slint";
 import { PairPage, FriendPage, Pals, Step } from "friends.slint";
 import { TestPage, Trial, Testing, Tip, Fit } from "check.slint";
 import { Hello, Someone, Crowd } from "hello.slint";
-import { Words, Small, Title, Arrive } from "widgets.slint";
+import { Words, Small, Title, Arrive, Hint, Hints } from "widgets.slint";
 
-export { Theme, Both, Part, Board, View, Sound, Listener, Played, Maker, Making, Before, Remembered, Index, Say, Notice, Returned, Wants, Ask, Askable, Trouble, Help, Way, Doorway, Asked, Gate, Wish, Keys, Site, Version, Stage, Broke, Pals, Step, Hello, Someone, Crowd, Is, Trial, Testing, Tip, Fit }
+export { Theme, Room, Panel, Shape, Both, Part, Board, View, Sound, Listener, Played, Maker, Making, Before, Remembered, Index, Say, Notice, Returned, Wants, Ask, Askable, Trouble, Help, Way, Doorway, Asked, Gate, Wish, Keys, Site, Version, Stage, Broke, Pals, Step, Hello, Someone, Crowd, Is, Trial, Testing, Tip, Fit }
 
 export enum Page { home, picker, sharing, waiting, trouble, settings, pair, friend, welcome, update, test, sound }
 
@@ -26,15 +29,19 @@ export component MainWindow inherits Window {
     background: Theme.ground;
     default-font-family: Theme.face;
     default-font-size: Theme.body;
-    preferred-width: 920px;
-    preferred-height: 660px;
+    preferred-width: 1040px;
+    preferred-height: 720px;
     min-width: 760px;
     min-height: 560px;
     in-out property <Page> page: Page.home;
     // Nothing has been left yet, so there is no direction to come from.
     property <bool> first: true;
     changed page => {
+        Hint.text = "";
+        // During a share, the room is that of the share.
+        if root.page == Page.home && root.live { root.page = Page.sharing; }
         if root.page != Page.settings { Wish.search = ""; }
+        if root.page != Page.home && root.page != Page.sharing { Room.close(); }
         root.first = false;
         root.went(root.page);
     }
@@ -45,6 +52,8 @@ export component MainWindow inherits Window {
     callback welcomed(bool);
 
     in property <[Friend]> friends;
+    // Those of them who share right now.
+    in property <[Friend]> sharers;
     in-out property <string> code;
     in property <string> code-note;
     in property <bool> code-wrong;
@@ -66,16 +75,13 @@ export component MainWindow inherits Window {
     in-out property <bool> tune;
     in property <string> tune-size: "3440 x 1440";
     in property <int> tune-fps: 120;
-    in-out property <bool> vivid;
-    in property <bool> vivid-fits: true;
     in property <int> rate: 35;
-    callback step(int, int);
+    callback step-tune(int, int);
     // What it would take has to be worked out again.
     callback weigh;
     changed chosen => { root.weigh(); }
     changed quality => { root.weigh(); }
     changed tune => { root.weigh(); }
-    changed vivid => { root.weigh(); }
     changed sound => { root.weigh(); }
     in-out property <bool> friends-only;
     // This one share goes without private mode.
@@ -144,123 +150,188 @@ export component MainWindow inherits Window {
     callback remove(int);
     callback code-edited(string);
 
+    // Over all there is to choose from, windows first.
+    property <int> count: windows.length + monitors.length;
+    pure function source(i: int) -> Source { i < windows.length ? windows[i] : monitors[i - windows.length] }
+    property <bool> crew: Wish.private && !apart;
+    property <bool> room: page == Page.home || page == Page.sharing;
+    function step(by: int) {
+        // The second of two things is passed over.
+        if root.chosen + by == Both.second && Both.next.name != "" {
+            if root.chosen + 2 * by >= 0 && root.chosen + 2 * by < root.count { root.chosen += 2 * by; }
+        } else if root.chosen + by >= 0 && root.chosen + by < root.count {
+            root.chosen += by;
+        }
+    }
+
     Turn { }
-    if page == Page.home: Arrive {
-        from-x: root.first ? 0px : -24px;
-        Home {
-            friends: root.friends;
-            asks: root.asks;
-            answer(id, yes) => { root.answer(id, yes); }
-            ask(name) => { root.ask-friend(name); }
-            offers: root.offers;
-            offered(on) => { root.offered(on); }
-            code <=> root.code;
-            code-note: root.code-note;
-            code-wrong: root.code-wrong;
-            code-ready: root.code-ready;
-            offer: root.offer;
-            pairs: root.pairs;
-            live: root.live;
-            what: root.what;
-            code-reached => { root.code-reached(); }
-            use-offer => { root.use-offer(); }
-            share => {
-                root.instead = false;
-                root.page = root.live ? Page.sharing : Page.picker;
-            }
-            settings => { root.page = Page.settings; }
-            newer: Wish.version == Version.newer ? Wish.newer : "";
-            old: Wish.private && Wish.age >= 60 ? Wish.age : 0;
-            get-newer => { root.page = Page.update; }
-            join => { root.join(); }
-            watch(name) => { root.watch(name); }
-            change(name) => {
-                Pals.open(name);
-                root.page = Page.friend;
-            }
-            pair => { root.page = Page.pair; }
-            code-edited(text) => { root.code-edited(text); }
+    RoomStage {
+        width: 100%;
+        height: 100%;
+        on: root.room || root.page == Page.welcome;
+        bright: root.page == Page.welcome;
+        live: root.live && root.page == Page.sharing;
+        picture: root.page == Page.welcome ? Room.hello : root.page == Page.sharing ? root.preview : root.source(root.chosen).picture;
+        before: root.page == Page.home && root.chosen > 0 ? root.source(root.chosen - 1).picture : root.nothing;
+        next: root.page == Page.home && root.chosen >= 0 && root.chosen < root.count - 1 ? root.source(root.chosen + 1).picture
+            : root.page == Page.sharing && Both.there ? Both.other.picture : root.nothing;
+        before-that: root.page == Page.home && root.chosen > 1 ? root.source(root.chosen - 2).picture : root.nothing;
+        after-that: root.page == Page.home && root.chosen >= 0 && root.chosen < root.count - 2 ? root.source(root.chosen + 2).picture : root.nothing;
+        chosen: root.page == Page.home ? root.chosen : -1;
+        shown: Both.shown;
+        watching: root.viewers.length;
+        count: root.page == Page.sharing ? root.viewers.length + root.sharers.length : root.friends.length + 1;
+        empty: root.page == Page.home && root.count == 0 ? @tr("No windows or monitors are available. Minimized windows cannot be shared.") : "";
+        step(by) => { root.step(by); }
+    }
+    property <image> nothing;
+    if page == Page.home: Home {
+        width: 100%;
+        height: 100%;
+        friends: root.friends;
+        asks: root.asks;
+        answer(id, yes) => { root.answer(id, yes); }
+        ask-friend(name) => { root.ask-friend(name); }
+        offers: root.offers;
+        offered(on) => { root.offered(on); }
+        code <=> root.code;
+        code-note: root.code-note;
+        code-wrong: root.code-wrong;
+        code-ready: root.code-ready;
+        offer: root.offer;
+        pairs: root.pairs;
+        code-reached => { root.code-reached(); }
+        code-edited(text) => { root.code-edited(text); }
+        use-offer => { root.use-offer(); }
+        join => { root.join(); }
+        watch(name) => { root.watch(name); }
+        change(name) => {
+            Pals.open(name);
+            root.page = Page.friend;
+        }
+        pair => { root.page = Page.pair; }
+        settings => { root.page = Page.settings; }
+        newer: Wish.version == Version.newer ? Wish.newer : "";
+        old: Wish.private && Wish.age >= 60 ? Wish.age : 0;
+        get-newer => { root.page = Page.update; }
+        what: Both.next.name != "" ? Both.first.name + ", " + Both.next.name : root.source(root.chosen).name;
+        monitor: root.chosen >= root.windows.length;
+        chosen: root.chosen;
+        count: root.count;
+        step(by) => { root.step(by); }
+        all => {
+            root.instead = false;
+            root.page = Page.picker;
+        }
+        find(text) => {
+            root.instead = false;
+            root.search = text;
+            root.searched(text);
+            root.page = Page.picker;
+        }
+        second => {
+            root.instead = false;
+            Both.begin(true);
+            root.page = Page.picker;
+        }
+        types(text) => { root.types(text) }
+        friends-only <=> root.friends-only;
+        only: root.only;
+        only-them <=> root.only-them;
+        only-asked: root.only-asked;
+        people <=> root.people;
+        ask <=> root.ask;
+        sure <=> root.sure;
+        apart <=> root.apart;
+        go-apart => { root.go-apart(); }
+        crew: root.crew;
+        sound <=> root.sound;
+        quality <=> root.quality;
+        tune <=> root.tune;
+        tune-size: root.tune-size;
+        tune-fps: root.tune-fps;
+        rate: root.rate;
+        remembers: root.remembers;
+        past: root.past;
+        program: root.program;
+        as-usual => { root.as-usual(); }
+        step-tune(which, by) => { root.step-tune(which, by); }
+        go => {
+            Room.close();
+            root.instead = false;
+            root.go();
         }
     }
     if page == Page.picker: Arrive {
-        from-x: 24px;
+        from-y: 16px;
         Picker {
             windows: root.windows;
             monitors: root.monitors;
             chosen <=> root.chosen;
-            friends-only <=> root.friends-only;
-            only: root.only;
-            only-them <=> root.only-them;
-            only-asked: root.only-asked;
-            ask <=> root.ask;
-            sure <=> root.sure;
-            sound <=> root.sound;
-            remembers: root.remembers;
-            past: root.past;
-            program: root.program;
-            as-usual => { root.as-usual(); }
-            apart <=> root.apart;
-            go-apart => { root.go-apart(); }
-            friend-count: root.friends.length;
             instead: root.instead;
             search <=> root.search;
             searched(text) => { root.searched(text); }
             types(text) => { root.types(text) }
-            people <=> root.people;
-            quality <=> root.quality;
-            tune <=> root.tune;
-            tune-size: root.tune-size;
-            tune-fps: root.tune-fps;
-            vivid <=> root.vivid;
-            vivid-fits: root.vivid-fits;
-            rate: root.rate;
-            step(which, by) => { root.step(which, by); }
             back => { root.page = root.instead ? Page.sharing : Page.home; }
             go => { root.go(); }
         }
     }
-    if page == Page.sharing: Arrive {
-        from-y: 16px;
-        Sharing {
-            what: root.what;
-            since: root.since;
-            code-lines: root.code-lines;
-            with-code: !root.friends-only;
-            code-hidden <=> root.code-hidden;
-            expected: root.expected;
-            viewers: root.viewers;
-            watching: root.watching;
-            remove(i) => { root.remove(i); }
-            asks: root.asks;
-            answer(id, yes) => { root.answer(id, yes); }
-            only: root.only-them ? root.only : "";
-            preview: root.preview;
-            copied: root.copied;
-            open: root.open;
-            notice: root.notice;
-            exposed: root.exposed;
-            seen: root.seen;
-            ways: root.ways;
-            copied-way: root.copied-way;
-            copy-way(n) => { root.copy-way(n); }
-            key: root.pause-key;
-            returned: root.returned;
-            gone: root.gone;
-            minds <=> root.minds;
-            mind => { root.mind(); }
-            unasked: root.unasked;
-            tailscale => { root.tailscale(); }
-            copy => { root.copy(); }
-            pause => { root.pause(); }
-            change(more) => {
-                root.instead = true;
-                Both.more = more;
-                root.page = Page.picker;
-            }
-            stop => { root.stop(); }
-            shrink => { root.shrink(); }
-            away => { root.page = Page.home; }
+    if page == Page.sharing: Sharing {
+        width: 100%;
+        height: 100%;
+        what: root.what;
+        since: root.since;
+        code-lines: root.code-lines;
+        with-code: !root.friends-only;
+        code-hidden <=> root.code-hidden;
+        expected: root.expected;
+        viewers: root.viewers;
+        watching: root.watching;
+        remove(i) => { root.remove(i); }
+        asks: root.asks;
+        answer(id, yes) => { root.answer(id, yes); }
+        only: root.only-them ? root.only : "";
+        copied: root.copied;
+        open: root.open;
+        notice: root.notice;
+        exposed: root.exposed;
+        seen: root.seen;
+        ways: root.ways;
+        copied-way: root.copied-way;
+        copy-way(n) => { root.copy-way(n); }
+        key: root.pause-key;
+        returned: root.returned;
+        gone: root.gone;
+        minds <=> root.minds;
+        mind => { root.mind(); }
+        unasked: root.unasked;
+        tailscale => { root.tailscale(); }
+        copy => { root.copy(); }
+        pause => { root.pause(); }
+        change(more) => {
+            root.instead = true;
+            Both.more = more;
+            root.page = Page.picker;
         }
+        stop => {
+            Room.close();
+            root.stop();
+        }
+        shrink => { root.shrink(); }
+        settings => { root.page = Page.settings; }
+        friends: root.friends;
+        sharers: root.sharers;
+        code <=> root.code;
+        code-note: root.code-note;
+        code-wrong: root.code-wrong;
+        code-ready: root.code-ready;
+        offer: root.offer;
+        pairs: root.pairs;
+        code-reached => { root.code-reached(); }
+        code-edited(text) => { root.code-edited(text); }
+        use-offer => { root.use-offer(); }
+        join => { root.join(); }
+        watch(name) => { root.watch(name); }
     }
     if page == Page.waiting: Arrive {
         from-x: 24px;
@@ -304,14 +375,13 @@ export component MainWindow inherits Window {
         from-x: 24px;
         AdderPage { }
     }
-    if page == Page.welcome: Arrive {
-        from-y: 16px;
-        Welcome {
-            able: root.able;
-            go(look) => {
-                root.welcomed(look);
-                root.page = Page.home;
-            }
+    if page == Page.welcome: Welcome {
+        width: 100%;
+        height: 100%;
+        able: root.able;
+        go(look) => {
+            root.welcomed(look);
+            root.page = Page.home;
         }
     }
     if page == Page.update: Arrive {
@@ -328,6 +398,12 @@ export component MainWindow inherits Window {
             help(way) => { root.help(way); }
         }
     }
+    property <Panel> panel: Room.panel;
+    changed panel => { Hint.text = ""; }
+    Hints {
+        width: 100%;
+        height: 100%;
+    }
 }
 
 export component BarWindow inherits Window {
@@ -341,6 +417,7 @@ export component BarWindow inherits Window {
     out property <length> across: (wide ? 404px : 340px) + (Board.on ? 42px : 0px);
     width: root.across;
     in-out property <bool> tray <=> bar.tray;
+    init => { Theme.black = true; }
     out property <length> high: 48px + (root.tray && Board.on ? 62px + clamp(ceil(Board.all.length / 2) * 48px - 8px, 40px, 232px) + (Board.fresh > 0 ? 42px : 0px) : 0px);
     height: root.high;
     in property <int> viewers;
@@ -369,7 +446,8 @@ export component QuestionWindow inherits Window {
     background: Theme.raised;
     default-font-family: Theme.face;
     width: 356px;
-    height: root.ask.number == "" ? 160px : 320px;
+    height: root.ask.number == "" ? 160px : 344px;
+    init => { Theme.black = true; }
     in property <Ask> ask <=> question.ask;
     in property <int> left <=> question.left;
     in property <bool> ready <=> question.ready;
@@ -532,6 +610,10 @@ export component ControlsWindow inherits Window {
             y: parent.height - self.height - 16px;
             width: parent.width - 32px;
             opacity: root.there;
+        }
+        Hints {
+            width: 100%;
+            height: 100%;
         }
     }
 }

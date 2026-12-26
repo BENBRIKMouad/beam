@@ -1,7 +1,8 @@
 //! What the engine has to say. Whoever uses it finds their own words for it. Those here are for the command line.
+use crate::care::Aim;
 use crate::clip::{Clip, Label};
 use crate::code::LENGTH;
-use crate::codec::Format;
+use crate::codec::{Coding, Format};
 use crate::net::{Bye, Route, Welcome};
 use std::fmt::{Display, Formatter, Result};
 use std::net::{IpAddr, SocketAddr};
@@ -61,6 +62,8 @@ pub enum Event {
     Removed {
         name: String,
     },
+    /// Somebody was thrown out of a share where the code was enough. From now on everyone new is asked about.
+    AsksNow,
     Paused(bool),
     /// This PC was locked, sleeps soon, or belongs to somebody else for now, so the share is paused.
     Away,
@@ -83,6 +86,8 @@ pub enum Event {
         name: String,
         now: Option<String>,
     },
+    /// The stream looks like this from now on.
+    Looks(Look),
     /// This PC is too slow for two pictures, so there are fewer of this one. None once that is over.
     Calmer(Option<String>),
     /// A paired friend brought a sound. Nobody can play it before `Control::sounds` says so.
@@ -330,6 +335,32 @@ pub struct Watcher {
     /// Whether they hear the soundboard, and whether they may play sounds.
     pub hears: bool,
     pub plays: bool,
+}
+
+/// What is sent, and why that.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    /// With the bitrate that the links allow.
+    pub format: Format,
+    /// See `Policy::floats`: for how many pictures a second the bits are shared out.
+    pub each: Option<u32>,
+    pub coding: Coding,
+    /// See `Packet::full`.
+    pub full: bool,
+    pub aim: Aim,
+    /// How coarse the last picture came out, from 0 to 51.
+    pub coarse: f64,
+}
+
+impl Display for Look {
+    fn fmt(&self, f: &mut Formatter) -> Result {
+        let Format { width, height, fps, bitrate } = self.format;
+        let colours = if self.full { "full colours" } else { "usual colours" };
+        let (mbps, coding, care, coarse) = (bitrate as f64 / 1e6, self.coding, self.aim.care, self.coarse);
+        let moving = self.each.map(|each| format!(", about {each} while all of it moves")).unwrap_or_default();
+        write!(f, "{width}x{height} at up to {fps} fps{moving}, {mbps:.1} Mbps, ")?;
+        write!(f, "{coding}, {colours}, {care}, coarseness {coarse:.0} of 51")
+    }
 }
 
 /// How watching goes, updated every second.

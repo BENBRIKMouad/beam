@@ -1,16 +1,9 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { Crew, Hello } from "hello.slint";
-import { Wish } from "settings.slint";
-import { Say } from "trouble.slint";
-import { Both, Pair, Badge } from "two.slint";
-import { Board } from "board.slint";
-import { Cover, Words, Silent, Small, Title, Button, IconButton, Kind, Field, Press, Choice, Switch, Along } from "widgets.slint";
+import { Both, Badge } from "two.slint";
+import { Cover, Words, Silent, Small, Title, Button, IconButton, Kind, Field, Press, Along } from "widgets.slint";
 
 export struct Source { id: string, name: string, program: string, size: string, picture: image, icon: image, monitor: bool, taken: int }
-
-// How sound and quality stand to what is remembered: nothing to say, as the last time, new, or as usual again.
-export enum Before { plain, last, new, usual }
 
 component Card inherits Press {
     in property <Source> source;
@@ -92,72 +85,13 @@ component Card inherits Press {
     Cover { there: root.there; }
 }
 
-component Section inherits VerticalLayout {
-    in property <string> name;
-    spacing: 8px;
-    alignment: start;
-    Words { text: root.name; font-weight: 600; }
-    @children
-}
-
-// A number with a smaller and a larger one next to it.
-component Stepper inherits HorizontalLayout {
-    in property <string> name;
-    in property <string> value;
-    callback step(int);
-    callback reached;
-    height: 36px;
-    Small { text: root.name; horizontal-stretch: 1; }
-    VerticalLayout {
-        alignment: center;
-        HorizontalLayout {
-            IconButton { width: 32px; height: 32px; icon: Icons.minus; name: @tr("Less"); said: @tr("{}: less, now {}", root.name, root.value); clicked => { root.step(-1); } reached => { root.reached(); } }
-            Silent { width: 92px; horizontal-alignment: center; font-size: Theme.small; text: root.value; accessible-role: none; }
-            IconButton { width: 32px; height: 32px; icon: Icons.plus; name: @tr("More"); said: @tr("{}: more, now {}", root.name, root.value); clicked => { root.step(1); } reached => { root.reached(); } }
-        }
-    }
-}
-
+// All windows and monitors beside each other. Before a share, one click takes one of them and leads back to the room.
+// During a share it waits for the button below, because viewers would see it at once.
 export component Picker inherits Rectangle {
     in property <[Source]> windows;
     in property <[Source]> monitors;
     // Over all of them, windows first.
     in-out property <int> chosen: 0;
-    in-out property <bool> friends-only;
-    // A paired friend who asked, and whether it is only for them.
-    in property <string> only;
-    in-out property <bool> only-them;
-    in property <bool> only-asked;
-    in-out property <int> people: 4;
-    // Without it, everyone who has the code gets in. That is for one share only, and takes a second click.
-    in-out property <bool> ask: true;
-    in-out property <bool> sure;
-    in-out property <bool> sound: true;
-    in-out property <int> quality: 0;
-    in property <bool> remembers;
-    in property <Before> past;
-    in property <string> program;
-    callback as-usual;
-    in property <int> rate: 35;
-    // The real numbers behind the quality, and whether they are shown and can be changed.
-    in-out property <bool> tune;
-    in property <string> tune-size;
-    in property <int> tune-fps;
-    in-out property <bool> vivid;
-    in property <bool> vivid-fits;
-    callback step(int, int);
-    in property <int> friend-count;
-    // Without private mode, for this one share.
-    in-out property <bool> apart;
-    callback go-apart;
-    // Whether the keyboard led there or back. Then it stays there.
-    property <bool> by-key;
-    function turn(more: bool, by-key: bool) {
-        root.by-key = by-key;
-        Hello.more = more;
-        if !by-key { keys.focus(); }
-    }
-    property <bool> crew: Wish.private && !apart && !instead;
     // Something else during a share, for the same people and with the same code.
     in property <bool> instead;
     in-out property <string> search;
@@ -166,45 +100,38 @@ export component Picker inherits Rectangle {
     pure callback types(string) -> bool;
     callback back;
     callback go;
-    // The first of two can be one that the search does not show now.
-    property <bool> any: Both.first.name != "" || (chosen >= 0 && chosen < windows.length + monitors.length);
-    property <bool> pair: Both.next.name != "";
-    property <bool> monitor: chosen >= windows.length;
-    property <string> what: pair ? Both.first.name + ", " + Both.next.name : monitor ? monitors[chosen - windows.length].name : windows[chosen].name;
-    property <int> viewers: friends-only ? (only-them ? 1 : friend-count) : people;
-    property <int> limit: Wish.uploads[Wish.upload];
-    property <length> card: (list.width - 32px) / 3;
+    property <int> count: windows.length + monitors.length;
+    property <bool> any: chosen >= 0 && chosen < count;
+    property <string> what: chosen >= windows.length ? monitors[chosen - windows.length].name : windows[chosen].name;
+    property <int> across: max(3, floor((root.width - 64px + 16px) / 256px));
+    property <length> card: (list.width - 16px * (across - 1)) / across;
     property <length> pitch: card * 9 / 16 + 62px;
 
     function take(i: int) {
         if Both.adding {
-            if i != root.chosen { Both.add(i); }
+            if i != root.chosen {
+                Both.add(i);
+                root.back();
+            }
         } else if i != Both.second {
             root.chosen = i;
+            if !root.instead { root.back(); }
         }
     }
 
-    function share() {
-        if root.any && !Both.adding && (!root.crew || (Hello.usable && (root.friends-only || Hello.ready))) {
-            if !root.instead && !root.friends-only && !root.ask { root.sure = true; } else { root.go(); }
-        }
-    }
-
-    // Without Tailscale, somebody in the same network can still come.
-    function share-near() {
-        if root.any && !Both.adding {
-            if !root.friends-only && !root.ask { root.sure = true; } else { root.go(); }
-        }
+    function leave() {
+        if Both.adding { Both.begin(false); }
+        root.back();
     }
 
     // Typing searches, wherever the keyboard is.
     keys := FocusScope {
         focus-on-tab-navigation: false;
         focus-on-click: false;
-        init => { self.focus(); }
+        init => { if root.search != "" { find.go-on(); } else { self.focus(); } }
         key-pressed(event) => {
             if event.text == Key.Escape {
-                if root.sure { root.sure = false; } else if Both.adding { Both.begin(false); } else if Hello.more { root.turn(false, false); } else { root.back(); }
+                root.leave();
                 return accept;
             }
             if event.modifiers.control || event.modifiers.alt || event.modifiers.meta || !root.types(event.text) {
@@ -215,22 +142,27 @@ export component Picker inherits Rectangle {
             find.go-on();
             accept
         }
-    }
-    HorizontalLayout {
         VerticalLayout {
             padding: 32px;
-            padding-top: 24px;
-            padding-right: 24px;
+            padding-top: 20px;
             padding-bottom: 0px;
-            spacing: 20px;
-            horizontal-stretch: 1;
+            spacing: 18px;
             HorizontalLayout {
                 height: 40px;
                 spacing: 8px;
-                IconButton { icon: Icons.back; name: @tr("Back"); clicked => { root.back(); } }
-                Title { text: Both.adding || (root.instead && Both.more) ? @tr("And what else?") : root.instead ? @tr("Share what instead?") : @tr("Share what?"); horizontal-stretch: 1; }
-                find := Field { width: 200px; icon: Icons.search; name: @tr("Search"); placeholder: @tr("Search"); text <=> root.search; edited => { root.searched(self.text); } }
+                IconButton { icon: Icons.back; name: @tr("Go back"); clicked => { root.leave(); } }
+                Title { text: Both.adding || (root.instead && Both.more) ? @tr("And what else?") : root.instead ? @tr("Share what instead?") : @tr("Share what?"); horizontal-stretch: 1; overflow: elide; }
+                find := Field {
+                    width: 220px;
+                    icon: Icons.search;
+                    name: @tr("Search");
+                    placeholder: @tr("Search");
+                    text <=> root.search;
+                    edited => { root.searched(self.text); }
+                    accepted => { if root.any && !Both.adding && !root.instead { root.back(); } }
+                }
             }
+            if Both.adding: Small { text: @tr("Nobody sees it until you swap."); accessible-live-region: AccessibleLiveness.polite; }
             list := Flickable {
                 vertical-stretch: 1;
                 content-height: body.preferred-height + 16px;
@@ -240,289 +172,72 @@ export component Picker inherits Rectangle {
                     Words { text: @tr("Windows"); font-weight: 600; height: 20px; }
                     if root.windows.length == 0: Small { height: 32px; text: root.search == "" ? @tr("No window is open. Minimized ones cannot be shared.") : @tr("Nothing is called that."); }
                     Rectangle {
-                        height: ceil(root.windows.length / 3) * root.pitch;
+                        height: ceil(root.windows.length / root.across) * root.pitch;
                         for source[i] in root.windows: Card {
-                            x: mod(i, 3) * (root.card + 16px);
-                            y: floor(i / 3) * root.pitch;
+                            x: mod(i, root.across) * (root.card + 16px);
+                            y: floor(i / root.across) * root.pitch;
                             width: root.card;
                             height: root.pitch - 16px;
                             source: source;
                             after: min(i, 8) * Theme.step;
                             chosen: root.chosen == i;
-                            number: Both.second == i ? 2 : (root.pair || Both.adding) && root.chosen == i ? 1 : 0;
+                            number: Both.second == i ? 2 : (Both.next.name != "" || Both.adding) && root.chosen == i ? 1 : 0;
                             clicked => { root.take(i); }
                             reached => { list.content-y = Theme.seen(list.content-y, list.height, self.absolute-position.y - body.absolute-position.y, self.height); }
-                            double-clicked => { if root.chosen == i { root.share(); } }
                         }
                     }
                     VerticalLayout {
                         spacing: 2px;
                         Words { text: @tr("Whole monitor"); font-weight: 600; }
-                        Small { text: @tr("Everyone sees everything on it, also messages that pop up."); }
+                        Small { text: @tr("Sharing a monitor captures everything visible on it, including notifications and other pop-ups."); }
                     }
                     Rectangle {
-                        height: ceil(root.monitors.length / 3) * root.pitch;
+                        height: ceil(root.monitors.length / root.across) * root.pitch;
                         for source[i] in root.monitors: Card {
-                            x: mod(i, 3) * (root.card + 16px);
-                            y: floor(i / 3) * root.pitch;
+                            x: mod(i, root.across) * (root.card + 16px);
+                            y: floor(i / root.across) * root.pitch;
                             width: root.card;
                             height: root.pitch - 16px;
                             source: source;
                             after: min(root.windows.length + i, 8) * Theme.step;
                             property <int> place: root.windows.length + i;
                             chosen: root.chosen == self.place;
-                            number: Both.second == self.place ? 2 : (root.pair || Both.adding) && root.chosen == self.place ? 1 : 0;
+                            number: Both.second == self.place ? 2 : (Both.next.name != "" || Both.adding) && root.chosen == self.place ? 1 : 0;
                             clicked => { root.take(self.place); }
                             reached => { list.content-y = Theme.seen(list.content-y, list.height, self.absolute-position.y - body.absolute-position.y, self.height); }
-                            double-clicked => { if root.chosen == self.place { root.share(); } }
                         }
                     }
                 }
             }
-            if !root.instead: VerticalLayout {
+            if root.instead: HorizontalLayout {
                 padding-bottom: 20px;
-                Pair { any: root.any; }
-            }
-        }
-
-        Rectangle {
-            width: 296px;
-            background: Theme.raised;
-            if root.sure: VerticalLayout {
-                padding: 24px;
-                spacing: 16px;
-                alignment: center;
-                Title { text: @tr("Let everyone in?"); wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
-                Words {
-                    text: @tr("Whoever has the code sees your screen at once, also somebody to whom it was passed on. You see them only once they watch, and can remove them then.");
-                    wrap: word-wrap;
-                }
-                Words { text: @tr("This counts for one share. The next time, beam asks you again."); color: Theme.quiet; wrap: word-wrap; }
-                Rectangle { height: 4px; }
-                Button { text: @tr("Ask me about each"); large: true; clicked => { root.ask = true; root.sure = false; } }
-                Button { text: @tr("Share without asking"); large: true; about: root.what; only-space: true; clicked => { root.go(); } }
-            }
-            if !root.sure && root.crew && !Hello.more: VerticalLayout {
-                padding: 24px;
-                spacing: 12px;
-                Crew {
-                    vertical-stretch: 1;
-                    paired: root.friends-only;
-                    unasked: !root.ask;
-                    apart => { root.go-apart(); }
-                    clicked => { keys.focus(); }
-                    near => { root.share-near(); }
-                }
-                if Hello.usable: HorizontalLayout {
-                    // The word ends where everything else does, and not the space around it.
-                    padding-right: -14px;
-                    Small {
-                        horizontal-stretch: 1;
+                spacing: 20px;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Words {
+                        text: (!Both.more ? @tr("Those who watch stay, and the code stays the same. They see the new picture at once.")
+                            : Both.choose ? @tr("Those who watch stay, and the code stays the same. They keep seeing {}, and can choose the new one.", Both.name)
+                            : @tr("Those who watch stay, and the code stays the same. They keep seeing {}, and do not learn that there is something else until you swap.", Both.name))
+                            + (!Both.more && Both.there ? " " + @tr("{} stays ready.", Both.other.name) : "");
                         wrap: word-wrap;
-                        text: (root.sound ? @tr("Sound on") : @tr("Sound off")) + ", "
-                            + (root.tune ? @tr("fine-tuned quality") : Say.quality(root.quality))
-                            + (root.past == Before.last ? ", " + @tr("as last time") : "");
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        Button { text: @tr("Change"); said: @tr("Change sound, quality and more"); kind: Kind.bare; init => { if root.by-key { self.focus(); } } clicked => { root.turn(true, self.focused); } }
-                    }
-                }
-                if Hello.usable: Button {
-                    text: root.friends-only ? @tr("Share with paired friends") : Hello.button();
-                    about: root.what;
-                    enabled: root.any && !Both.adding && (root.friends-only || Hello.ready);
-                    kind: Kind.main;
-                    large: true;
-                    clicked => { root.share(); }
-                }
-            }
-            if !root.sure && (!root.crew || Hello.more): VerticalLayout {
-                HorizontalLayout {
-                    vertical-stretch: 1;
-                    side := Flickable {
-                        function show(y: length, height: length) {
-                            self.content-y = Theme.seen(self.content-y, self.height, y - choices.absolute-position.y, height);
-                        }
-                        content-height: choices.preferred-height;
-                        choices := VerticalLayout {
-                            alignment: start;
-                            padding: 24px;
-                            padding-right: 12px;
-                            spacing: 22px;
-                            if root.crew: HorizontalLayout {
-                                spacing: 8px;
-                                IconButton { icon: Icons.back; name: @tr("Back to who can join"); init => { if root.by-key { self.focus(); } } clicked => { root.turn(false, self.focused); } }
-                                Words { text: @tr("This share"); font-weight: 600; horizontal-stretch: 1; }
-                            }
-                            if root.apart: Small {
-                                text: @tr("Without private mode, only for this share. Public servers help your friends to find this PC, and learn its address.");
-                                color: Theme.text;
-                                wrap: word-wrap;
-                            }
-                            if root.instead: Words {
-                                text: !Both.more ? @tr("Those who watch stay, and the code stays the same. They see the new picture at once.")
-                                    : Both.choose ? @tr("Those who watch stay, and the code stays the same. They keep seeing {}, and can choose the new one.", Both.name)
-                                    : @tr("Those who watch stay, and the code stays the same. They keep seeing {}, and do not learn that there is something else until you swap.", Both.name);
-                                wrap: word-wrap;
-                                color: Theme.quiet;
-                            }
-                            if root.instead && !Both.more && Both.there: Words {
-                                text: @tr("{} stays ready.", Both.other.name);
-                                wrap: word-wrap;
-                                color: Theme.quiet;
-                            }
-                            if !root.instead: Section {
-                                name: @tr("Who can watch");
-                                VerticalLayout {
-                                    if root.only != "": Choice {
-                                        name: @tr("Only {}", root.only);
-                                        note: root.only-asked ? @tr("They asked to see your screen, and get in without a code or a question.") : @tr("They join without a code.");
-                                        on: root.friends-only && root.only-them;
-                                        clicked => { root.friends-only = true; root.only-them = true; }
-                                        reached => { side.show(self.absolute-position.y, self.height); }
-                                    }
-                                    if root.friend-count > 0: Choice {
-                                        name: @tr("My paired friends");
-                                        note: root.crew ? @tr("They join without a code. Each needs an address of their own.") : @tr("They join without a code.");
-                                        on: root.friends-only && !root.only-them;
-                                        clicked => { root.friends-only = true; root.only-them = false; }
-                                        reached => { side.show(self.absolute-position.y, self.height); }
-                                    }
-                                    if root.friend-count == 0: Small { text: root.ask ? @tr("Anyone you let in, with a code.") : @tr("Anyone who has the code."); wrap: word-wrap; }
-                                    if root.friend-count > 0: Choice {
-                                        name: root.ask ? @tr("Anyone I let in, with a code") : @tr("Anyone who has the code");
-                                        on: !root.friends-only;
-                                        clicked => { root.friends-only = false; }
-                                        reached => { side.show(self.absolute-position.y, self.height); }
-                                    }
-                                    if !root.friends-only: HorizontalLayout {
-                                        padding-left: root.friend-count > 0 ? 26px : 0px;
-                                        Small { text: @tr("Ask me about each"); horizontal-stretch: 1; }
-                                        Switch { name: @tr("Ask me about each of them"); on <=> root.ask; reached => { side.show(self.absolute-position.y, self.height); } }
-                                    }
-                                    if !root.friends-only && root.ask && Wish.free: VerticalLayout {
-                                        padding-left: root.friend-count > 0 ? 26px : 0px;
-                                        Small { text: @tr("Not about paired friends you let in without a question."); wrap: word-wrap; }
-                                    }
-                                    if !root.friends-only: HorizontalLayout {
-                                        padding-left: root.friend-count > 0 ? 26px : 0px;
-                                        property <float> there: 0;
-                                        init => { there = 1; }
-                                        animate there { duration: Theme.quick; easing: ease-out; }
-                                        opacity: there;
-                                        height: 44px * there;
-                                        Small { text: @tr("People you expect"); horizontal-stretch: 1; }
-                                        VerticalLayout {
-                                            alignment: center;
-                                            HorizontalLayout {
-                                                IconButton { width: 32px; height: 32px; icon: Icons.minus; name: @tr("Fewer"); said: @tr("Fewer people, now {}", root.people); clicked => { root.people = max(1, root.people - 1); } reached => { side.show(self.absolute-position.y, self.height); } }
-                                                Words { width: 24px; horizontal-alignment: center; text: root.people; }
-                                                IconButton { width: 32px; height: 32px; icon: Icons.plus; name: @tr("More"); said: @tr("More people, now {}", root.people); clicked => { root.people = min(16, root.people + 1); } reached => { side.show(self.absolute-position.y, self.height); } }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            // Its place stays, so that nothing moves away under the mouse.
-                            if !root.instead && root.remembers: HorizontalLayout {
-                                height: 24px;
-                                spacing: 8px;
-                                padding-right: -14px;
-                                Small {
-                                    horizontal-stretch: 1;
-                                    overflow: elide;
-                                    text: root.past == Before.last ? @tr("As last time with {}", root.program) : root.past == Before.new ? @tr("Kept once you share") : root.past == Before.usual ? @tr("My usual") : "";
-                                    accessible-live-region: AccessibleLiveness.polite;
-                                }
-                                if root.past != Before.plain: Rectangle {
-                                    width: past.preferred-width;
-                                    past := Button {
-                                        y: (parent.height - self.height) / 2;
-                                        text: root.past == Before.usual ? @tr("As last time") : @tr("My usual");
-                                        said: root.past == Before.usual ? @tr("Sound and quality as last time") : @tr("Sound and quality as usual");
-                                        kind: Kind.bare;
-                                        clicked => { root.as-usual(); }
-                                        reached => { side.show(self.absolute-position.y, self.height); }
-                                    }
-                                }
-                            }
-                            if !root.instead: HorizontalLayout {
-                                spacing: 12px;
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    spacing: 2px;
-                                    Words { text: @tr("Sound"); font-weight: 600; }
-                                    Small {
-                                        text: !root.sound ? @tr("Nobody hears anything.")
-                                            : root.pair ? @tr("Only of the one on show.")
-                                            : root.monitor ? @tr("Everything you hear, except {}.", Wish.voices[Wish.voice]) : @tr("Only this program.");
-                                        wrap: word-wrap;
-                                    }
-                                }
-                                VerticalLayout { alignment: start; Switch { name: @tr("Sound"); on <=> root.sound; reached => { side.show(self.absolute-position.y, self.height); } } }
-                            }
-                            if !root.instead && Wish.board: HorizontalLayout {
-                                spacing: 12px;
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    spacing: 2px;
-                                    Words { text: @tr("Friends can play sounds"); font-weight: 600; }
-                                    Small { text: @tr("Only paired ones. For this share."); wrap: word-wrap; }
-                                }
-                                VerticalLayout { alignment: start; Switch { name: @tr("Friends can play sounds"); on <=> Board.friends-play; reached => { side.show(self.absolute-position.y, self.height); } } }
-                            }
-                            if !root.instead: Section {
-                                name: @tr("Quality");
-                                if root.tune: VerticalLayout {
-                                    Stepper { name: @tr("Pictures"); value: @tr("{} a second", root.tune-fps); reached => { side.show(self.absolute-position.y, self.height); } step(by) => { root.step(0, by); } }
-                                    Stepper { name: @tr("Size"); value: root.tune-size; reached => { side.show(self.absolute-position.y, self.height); } step(by) => { root.step(1, by); } }
-                                    Stepper { name: @tr("Highest rate"); value: @tr("{} Mbps", root.rate); reached => { side.show(self.absolute-position.y, self.height); } step(by) => { root.step(2, by); } }
-                                    HorizontalLayout {
-                                        spacing: 12px;
-                                        VerticalLayout {
-                                            horizontal-stretch: 1;
-                                            padding-top: 8px;
-                                            spacing: 2px;
-                                            Small { text: @tr("Full colour"); }
-                                            Small { text: root.vivid-fits ? @tr("Coloured text as sharp as on your screen. Takes more from both PCs.") : @tr("Only up to 1440 pixels high."); wrap: word-wrap; }
-                                        }
-                                        VerticalLayout { alignment: center; Switch { name: @tr("Full colour"); on <=> root.vivid; reached => { side.show(self.absolute-position.y, self.height); } } }
-                                    }
-                                    HorizontalLayout { alignment: start; Button { text: @tr("Simple again"); kind: Kind.bare; clicked => { root.tune = false; } reached => { side.show(self.absolute-position.y, self.height); } } }
-                                }
-                                if !root.tune: VerticalLayout {
-                                    for name[i] in [@tr("Automatic"), @tr("Save upload"), @tr("Best motion"), @tr("Sharpest text")]: Choice {
-                                        name: name;
-                                        on: root.quality == i;
-                                        clicked => { root.quality = i; }
-                                        reached => { side.show(self.absolute-position.y, self.height); }
-                                    }
-                                    HorizontalLayout { alignment: start; Button { text: @tr("Fine-tune"); kind: Kind.bare; clicked => { root.tune = true; } reached => { side.show(self.absolute-position.y, self.height); } } }
-                                }
-                            }
-                        }
-                    }
-                    Along {
-                        at <=> side.content-y;
-                        seen: side.height;
-                        all: side.content-height;
+                        color: Theme.quiet;
+                        font-size: Theme.small;
                     }
                 }
                 VerticalLayout {
-                    padding: 24px;
-                    padding-top: 12px;
-                    spacing: 12px;
-                    if !root.instead: Small {
-                        text: root.limit > 0 && root.rate * root.viewers > root.limit ? @tr("Up to {} Mbps of your upload, however many watch. That is the limit in the settings.", root.limit)
-                            : root.pair ? @tr("Two things need no more upload than one: up to {} Mbps, or {} with {} watching.", root.rate, root.rate * root.viewers, root.viewers)
-                            : @tr("Up to {} Mbps of your upload, or {} with {} watching.", root.rate, root.rate * root.viewers, root.viewers);
-                        wrap: word-wrap;
-                    }
-                    if root.crew: Button { text: @tr("Done"); large: true; clicked => { root.turn(false, self.focused); } }
-                    if !root.crew: Button { text: root.instead && Both.more ? @tr("Add this") : root.instead ? @tr("Share this instead") : root.friends-only && root.only-them ? @tr("Share with {}", root.only) : @tr("Share"); about: root.what; enabled: root.any && !Both.adding; kind: Kind.main; large: true; clicked => { root.share(); } }
+                    alignment: center;
+                    Button { min-width: 200px; text: Both.more ? @tr("Add this") : @tr("Share this instead"); about: root.what; enabled: root.any; kind: Kind.main; large: true; clicked => { root.go(); } }
                 }
             }
+        }
+        Along {
+            x: parent.width - 16px;
+            y: 84px;
+            height: list.height;
+            at <=> list.content-y;
+            seen: list.height;
+            all: list.content-height;
         }
     }
 }
