@@ -1,6 +1,6 @@
 # What is new
 
-## Next
+## 0.4.0
 
 - **A new look.** The first page is a room with a screen in it. It shows live what you would share, and the picture throws its light on the wall and the floor. During a share the light reaches
   everyone who watches, and a pause turns it amber.
@@ -22,9 +22,6 @@
 - **Never ask me**: paired friends can now all get in without a question, if you choose that in the settings under Friends.
 - **Buttons name what they act on**: Remove viewer, Remove sound, Forget a friend, and Stop showing the second thing.
 - The code can be typed as soon as its field is open, and when Windows keeps friends out, beam opens the way to solve it by itself.
-
-## 0.3.1
-
 - **beam finds the next version after an update, too.** It stayed at "beam is now version ..." and offered nothing newer until it was closed and opened again.
 - **The four sounds of the soundboard are real recordings now**: an airhorn, applause, a snare drum with a cymbal, and a trombone.
 - **Sharing and joining start sooner.** The code is there right after the click, and a direct way through a strict router is found about three seconds faster.
