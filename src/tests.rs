@@ -1,7 +1,7 @@
 //! Tests that need a real GPU: pictures go through the same passes and codec as the live stream.
 use crate::capture::{self, Capture};
 use crate::care::Care;
-use crate::codec::{Coding, Decoded, Decoder, Encoder, Format, Packet, Style, can_decode};
+use crate::codec::{Coding, Decoded, Decoder, Encoder, Engine, Format, Packet, Style, can_decode};
 use crate::gpu::{Gpu, ToNv12, texture_desc};
 use crate::host::{self, Orders, Picture, Source, Synthetic};
 use crate::telemetry::{Stage, Telemetry};
@@ -25,16 +25,16 @@ struct Rig {
 }
 
 impl Rig {
-    fn new(format: Format, coding: Coding, changes: &[(&str, &str)]) -> Self {
-        Self::with(format, coding, Style { care: Care::Motion, ..Default::default() }, changes)
+    fn new(engine: Engine, format: Format, coding: Coding, changes: &[(&str, &str)]) -> Self {
+        Self::with(engine, format, coding, Style { care: Care::Motion, ..Default::default() }, changes)
     }
 
-    fn with(format: Format, coding: Coding, style: Style, changes: &[(&str, &str)]) -> Self {
+    fn with(engine: Engine, format: Format, coding: Coding, style: Style, changes: &[(&str, &str)]) -> Self {
         let gpu = Gpu::new().unwrap();
         Self {
             source: Synthetic::new(&gpu, format.width, format.height).unwrap(),
             convert: ToNv12::new(&gpu).unwrap(),
-            encoder: Encoder::with(&gpu, format, coding, style, changes).unwrap(),
+            encoder: Encoder::with(engine, &gpu, format, coding, style, changes).unwrap(),
             gpu,
             format,
         }
@@ -53,12 +53,14 @@ impl Rig {
         self.encode(&picture, number, key)
     }
 
-    /// Encodes and decodes one picture, and returns what a viewer would see.
-    fn round_trip(&mut self, picture: &Picture) -> Vec<[u8; 4]> {
+    /// Encodes one picture, and returns what a viewer would see with each engine.
+    fn round_trip(&mut self, picture: &Picture) -> [Vec<[u8; 4]>; 2] {
         let packet = self.encode(picture, 0, true);
         let gpu = Gpu::new().unwrap();
-        let frame = Decoding::new(&gpu, false).unwrap().decode(&packet).unwrap().unwrap();
-        show(&gpu, &*frame, (self.format.width, self.format.height))
+        Engine::ALL.map(|engine| {
+            let frame = Decoding::new(engine, &gpu, false).unwrap().decode(&packet).unwrap().unwrap();
+            show(&gpu, &*frame, (self.format.width, self.format.height))
+        })
     }
 }
 
@@ -150,12 +152,14 @@ fn assert_patches(out: &[[u8; 4]]) {
 fn colours_survive_the_trip() {
     let (w, h) = (SMALL.width as usize, SMALL.height as usize);
     // At its own size, and scaled up from half.
-    for (coding, shrink) in [(Coding::Hevc, 1), (Coding::Hevc, 2), (Coding::Av1, 1)] {
-        let mut rig = Rig::new(SMALL, coding, &[]);
-        let (sw, sh) = (w / shrink, h / shrink);
-        let pixels: Vec<[u8; 4]> = (0..sw * sh).map(|i| PATCHES[(i % sw) * 8 / sw]).collect();
-        let out = rig.round_trip(&picture_of(&rig.gpu, &pixels, (sw as u32, sh as u32)));
-        assert_patches(&out);
+    for engine in Engine::ALL {
+        for (coding, shrink) in [(Coding::Hevc, 1), (Coding::Hevc, 2), (Coding::Av1, 1)] {
+            let mut rig = Rig::new(engine, SMALL, coding, &[]);
+            let (sw, sh) = (w / shrink, h / shrink);
+            let pixels: Vec<[u8; 4]> = (0..sw * sh).map(|i| PATCHES[(i % sw) * 8 / sw]).collect();
+            let outs = rig.round_trip(&picture_of(&rig.gpu, &pixels, (sw as u32, sh as u32)));
+            outs.iter().for_each(|out| assert_patches(out));
+        }
     }
 }
 
@@ -172,19 +176,19 @@ fn hdr_desktops_look_the_way_they_do_without_hdr() {
         half(WHITE * if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) })
     };
     let (w, h) = (SMALL.width as usize, SMALL.height as usize);
-    let mut rig = Rig::new(SMALL, Coding::Hevc, &[]);
+    let mut rig = Rig::new(Engine::Ffmpeg, SMALL, Coding::Hevc, &[]);
     let linear: Vec<[u16; 4]> =
         (0..w * h).map(|i| PATCHES[(i % w) * 8 / w]).map(|[b, g, r, _]| [light(r), light(g), light(b), half(1.0)]).collect();
     let size = (SMALL.width, SMALL.height);
     let desktop = picture_with(&rig.gpu, &linear, size, DXGI_FORMAT_R16G16B16A16_FLOAT, WHITE);
-    assert_patches(&rig.round_trip(&desktop));
+    rig.round_trip(&desktop).iter().for_each(|out| assert_patches(out));
 
     // Four times as bright as plain white: grey stays white, and red stays red but paler.
     for (bright, want) in [([12.0, 12.0, 12.0], [255, 255, 255, 255]), ([12.0, 0.0, 0.0], [225, 225, 255, 255])] {
         let [r, g, b] = bright.map(half);
         let pixels = vec![[r, g, b, half(1.0)]; w * h];
         let picture = picture_with(&rig.gpu, &pixels, size, DXGI_FORMAT_R16G16B16A16_FLOAT, WHITE);
-        assert_close(rig.round_trip(&picture)[h / 2 * w + w / 2], want);
+        rig.round_trip(&picture).iter().for_each(|out| assert_close(out[h / 2 * w + w / 2], want));
     }
 }
 
@@ -199,11 +203,16 @@ impl Source for Resizing {
     }
 }
 
+/// Whatever the two of them have chosen.
 #[test]
 fn a_viewer_follows_a_new_size_and_a_new_codec() {
+    Engine::ALL.into_iter().for_each(a_viewer_follows);
+}
+
+fn a_viewer_follows(engine: Engine) {
     let gpu = Gpu::new().unwrap();
     let sources = [(1280, 720), (1600, 902), (1920, 1080)].map(|(w, h)| Synthetic::new(&gpu, w, h).unwrap());
-    let orders = Orders::new(SMALL, true, Default::default());
+    let orders = Orders { engine, ..Orders::new(SMALL, true, Default::default()) };
     let mut packets = Vec::new();
     let suit = |(width, height)| Format { width, height, ..SMALL };
     host::run(
@@ -223,10 +232,10 @@ fn a_viewer_follows_a_new_size_and_a_new_codec() {
     .unwrap();
 
     // In this process, and in a locked-down one.
-    for caged in [false, true] {
+    for (theirs, caged) in Engine::ALL.into_iter().flat_map(|theirs| [(theirs, false), (theirs, true)]) {
         let gpu = Gpu::new().unwrap();
         let telemetry = Telemetry::new(&gpu, 270).unwrap();
-        let mut decoder = Decoding::new(&gpu, caged).unwrap();
+        let mut decoder = Decoding::new(theirs, &gpu, caged).unwrap();
         let mut seen = Vec::new();
         for packet in &packets {
             let frame = decoder.decode(packet).unwrap().expect("no added delay");
@@ -245,18 +254,22 @@ fn a_viewer_follows_a_new_size_and_a_new_codec() {
         telemetry.finish();
         let sizes =
             [((1280, 720), Coding::Hevc), ((1600, 902), Coding::Hevc), ((1600, 902), Coding::Av1), ((1920, 1080), Coding::Av1)];
-        assert_eq!(seen, sizes, "one change each, and none while dragging (caged: {caged})");
+        assert_eq!(seen, sizes, "one change each, and none while dragging ({engine:?} to {theirs:?}, caged: {caged})");
         let (checked, wrong) = tally(&telemetry);
-        assert!(checked > 60 && wrong == 0, "{wrong} wrong of {checked} (caged: {caged})");
+        assert!(checked > 60 && wrong == 0, "{wrong} wrong of {checked} ({engine:?} to {theirs:?}, caged: {caged})");
     }
 }
 
 /// Not a single picture may still show something, and nobody may be left with the last one.
 #[test]
 fn nothing_shows_during_a_pause() {
+    Engine::ALL.into_iter().for_each(nothing_shows);
+}
+
+fn nothing_shows(engine: Engine) {
     let gpu = Gpu::new().unwrap();
     let mut source = Synthetic::new(&gpu, SMALL.width, SMALL.height).unwrap();
-    let orders = Orders::new(SMALL, true, Default::default());
+    let orders = Orders { engine, ..Orders::new(SMALL, true, Default::default()) };
     let mut packets = Vec::new();
     let suit = |(width, height)| Format { width, height, ..SMALL };
     host::run(
@@ -277,9 +290,9 @@ fn nothing_shows_during_a_pause() {
     )
     .unwrap();
     let gpu = Gpu::new().unwrap();
-    let mut decoder = Decoder::new(&gpu);
+    let mut decoder = Decoder::new(engine, &gpu);
     let brightest = |packet, decoder: &mut Decoder| {
-        let picture = show(&gpu, &decoder.decode(packet).unwrap().unwrap(), (SMALL.width, SMALL.height));
+        let picture = show(&gpu, &*decoder.decode(packet).unwrap().unwrap(), (SMALL.width, SMALL.height));
         picture.iter().map(|p| p[..3].iter().copied().max().unwrap()).max().unwrap()
     };
     assert!(packets.len() > 70, "only {} pictures", packets.len());
@@ -293,25 +306,27 @@ fn nothing_shows_during_a_pause() {
 
 #[test]
 fn a_gpu_without_video_gets_a_plain_answer() {
-    // Windows' software GPU has no video hardware at all.
-    let gpu = Gpu::of(windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP).unwrap();
-    assert!(!can_decode(&gpu, Coding::Hevc, (1920, 1080)));
-    let error = format!("{:#}", Encoder::new(&gpu, SMALL, Coding::Hevc).err().unwrap());
-    assert_eq!(error, "Microsoft Basic Render Driver cannot encode video, so this PC cannot share. It can still watch.");
-    // And a real one, asked for more than it can do.
-    let gpu = Gpu::new().unwrap();
-    assert!(can_decode(&gpu, Coding::Hevc, (1920, 1080)) && !can_decode(&gpu, Coding::Hevc, (16384, 16384)));
-    let huge = Format { width: 16384, height: 16384, ..SMALL };
-    let error = format!("{:#}", Encoder::new(&gpu, huge, Coding::Hevc).err().unwrap());
-    println!("{error}");
-    assert!(error.contains("cannot encode HEVC video at 16384x16384") && !error.contains('\n'));
+    for engine in Engine::ALL {
+        // Windows' software GPU has no video hardware at all.
+        let gpu = Gpu::of(windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP).unwrap();
+        assert!(!can_decode(&gpu, Coding::Hevc, (1920, 1080)));
+        let error = format!("{:#}", Encoder::new(engine, &gpu, SMALL, Coding::Hevc).err().unwrap());
+        assert_eq!(error, "Microsoft Basic Render Driver cannot encode video, so this PC cannot share. It can still watch.");
+        // And a real one, asked for more than it can do.
+        let gpu = Gpu::new().unwrap();
+        assert!(can_decode(&gpu, Coding::Hevc, (1920, 1080)) && !can_decode(&gpu, Coding::Hevc, (16384, 16384)));
+        let huge = Format { width: 16384, height: 16384, ..SMALL };
+        let error = format!("{:#}", Encoder::new(engine, &gpu, huge, Coding::Hevc).err().unwrap());
+        println!("{error}");
+        assert!(error.contains("cannot encode HEVC video at 16384x16384") && !error.contains('\n'));
+    }
 }
 
 #[test]
 fn a_different_shape_gets_black_bars() {
-    let mut rig = Rig::new(SMALL, Coding::Hevc, &[]);
+    let mut rig = Rig::new(Engine::Ffmpeg, SMALL, Coding::Hevc, &[]);
     let red = [0, 0, 255, 255];
-    let out = rig.round_trip(&picture_of(&rig.gpu, &[red; 400 * 400], (400, 400)));
+    let [out, _] = rig.round_trip(&picture_of(&rig.gpu, &[red; 400 * 400], (400, 400)));
     let (w, h) = (SMALL.width as usize, SMALL.height as usize);
     // A square fills the middle 720 of 1280 pixels: columns 280 to 1000.
     for (x, want) in [(10, [0; 4]), (260, [0; 4]), (300, red), (980, red), (1020, [0; 4]), (1270, [0; 4])] {
@@ -425,9 +440,10 @@ fn a_window_is_captured_with_the_cursor_until_it_closes() {
 
 #[test]
 fn frame_check_accepts_right_and_rejects_wrong_numbers() {
-    let mut rig = Rig::new(SMALL, Coding::Hevc, &[]);
+    let engine = Engine::Ffmpeg;
+    let mut rig = Rig::new(engine, SMALL, Coding::Hevc, &[]);
     let gpu = Gpu::new().unwrap();
-    let mut decoder = Decoder::new(&gpu);
+    let mut decoder = Decoder::new(engine, &gpu);
     for (claimed, wrong) in [(7, 0), (8, 1)] {
         let telemetry = Telemetry::new(&gpu, 10).unwrap();
         let packet = rig.encode_synthetic(7, true);
@@ -438,15 +454,15 @@ fn frame_check_accepts_right_and_rejects_wrong_numbers() {
     }
 }
 
-fn late_start(coding: Coding) {
-    let mut rig = Rig::new(SMALL, coding, &[]);
+fn late_start(engine: Engine, coding: Coding) {
+    let mut rig = Rig::new(engine, SMALL, coding, &[]);
     let packets: Vec<_> = (0..8).map(|n| rig.encode_synthetic(n, n == 0 || n == 5)).collect();
     let keys: Vec<_> = packets.iter().filter(|p| p.key).map(|p| p.number).collect();
     assert_eq!(keys, [0, 5]);
 
     let gpu = Gpu::new().unwrap();
     let telemetry = Telemetry::new(&gpu, 8).unwrap();
-    let mut decoder = Decoder::new(&gpu);
+    let mut decoder = Decoder::new(engine, &gpu);
     for packet in &packets[5..] {
         let frame = decoder.decode(packet).unwrap().expect("no added delay");
         telemetry.mark_when_done(&gpu, packet.number, Stage::Decoded, Some((&frame.texture(), frame.slice(), frame.size())));
@@ -525,12 +541,13 @@ fn small_coloured_letters_keep_their_colours() {
     let format = Format { bitrate: 200_000_000, fps: 30, ..SMALL };
     let size = (format.width, format.height);
     let text = coloured_text(size.0 as usize, size.1 as usize);
-    for coding in [Coding::Hevc, Coding::Av1] {
+    for (engine, coding) in Engine::ALL.into_iter().flat_map(|engine| [(engine, Coding::Hevc), (engine, Coding::Av1)]) {
         let [usual, full] = [false, true].map(|full| {
-            let mut rig = Rig::with(format, coding, Style { care: Care::Sharp, each: Some(10), full, ..Default::default() }, &[]);
+            let mut rig =
+                Rig::with(engine, format, coding, Style { care: Care::Sharp, each: Some(10), full, ..Default::default() }, &[]);
             let picture = picture_of(&rig.gpu, &text, size);
             let gpu = Gpu::new().unwrap();
-            let (mut decoder, mut last) = (Decoding::new(&gpu, false).unwrap(), None);
+            let (mut decoder, mut last) = (Decoding::new(engine, &gpu, false).unwrap(), None);
             for number in 0..8 {
                 let packet = rig.encode(&picture, number, number == 0);
                 assert_eq!((packet.shown(), packet.size.1), (size, if full { 2 * size.1 } else { size.1 }));
@@ -538,8 +555,8 @@ fn small_coloured_letters_keep_their_colours() {
             }
             psnr(&text, &show(&gpu, &*last.unwrap(), size))
         });
-        println!("{coding}: {usual:.1} dB as usual, {full:.1} dB with full colours");
-        assert!(usual < 25.0 && full > 38.0, "{coding}: {usual:.1} dB as usual, {full:.1} dB with full colours");
+        println!("{engine:?}, {coding}: {usual:.1} dB as usual, {full:.1} dB with full colours");
+        assert!(usual < 25.0 && full > 38.0, "{engine:?}, {coding}: {usual:.1} dB as usual, {full:.1} dB with full colours");
     }
 }
 
@@ -548,18 +565,21 @@ fn a_picture_of_its_own_size_is_not_touched() {
     // Without the encoder, what the shaders do is all there is.
     let size = (SMALL.width, SMALL.height);
     let grey: Vec<[u8; 4]> = coloured_text(size.0 as usize, size.1 as usize).iter().map(|[b, ..]| [*b, *b, *b, 255]).collect();
-    let mut rig = Rig::new(Format { bitrate: 400_000_000, fps: 30, ..SMALL }, Coding::Hevc, &[]);
-    let out = rig.round_trip(&picture_of(&rig.gpu, &grey, size));
-    let quality = psnr(&grey, &out);
-    assert!(quality > 45.0, "{quality:.1} dB");
+    for engine in Engine::ALL {
+        let mut rig = Rig::new(engine, Format { bitrate: 400_000_000, fps: 30, ..SMALL }, Coding::Hevc, &[]);
+        for out in rig.round_trip(&picture_of(&rig.gpu, &grey, size)) {
+            let quality = psnr(&grey, &out);
+            assert!(quality > 45.0, "{engine:?}: {quality:.1} dB");
+        }
+    }
 }
 
 /// On a slow link, everything after a large keyframe comes late.
 #[test]
 fn keyframes_stay_small_when_bits_are_scarce() {
     let format = Format { width: 2294, height: 960, fps: 60, bitrate: 12_000_000 };
-    for coding in [Coding::Hevc, Coding::Av1] {
-        let mut rig = Rig::with(format, coding, Style { care: Care::Motion, frugal: true, ..Default::default() }, &[]);
+    for (engine, coding) in Engine::ALL.into_iter().flat_map(|engine| [(engine, Coding::Hevc), (engine, Coding::Av1)]) {
+        let mut rig = Rig::with(engine, format, coding, Style { care: Care::Motion, frugal: true, ..Default::default() }, &[]);
         let usual = format.bitrate as usize / 8 / format.fps as usize;
         for number in 0..60 {
             if number == 30 {
@@ -568,16 +588,34 @@ fn keyframes_stay_small_when_bits_are_scarce() {
             let packet = rig.encode_synthetic(number, false);
             if packet.key {
                 let size = packet.data.len();
-                assert!(size < usual * 5 / 2, "{coding}, picture {number}: {size} bytes, and {usual} is usual");
+                assert!(size < usual * 5 / 2, "{engine:?}, {coding}, picture {number}: {size} bytes, and {usual} is usual");
             }
         }
     }
 }
 
+/// The viewer starts its timing anew there, so that a keyframe for another bitrate does not look like a bad connection.
+#[test]
+fn a_keyframe_that_nobody_asked_for_builds_on_nothing() {
+    // Here it makes some by itself.
+    let mut rig = Rig::new(Engine::Gstreamer, SMALL, Coding::Hevc, &[("gop-size", "8")]);
+    let mut unasked = 0;
+    for number in 1..20 {
+        let asked = number == 1 || number == 5;
+        let packet = rig.encode_synthetic(number, asked);
+        unasked += (packet.key && !asked) as u32;
+        let after = if packet.key && !asked { 0 } else { number - 1 };
+        assert_eq!((packet.key || !asked, packet.after), (true, after), "picture {number}");
+    }
+    assert!(unasked > 0);
+}
+
 #[test]
 fn a_late_viewer_can_start_at_a_forced_keyframe() {
-    late_start(Coding::Hevc);
-    late_start(Coding::Av1);
+    for engine in Engine::ALL {
+        late_start(engine, Coding::Hevc);
+        late_start(engine, Coding::Av1);
+    }
 }
 
 /// Speed and quality of encoder settings. Run with `cargo test --release presets -- --ignored --nocapture`.
@@ -588,20 +626,20 @@ fn presets() {
         let format = Format { width, height, fps: 120, bitrate: Format::default_bitrate(width, height, 120) };
         use Coding::{Av1, Hevc};
         let cases = [
-            (Hevc, "p1", "disabled"),
+            (Hevc, "p1", "15"),
             (Hevc, "p1", "2"),
             (Hevc, "p2", "2"),
             (Hevc, "p3", "2"),
             (Hevc, "p4", "2"),
-            (Av1, "p1", "disabled"),
+            (Av1, "p1", "15"),
             (Av1, "p1", "2"),
             (Av1, "p2", "2"),
             (Av1, "p3", "2"),
         ];
         for (coding, preset, split) in cases {
-            let mut rig = Rig::new(format, coding, &[("preset", preset), ("split_encode_mode", split)]);
+            let mut rig = Rig::new(Engine::Gstreamer, format, coding, &[("preset", preset), ("split-encode-mode", split)]);
             let gpu = Gpu::new().unwrap();
-            let mut decoder = Decoder::new(&gpu);
+            let mut decoder = Decoder::new(Engine::Gstreamer, &gpu);
             let (mut times, mut last) = (Vec::new(), None);
             for n in 0..90 {
                 let began = Instant::now();
@@ -612,7 +650,7 @@ fn presets() {
             times.sort_by(f64::total_cmp);
             let source = rig.source.next(&rig.gpu, 89).unwrap().unwrap();
             let want = read_back(&rig.gpu, &texture_of(&source), width, height);
-            let got = show(&gpu, &last.unwrap(), (width, height));
+            let got = show(&gpu, &*last.unwrap(), (width, height));
             let error: f64 =
                 want.iter().zip(&got).map(|(a, b)| (0..3).map(|c| (a[c] as f64 - b[c] as f64).powi(2)).sum::<f64>()).sum();
             let psnr = 10.0 * (255.0f64.powi(2) / (error / (want.len() * 3) as f64)).log10();
@@ -620,6 +658,24 @@ fn presets() {
                 "{width}x{height} {coding:?} {preset} split={split:<8}  p50 {:5.2} ms  p95 {:5.2} ms  PSNR {psnr:.2} dB",
                 times[45], times[85]
             );
+        }
+    }
+}
+
+/// Whoever changes the setting does not have to start beam again. NVIDIA's driver would refuse, see gst/nvidia.rs.
+#[test]
+fn the_engines_take_turns_in_one_process() {
+    let mut rigs: Vec<_> = [Engine::Gstreamer, Engine::Ffmpeg, Engine::Gstreamer, Engine::Ffmpeg]
+        .into_iter()
+        .map(|engine| Rig::new(engine, SMALL, Coding::Hevc, &[]))
+        .collect();
+    // Also while all of them run, and with a bitrate for which some start over.
+    for number in 0..12 {
+        for rig in &mut rigs {
+            if number == 6 {
+                rig.encoder.set_bitrate(SMALL.bitrate / 4);
+            }
+            assert_eq!(rig.encode_synthetic(number, number == 0).number, number);
         }
     }
 }

@@ -1578,6 +1578,7 @@ pub mod tests {
                     ("voice", wish.get_voice()),
                     ("theme", wish.get_theme()),
                     ("language", wish.get_language()),
+                    ("engine", wish.get_engine()),
                 ];
                 let one = one.iter().filter(|(_, n)| *n > 0).map(|(name, n)| format!("{name} {n}"));
                 let on = on.iter().filter(|(_, on)| *on).map(|(name, _)| name.to_string());
@@ -1994,7 +1995,7 @@ pub mod tests {
         }
         // Everything there is can be clicked on its tab, down to the last of several.
         for (screen, wanted) in [
-            ("now-settings", vec!["theme 1", "theme 2", "language 4", "slides", "start", "quits"]),
+            ("now-settings", vec!["theme 1", "theme 2", "language 4", "slides", "start", "quits", "engine 1"]),
             (
                 "now-settings-sharing",
                 vec![

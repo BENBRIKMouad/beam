@@ -83,6 +83,8 @@ export global Wish {
     in property <bool> silent;
     in-out property <bool> tray: true;
     in-out property <bool> start;
+    // What encodes and decodes: FFmpeg or GStreamer.
+    in-out property <int> engine;
     // As Windows, and then one of these.
     in-out property <int> language;
     in property <[string]> languages: ["English"];

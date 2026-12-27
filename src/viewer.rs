@@ -1,6 +1,6 @@
 //! The watching side: decode packets and show the newest picture in a window.
 use crate::cage::CagedDecoder;
-use crate::codec::{Decoded, Decoder, Packet};
+use crate::codec::{Decoded, Decoder, Engine, Packet};
 use crate::draw::Text;
 use crate::event::{Act, Event, Figures, Offer, Rest, Tell};
 use crate::gifs::{self, Gif};
@@ -38,13 +38,13 @@ pub enum Decoding {
 }
 
 impl Decoding {
-    pub fn new(gpu: &Gpu, caged: bool) -> Result<Self> {
-        Ok(if caged { Self::Caged(CagedDecoder::new(gpu)?) } else { Self::Here(Decoder::new(gpu)) })
+    pub fn new(engine: Engine, gpu: &Gpu, caged: bool) -> Result<Self> {
+        Ok(if caged { Self::Caged(CagedDecoder::new(engine, gpu)?) } else { Self::Here(Decoder::new(engine, gpu)) })
     }
 
     pub fn decode(&mut self, packet: &Packet) -> Result<Option<Picture>> {
         let picture = match self {
-            Self::Here(decoder) => decoder.decode(packet)?.map(|f| Box::new(f) as Picture),
+            Self::Here(decoder) => decoder.decode(packet)?,
             Self::Caged(decoder) => decoder.decode(packet)?,
         };
         Ok(picture.map(|p| if packet.full { Box::new(Full(p)) } else { p }))
@@ -464,7 +464,8 @@ pub fn run(gpu: &Gpu, feed: Feed, size: (u32, u32), telemetry: Option<Arc<Teleme
 /// Decodes until the packets end or `show` returns false.
 pub fn decode_all(gpu: &Gpu, feed: Feed, telemetry: Option<&Telemetry>, mut show: impl FnMut(Picture) -> bool) -> Result<()> {
     unsafe { _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
-    let mut decoder = Decoding::new(gpu, feed.caged)?;
+    let engine = Engine::chosen();
+    let mut decoder = Decoding::new(engine, gpu, feed.caged)?;
     let clock = Clock::new()?;
     let (mut lost, mut failures) = (false, Vec::<Instant>::new());
     for packet in feed.packets {
@@ -496,7 +497,7 @@ pub fn decode_all(gpu: &Gpu, feed: Feed, telemetry: Option<&Telemetry>, mut show
                 (shared.tell)(Event::Undecodable(e));
                 lost = true;
                 failures.push(Instant::now());
-                decoder = Decoding::new(gpu, feed.caged)?;
+                decoder = Decoding::new(engine, gpu, feed.caged)?;
                 shared.want_key.notify_one();
                 continue;
             }

@@ -7,6 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 .\get-ffmpeg.ps1 -Check
+.\get-gstreamer.ps1 -Check
 .\check-libraries.ps1 -AllowOffline:$AllowOffline
 # The compiler writes the paths of source files into the program, and those hold the name of whoever
 # built it. Shorten them, and make sure that it worked.
@@ -34,15 +35,17 @@ while ($next.Count) {
 $out = "target\beam-app-$version"
 if (Test-Path $out) { Remove-Item -Recurse $out }
 New-Item -ItemType Directory $out | Out-Null
-# The DLLs come from the folder that was checked. Those in target\release can be older, because Cargo
-# does not notice when the folder is swapped.
-$dlls = 'avcodec', 'avutil', 'swresample' | ForEach-Object { "third_party\ffmpeg\bin\$_-*.dll" }
+# The DLLs come from the folders that were checked.
+$dlls = @('avcodec', 'avutil', 'swresample' | ForEach-Object { "third_party\ffmpeg\bin\$_-*.dll" }) + 'third_party\gstreamer\bin\*.dll'
 Copy-Item (@('target\release\beam-app.exe', 'target\release\beam.exe', 'app\START HERE.txt') + $dlls) $out
 Copy-Item README.md, GUIDE.md, LICENSE, licences\* $out
 # The pictures in README.md.
 New-Item -ItemType Directory "$out\assets" | Out-Null
 Copy-Item assets\app-*.png, assets\*.svg "$out\assets"
 Copy-Item third_party\ffmpeg\LICENSE.txt "$out\LGPL-3.0.txt"
+# The licences of GStreamer and what comes with it, in one file.
+Get-ChildItem third_party\gstreamer\licences | ForEach-Object { "$($_.BaseName)`n`n$((Get-Content -Raw $_).Trim())`n`n$('-' * 80)`n" } |
+    Set-Content "$out\LICENSES-GStreamer.txt"
 
 # The text of every licence, once, with the crates it covers.
 $texts = [ordered]@{}

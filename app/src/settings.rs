@@ -1,6 +1,7 @@
 //! What is set once and kept, whatever is shared. Each share has choices of its own, see manner.rs.
 use crate::manner::{Kept, Manner, Thing};
 use anyhow::Result;
+use beam::codec::Engine;
 use beam::engine::{App, DISCORD};
 use beam::friends::Asks;
 use beam::net::Net;
@@ -94,6 +95,8 @@ pub struct Settings {
     pub explained: bool,
     /// Starts with Windows.
     pub start: bool,
+    /// What encodes and decodes the video here.
+    pub engine: Engine,
     /// Paired friends are told when we share with them, if they want to be.
     pub tell: bool,
     /// We want to be told.
@@ -150,6 +153,7 @@ impl Default for Settings {
             tray: true,
             explained: false,
             start: false,
+            engine: Engine::default(),
             tell: false,
             hear: false,
             asks: false,
@@ -240,7 +244,7 @@ impl Settings {
         text += &format!("hear-board {}\nboard-volume {}\n", self.hear_board, self.board_volume);
         text += &format!("asks {}\noffered {}\nports {}\n", self.asks, self.offered, self.ports);
         text += &format!("corner {}\ncorner-sound {}\ncorner-games {}\n", self.corner, self.corner_sound, self.corner_games);
-        text += &format!("slides {}\nbar {}\n", self.slides, self.bar);
+        text += &format!("slides {}\nbar {}\nengine {}\n", self.slides, self.bar, self.engine.name());
         let updates = self.updates.map(|on| format!("updates {on}\n"));
         let language = self.language.map(|n| format!("language {}\n", LANGUAGES[n].0));
         let relay = (!relay.is_empty()).then(|| format!("relay {relay}\n"));
@@ -313,6 +317,7 @@ impl Settings {
             "slides" => self.slides = value == "true",
             "bar" => self.bar = value == "true",
             "start" => self.start = value == "true",
+            "engine" => self.engine = Engine::named(value).unwrap_or_default(),
             "tell" => self.tell = value == "true",
             "hear" => self.hear = value == "true",
             "asks" => self.asks = value == "true",
@@ -463,6 +468,7 @@ pub mod tests {
                 tray: false,
                 explained: true,
                 start: true,
+                engine: Engine::ALL[voice % 2],
                 tell: true,
                 hear: true,
                 asks: voice % 2 == 1,
@@ -511,6 +517,7 @@ pub mod tests {
             "volume 0123456789abcdef",
             "tray maybe",
             "slides maybe",
+            "engine maybe",
             "bar maybe",
             "asks maybe",
             "not-from Anna",

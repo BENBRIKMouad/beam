@@ -515,8 +515,8 @@ msgstr "beam no ha podido averiguarlo. Lo intentará otra vez mañana."
 msgid "beam {}"
 msgstr "beam {}"
 
-msgid "No account, no ads, and nothing is counted. Made with Rust, Slint, iroh and FFmpeg. Their licences lie next to beam-app.exe."
-msgstr "Sin cuenta, sin anuncios y sin contar nada. Hecho con Rust, Slint, iroh y FFmpeg. Sus licencias están junto a beam-app.exe."
+msgid "No account, no ads, and nothing is counted. Made with Rust, Slint, iroh, FFmpeg and GStreamer. Their licences lie next to beam-app.exe."
+msgstr "Sin cuenta, sin anuncios y sin contar nada. Hecho con Rust, Slint, iroh, FFmpeg y GStreamer. Sus licencias están junto a beam-app.exe."
 
 msgid "Open on GitHub"
 msgstr "Abrir en GitHub"
@@ -2938,3 +2938,12 @@ msgstr "Muestra el estado en directo, el número de espectadores y los controles
 
 msgid "overlay live on top minimize pause stop hidden"
 msgstr "superposición en directo encima minimizar pausa detener oculta"
+
+msgid "Video engine"
+msgstr "Motor de vídeo"
+
+msgid "Encodes the video you share and decodes the video you watch, starting with the next share. Friends can use a different engine."
+msgstr "Codifica el vídeo que compartes y decodifica el que ves, a partir de la próxima vez que compartas. Tus amigos pueden usar otro motor."
+
+msgid "codec encoder decoder encoding decoding hardware"
+msgstr "códec codificador decodificador codificar decodificar hardware"
