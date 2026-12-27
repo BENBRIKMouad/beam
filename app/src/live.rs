@@ -14,6 +14,7 @@ use crate::state::{self, Line, Sharing, Todo, Watching};
 use crate::tray::Tray;
 use crate::*;
 use anyhow::Result;
+use beam::codec::Engine;
 use beam::engine::{self, Control, Host, Led, Options, Remote, Share, Signs, Watch, Who};
 use beam::event::{Act, Event, Place, Tell};
 use beam::firewall::Door;
@@ -110,6 +111,7 @@ pub fn show_settings(window: &MainWindow, settings: &Settings) {
     wish.set_corner_games(settings.corner_games);
     wish.set_tray(settings.tray);
     wish.set_start(settings.start);
+    wish.set_engine(settings.engine as i32);
     wish.set_slides(settings.slides);
     wish.set_bar(settings.bar);
     let languages = LANGUAGES.iter().map(|l| l.0.into());
@@ -333,6 +335,7 @@ struct Watched {
 /// update went that has just been made.
 pub fn run(motion: Motion, light: Option<bool>, aside: bool, updated: Option<bool>) -> Result<()> {
     let settings = Settings::load();
+    settings.engine.choose();
     let first = settings.updates.is_none() && !aside && updated.is_none();
     let app = App::open(settings, motion, light, aside)?;
     if first {
@@ -1484,6 +1487,7 @@ impl App {
             now.offered |= now.asks;
             now.updates = Some(wish.get_updates());
             now.language = usize::try_from(wish.get_language() - 1).ok().filter(|n| *n < LANGUAGES.len());
+            now.engine = Engine::ALL[wish.get_engine().clamp(0, 1) as usize];
             now.start = wish.get_start();
             if now.start != before.start && !native::start_with_windows(now.start) {
                 now.start = before.start;
@@ -1491,6 +1495,7 @@ impl App {
             }
         }
         _ = self.settings.borrow().save();
+        self.settings.borrow().engine.choose();
         // What was said at the start counts until something else is chosen here.
         if light != before.light {
             self.light.set(light);

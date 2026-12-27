@@ -2,8 +2,8 @@
 
 ## Next
 
-- **The download is half as large**: 36 MB instead of 71 MB. For pictures and sound, beam now uses GStreamer instead of FFmpeg. The picture is as clear as before, and this version and 0.4.0 can share with each other.
-- **A smoother start when a PC with an NVIDIA card shares.** beam can now use more of the connection without sending a large extra picture for it.
+- **A choice of video engine**, in the settings under General: FFmpeg as before, or GStreamer. Friends can use a different one, and this version and 0.4.0 can share with each other. When a PC
+  with an NVIDIA card shares, GStreamer starts more smoothly, because beam can use more of the connection without sending a large extra picture for it. On the command line it is `--engine`.
 
 ## 0.4.0
 

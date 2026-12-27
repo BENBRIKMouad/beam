@@ -515,8 +515,8 @@ msgstr "beam konnte es nicht herausfinden. Morgen versucht es das wieder."
 msgid "beam {}"
 msgstr "beam {}"
 
-msgid "No account, no ads, and nothing is counted. Made with Rust, Slint, iroh and GStreamer. Their licences lie next to beam-app.exe."
-msgstr "Kein Konto, keine Werbung, und nichts wird gezählt. Gemacht mit Rust, Slint, iroh und GStreamer. Ihre Lizenzen liegen neben beam-app.exe."
+msgid "No account, no ads, and nothing is counted. Made with Rust, Slint, iroh, FFmpeg and GStreamer. Their licences lie next to beam-app.exe."
+msgstr "Kein Konto, keine Werbung, und nichts wird gezählt. Gemacht mit Rust, Slint, iroh, FFmpeg und GStreamer. Ihre Lizenzen liegen neben beam-app.exe."
 
 msgid "Open on GitHub"
 msgstr "Auf GitHub öffnen"
@@ -2938,3 +2938,12 @@ msgstr "Zeigt Live-Status, Zuschauerzahl und Steuerung über anderen Fenstern, w
 
 msgid "overlay live on top minimize pause stop hidden"
 msgstr "Overlay live oben minimieren Pause Stopp versteckt"
+
+msgid "Video engine"
+msgstr "Video-Engine"
+
+msgid "Encodes the video you share and decodes the video you watch, starting with the next share. Friends can use a different engine."
+msgstr "Kodiert das Video, das du teilst, und dekodiert das, das du ansiehst, ab der nächsten Übertragung. Freunde können eine andere Engine nutzen."
+
+msgid "codec encoder decoder encoding decoding hardware"
+msgstr "Codec Encoder Decoder kodieren dekodieren Hardware"

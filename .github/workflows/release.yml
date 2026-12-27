@@ -32,6 +32,7 @@ jobs:
           rustup toolchain install $env:RUST --profile minimal
           if (-not $LASTEXITCODE) { rustup default $env:RUST }
           exit $LASTEXITCODE
+      - run: .\get-ffmpeg.ps1
       - run: .\get-gstreamer.ps1
       # Without a cache, so that nothing from another run gets into what people download.
       - run: .\release.ps1

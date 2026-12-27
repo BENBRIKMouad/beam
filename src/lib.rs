@@ -51,6 +51,7 @@ mod watch;
 /// Has to come first in every program that uses this. The locked-down decoder is another process of the same
 /// program, and does not come back from here.
 pub fn begin() {
+    codec::quiet();
     keep_pace();
     cage::enter();
     use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};

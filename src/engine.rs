@@ -6,7 +6,7 @@ use crate::capture::{Capture, Target};
 use crate::care::Aim;
 use crate::clip::{Clip, Label};
 use crate::code::Secrets;
-use crate::codec::{Coding, Encoder, Format, HIGHEST, can_decode};
+use crate::codec::{Coding, Encoder, Engine, Format, HIGHEST, can_decode};
 use crate::event::{Event, Failure, Figures, Invitation, NoAnswer, Place, Question, Tell, Watcher};
 use crate::friends::{self, Asks, Book, Friend};
 use crate::gpu::Gpu;
@@ -476,7 +476,7 @@ impl Share {
         // First whatever can fail on this PC, then the network.
         let gpu = Gpu::new()?;
         let capture = Capture::new(&gpu, &target, format.fps)?;
-        Encoder::new(&gpu, format, Coding::Hevc)?;
+        Encoder::new(Engine::chosen(), &gpu, format, Coding::Hevc)?;
 
         let runtime = Runtime::new()?;
         let most = people.unwrap_or(match &who {
@@ -1181,7 +1181,7 @@ pub struct Able {
 /// Tries it for an ordinary size, which takes a moment.
 pub fn able() -> Result<Able> {
     let gpu = Gpu::new()?;
-    let share = Encoder::new(&gpu, format((1920, 1080), 60, None), Coding::Hevc).is_ok();
+    let share = Encoder::new(Engine::chosen(), &gpu, format((1920, 1080), 60, None), Coding::Hevc).is_ok();
     Ok(Able { gpu: gpu.maker()?.1, share, watch: can_decode(&gpu, Coding::Hevc, (1920, 1080)) })
 }
 

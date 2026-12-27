@@ -186,6 +186,8 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 ### Finding a setting
 
 - The settings have six tabs: General, Sharing, Friends, Shortcuts, Connection and About beam.
+- **Video engine**, under General, is what encodes the video you share and decodes the video you watch: **FFmpeg**, which is the usual one, or **GStreamer**. It counts from the next share. Your friends can use a different one, and the picture is equally
+  clear with both. When a PC with an NVIDIA card shares, the first second is smoother with GStreamer. If the video makes trouble with one of them, try the other.
 - Settings that belong together share a card, such as **In-app pop-ups** or **Paired-friend sharing alerts**.
 - A small **i** beside a name has more to say. Put the mouse on it, or go to it with <kbd>Tab</kbd>. A stream quality tells more in the same way.
 - Just type to search all of them, or press <kbd>Ctrl</kbd>+<kbd>F</kbd>. Other words for the same thing work too, such as "hotkey" or "dark mode", and so does a small typo.
@@ -213,6 +215,7 @@ y
 | send less, for a slow upload | `beam --bitrate 15`, `--fps 60` or `--size 1920x1080` |
 | choose what counts when there is no room for everything | `beam --prefer auto`, `motion` or `text` |
 | let the picture get less coarse before there are fewer fps | `beam --coarse 26` (1 to 50, lower is sharper) |
+| encode and decode with GStreamer instead of FFmpeg | `--engine gstreamer`, on either side or both |
 | see each change of size, fps, bitrate and coding | `beam --log` |
 | share without sound | `beam --no-audio` |
 | let at most this many people join (4 if you do not say) | `beam --max-viewers 2` |
@@ -251,7 +254,7 @@ the network and show the picture run outside. Whoever takes the decoder over can
 your GPU, and read what Windows opens to every such process, such as installed programs and much of your registry. If you watch two people at once, one could
 get at the other's picture. So keep Windows and your graphics driver up to date.
 
-For this, beam gives the decoder the right to read `beam.exe` and the GStreamer files next to it, and Windows makes a folder without files,
+For this, beam gives the decoder the right to read `beam.exe` and the FFmpeg and GStreamer files next to it, and Windows makes a folder without files,
 `%LOCALAPPDATA%\Packages\beam.decoder`.
 
 ### What is stored, and who is contacted
@@ -277,6 +280,7 @@ For this, beam gives the decoder the right to read `beam.exe` and the GStreamer 
 You need [Rust](https://rustup.rs) with the Visual Studio C++ build tools, LLVM (`scoop install llvm`), Git and PowerShell 7.
 
 ```powershell
+.\get-ffmpeg.ps1                      # downloads FFmpeg to third_party/ffmpeg and checks it
 .\get-gstreamer.ps1                   # downloads GStreamer to third_party/gstreamer and checks it
 cargo run --release -p beam-app       # the app
 cargo run --release -- bench          # the command, here measuring this PC
@@ -284,13 +288,13 @@ cargo test --workspace                # some tests need a graphics card and soun
 .\release.ps1                         # the zip with both programs, and its SHA-256
 ```
 
-You need no GStreamer of your own, and beam takes no notice of one. How its files are made says [vendor/gstreamer.md](vendor/gstreamer.md).
+You need no FFmpeg or GStreamer of your own, and beam takes no notice of one. How the files of GStreamer are made says [vendor/gstreamer.md](vendor/gstreamer.md).
 
 ### Checks and releases
 
 - Every push is checked on GitHub for format, warnings, tests and known security holes. Its PCs have no graphics card, so tests that need one are
   left out by name, and `publish.ps1` runs them before a release.
-- `release.ps1` stops when GStreamer is not the expected build, or when a Rust library that is built into beam has a known hole in the [RustSec](https://rustsec.org) list.
+- `release.ps1` stops when FFmpeg or GStreamer is not the expected build, or when a Rust library that is built into beam has a known hole in the [RustSec](https://rustsec.org) list.
   Holes in libraries for other systems, such as Linux, are only shown.
   Without a connection, `-AllowOffline` goes on without a new list.
 - To release, raise the version in `app/Cargo.toml`, say what is new in [CHANGES.md](CHANGES.md), push, and run `.\publish.ps1`. GitHub builds it, and

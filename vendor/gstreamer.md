@@ -1,6 +1,6 @@
 # The GStreamer that beam is made with
 
-beam encodes and decodes video with GStreamer 1.28.9, and sound with the Opus that comes along with it. `get-gstreamer.ps1` downloads the 32 files that beam needs, 19 MB in all.
+beam encodes and decodes video with GStreamer 1.28.9 if it is chosen as the video engine, and with FFmpeg otherwise. Sound always goes through the Opus that comes along with GStreamer. `get-gstreamer.ps1` downloads the 32 files that beam needs, 19 MB in all.
 30 of them are unmodified, from GStreamer's official build and from Microsoft. Two plugins are built from GStreamer's source with small changes:
 
 - **`beamnvidia.dll`** is the HEVC and AV1 encoder of `nvcodec`, with `split-encode-mode`. With it, two encoders in the graphics card share one picture. Without it, a picture with full

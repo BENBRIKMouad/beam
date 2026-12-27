@@ -5,7 +5,7 @@
 //! Like every such process, it can read what Windows opens to all of them: Windows itself, installed programs
 //! and much of the user's registry.
 use crate::audio::Sample;
-use crate::codec::{self, Coding, Decoded, Decoder, Packet, SoundDecoder};
+use crate::codec::{self, Coding, Decoded, Decoder, Engine, Packet, SoundDecoder};
 use crate::gpu::{Gpu, texture_desc};
 use crate::sound::PIECE;
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -107,7 +107,12 @@ impl Drop for Sid {
     }
 }
 
-static READY: Mutex<Vec<(&str, Cage)>> = Mutex::new(Vec::new());
+static READY: Mutex<Vec<(String, Cage)>> = Mutex::new(Vec::new());
+
+/// The task of decoding video with one of the engines.
+fn video(engine: Engine) -> String {
+    format!("video {}", engine.name())
+}
 
 /// One for each task, started ahead of time. Those that nobody took end with this.
 pub struct Ready;
@@ -117,8 +122,8 @@ impl Ready {
     /// while someone looks at a black window.
     pub fn start() -> Result<Self> {
         let ready = Self;
-        for task in ["sound", "video"] {
-            let cage = Cage::start(task)?;
+        for task in ["sound".into(), video(Engine::chosen())] {
+            let cage = Cage::start(&task)?;
             READY.lock().unwrap().push((task, cage));
         }
         Ok(ready)
@@ -301,7 +306,7 @@ const DONE: u8 = b'D';
 const NOTHING: u8 = b'N';
 const ERROR: u8 = b'E';
 
-/// Whatever the caged process has to read to start: this program and GStreamer.
+/// Whatever the caged process has to read to start: this program, FFmpeg and GStreamer.
 fn program() -> Result<Vec<PathBuf>> {
     let folder = codec::folder()?;
     let libraries = codec::LIBRARIES.split(';').map(|name| folder.join(name));
@@ -485,8 +490,8 @@ fn even((width, height): (u32, u32)) -> (u32, u32) {
 }
 
 impl CagedDecoder {
-    pub fn new(gpu: &Gpu) -> Result<Self> {
-        Ok(Self { cage: Cage::start("video")?, gpu: gpu.clone(), pool: None })
+    pub fn new(engine: Engine, gpu: &Gpu) -> Result<Self> {
+        Ok(Self { cage: Cage::start(&video(engine))?, gpu: gpu.clone(), pool: None })
     }
 
     /// Makes the textures for a size, and lends them.
@@ -635,15 +640,16 @@ fn child(task: &str) -> Result<()> {
         }
     };
     match task[..] {
-        ["video"] => {
+        ["video", engine] => {
+            let engine = Engine::named(engine).context("no such engine")?;
             let mut video = None;
             // Whatever is wrong shows again with the first picture, and is told then.
-            _ = Decoder::prepare();
+            _ = Decoder::prepare(engine);
             loop {
                 // The end of the pipe is the end of our work.
                 let [what] = take(&mut ear)?;
                 answer(match what {
-                    TEXTURES => open_textures(&mut video, &mut ear),
+                    TEXTURES => open_textures(engine, &mut video, &mut ear),
                     PACKET => decode(&mut video, &mut ear),
                     _ => bail!("not a question"),
                 })?;
@@ -694,7 +700,7 @@ struct Video {
 /// screen got a new one only every 150 ms. With only one, it was too slow for them.
 const AT_A_TIME: u64 = 2;
 
-fn open_textures(video: &mut Option<Video>, ear: &mut impl Read) -> Result<Vec<u8>> {
+fn open_textures(engine: Engine, video: &mut Option<Video>, ear: &mut impl Read) -> Result<Vec<u8>> {
     let size = (u32::from_le_bytes(take(ear)?), u32::from_le_bytes(take(ear)?));
     let mut handles = Vec::new();
     for _ in 0..SLOTS {
@@ -705,7 +711,7 @@ fn open_textures(video: &mut Option<Video>, ear: &mut impl Read) -> Result<Vec<u
         let mut finished = None;
         unsafe { gpu.device.cast::<ID3D11Device5>()?.CreateFence(0, D3D11_FENCE_FLAG_NONE, &mut finished)? };
         let finished = finished.context("no fence")?;
-        *video = Some(Video { decoder: Decoder::to_copy_from(&gpu), gpu, slots: Vec::new(), size, handed: 0, finished });
+        *video = Some(Video { decoder: Decoder::to_copy_from(engine, &gpu), gpu, slots: Vec::new(), size, handed: 0, finished });
     }
     let video = video.as_mut().unwrap();
     let device: ID3D11Device1 = video.gpu.device.cast()?;

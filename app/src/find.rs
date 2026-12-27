@@ -140,6 +140,8 @@ mod tests {
             ("espanol", "Language"),
             ("deutsch", "Language"),
             ("update", "Check for updates"),
+            ("codec", "Video engine"),
+            ("gstreamer", "Video engine"),
             // What something was called before.
             ("corner", "In-app pop-ups"),
             ("remember", "Default audio and stream quality"),

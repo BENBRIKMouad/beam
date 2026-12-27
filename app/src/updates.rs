@@ -396,7 +396,7 @@ mod tests {
             let place = Self(std::env::temp_dir().join(format!("beam-update-{name}-{}", std::process::id())));
             _ = fs::remove_dir_all(&place.0);
             fs::create_dir_all(&place.0).unwrap();
-            for name in [APP, COMMAND, "opus-0.dll", "z-1.dll", "README.md", "mine.txt"] {
+            for name in [APP, COMMAND, "avutil-61.dll", "z-1.dll", "README.md", "mine.txt"] {
                 fs::write(place.0.join(name), format!("old {name}")).unwrap();
             }
             place
@@ -532,7 +532,7 @@ mod tests {
         }
         assert!(
             NEW.iter()
-                .chain(&["START HERE.txt", "LICENSE", "LICENSES-GStreamer.txt", "gstreamer-1.0-0.dll"])
+                .chain(&["START HERE.txt", "LICENSE", "LGPL-3.0.txt", "LICENSES-GStreamer.txt", "gstreamer-1.0-0.dll"])
                 .all(|name| belongs(name))
         );
         let place = Place::new("evil");

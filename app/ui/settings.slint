@@ -1089,6 +1089,18 @@ export component Settings inherits Rectangle {
                                     wanted: root.wanted == self.entry.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
+                                if root.has(Index.engine): OneOf {
+                                    entry: Index.engine;
+                                    least: 150px;
+                                    all: ["FFmpeg", "GStreamer"];
+                                    chosen: Wish.engine;
+                                    picked(i) => {
+                                        Wish.engine = i;
+                                        Wish.chosen();
+                                    }
+                                    wanted: root.wanted == self.entry.n;
+                                    reached => { root.show(self.y, self.height); }
+                                }
 
                                 if root.found.on && root.found.tabs[1] > 0: Heading { text: Index.tabs[1].name; }
                                 if root.has(Index.manner): Memory {

@@ -1,6 +1,6 @@
 //! The sharing side: a steady clock pulls pictures from the source and encodes them.
 use crate::care::{Aim, Care};
-use crate::codec::{Encoder, Format, HIGHEST, Packet, Style};
+use crate::codec::{Coding, Encoder, Engine, Format, HIGHEST, Packet, Style};
 use crate::event::{Event, Look, Rest, Tell, silent};
 use crate::gpu::{Gpu, Pass, ToNv12, go_first, texture_desc};
 use crate::ladder::{self, Ladder};
@@ -86,6 +86,8 @@ fn black(gpu: &Gpu) -> Result<ID3D11ShaderResourceView> {
 
 /// What the viewers need from the encoder.
 pub struct Orders {
+    /// What encodes it.
+    pub engine: Engine,
     pub bitrate: AtomicU64,
     /// Someone is watching. Nothing is encoded otherwise.
     pub watched: AtomicBool,
@@ -119,6 +121,7 @@ pub struct Orders {
 impl Orders {
     pub fn new(format: Format, watched: bool, pausing: Arc<Pausing>) -> Self {
         Self {
+            engine: Engine::chosen(),
             bitrate: format.bitrate.into(),
             watched: watched.into(),
             key: false.into(),
@@ -234,12 +237,12 @@ pub fn run(
     let mut open = |format: Format, av1, style: Style| {
         let format = Format { bitrate: orders.bitrate.load(Relaxed), ..format };
         if style.full && refused != Some((format.width, format.height)) {
-            match Encoder::best(gpu, format, av1, style) {
+            match Encoder::best(orders.engine, gpu, format, av1, style) {
                 Err(_) => refused = Some((format.width, format.height)),
                 made => return made,
             }
         }
-        Encoder::best(gpu, format, av1, Style { full: false, ..style })
+        Encoder::best(orders.engine, gpu, format, av1, Style { full: false, ..style })
     };
     let colourful =
         |aim: Aim, format: Format| aim.care == Care::Sharp && orders.full.load(Relaxed) && format.height * 2 <= HIGHEST;
@@ -338,19 +341,19 @@ pub fn run(
             // Every new rate costs a keyframe. Where pictures wait for their bits anyway, only a large step is worth it.
             let share = bitrate as f64 / encoder.bitrate() as f64;
             let another = if each.is_some() { !(0.5..=2.0).contains(&share) } else { bitrate != encoder.bitrate() };
-            if changed {
+            if changed || (another && !encoder.set_bitrate(bitrate)) {
                 (av1, style) = (wanted, asked);
-                encoder = match open(format, av1, style) {
+                // For another bitrate alone, do not try again what this GPU could not do before.
+                let coding = if changed { av1 } else { encoder.coding == Coding::Av1 };
+                encoder = match open(format, coding, style) {
                     Ok(new) => new,
                     // Perhaps there was no room for two at a time.
                     Err(_) => {
                         drop(encoder);
-                        open(format, av1, style)?
+                        open(format, coding, style)?
                     }
                 };
                 last_key = None;
-            } else if another {
-                encoder.set_bitrate(bitrate);
             }
             let frame = encoder.frame()?;
             convert.run(gpu, &picture, &frame.texture(), (format.width, format.height), encoder.style.full)?;

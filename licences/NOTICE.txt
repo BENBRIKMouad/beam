@@ -1,6 +1,27 @@
 beam itself is under the MIT licence, see LICENSE. It uses the software below, which keeps its own licences. Those of the
 Rust packages are in LICENSES-Rust.txt.
 
+FFmpeg
+  This software uses libraries from the FFmpeg project under the LGPLv3: avcodec-63.dll, avutil-61.dll and
+  swresample-7.dll. They are unmodified and separate files, so you can replace them with your own build.
+  Licence      LGPL-3.0.txt, which builds on GPL-3.0.txt
+  Version      n9.1-55-g7b14643730
+  Source       https://github.com/FFmpeg/FFmpeg/tree/7b14643730
+  Built by     https://github.com/BtbN/FFmpeg-Builds, variant win64-lgpl-shared-9.1, which has the build scripts and the
+               addresses of everything built in
+  Copies       of the build, the source of FFmpeg and those scripts:
+               https://github.com/BENBRIKMouad/beam/releases/tag/ffmpeg-n9.1-55-g7b14643730
+
+  That build contains more libraries, each under its own licence. Those that beam makes use of,
+  with their texts at the end:
+  oneVPL       MIT            https://github.com/intel/libvpl
+  AMF headers  MIT            https://github.com/GPUOpen-LibrariesAndSDKs/AMF
+  NVENC headers MIT           https://github.com/FFmpeg/nv-codec-headers
+  Those that come along unused include Opus, dav1d, libaom, SVT-AV1, rav1e, libvpx, libwebp, libjxl, OpenJPEG, OpenH264,
+  VVenC, Kvazaar, LAME, Vorbis, Theora, TwoLAME, OpenCORE AMR, libvmaf, libplacebo, libass, FreeType, FriBidi,
+  HarfBuzz, Fontconfig, librsvg, libxml2, zlib, xz, GMP, Snappy, soxr, SRT, RIST, libssh, ZeroMQ, curl, Chromaprint,
+  OpenMPT, Game Music Emu and Little CMS.
+
 GStreamer
   This software uses libraries from the GStreamer project under the LGPL, version 2 or later: the files that begin with
   gst, and beamnvidia.dll and beamamd.dll. They are separate files, so you can replace them with your own build.

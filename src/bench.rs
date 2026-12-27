@@ -3,7 +3,7 @@ use crate::audio::{Heard, RATE, Speaker, Tap};
 use crate::capture::{self, Capture};
 use crate::care::Care;
 use crate::code::{self, Secrets};
-use crate::codec::{Coding, Format, Packet, can_decode};
+use crate::codec::{Coding, Engine, Format, Packet, can_decode};
 use crate::event::{Event, Tell};
 use crate::gpu::Gpu;
 use crate::guest::Guests;
@@ -239,7 +239,7 @@ pub fn networked(format: Format, care: Care, seconds: u32, kind: LinkKind, hevc:
     let mut child = Command::new(std::env::current_exe()?)
         .args(["bench-host", &code, &size])
         .args(numbers)
-        .args(["--prefer", care.name()])
+        .args(["--prefer", care.name(), "--engine", Engine::chosen().name()])
         .args((kind == LinkKind::Relay).then_some("--relay"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

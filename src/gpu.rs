@@ -51,7 +51,7 @@ impl Gpu {
             )
             .context("no Direct3D 11 GPU with video support")?;
             let (device, ctx) = (device.unwrap(), ctx.unwrap());
-            // GStreamer, the presenter and the probe all use this context from different threads.
+            // FFmpeg or GStreamer, the presenter and the probe all use this context from different threads.
             let _ = ctx.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
             Ok(Self { device, ctx: ctx.cast()? })
         }

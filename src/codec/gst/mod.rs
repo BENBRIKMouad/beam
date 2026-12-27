@@ -1,5 +1,4 @@
-//! Starts GStreamer, loads the few parts of it that we ship, and puts them in a row.
-use super::texture::Device;
+//! Encodes and decodes pictures with GStreamer. This file starts it, loads the few parts of it that we ship, and puts them in a row.
 use anyhow::{Context, Result, anyhow, ensure};
 use gstreamer as gst;
 use gstreamer::glib;
@@ -11,10 +10,17 @@ use std::time::Duration;
 use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
 use windows::core::w;
 
-/// The names of all files that have to lie next to the program, with a `;` between them.
-pub const LIBRARIES: &str = env!("BEAM_LIBRARIES");
+mod decoder;
+mod encoder;
+mod makers;
+mod nvidia;
+mod texture;
 
-/// Where those files are.
+pub use decoder::Decoder;
+pub use encoder::{Encoder, Frame};
+use texture::Device;
+
+/// Where the files of both engines are.
 pub fn folder() -> Result<PathBuf> {
     let mut name = [0; 1024];
     let length = unsafe { GetModuleFileNameW(Some(GetModuleHandleW(w!("gstreamer-1.0-0.dll"))?), &mut name) } as usize;

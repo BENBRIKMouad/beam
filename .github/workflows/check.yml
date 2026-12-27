@@ -48,6 +48,7 @@ jobs:
           exit $LASTEXITCODE
       - if: matrix.what != 'tests'
         run: cargo fmt --all --check
+      - run: .\get-ffmpeg.ps1
       - run: .\get-gstreamer.ps1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

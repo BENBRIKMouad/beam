@@ -1,6 +1,6 @@
 //! What differs between the encoders of the three GPU makers.
-use super::{Coding, Style};
 use crate::care::Care;
+use crate::codec::{Coding, Style};
 
 type Options = &'static [(&'static str, &'static str)];
 

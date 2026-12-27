@@ -1,9 +1,9 @@
 //! Encodes pictures on the graphics card, one at a time.
-use super::gst::{self, Chain};
 use super::makers::Make;
+use super::nvidia;
 use super::texture::Device;
-use super::{Coding, Format, Packet, Style};
-use crate::care::Care;
+use crate::codec::gst::{self, Chain};
+use crate::codec::{Coding, Format, Packet, Style};
 use crate::event::Failure;
 use crate::gpu::{Gpu, texture_desc};
 use anyhow::{Context, Result, bail, ensure};
@@ -56,16 +56,6 @@ pub struct Encoder {
 const NOTHING: u32 = u32::MAX;
 
 impl Encoder {
-    pub fn new(gpu: &Gpu, format: Format, coding: Coding) -> Result<Self> {
-        Self::with(gpu, format, coding, Style { care: Care::Motion, ..Default::default() }, &[])
-    }
-
-    /// With AV1 if `av1` and this GPU can, and HEVC otherwise.
-    pub fn best(gpu: &Gpu, format: Format, av1: bool, style: Style) -> Result<Self> {
-        let first = if av1 { Self::with(gpu, format, Coding::Av1, style, &[]).ok() } else { None };
-        first.map_or_else(|| Self::with(gpu, format, Coding::Hevc, style, &[]), Ok)
-    }
-
     /// `changes` override the usual options.
     pub fn with(gpu: &Gpu, format: Format, coding: Coding, style: Style, changes: &[(&str, &str)]) -> Result<Self> {
         let (maker, name) = gpu.maker()?;
@@ -144,6 +134,7 @@ impl Encoder {
             textures.push((texture, memory));
         }
         set_rate(&encoder, make, format.bitrate, Some(format.room(style.care)));
+        nvidia::my_turn();
         let chain = Chain::new(&device, &takes, &[encoder.clone(), parser], &gives)?;
         let room = format.room(style.care);
         Ok(Self { chain, encoder, coding, make, textures, next: 0, format, style, room, last: 0, coarse: None, heard })
@@ -157,6 +148,8 @@ impl Encoder {
         let far = !(0.5..=2.0).contains(&(room / self.room));
         if far {
             self.room = room;
+            // It starts over with the next picture.
+            nvidia::my_turn();
         }
         set_rate(&self.encoder, self.make, bitrate, far.then_some(room));
     }

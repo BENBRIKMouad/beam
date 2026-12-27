@@ -334,6 +334,9 @@ when they are next.
 - **Renaming a friend you are watching.** The title over the video and the soundboard there keep the old name until you open the window again.
 
 **Building and releasing**
+- **A newer FFmpeg.** Two fixes for AV1 when the picture changes its size (`d48459f0f7` and `2b24363707`) came into FFmpeg on 2026-12-23. beam's build
+  is from 2026-12-22, and on 2026-12-25 they were not in the 9.1 branch yet. beam starts its decoder anew for each size, so nothing is known to go wrong
+  today. Take them once there is a 9.1 build with them, or with the next larger version.
 - **A newer GStreamer.** beam uses 1.28.9 with two plugins that are built from its source with small changes ([vendor/gstreamer.md](vendor/gstreamer.md)).
   For a newer version, change the numbers in `vendor/gstreamer/make.ps1`, try whether the two patches still fit, and do the stripes test.
 - **Where a release is tried out.** `publish.ps1` starts the finished app on the PC that also holds the signing key. It would be better to do that in

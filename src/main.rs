@@ -1,7 +1,7 @@
 //! The command line of beam: reads what is asked for, and puts what happens into words.
 use anyhow::{Context, Result, bail, ensure};
 use beam::care::{Aim, Care};
-use beam::codec::Format;
+use beam::codec::{Engine, Format};
 use beam::engine::{self, Control, DISCORD, Host, Limits, Options, Pairing, Remote, Share, Watch, Who};
 use beam::event::{Back, By, Event, Failure, Invitation, NoAnswer, Place, Tell, Unasked, Viewer};
 use beam::friends::{Asks, Book};
@@ -41,6 +41,9 @@ struct Cli {
     size: Option<(u32, u32)>,
     #[command(flatten)]
     video: Video,
+    /// Choose what encodes and decodes the video on this PC. The other person can use a different one
+    #[arg(long, value_name = "ENGINE", value_enum, global = true, default_value = "ffmpeg")]
+    engine: Engine,
     /// Choose what the stream preserves when bandwidth is limited: auto lowers frame rate before picture size; motion
     /// aims for at least 30 fps by reducing detail and size; text preserves detail and lowers frame rate first, with
     /// full colour where every PC supports it [default: auto]
@@ -207,6 +210,7 @@ fn main() -> std::process::ExitCode {
 }
 
 fn run(cli: Cli) -> Result<()> {
+    cli.engine.choose();
     let bitrate = |video: &Video| video.bitrate.map(|m| m * 1_000_000);
     let format = |size, video: &Video| engine::format(size, video.fps, bitrate(video));
     match cli.command {

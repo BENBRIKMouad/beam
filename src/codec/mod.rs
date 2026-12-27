@@ -1,8 +1,11 @@
-//! Encoding and decoding, video on D3D11 textures. The work is done by GStreamer and Opus, and only the files in this
-//! folder know that.
+//! Encoding and decoding, video on D3D11 textures. FFmpeg or GStreamer does the work, and both make and read the same video.
+//! Sound is always Opus. Only the files in this folder know any of that.
 use crate::care::Care;
 use crate::gpu::Gpu;
+use anyhow::Result;
 use bytes::Bytes;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_DECODER_PROFILE_AV1_VLD_PROFILE0, D3D11_DECODER_PROFILE_HEVC_VLD_MAIN, D3D11_VIDEO_DECODER_DESC, ID3D11Texture2D,
     ID3D11VideoDevice,
@@ -10,17 +13,182 @@ use windows::Win32::Graphics::Direct3D11::{
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12;
 use windows::core::Interface;
 
-mod decoder;
-mod encoder;
+mod ffmpeg;
 mod gst;
-mod makers;
 mod sound;
-mod texture;
 
-pub use decoder::Decoder;
-pub use encoder::Encoder;
-pub use gst::{LIBRARIES, folder};
+pub use ffmpeg::quiet;
+pub use gst::folder;
 pub use sound::{SoundDecoder, SoundEncoder};
+
+/// The names of all files that have to lie next to the program, with a `;` between them.
+pub const LIBRARIES: &str = env!("BEAM_LIBRARIES");
+
+/// What encodes and decodes the video on this PC. Friends can have another one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum Engine {
+    #[default]
+    Ffmpeg,
+    Gstreamer,
+}
+
+static CHOSEN: AtomicU8 = AtomicU8::new(Engine::Ffmpeg as u8);
+
+impl Engine {
+    pub const ALL: [Self; 2] = [Self::Ffmpeg, Self::Gstreamer];
+
+    pub fn name(self) -> &'static str {
+        if self == Self::Ffmpeg { "ffmpeg" } else { "gstreamer" }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|engine| engine.name() == name)
+    }
+
+    /// Whatever is shared or watched from now on uses this one.
+    pub fn choose(self) {
+        CHOSEN.store(self as u8, Relaxed);
+    }
+
+    pub fn chosen() -> Self {
+        Self::ALL[CHOSEN.load(Relaxed) as usize]
+    }
+}
+
+/// Encodes pictures on the graphics card, one at a time.
+pub struct Encoder {
+    with: EncodesWith,
+    pub coding: Coding,
+    pub style: Style,
+    /// How coarse the last picture came out, from 0 to 51, if the encoder tells.
+    pub coarse: Option<f64>,
+}
+
+enum EncodesWith {
+    Ffmpeg(ffmpeg::Encoder),
+    Gstreamer(gst::Encoder),
+}
+
+/// A texture to draw the next picture into. It goes back to the encoder that it came from.
+pub enum Canvas {
+    Ffmpeg(ffmpeg::Frame),
+    Gstreamer(gst::Frame),
+}
+
+impl Canvas {
+    pub fn texture(&self) -> ID3D11Texture2D {
+        match self {
+            Self::Ffmpeg(frame) => frame.texture(),
+            Self::Gstreamer(frame) => frame.texture(),
+        }
+    }
+}
+
+impl Encoder {
+    pub fn new(engine: Engine, gpu: &Gpu, format: Format, coding: Coding) -> Result<Self> {
+        Self::with(engine, gpu, format, coding, Style { care: Care::Motion, ..Default::default() }, &[])
+    }
+
+    /// With AV1 if `av1` and this GPU can, and HEVC otherwise.
+    pub fn best(engine: Engine, gpu: &Gpu, format: Format, av1: bool, style: Style) -> Result<Self> {
+        let first = if av1 { Self::with(engine, gpu, format, Coding::Av1, style, &[]).ok() } else { None };
+        first.map_or_else(|| Self::with(engine, gpu, format, Coding::Hevc, style, &[]), Ok)
+    }
+
+    /// `changes` override the usual options, which have other names in each engine.
+    pub fn with(
+        engine: Engine,
+        gpu: &Gpu,
+        format: Format,
+        coding: Coding,
+        style: Style,
+        changes: &[(&str, &str)],
+    ) -> Result<Self> {
+        // Two that start at the same moment would get into each other's way, see gst/nvidia.rs.
+        static ONE: Mutex<()> = Mutex::new(());
+        let _turn = ONE.lock();
+        let with = match engine {
+            Engine::Ffmpeg => EncodesWith::Ffmpeg(ffmpeg::Encoder::with(gpu, format, coding, style, changes)?),
+            Engine::Gstreamer => EncodesWith::Gstreamer(gst::Encoder::with(gpu, format, coding, style, changes)?),
+        };
+        Ok(Self { with, coding, style, coarse: None })
+    }
+
+    /// Takes effect with the next frame. False if this encoder has to be opened anew instead.
+    pub fn set_bitrate(&mut self, bitrate: u64) -> bool {
+        match &mut self.with {
+            EncodesWith::Ffmpeg(encoder) => encoder.set_bitrate(bitrate),
+            EncodesWith::Gstreamer(encoder) => {
+                encoder.set_bitrate(bitrate);
+                true
+            }
+        }
+    }
+
+    pub fn bitrate(&self) -> u64 {
+        match &self.with {
+            EncodesWith::Ffmpeg(encoder) => encoder.bitrate(),
+            EncodesWith::Gstreamer(encoder) => encoder.bitrate(),
+        }
+    }
+
+    /// An empty NV12 texture to draw the next picture into.
+    pub fn frame(&mut self) -> Result<Canvas> {
+        Ok(match &mut self.with {
+            EncodesWith::Ffmpeg(encoder) => Canvas::Ffmpeg(encoder.frame()?),
+            EncodesWith::Gstreamer(encoder) => Canvas::Gstreamer(encoder.frame()?),
+        })
+    }
+
+    /// Encodes and waits for the result.
+    pub fn encode(&mut self, frame: Canvas, number: u32, key: bool, made: i64) -> Result<Packet> {
+        let (packet, coarse) = match (&mut self.with, frame) {
+            (EncodesWith::Ffmpeg(encoder), Canvas::Ffmpeg(frame)) => (encoder.encode(frame, number, key, made)?, encoder.coarse),
+            (EncodesWith::Gstreamer(encoder), Canvas::Gstreamer(frame)) => {
+                (encoder.encode(frame, number, key, made)?, encoder.coarse)
+            }
+            _ => anyhow::bail!("this picture belongs to another encoder"),
+        };
+        self.coarse = coarse;
+        Ok(packet)
+    }
+}
+
+/// Decodes pictures on the graphics card. Starts over whenever the video changes its size or coding.
+pub enum Decoder {
+    Ffmpeg(ffmpeg::Decoder),
+    Gstreamer(gst::Decoder),
+}
+
+impl Decoder {
+    pub fn new(engine: Engine, gpu: &Gpu) -> Self {
+        match engine {
+            Engine::Ffmpeg => Self::Ffmpeg(ffmpeg::Decoder::new(gpu)),
+            Engine::Gstreamer => Self::Gstreamer(gst::Decoder::new(gpu)),
+        }
+    }
+
+    /// Its pictures can only be copied, not drawn.
+    pub fn to_copy_from(engine: Engine, gpu: &Gpu) -> Self {
+        match engine {
+            Engine::Ffmpeg => Self::new(engine, gpu),
+            Engine::Gstreamer => Self::Gstreamer(gst::Decoder::to_copy_from(gpu)),
+        }
+    }
+
+    /// Does early what takes a moment, so that the first picture does not have to wait for it.
+    pub fn prepare(engine: Engine) -> Result<()> {
+        if engine == Engine::Gstreamer { gst::Decoder::prepare() } else { Ok(()) }
+    }
+
+    /// Submits a packet. The returned texture fills in on the GPU's own time.
+    pub fn decode(&mut self, packet: &Packet) -> Result<Option<Box<dyn Decoded>>> {
+        Ok(match self {
+            Self::Ffmpeg(decoder) => decoder.decode(packet)?.map(|frame| Box::new(frame) as _),
+            Self::Gstreamer(decoder) => decoder.decode(packet)?.map(|frame| Box::new(frame) as _),
+        })
+    }
+}
 
 /// How the video is compressed.
 #[derive(Clone, Copy, Debug, PartialEq)]

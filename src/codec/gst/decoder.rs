@@ -1,7 +1,7 @@
 //! Decodes pictures on the graphics card.
-use super::gst::{self, Chain};
 use super::texture::{Device, unwrap};
-use super::{Coding, Decoded, Packet};
+use crate::codec::gst::{self, Chain};
+use crate::codec::{Coding, Decoded, Packet};
 use crate::gpu::{Gpu, texture_desc};
 use anyhow::{Context, Result, ensure};
 use gstreamer::{Buffer, Caps, ClockTime};

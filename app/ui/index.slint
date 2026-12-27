@@ -45,97 +45,101 @@ export global Index {
         name: @tr("When I close the main window"),
         about: @tr("Choose whether closing the main window keeps beam running in the notification area or quits the app. Quitting beam also ends any active share."),
         words: @tr("tray background minimize quit exit taskbar") + " " + @tr("Keep running when I close the window") };
+    out property <Entry> engine: { n: 5, tab: 0,
+        name: @tr("Video engine"),
+        about: @tr("Encodes the video you share and decodes the video you watch, starting with the next share. Friends can use a different engine."),
+        words: @tr("codec encoder decoder encoding decoding hardware") + " FFmpeg GStreamer" };
 
-    out property <Entry> manner: { n: 5, tab: 1,
+    out property <Entry> manner: { n: 6, tab: 1,
         name: @tr("Default audio and stream quality"),
         about: @tr("Sets the default shared audio and stream quality for new shares. You can change these choices before each share."),
         words: @tr("default standard audio picture motion text sharp fps resolution") + " " + @tr("memory history last time forget") + " " + @tr("My usual sound and quality") + " " + @tr("Remember my choices for each program") + " " + @tr("Sound and quality") };
-    out property <Entry> upload: { n: 6, tab: 1,
+    out property <Entry> upload: { n: 7, tab: 1,
         name: @tr("Total upload limit"),
         about: @tr("Caps the combined video upload for all viewers. Choose a limit below your available upload capacity to leave bandwidth for games, calls, and other apps; beam reduces picture quality rather than exceeding this cap."),
         words: @tr("bandwidth bitrate internet speed slow lag Mbps megabit") + " " + @tr("Upload limit") };
-    out property <Entry> voice: { n: 7, tab: 1,
+    out property <Entry> voice: { n: 8, tab: 1,
         name: @tr("Voice app to exclude"),
         about: @tr("Choose the voice app to exclude when sharing a monitor, so viewers do not hear the call audio through the shared system sound. Windows can exclude only one app at a time. When you share a window, beam captures only that app's audio."),
         words: @tr("sound audio call talk echo") + " " + Wish.all-voices + " " + @tr("Voice app to leave out") };
-    out property <Entry> rest: { n: 8, tab: 1,
+    out property <Entry> rest: { n: 9, tab: 1,
         name: @tr("Pause"),
         about: @tr("While sharing is paused, viewers see a GIF and hear no audio from the share until you resume."),
         words: @tr("lock sleep away absent afk break screen saver") + " " + @tr("GIF picture animation image black") + " " + @tr("Pause sharing when this PC is locked") };
-    out property <Entry> choose: { n: 9, tab: 1,
+    out property <Entry> choose: { n: 10, tab: 1,
         name: @tr("When I share two windows or monitors, viewers see"),
         about: @tr("If viewers can choose between both sources, beam may encode two video streams at once when they watch different sources. This uses more GPU capacity."),
         words: @tr("second thing both swap pick two") + " " + @tr("Friends can choose") };
-    out property <Entry> plays: { n: 10, tab: 1,
+    out property <Entry> plays: { n: 11, tab: 1,
         name: @tr("Who can use the soundboard while I share"),
         about: @tr("Viewers who join with a share code cannot use the soundboard unless you allow them during that share."),
         words: @tr("sounds effects airhorn applause jingle audio") + " " + @tr("Soundboard") + " " + @tr("Paired friends can play sounds") + " " + @tr("Who can play sounds when I share") };
-    out property <Entry> hear-board: { n: 11, tab: 1,
+    out property <Entry> hear-board: { n: 12, tab: 1,
         name: @tr("Hear soundboard sounds while watching"),
         about: @tr("Soundboard playback has its own volume control and does not change the shared game's audio volume."),
         words: @tr("sounds effects airhorn applause jingle audio") + " " + @tr("mute loud quiet volume") };
-    out property <Entry> sounds: { n: 12, tab: 1,
+    out property <Entry> sounds: { n: 13, tab: 1,
         name: @tr("Your soundboard sounds"),
         about: @tr("beam adjusts your soundboard files to roughly the same playback volume. Their assigned shortcuts work in any app while you are sharing."),
         words: @tr("sounds effects airhorn applause jingle audio") + " " + @tr("shortcut hotkey keybind keyboard") + " " + @tr("Your sounds") };
-    out property <Entry> gifts: { n: 13, tab: 1,
+    out property <Entry> gifts: { n: 14, tab: 1,
         name: @tr("Sounds from friends"),
         about: @tr("New sounds from friends stay pending until you listen to and allow them. If a sound file changes, beam asks you to approve it again."),
         words: @tr("sounds effects airhorn applause jingle audio") + " " + @tr("question permission allow let in confirm trust") };
-    out property <Entry> visible: { n: 14, tab: 1,
+    out property <Entry> visible: { n: 15, tab: 1,
         name: @tr("Show beam while sharing a monitor"),
         about: @tr("When this is on, beam's windows, except for the floating live bar, are included in the monitor capture so you can control beam remotely. Viewers may also see beam and the share code."),
         words: @tr("Parsec remote desktop hidden hide window") + " " + @tr("Keep beam visible while I share a monitor") };
-    out property <Entry> bar: { n: 15, tab: 1,
+    out property <Entry> bar: { n: 16, tab: 1,
         name: @tr("Floating live bar"),
         about: @tr("Shows your live status, viewer count and stream controls on top of other windows when beam is closed or minimized. Hidden from viewers."),
         words: @tr("overlay live on top minimize pause stop hidden") };
 
-    out property <Entry> join: { n: 16, tab: 2,
+    out property <Entry> join: { n: 17, tab: 2,
         name: @tr("Approval for paired friends"),
         about: @tr("This setting applies only to paired friends. Viewers who join with a share code follow the approval choice for that share."),
         words: @tr("question permission allow let in confirm trust") + " " + @tr("Ask before paired friends join") + " " + @tr("When a paired friend wants to join") };
-    out property <Entry> alerts: { n: 17, tab: 2,
+    out property <Entry> alerts: { n: 18, tab: 2,
         name: @tr("Paired-friend sharing alerts"),
         about: @tr("Choose whether to send sharing alerts to paired friends, receive alerts from them, or both. An alert is sent only when the relevant setting is enabled on both PCs."),
         words: @tr("notification notify announce message") + " " + @tr("Notify friends that I'm sharing") + " " + @tr("Notify me when a friend shares") + " " + @tr("Tell my friends when I share") + " " + @tr("Tell me when a friend shares") + " " + @tr("Sharing alerts") };
-    out property <Entry> asks: { n: 18, tab: 2,
+    out property <Entry> asks: { n: 19, tab: 2,
         name: @tr("Let paired friends ask to see my screen"),
         about: @tr("When enabled on both PCs, paired friends can ask you to share your screen. You choose what to share each time or select Not now. This feature is unavailable in Private mode."),
         words: @tr("question request show watch") + " " + @tr("Friends can ask to see my screen") };
-    out property <Entry> notify: { n: 19, tab: 2,
+    out property <Entry> notify: { n: 20, tab: 2,
         name: @tr("In-app pop-ups"),
         about: @tr("Controls beam's in-app pop-ups for join requests, screen-sharing requests, and connection tests. This does not control Windows notifications."),
         words: @tr("notification popup overlay message") + " " + @tr("notification ring silent audio") + " " + @tr("notification overlay full screen fullscreen game") + " " + @tr("Show questions in the corner") + " " + @tr("Questions make a sound") + " " + @tr("Notifications") };
 
-    out property <Entry> keys: { n: 20, tab: 3,
+    out property <Entry> keys: { n: 21, tab: 3,
         name: @tr("Shortcuts"),
         about: @tr("These shortcuts work across other apps while beam is running."),
         words: @tr("shortcut hotkey keybind keyboard") + " " + @tr("second thing both swap pick two") + " " + @tr("sound audio silent volume") + " " + @tr("Pause") + " " + @tr("Swap") + " " + @tr("Open beam") + " " + @tr("Mute what I watch") };
 
-    out property <Entry> private: { n: 21, tab: 4,
+    out property <Entry> private: { n: 22, tab: 4,
         name: @tr("Private network mode"),
         about: @tr("Uses only Tailscale or your local network to connect. beam does not use public discovery or relay servers. Both PCs must be reachable through the same Tailscale network or local network. A share code alone is not enough: the person sharing also sends a network address. This takes effect from the next share."),
         words: @tr("Tailscale VPN LAN local network privacy direct") + " " + @tr("Private mode") };
-    out property <Entry> ports: { n: 22, tab: 4,
+    out property <Entry> ports: { n: 23, tab: 4,
         name: @tr("Let beam open a port on your router"),
         about: @tr("Friends connect faster and more often directly, without a relay. The port leads only to beam and closes when beam no longer needs it. When this is off, beam never asks your router. This applies from the next share."),
         words: @tr("port forwarding UPnP router firewall NAT open security") };
-    out property <Entry> relay: { n: 23, tab: 4,
+    out property <Entry> relay: { n: 24, tab: 4,
         name: @tr("Custom relay URL"),
         about: @tr("A relay carries encrypted connection traffic when two PCs cannot connect directly. It can see both PCs' network addresses, but it cannot read the shared picture. Enter your self-hosted iroh relay's HTTPS URL on both PCs. Leave this field empty to use the public relays."),
         words: @tr("server detour address iroh") + " " + @tr("Relay of your own") };
 
-    out property <Entry> updates: { n: 24, tab: 5,
+    out property <Entry> updates: { n: 25, tab: 5,
         name: @tr("Check for updates"),
         about: @tr("beam checks GitHub for the latest version when it starts and once a day. GitHub receives this PC's IP address during the check. No update is downloaded until you choose to update."),
         words: @tr("update upgrade new version automatically") + " " + @tr("Look for new versions") };
-    out property <Entry> about: { n: 25, tab: 5,
+    out property <Entry> about: { n: 26, tab: 5,
         name: @tr("beam {}", Wish.here),
-        about: @tr("No account, no ads, and nothing is counted. Made with Rust, Slint, iroh and GStreamer. Their licences lie next to beam-app.exe."),
+        about: @tr("No account, no ads, and nothing is counted. Made with Rust, Slint, iroh, FFmpeg and GStreamer. Their licences lie next to beam-app.exe."),
         words: @tr("update upgrade new version automatically") + " " + @tr("licence license GitHub about credits") };
 
     out property <[Entry]> all: [
-        theme, language, slides, start, close, manner, upload, voice, rest, choose, plays, hear-board, sounds, gifts, visible, bar, join, alerts, asks, notify, keys, private, ports, relay, updates, about
+        theme, language, slides, start, close, engine, manner, upload, voice, rest, choose, plays, hear-board, sounds, gifts, visible, bar, join, alerts, asks, notify, keys, private, ports, relay, updates, about
     ];
 }
