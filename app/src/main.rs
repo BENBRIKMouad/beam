@@ -67,7 +67,7 @@ struct Args {
     /// Whether things move. As Windows is set, but always in the demo
     #[arg(long, hide = true, value_enum)]
     motion: Option<motion::Motion>,
-    /// Walks through the app by itself, for ten seconds, and measures how evenly it moves
+    /// Walks through the app by itself, for fifteen seconds, and measures how evenly it moves
     #[arg(long, hide = true)]
     frames: bool,
 }

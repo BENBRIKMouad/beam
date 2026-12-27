@@ -142,7 +142,8 @@ mod tests {
             ("update", "Check for updates"),
             // What something was called before.
             ("corner", "In-app pop-ups"),
-            ("remember", "Default audio and picture quality"),
+            ("remember", "Default audio and stream quality"),
+            ("picture quality", "Default audio and stream quality"),
             ("soundboard", "Who can use the soundboard while I share"),
             ("keep running", "When I close the main window"),
             ("friends can choose", "When I share two windows or monitors, viewers see"),

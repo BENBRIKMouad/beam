@@ -84,6 +84,10 @@ pub struct Settings {
     pub swap: Key,
     /// None is as Windows.
     pub light: Option<bool>,
+    /// The old home page, with one window at a time.
+    pub slides: bool,
+    /// Closing the window during a share leaves a small bar on top of everything.
+    pub bar: bool,
     /// Closing the window leaves the app beside the clock.
     pub tray: bool,
     /// Whether that has been explained.
@@ -141,6 +145,8 @@ impl Default for Settings {
             pause: Key::USUAL,
             swap: Key::SWAP,
             light: None,
+            slides: false,
+            bar: false,
             tray: true,
             explained: false,
             start: false,
@@ -234,6 +240,7 @@ impl Settings {
         text += &format!("hear-board {}\nboard-volume {}\n", self.hear_board, self.board_volume);
         text += &format!("asks {}\noffered {}\nports {}\n", self.asks, self.offered, self.ports);
         text += &format!("corner {}\ncorner-sound {}\ncorner-games {}\n", self.corner, self.corner_sound, self.corner_games);
+        text += &format!("slides {}\nbar {}\n", self.slides, self.bar);
         let updates = self.updates.map(|on| format!("updates {on}\n"));
         let language = self.language.map(|n| format!("language {}\n", LANGUAGES[n].0));
         let relay = (!relay.is_empty()).then(|| format!("relay {relay}\n"));
@@ -303,6 +310,8 @@ impl Settings {
             "away" => self.away = value != "false",
             "gif" => self.gif = value == "true",
             "explained" => self.explained = value == "true",
+            "slides" => self.slides = value == "true",
+            "bar" => self.bar = value == "true",
             "start" => self.start = value == "true",
             "tell" => self.tell = value == "true",
             "hear" => self.hear = value == "true",
@@ -449,6 +458,8 @@ pub mod tests {
                 pause,
                 swap: "Ctrl+Shift+F8".parse().unwrap(),
                 light: Some(voice % 2 == 0),
+                slides: voice % 2 == 1,
+                bar: voice % 2 == 0,
                 tray: false,
                 explained: true,
                 start: true,
@@ -499,6 +510,8 @@ pub mod tests {
             "volume 0123456789abcdef 900",
             "volume 0123456789abcdef",
             "tray maybe",
+            "slides maybe",
+            "bar maybe",
             "asks maybe",
             "not-from Anna",
             "corner maybe",
@@ -514,6 +527,14 @@ pub mod tests {
         ] {
             assert_eq!(read(text), Settings::default(), "{text}");
         }
+    }
+
+    #[test]
+    fn settings_from_before_the_slideshow_was_a_choice_have_it_off() {
+        let text = Settings { slides: true, tray: false, ..Default::default() }.write();
+        assert!(read(&text).slides);
+        let older = read(&text.replace("slides true\n", ""));
+        assert_eq!(older, Settings { tray: false, ..Default::default() });
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import { Theme, Turn } from "theme.slint";
-import { Home, Friend, Askable } from "home.slint";
-import { Picker, Source } from "picker.slint";
+import { Home, Front, Calls, Visits, Friend, Askable } from "home.slint";
+import { Picker } from "picker.slint";
+import { Source, Shrunk } from "glass.slint";
 import { Before } from "choices.slint";
 import { Room, Panel, Shape, Stage as RoomStage } from "room.slint";
 import { Way, Doorway, Asked, Gate } from "gate.slint";
@@ -20,7 +21,7 @@ import { TestPage, Trial, Testing, Tip, Fit } from "check.slint";
 import { Hello, Someone, Crowd } from "hello.slint";
 import { Words, Small, Title, Arrive, Hint, Hints } from "widgets.slint";
 
-export { Theme, Room, Panel, Shape, Both, Part, Board, View, Sound, Listener, Played, Maker, Making, Before, Remembered, Index, Say, Notice, Returned, Wants, Ask, Askable, Trouble, Help, Way, Doorway, Asked, Gate, Wish, Keys, Site, Version, Stage, Broke, Pals, Step, Hello, Someone, Crowd, Is, Trial, Testing, Tip, Fit }
+export { Theme, Room, Panel, Shape, Both, Part, Board, View, Sound, Listener, Played, Maker, Making, Before, Remembered, Index, Say, Notice, Returned, Wants, Ask, Askable, Trouble, Help, Way, Doorway, Asked, Gate, Wish, Keys, Site, Version, Stage, Broke, Pals, Step, Hello, Someone, Crowd, Is, Trial, Testing, Tip, Fit, Shrunk }
 
 export enum Page { home, picker, sharing, waiting, trouble, settings, pair, friend, welcome, update, test, sound }
 
@@ -38,10 +39,10 @@ export component MainWindow inherits Window {
     property <bool> first: true;
     changed page => {
         Hint.text = "";
-        // During a share, the room is that of the share.
+        // During a share, the first page is that of the share.
         if root.page == Page.home && root.live { root.page = Page.sharing; }
         if root.page != Page.settings { Wish.search = ""; }
-        if root.page != Page.home && root.page != Page.sharing { Room.close(); }
+        if root.page != Page.home && root.page != Page.sharing && root.page != Page.picker { Room.close(); }
         root.first = false;
         root.went(root.page);
     }
@@ -64,6 +65,8 @@ export component MainWindow inherits Window {
     callback use-offer;
     in property <[Source]> windows;
     in property <[Source]> monitors;
+    // How many windows there are, whatever is searched for.
+    in property <int> open-windows;
     in-out property <int> chosen;
     // Something else during a share.
     in-out property <bool> instead;
@@ -77,6 +80,12 @@ export component MainWindow inherits Window {
     in property <int> tune-fps: 120;
     in property <int> rate: 35;
     callback step-tune(int, int);
+    // The longest side that is sent, or 0 for that of the source, and how large the source is.
+    in property <int> tune-longest;
+    in property <int> own: 3440;
+    in property <string> own-size: "3440 x 1440";
+    // So many pictures a second, and this longest side.
+    callback aim(int, int);
     // What it would take has to be worked out again.
     callback weigh;
     changed chosen => { root.weigh(); }
@@ -154,7 +163,38 @@ export component MainWindow inherits Window {
     property <int> count: windows.length + monitors.length;
     pure function source(i: int) -> Source { i < windows.length ? windows[i] : monitors[i - windows.length] }
     property <bool> crew: Wish.private && !apart;
-    property <bool> room: page == Page.home || page == Page.sharing;
+    // Something is chosen, and it may be two things.
+    property <bool> any: Both.first.name != "" || (chosen >= 0 && chosen < count);
+    function browse(instead: bool) {
+        Room.close();
+        root.instead = instead;
+        root.page = Page.picker;
+    }
+    function begin() {
+        Room.close();
+        root.instead = false;
+        root.go();
+    }
+    function share() {
+        if !root.any { return; }
+        if root.crew && !(Hello.usable && (root.friends-only || Hello.ready)) {
+            Room.panel = Panel.who;
+        } else if !root.friends-only && !root.ask {
+            root.sure = true;
+            Room.panel = Panel.who;
+        } else {
+            root.begin();
+        }
+    }
+    // Without Tailscale, somebody in the same network can still come.
+    function share-near() {
+        if root.any {
+            if !root.friends-only && !root.ask { root.sure = true; } else { root.begin(); }
+        }
+    }
+    // The first page is a room only if that is wished for. Otherwise it is all there is to share, beside each other.
+    property <bool> all: page == Page.home && !Wish.slides;
+    property <bool> room: page == Page.home && Wish.slides;
     function step(by: int) {
         // The second of two things is passed over.
         if root.chosen + by == Both.second && Both.next.name != "" {
@@ -170,22 +210,17 @@ export component MainWindow inherits Window {
         height: 100%;
         on: root.room || root.page == Page.welcome;
         bright: root.page == Page.welcome;
-        live: root.live && root.page == Page.sharing;
-        picture: root.page == Page.welcome ? Room.hello : root.page == Page.sharing ? root.preview : root.source(root.chosen).picture;
+        picture: root.page == Page.welcome ? Room.hello : root.source(root.chosen).picture;
         before: root.page == Page.home && root.chosen > 0 ? root.source(root.chosen - 1).picture : root.nothing;
-        next: root.page == Page.home && root.chosen >= 0 && root.chosen < root.count - 1 ? root.source(root.chosen + 1).picture
-            : root.page == Page.sharing && Both.there ? Both.other.picture : root.nothing;
+        next: root.page == Page.home && root.chosen >= 0 && root.chosen < root.count - 1 ? root.source(root.chosen + 1).picture : root.nothing;
         before-that: root.page == Page.home && root.chosen > 1 ? root.source(root.chosen - 2).picture : root.nothing;
         after-that: root.page == Page.home && root.chosen >= 0 && root.chosen < root.count - 2 ? root.source(root.chosen + 2).picture : root.nothing;
         chosen: root.page == Page.home ? root.chosen : -1;
-        shown: Both.shown;
-        watching: root.viewers.length;
-        count: root.page == Page.sharing ? root.viewers.length + root.sharers.length : root.friends.length + 1;
         empty: root.page == Page.home && root.count == 0 ? @tr("No windows or monitors are available. Minimized windows cannot be shared.") : "";
         step(by) => { root.step(by); }
     }
     property <image> nothing;
-    if page == Page.home: Home {
+    if page == Page.home && Wish.slides: Home {
         width: 100%;
         height: 100%;
         friends: root.friends;
@@ -219,20 +254,15 @@ export component MainWindow inherits Window {
         chosen: root.chosen;
         count: root.count;
         step(by) => { root.step(by); }
-        all => {
-            root.instead = false;
-            root.page = Page.picker;
-        }
+        all => { root.browse(false); }
         find(text) => {
-            root.instead = false;
             root.search = text;
             root.searched(text);
-            root.page = Page.picker;
+            root.browse(false);
         }
         second => {
-            root.instead = false;
             Both.begin(true);
-            root.page = Page.picker;
+            root.browse(false);
         }
         types(text) => { root.types(text) }
         friends-only <=> root.friends-only;
@@ -256,24 +286,101 @@ export component MainWindow inherits Window {
         program: root.program;
         as-usual => { root.as-usual(); }
         step-tune(which, by) => { root.step-tune(which, by); }
-        go => {
-            Room.close();
-            root.instead = false;
-            root.go();
-        }
+        any: root.any;
+        share => { root.share(); }
+        share-near => { root.share-near(); }
+        go => { root.begin(); }
     }
-    if page == Page.picker: Arrive {
+    if page == Page.picker || all: Arrive {
         from-y: 16px;
         Picker {
             windows: root.windows;
             monitors: root.monitors;
             chosen <=> root.chosen;
             instead: root.instead;
+            home: root.all;
             search <=> root.search;
             searched(text) => { root.searched(text); }
             types(text) => { root.types(text) }
-            back => { root.page = root.instead ? Page.sharing : Page.home; }
-            go => { root.go(); }
+            open-windows: root.open-windows;
+            friends-only <=> root.friends-only;
+            only: root.only;
+            only-them <=> root.only-them;
+            only-asked: root.only-asked;
+            people <=> root.people;
+            ask <=> root.ask;
+            sure <=> root.sure;
+            friend-count: root.friends.length;
+            crew: root.crew;
+            apart: root.apart;
+            go-apart => { root.go-apart(); }
+            sound <=> root.sound;
+            quality <=> root.quality;
+            tune <=> root.tune;
+            tune-size: root.tune-size;
+            tune-fps: root.tune-fps;
+            tune-longest: root.tune-longest;
+            rate: root.rate;
+            remembers: root.remembers;
+            past: root.past;
+            as-usual => { root.as-usual(); }
+            step-tune(which, by) => { root.step-tune(which, by); }
+            own: root.own;
+            own-size: root.own-size;
+            aim(fps, longest) => { root.aim(fps, longest); }
+            back => {
+                Room.close();
+                root.page = root.instead ? Page.sharing : Page.home;
+            }
+            share => { root.share(); }
+            share-near => { root.share-near(); }
+            go => { if root.instead { root.go(); } else { root.begin(); } }
+            if root.all && !Both.adding: Front {
+                width: 100%;
+                friends: root.friends;
+                code <=> root.code;
+                code-note: root.code-note;
+                code-wrong: root.code-wrong;
+                code-ready: root.code-ready;
+                offer: root.offer;
+                pairs: root.pairs;
+                code-reached => { root.code-reached(); }
+                code-edited(text) => { root.code-edited(text); }
+                use-offer => { root.use-offer(); }
+                join => { root.join(); }
+                watch(name) => { root.watch(name); }
+                change(name) => {
+                    Pals.open(name);
+                    root.page = Page.friend;
+                }
+                pair => { root.page = Page.pair; }
+                settings => { root.page = Page.settings; }
+                newer: Wish.version == Version.newer ? Wish.newer : "";
+                old: Wish.private && Wish.age >= 60 ? Wish.age : 0;
+                get-newer => { root.page = Page.update; }
+            }
+        }
+    }
+    if all: Calls {
+        width: 100%;
+        height: 100%;
+        asks: root.asks;
+        answer(id, yes) => { root.answer(id, yes); }
+        offers: root.offers;
+        offered(on) => { root.offered(on); }
+    }
+    if all: Visits {
+        width: 100%;
+        height: 100%;
+        glass: true;
+        friend-middle: Room.near;
+        friend-top: 70px;
+        friends: root.friends;
+        ask-friend(name) => { root.ask-friend(name); }
+        watch(name) => { root.watch(name); }
+        change(name) => {
+            Pals.open(name);
+            root.page = Page.friend;
         }
     }
     if page == Page.sharing: Sharing {
@@ -287,6 +394,7 @@ export component MainWindow inherits Window {
         expected: root.expected;
         viewers: root.viewers;
         watching: root.watching;
+        preview: root.preview;
         remove(i) => { root.remove(i); }
         asks: root.asks;
         answer(id, yes) => { root.answer(id, yes); }
@@ -309,9 +417,8 @@ export component MainWindow inherits Window {
         copy => { root.copy(); }
         pause => { root.pause(); }
         change(more) => {
-            root.instead = true;
             Both.more = more;
-            root.page = Page.picker;
+            root.browse(true);
         }
         stop => {
             Room.close();

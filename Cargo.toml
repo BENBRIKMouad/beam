@@ -84,8 +84,9 @@ features = [
     "Win32_UI_WindowsAndMessaging",
 ]
 
-# iroh with one small opening, see vendor/iroh.md.
+# iroh with one small opening, see vendor/iroh.md, and femtovg with a softer edge, see vendor/femtovg.md.
 [patch.crates-io]
+femtovg = { path = "vendor/femtovg" }
 iroh = { path = "vendor/iroh" }
 
 [profile.release]

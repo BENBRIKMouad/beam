@@ -230,20 +230,20 @@ msgstr "Was teilen?"
 msgid "Search"
 msgstr "Suchen"
 
-msgid "Windows"
-msgstr "Fenster"
+msgid "Applications"
+msgstr "Programme"
 
-msgid "No window is open. Minimized ones cannot be shared."
-msgstr "Kein Fenster ist offen. Minimierte lassen sich nicht teilen."
+msgid "No window is open"
+msgstr "Kein Fenster ist offen"
 
-msgid "Nothing is called that."
-msgstr "Nichts heißt so."
+msgid "Nothing is called “{}”"
+msgstr "Nichts heißt „{}“"
 
-msgid "Whole monitor"
-msgstr "Ganzer Monitor"
+msgid "Entire screen"
+msgstr "Ganzer Bildschirm"
 
-msgid "Sharing a monitor captures everything visible on it, including notifications and other pop-ups."
-msgstr "Beim Teilen eines Monitors wird alles darauf Sichtbare aufgenommen, auch Benachrichtigungen und andere Pop-ups."
+msgid "This also shows notifications and other pop-ups."
+msgstr "Das zeigt auch Benachrichtigungen und andere Pop-ups."
 
 msgid "Let everyone in?"
 msgstr "Alle hineinlassen?"
@@ -299,8 +299,8 @@ msgstr "Zuschauer hören keinen Ton von der geteilten Quelle."
 msgid "When sharing a monitor, beam captures system audio except from {}."
 msgstr "Teilst du einen Monitor, nimmt beam den Systemton auf, außer den von {}."
 
-msgid "Maximum picture size"
-msgstr "Maximale Bildgröße"
+msgid "Target resolution"
+msgstr "Zielauflösung"
 
 msgid "Maximum bitrate per viewer"
 msgstr "Max. Bitrate je Zuschauer"
@@ -422,8 +422,8 @@ msgstr "Wähle das Sprachprogramm, das beim Monitor-Teilen ausgeschlossen wird, 
 msgid "Keep beam visible while I share a monitor"
 msgstr "beam sichtbar lassen, wenn ich einen Monitor teile"
 
-msgid "When this is on, beam's windows are included in the monitor capture so you can control beam remotely. Viewers may also see beam and the share code."
-msgstr "Wenn an, sind die beam-Fenster in der Monitoraufnahme, sodass du beam aus der Ferne steuern kannst. Zuschauer sehen dann vielleicht auch beam und den Code."
+msgid "When this is on, beam's windows, except for the floating live bar, are included in the monitor capture so you can control beam remotely. Viewers may also see beam and the share code."
+msgstr "Wenn an, sind die beam-Fenster außer der schwebenden Live-Leiste in der Monitoraufnahme, sodass du beam aus der Ferne steuern kannst. Zuschauer sehen dann vielleicht auch beam und den Code."
 
 msgid "Tell my friends when I share"
 msgstr "Meinen Freunden sagen, wenn ich teile"
@@ -569,8 +569,17 @@ msgstr "Im privaten Modus brauchen gekoppelte Freunde keinen Code. Jeder braucht
 msgid "Watching"
 msgstr "Es sehen zu"
 
-msgid "Nobody is watching."
-msgstr "Niemand sieht zu."
+msgid "Nobody is watching"
+msgstr "Niemand sieht zu"
+
+msgid "Show {} instead"
+msgstr "Stattdessen {} zeigen"
+
+msgid "Share or pairing code"
+msgstr "Code vom Freund"
+
+msgid "Have a code?"
+msgstr "Hast du einen Code?"
 
 msgid "Resume"
 msgstr "Weiter"
@@ -770,8 +779,8 @@ msgstr "Dieser PC kann das Video nicht schnell genug dekodieren oder anzeigen. S
 msgid "The graphics card ({}) cannot decode this video format. Updating its driver may help."
 msgstr "Die Grafikkarte ({}) kann dieses Videoformat nicht dekodieren. Ein Treiber-Update hilft vielleicht."
 
-msgid "The graphics card cannot decode {}. Ask the person sharing to lower \"Maximum picture size\" under \"Set custom limits\"."
-msgstr "Die Grafikkarte kann {} nicht dekodieren. Bitte die Person, die teilt, „Maximale Bildgröße“ unter „Eigene Grenzen setzen“ zu senken."
+msgid "The graphics card cannot decode {}. Ask the person sharing to lower \"Target resolution\" under \"Stream quality\"."
+msgstr "Die Grafikkarte kann {} nicht dekodieren. Bitte die Person, die teilt, „Zielauflösung“ unter „Streamqualität“ zu senken."
 
 msgid "So the share has ended, and nobody sees anything any more."
 msgstr "Darum ist die Übertragung beendet, und niemand sieht mehr etwas."
@@ -1445,8 +1454,8 @@ msgstr "Bei gekoppelten Freunden, die du ohne Zustimmung hineinlässt, wirst du 
 msgid "My usual sound and quality"
 msgstr "Mein üblicher Ton und meine übliche Qualität"
 
-msgid "default standard audio motion text sharp fps resolution"
-msgstr "Standard Vorgabe Audio Bewegung Text scharf fps Auflösung"
+msgid "default standard audio picture motion text sharp fps resolution"
+msgstr "Standard Vorgabe Audio Bild Bildqualität Bewegung Text scharf fps Auflösung"
 
 msgid "Remember my choices for each program"
 msgstr "Meine Auswahl für jedes Programm merken"
@@ -2369,8 +2378,8 @@ msgstr "Wähle, ob beam beim Schließen des Hauptfensters im Infobereich weiterl
 msgid "Sound and quality"
 msgstr "Ton und Qualität"
 
-msgid "Sets the default shared audio and picture quality for new shares. You can change these choices before each share."
-msgstr "Legt Ton und Bildqualität für neue Übertragungen fest. Vor jeder Übertragung kannst du das ändern."
+msgid "Sets the default shared audio and stream quality for new shares. You can change these choices before each share."
+msgstr "Legt Ton und Streamqualität für neue Übertragungen fest. Vor jeder Übertragung kannst du das ändern."
 
 msgid "While sharing is paused, viewers see a GIF and hear no audio from the share until you resume."
 msgstr "Während das Teilen pausiert, sehen Zuschauer ein GIF und hören nichts, bis du weitermachst."
@@ -2417,8 +2426,8 @@ msgstr "Diese Tastenkürzel funktionieren auch in anderen Programmen, während b
 msgid "Mute what I watch"
 msgstr "Stummschalten, was ich ansehe"
 
-msgid "Frame rate"
-msgstr "Bildrate"
+msgid "Target frame rate"
+msgstr "Ziel-Bildrate"
 
 msgid "While you share. Viewers see a GIF and hear nothing until you press it again."
 msgstr "Während du teilst. Zuschauer sehen ein GIF und hören nichts, bis du noch einmal drückst."
@@ -2474,8 +2483,8 @@ msgstr "Löschen"
 msgid "Delete {}"
 msgstr "{} löschen"
 
-msgid "Picture quality"
-msgstr "Bildqualität"
+msgid "Stream quality"
+msgstr "Streamqualität"
 
 msgid "When I share a program again"
 msgstr "Wenn ich ein Programm wieder teile"
@@ -2615,8 +2624,8 @@ msgstr "Zustimmung je Zuschauer"
 msgid "No approval required"
 msgstr "Keine Zustimmung nötig"
 
-msgid "Picture quality and sound"
-msgstr "Bildqualität und Ton"
+msgid "Stream quality and sound"
+msgstr "Streamqualität und Ton"
 
 msgid "Invite"
 msgstr "Einladen"
@@ -2729,8 +2738,8 @@ msgstr "beam-Einstellungen öffnen"
 msgid "Friend settings for {}"
 msgstr "Freund-Einstellungen für {}"
 
-msgid "Default audio and picture quality"
-msgstr "Standard für Ton und Bildqualität"
+msgid "Default audio and stream quality"
+msgstr "Standard für Ton und Streamqualität"
 
 msgid "Total upload limit"
 msgstr "Upload-Grenze"
@@ -2857,3 +2866,75 @@ msgstr "Freunde verbinden sich schneller und öfter direkt, ohne Relay. Der Port
 
 msgid "port forwarding UPnP router firewall NAT open security"
 msgstr "Port Portfreigabe Weiterleitung UPnP Router Firewall NAT offen Sicherheit"
+
+msgid "Minimized windows cannot be shared."
+msgstr "Minimierte Fenster lassen sich nicht teilen."
+
+msgid "Primary"
+msgstr "Primär"
+
+msgid "Select"
+msgstr "Auswählen"
+
+msgid "Double-click to share"
+msgstr "Doppelklick zum Teilen"
+
+msgid "Try the name of the program, or part of the title."
+msgstr "Versuch den Namen des Programms oder einen Teil des Titels."
+
+msgid "Share the entire screen"
+msgstr "Ganzen Bildschirm teilen"
+
+msgid "Show all windows again"
+msgstr "Wieder alle Fenster zeigen"
+
+msgid "Nothing selected yet"
+msgstr "Noch nichts ausgewählt"
+
+msgid "Pick a window or a screen."
+msgstr "Wähle ein Fenster oder einen Bildschirm."
+
+msgid "Friends see the first one"
+msgstr "Freunde sehen das erste"
+
+msgid "Not shared"
+msgstr "Wird nicht geteilt"
+
+msgid "Sound of this PC"
+msgstr "Ton dieses PCs"
+
+msgid "Only this app"
+msgstr "Nur dieses Programm"
+
+msgid "Source"
+msgstr "Original"
+
+msgid "{}, {} fps"
+msgstr "{}, {} fps"
+
+msgid "The source is {}."
+msgstr "Das Original hat {}."
+
+msgid "Friends get up to {}, {} fps."
+msgstr "Freunde bekommen bis zu {}, {} fps."
+
+msgid "Your own limits. On a slow connection, beam still adapts as with “{}”."
+msgstr "Deine eigenen Grenzen. Bei langsamer Verbindung passt sich beam weiter an wie bei „{}“."
+
+msgid "Slideshow on the home page"
+msgstr "Diashow auf der Startseite"
+
+msgid "Shows one window or monitor at a time, as in earlier versions. When this is off, the home page shows all of them beside each other."
+msgstr "Zeigt immer nur ein Fenster oder einen Monitor, wie in früheren Versionen. Wenn aus, zeigt die Startseite alle nebeneinander."
+
+msgid "old classic home look view carousel arrows grid"
+msgstr "alt klassisch früher Startseite Aussehen Ansicht Karussell Pfeile Raster Kacheln"
+
+msgid "Floating live bar"
+msgstr "Schwebende Live-Leiste"
+
+msgid "Shows your live status, viewer count and stream controls on top of other windows when beam is closed or minimized. Hidden from viewers."
+msgstr "Zeigt Live-Status, Zuschauerzahl und Steuerung über anderen Fenstern, wenn beam geschlossen oder minimiert ist. Für Zuschauer unsichtbar."
+
+msgid "overlay live on top minimize pause stop hidden"
+msgstr "Overlay live oben minimieren Pause Stopp versteckt"
