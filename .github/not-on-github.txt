@@ -1,11 +1,16 @@
 clip::tests::windows_reads_sound_files_and_only_short_ones
+engine::tests::a_monitor_may_be_gone_while_it_sleeps_and_a_window_may_not
 engine::tests::a_share_can_be_steered
+engine::tests::a_share_ends_when_its_first_thread_crashes
 engine::tests::two_things_can_be_shared_at_once
+host::tests::only_work_makes_this_pc_too_slow_and_not_waiting
 sound::tests::an_excluded_program_stays_out_of_the_stream
 sound::tests::our_own_sounds_stay_out_of_a_shared_monitor
+sound::tests::our_own_sounds_stay_out_of_what_has_started_us
 tests::a_different_shape_gets_black_bars
 tests::a_gpu_without_video_gets_a_plain_answer
 tests::a_late_viewer_can_start_at_a_forced_keyframe
+tests::a_picture_of_its_own_size_is_not_touched
 tests::a_viewer_follows_a_new_size_and_a_new_codec
 tests::a_window_is_captured_with_the_cursor_until_it_closes
 tests::colours_survive_the_trip
@@ -13,4 +18,5 @@ tests::frame_check_accepts_right_and_rejects_wrong_numbers
 tests::hdr_desktops_look_the_way_they_do_without_hdr
 tests::keyframes_stay_small_when_bits_are_scarce
 tests::nothing_shows_during_a_pause
+tests::small_coloured_letters_keep_their_colours
 viewer::tests::a_pause_shows_the_gif_and_what_it_is_for

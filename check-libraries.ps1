@@ -120,6 +120,16 @@ $libraries = @((Get-Content -Raw -LiteralPath $LockFile) -split '(?m)^\[\[packag
     })
 if (-not $libraries) { throw "found no libraries in $LockFile" }
 
+# The list also has the libraries for Linux and macOS, which never get into beam. A hole in one of those is shown, but
+# stops nothing.
+$manifest = Join-Path (Split-Path (Resolve-Path -LiteralPath $LockFile)) 'Cargo.toml'
+$ours = cargo metadata --format-version 1 --locked --filter-platform x86_64-pc-windows-msvc --manifest-path $manifest
+if ($LASTEXITCODE) { throw 'could not find out which libraries are for Windows' }
+$windows = [Collections.Generic.HashSet[string]]::new()
+($ours | ConvertFrom-Json).packages | ForEach-Object { [void]$windows.Add("$($_.name) $($_.version)") }
+$inside = @($libraries | Where-Object { $windows.Contains("$($_.name) $($_.version)") }).Count
+if (-not $inside) { throw 'found no libraries for Windows' }
+
 if (-not (Test-Path "$database\crates\*\RUSTSEC-*.md")) { throw "there are no advisories in $database" }
 $holes = 0
 $known = 0
@@ -132,11 +142,13 @@ foreach ($group in $libraries | Group-Object { $_.name }) {
         foreach ($library in $group.Group) {
             $fine = $advisory.patched + $advisory.unaffected | Where-Object { Test-Requirement $library.version $_ }
             if ($fine) { continue }
-            $kind = if ($advisory.informational) { $advisory.informational } else { $holes++; 'SECURITY HOLE' }
+            $kind = if ($advisory.informational) { $advisory.informational }
+            elseif ($windows.Contains("$($library.name) $($library.version)")) { $holes++; 'SECURITY HOLE' }
+            else { 'security hole, but not on Windows' }
             "$($kind): $($library.name) $($library.version), $($advisory.id): $($advisory.title)"
             if (-not $advisory.informational) { "  fixed in: $(if ($advisory.patched) { $advisory.patched -join ' or ' } else { 'no version yet' })" }
         }
     }
 }
 if ($holes) { throw "known security holes in the libraries: $holes, listed above. Update them with cargo update, then build again" }
-"No known security holes in $($libraries.Count) libraries (looked at $known advisories about them)"
+"No known security holes in the $inside libraries for Windows (looked at $known advisories about all $($libraries.Count))"

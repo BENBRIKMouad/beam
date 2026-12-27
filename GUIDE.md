@@ -275,7 +275,8 @@ After changing FFmpeg, touch `build.rs`, because Cargo does not notice by itself
 
 - Every push is checked on GitHub for format, warnings, tests and known security holes. Its PCs have no graphics card, so tests that need one are
   left out by name, and `publish.ps1` runs them before a release.
-- `release.ps1` stops when FFmpeg is not the expected build, or when a Rust library has a known hole in the [RustSec](https://rustsec.org) list.
+- `release.ps1` stops when FFmpeg is not the expected build, or when a Rust library that is built into beam has a known hole in the [RustSec](https://rustsec.org) list.
+  Holes in libraries for other systems, such as Linux, are only shown.
   Without a connection, `-AllowOffline` goes on without a new list.
 - To release, raise the version in `app/Cargo.toml`, say what is new in [CHANGES.md](CHANGES.md), push, and run `.\publish.ps1`. GitHub builds it, and
   the PC with the key signs it and makes it public. It stops while a backup of the key lies next to the key, while there is no spare key, and while the repository has self-hosted runners.
