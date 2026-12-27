@@ -8,6 +8,16 @@ Every time you add, change or remove a feature, compare [GUIDE.md](GUIDE.md) wit
    numbers from the code.
 3. Say in your answer what you changed in the guide, or that it is still right.
 
+# Heavy work
+
+- Run one heavy job at a time on a PC, counting all threads and agents: a build, all the tests, the stripes test, or an
+  FFmpeg or VMAF job. The desktop went down twice while five or six FFmpeg and VMAF jobs ran at once.
+- Build with `--release` only to measure something or to try the real app. For everything else, use `cargo check` and
+  debug builds: a release build of the app takes several times as long.
+- Do not set `CARGO_PROFILE_DEV_DEBUG`, `RUSTFLAGS` or a new `CARGO_TARGET_DIR` for a build in between. Cargo then builds
+  all libraries once more and keeps both copies.
+- When a worktree is finished, delete its `target` folder. One takes 10 to 25 GB.
+
 # The stripes test
 
 "The stripes test" is `beam bench`: moving bands of text-like detail, where each picture has its own number burned in. It
