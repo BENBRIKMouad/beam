@@ -1,6 +1,16 @@
 [env]
-FFMPEG_DIR = { value = "third_party/ffmpeg", relative = true }
+GSTREAMER_DIR = { value = "third_party/gstreamer", relative = true }
+# Where the Rust packages for GStreamer find it, so that nobody needs pkg-config or a GStreamer of their own.
+SYSTEM_DEPS_GLIB_2_0_NO_PKG_CONFIG = "1"
+SYSTEM_DEPS_GLIB_2_0_LIB = "glib-2.0"
+SYSTEM_DEPS_GLIB_2_0_SEARCH_NATIVE = { value = "third_party/gstreamer/lib", relative = true }
+SYSTEM_DEPS_GIO_2_0_NO_PKG_CONFIG = "1"
+SYSTEM_DEPS_GIO_2_0_LIB = "gio-2.0"
+SYSTEM_DEPS_GOBJECT_2_0_NO_PKG_CONFIG = "1"
+SYSTEM_DEPS_GOBJECT_2_0_LIB = "gobject-2.0"
+SYSTEM_DEPS_GSTREAMER_1_0_NO_PKG_CONFIG = "1"
+SYSTEM_DEPS_GSTREAMER_1_0_LIB = "gstreamer-1.0"
 
 [target.x86_64-pc-windows-msvc]
-# So that beam.exe runs on PCs without the Visual C++ runtime.
+# So that beam.exe itself needs no Visual C++ runtime.
 rustflags = ["-C", "target-feature=+crt-static"]

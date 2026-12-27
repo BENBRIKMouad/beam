@@ -5,7 +5,7 @@
 //! Like every such process, it can read what Windows opens to all of them: Windows itself, installed programs
 //! and much of the user's registry.
 use crate::audio::Sample;
-use crate::codec::{Coding, Decoded, Decoder, Packet, SoundDecoder};
+use crate::codec::{self, Coding, Decoded, Decoder, Packet, SoundDecoder};
 use crate::gpu::{Gpu, texture_desc};
 use crate::sound::PIECE;
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -301,21 +301,11 @@ const DONE: u8 = b'D';
 const NOTHING: u8 = b'N';
 const ERROR: u8 = b'E';
 
-/// Whatever the caged process has to read to start: this program and FFmpeg.
+/// Whatever the caged process has to read to start: this program and GStreamer.
 fn program() -> Result<Vec<PathBuf>> {
-    let exe = std::env::current_exe()?;
-    let mut folders = vec![exe.parent().context("no folder")?.to_path_buf()];
-    if cfg!(test) {
-        folders.push(env!("OUT_DIR").into());
-    }
-    let mut files = vec![exe];
-    for file in folders.iter().flat_map(std::fs::read_dir).flatten().flatten() {
-        let name = file.file_name().to_string_lossy().to_lowercase();
-        if name.ends_with(".dll") && ["avcodec-", "avutil-", "swresample-"].iter().any(|p| name.starts_with(p)) {
-            files.push(file.path());
-        }
-    }
-    Ok(files)
+    let folder = codec::folder()?;
+    let libraries = codec::LIBRARIES.split(';').map(|name| folder.join(name));
+    Ok(std::iter::once(std::env::current_exe()?).chain(libraries).collect())
 }
 
 fn wide(path: &Path) -> Vec<u16> {
@@ -647,6 +637,8 @@ fn child(task: &str) -> Result<()> {
     match task[..] {
         ["video"] => {
             let mut video = None;
+            // Whatever is wrong shows again with the first picture, and is told then.
+            _ = Decoder::prepare();
             loop {
                 // The end of the pipe is the end of our work.
                 let [what] = take(&mut ear)?;
@@ -713,7 +705,7 @@ fn open_textures(video: &mut Option<Video>, ear: &mut impl Read) -> Result<Vec<u
         let mut finished = None;
         unsafe { gpu.device.cast::<ID3D11Device5>()?.CreateFence(0, D3D11_FENCE_FLAG_NONE, &mut finished)? };
         let finished = finished.context("no fence")?;
-        *video = Some(Video { decoder: Decoder::new(&gpu), gpu, slots: Vec::new(), size, handed: 0, finished });
+        *video = Some(Video { decoder: Decoder::to_copy_from(&gpu), gpu, slots: Vec::new(), size, handed: 0, finished });
     }
     let video = video.as_mut().unwrap();
     let device: ID3D11Device1 = video.gpu.device.cast()?;

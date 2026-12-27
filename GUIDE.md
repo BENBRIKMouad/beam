@@ -236,7 +236,7 @@ the network and show the picture run outside. Whoever takes the decoder over can
 your GPU, and read what Windows opens to every such process, such as installed programs and much of your registry. If you watch two people at once, one could
 get at the other's picture. So keep Windows and your graphics driver up to date.
 
-For this, beam gives the decoder the right to read `beam.exe` and the FFmpeg files next to it, and Windows makes a folder without files,
+For this, beam gives the decoder the right to read `beam.exe` and the GStreamer files next to it, and Windows makes a folder without files,
 `%LOCALAPPDATA%\Packages\beam.decoder`.
 
 ### What is stored, and who is contacted
@@ -262,20 +262,20 @@ For this, beam gives the decoder the right to read `beam.exe` and the FFmpeg fil
 You need [Rust](https://rustup.rs) with the Visual Studio C++ build tools, LLVM (`scoop install llvm`), Git and PowerShell 7.
 
 ```powershell
-.\get-ffmpeg.ps1                      # downloads FFmpeg to third_party/ffmpeg and checks it
+.\get-gstreamer.ps1                   # downloads GStreamer to third_party/gstreamer and checks it
 cargo run --release -p beam-app       # the app
 cargo run --release -- bench          # the command, here measuring this PC
 cargo test --workspace                # some tests need a graphics card and sound
 .\release.ps1                         # the zip with both programs, and its SHA-256
 ```
 
-After changing FFmpeg, touch `build.rs`, because Cargo does not notice by itself.
+You need no GStreamer of your own, and beam takes no notice of one. How its files are made says [vendor/gstreamer.md](vendor/gstreamer.md).
 
 ### Checks and releases
 
 - Every push is checked on GitHub for format, warnings, tests and known security holes. Its PCs have no graphics card, so tests that need one are
   left out by name, and `publish.ps1` runs them before a release.
-- `release.ps1` stops when FFmpeg is not the expected build, or when a Rust library that is built into beam has a known hole in the [RustSec](https://rustsec.org) list.
+- `release.ps1` stops when GStreamer is not the expected build, or when a Rust library that is built into beam has a known hole in the [RustSec](https://rustsec.org) list.
   Holes in libraries for other systems, such as Linux, are only shown.
   Without a connection, `-AllowOffline` goes on without a new list.
 - To release, raise the version in `app/Cargo.toml`, say what is new in [CHANGES.md](CHANGES.md), push, and run `.\publish.ps1`. GitHub builds it, and

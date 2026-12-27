@@ -1,6 +1,6 @@
 //! The sharing side: a steady clock pulls pictures from the source and encodes them.
 use crate::care::{Aim, Care};
-use crate::codec::{Coding, Encoder, Format, HIGHEST, Packet, Style};
+use crate::codec::{Encoder, Format, HIGHEST, Packet, Style};
 use crate::event::{Event, Look, Rest, Tell, silent};
 use crate::gpu::{Gpu, Pass, ToNv12, go_first, texture_desc};
 use crate::ladder::{self, Ladder};
@@ -338,19 +338,19 @@ pub fn run(
             // Every new rate costs a keyframe. Where pictures wait for their bits anyway, only a large step is worth it.
             let share = bitrate as f64 / encoder.bitrate() as f64;
             let another = if each.is_some() { !(0.5..=2.0).contains(&share) } else { bitrate != encoder.bitrate() };
-            if changed || (another && !encoder.set_bitrate(bitrate)) {
+            if changed {
                 (av1, style) = (wanted, asked);
-                // For another bitrate alone, do not try again what this GPU could not do before.
-                let coding = if changed { av1 } else { encoder.coding == Coding::Av1 };
-                encoder = match open(format, coding, style) {
+                encoder = match open(format, av1, style) {
                     Ok(new) => new,
                     // Perhaps there was no room for two at a time.
                     Err(_) => {
                         drop(encoder);
-                        open(format, coding, style)?
+                        open(format, av1, style)?
                     }
                 };
                 last_key = None;
+            } else if another {
+                encoder.set_bitrate(bitrate);
             }
             let frame = encoder.frame()?;
             convert.run(gpu, &picture, &frame.texture(), (format.width, format.height), encoder.style.full)?;

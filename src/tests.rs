@@ -574,6 +574,22 @@ fn keyframes_stay_small_when_bits_are_scarce() {
     }
 }
 
+/// The viewer starts its timing anew there, so that a keyframe for another bitrate does not look like a bad connection.
+#[test]
+fn a_keyframe_that_nobody_asked_for_builds_on_nothing() {
+    // Here it makes some by itself.
+    let mut rig = Rig::new(SMALL, Coding::Hevc, &[("gop-size", "8")]);
+    let mut unasked = 0;
+    for number in 1..20 {
+        let asked = number == 1 || number == 5;
+        let packet = rig.encode_synthetic(number, asked);
+        unasked += (packet.key && !asked) as u32;
+        let after = if packet.key && !asked { 0 } else { number - 1 };
+        assert_eq!((packet.key || !asked, packet.after), (true, after), "picture {number}");
+    }
+    assert!(unasked > 0);
+}
+
 #[test]
 fn a_late_viewer_can_start_at_a_forced_keyframe() {
     late_start(Coding::Hevc);
@@ -588,18 +604,18 @@ fn presets() {
         let format = Format { width, height, fps: 120, bitrate: Format::default_bitrate(width, height, 120) };
         use Coding::{Av1, Hevc};
         let cases = [
-            (Hevc, "p1", "disabled"),
+            (Hevc, "p1", "15"),
             (Hevc, "p1", "2"),
             (Hevc, "p2", "2"),
             (Hevc, "p3", "2"),
             (Hevc, "p4", "2"),
-            (Av1, "p1", "disabled"),
+            (Av1, "p1", "15"),
             (Av1, "p1", "2"),
             (Av1, "p2", "2"),
             (Av1, "p3", "2"),
         ];
         for (coding, preset, split) in cases {
-            let mut rig = Rig::new(format, coding, &[("preset", preset), ("split_encode_mode", split)]);
+            let mut rig = Rig::new(format, coding, &[("preset", preset), ("split-encode-mode", split)]);
             let gpu = Gpu::new().unwrap();
             let mut decoder = Decoder::new(&gpu);
             let (mut times, mut last) = (Vec::new(), None);

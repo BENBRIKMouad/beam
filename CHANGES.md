@@ -1,5 +1,10 @@
 # What is new
 
+## Next
+
+- **The download is half as large**: 36 MB instead of 71 MB. For pictures and sound, beam now uses GStreamer instead of FFmpeg. The picture is as clear as before, and this version and 0.4.0 can share with each other.
+- **A smoother start when a PC with an NVIDIA card shares.** beam can now use more of the connection without sending a large extra picture for it.
+
 ## 0.4.0
 
 - **A new look.** The first page is a room with a screen in it. It shows live what you would share, and the picture throws its light on the wall and the floor. During a share the light reaches
