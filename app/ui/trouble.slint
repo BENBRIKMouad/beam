@@ -97,7 +97,7 @@ export global Say {
         if t == Trouble.again { return @tr("You joined this share a second time, so the first one ended."); }
         if t == Trouble.overwhelmed { return @tr("This PC cannot decode or display the video fast enough. Close other apps, or ask the person sharing to choose Save upload."); }
         if t == Trouble.cannot-watch { return @tr("The graphics card ({}) cannot decode this video format. Updating its driver may help.", detail); }
-        if t == Trouble.cannot-watch-size { return @tr("The graphics card cannot decode {}. Ask the person sharing to lower \"Maximum picture size\" under \"Set custom limits\".", detail); }
+        if t == Trouble.cannot-watch-size { return @tr("The graphics card cannot decode {}. Ask the person sharing to lower \"Target resolution\" under \"Stream quality\".", detail); }
         if t == Trouble.window-gone { return @tr("So the share has ended, and nobody sees anything any more."); }
         if t == Trouble.monitor-gone { return @tr("It was unplugged or switched off, so the share has ended."); }
         if t == Trouble.cannot-share { return @tr("The graphics card ({}) cannot encode video. You can still watch your friends.", detail); }

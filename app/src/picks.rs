@@ -136,6 +136,10 @@ fn list(before: &[Found], programs: &mut HashMap<u32, Arc<Program>>) -> Vec<Foun
             continue;
         }
         let Ok(size) = target.size() else { continue };
+        // Some programs keep a window of a pixel or so, in which there is nothing to see.
+        if target.is_window() && size.0.min(size.1) < 32 {
+            continue;
+        }
         let program =
             process.map(|id| programs.entry(id).or_insert_with(|| Arc::new(native::program(id))).clone()).unwrap_or_default();
         now.push(Found { target, size, program });
@@ -201,6 +205,11 @@ impl Picks {
     /// First the windows that fit the search, and then the monitors.
     pub fn shown(&self) -> impl Iterator<Item = &Found> {
         self.all.iter().filter(|f| !f.target.is_window() || self.fits(f))
+    }
+
+    /// How many windows there are, whatever is searched for.
+    pub fn windows(&self) -> usize {
+        self.all.iter().filter(|f| f.target.is_window()).count()
     }
 
     fn fits(&self, found: &Found) -> bool {

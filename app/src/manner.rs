@@ -68,9 +68,19 @@ impl Manner {
         }
     }
 
-    /// One step up or down, for the pictures per second, the size or the rate.
+    /// So many pictures per second, and this longest side, or 0 for that of the source. The rate is the usual one for
+    /// that, unless it was set by hand.
+    pub fn aim(&mut self, fps: u32, longest: u32) {
+        let mbps = self.tune.and_then(|t| t.mbps);
+        let fps = if RATES.contains(&fps) { fps } else { 120 };
+        self.tune = Some(Tune { fps, longest: Some(longest).filter(|l| SIDES.contains(l)), mbps });
+    }
+
+    /// One step up or down from what it is now, for the pictures per second, the size or the rate. It takes the place of
+    /// the quality.
     pub fn step(&mut self, which: i32, up: bool, size: (u32, u32)) {
         let (_, now) = self.plan(size);
+        self.fine_tune(true, size);
         let Some(tune) = &mut self.tune else { return };
         let next = |steps: &[u32], from: u32| {
             if up { steps.iter().find(|s| **s > from) } else { steps.iter().rev().find(|s| **s < from) }.copied()
@@ -277,6 +287,40 @@ mod tests {
         }
         manner.fine_tune(false, WIDE);
         assert_eq!(manner.plan(WIDE).1.width, before.width);
+    }
+
+    #[test]
+    fn a_target_takes_the_place_of_the_quality() {
+        let mut manner = Manner { quality: 1, ..Default::default() };
+        manner.aim(120, 0);
+        // The half rate of that quality was for its small picture.
+        let (limits, format) = manner.plan(WIDE);
+        assert_eq!((limits.longest, limits.bitrate, format.fps, format.width), (None, None, 120, 3440));
+        manner.aim(60, 1920);
+        let format = manner.plan(WIDE).1;
+        assert_eq!((format.fps, format.width, format.height), (60, 1920, 804));
+        // A rate of one's own stays, and it can be written down.
+        manner.step(2, false, WIDE);
+        let mbps = manner.tune.unwrap().mbps;
+        manner.aim(30, 1280);
+        assert_eq!(manner.tune, Some(Tune { fps: 30, longest: Some(1280), mbps }));
+        assert!(mbps.is_some());
+        let written = manner.write();
+        let (sound, how) = written.split_once(' ').unwrap();
+        assert_eq!(Manner::read(sound, how), Some(manner));
+        // Nothing else gets through.
+        manner.aim(7, 5);
+        assert_eq!(manner.tune, Some(Tune { fps: 120, longest: None, mbps }));
+    }
+
+    #[test]
+    fn a_step_of_the_rate_starts_where_the_quality_was() {
+        let mut manner = Manner { quality: 1, ..Default::default() };
+        manner.step(2, true, WIDE);
+        assert_eq!(manner.tune, Some(Tune { fps: 60, longest: Some(1920), mbps: Some(8) }));
+        let mut manner = Manner::default();
+        manner.step(2, false, WIDE);
+        assert_eq!(manner.tune, Some(Tune { fps: 120, longest: None, mbps: Some(50) }));
     }
 
     #[test]

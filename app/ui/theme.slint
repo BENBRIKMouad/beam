@@ -52,6 +52,54 @@ export global Theme {
     // Something is wrong with what was typed.
     out property <color> wrong: by-night ? #fda4af : #be123c;
 
+    // Glass, for the page with everything there is to share. The light on it goes from the top left to the bottom right,
+    // through these four colours. They turn with the rest when a share is paused.
+    property <float> cool: 1 - turned;
+    out property <color> ice: (by-night ? #6fe6ff : #12a9dc).mix(amber, cool);
+    out property <color> blue: (by-night ? #4a86ff : #2f6bff).mix(amber, cool);
+    out property <color> violet: (by-night ? #a184ff : #7d55ff).mix(amber, cool);
+    out property <color> pink: (by-night ? #ff9ad5 : #e667b6).mix(amber, cool);
+    // The two corners of the page.
+    out property <color> haze-near: (by-night ? #14305f59 : #cfe4ff99).mix(transparent, cool);
+    out property <color> haze-far: (by-night ? #33206b4d : #e2d8ff99).mix(transparent, cool);
+    // Around the one that is chosen, with a line inside that sets it apart from any picture.
+    out property <brush> halo: @linear-gradient(120deg, ice 0%, blue 30%, violet 58%, pink 74%, violet 84%, ice 100%);
+    out property <color> halo-line: by-night ? #060d1acc : #ffffffd9;
+    out property <color> halo-near: (by-night ? #5cc8ff : #2f9bff).mix(amber, cool).with-alpha(0.42);
+    out property <color> halo-far: violet.with-alpha(0.36);
+    out property <color> gloss: #ffffff24;
+    // What lies over the pictures. They shine through, so all of it has to be dark or light enough for text.
+    out property <color> bar-top: (by-night ? #171b2adc : #fffffff0).mix(raised, cool);
+    out property <color> bar-low: (by-night ? #0c0e16e8 : #f4f7fff2).mix(raised, cool);
+    out property <brush> bar: @linear-gradient(180deg, bar-top 0%, bar-low 100%);
+    out property <brush> bar-edge: @linear-gradient(90deg, ice.with-alpha(0) 0%, ice.with-alpha(0.5) 14%, (by-night ? #ffffff40 : #ffffff) 42%, violet.with-alpha(0.5) 72%, pink.with-alpha(0.3) 86%, pink.with-alpha(0) 100%);
+    out property <color> pane-top: (by-night ? #172038dc : #fffffff2).mix(raised, cool);
+    out property <color> pane-middle: (by-night ? #0b0f1ce2 : #f7f9ffee).mix(raised, cool);
+    out property <color> pane-low: (by-night ? #14142edc : #f6f2fff2).mix(raised, cool);
+    out property <brush> pane: @linear-gradient(170deg, pane-top 0%, pane-middle 45%, pane-low 100%);
+    out property <brush> pane-edge: @linear-gradient(135deg, ice.with-alpha(0.8) 0%, ice.with-alpha(0.35) 22%, (by-night ? #ffffff1f : #1a2a5024) 48%, violet.with-alpha(0.6) 78%, pink.with-alpha(0.5) 100%);
+    out property <color> pane-shadow: by-night ? #00000066 : #1a2a5052;
+    out property <color> shine: by-night ? #ffffff2e : #ffffff;
+    // Sunk into the glass, and what stands out in there.
+    out property <color> well: by-night ? #05070d8c : #1a2a5012;
+    out property <color> well-shade: by-night ? #00000080 : #1a2a5026;
+    out property <color> well-edge: by-night ? #ffffff1f : #1a2a5024;
+    out property <brush> cap: by-night ? @linear-gradient(180deg, #ffffff24 0%, #ffffff0d 100%) : @linear-gradient(180deg, #ffffff 0%, #ffffffb3 100%);
+    out property <brush> cap-edge: @linear-gradient(120deg, ice.with-alpha(0.85) 0%, blue.with-alpha(0.45) 45%, violet.with-alpha(0.75) 100%);
+    out property <brush> lit: @linear-gradient(180deg, blue.with-alpha(by-night ? 0.34 : 0.10) 0%, blue.with-alpha(by-night ? 0.24 : 0.20) 100%);
+    out property <brush> lit-edge: @linear-gradient(120deg, ice.with-alpha(0.8) 0%, blue.with-alpha(0.8) 60%, violet.with-alpha(0.8) 100%);
+    out property <brush> flowing: @linear-gradient(90deg, #46d3f5 0%, #2a78ea 55%, #2563dc 100%);
+    // Over a picture, whatever is on it.
+    out property <color> cue: #0c101be0;
+    out property <color> on-cue: #f4f4f5;
+    out property <color> mark: #0b1c38d9;
+    // The one warm thing on that page.
+    out property <color> warm-top: #dc2747;
+    out property <color> warm: #cf1740;
+    out property <color> warm-low: #9c0c32;
+    out property <color> warm-edge: #ffb7a0;
+    out property <color> warm-glow: #ff3d5e;
+
     // Behind the first letter of somebody's name, always with white on it.
     out property <[color]> faces: [#4f6bb5, #27776c, #96612c, #8a5a9e, #b0555f, #54733a];
     out property <color> on-face: #ffffff;

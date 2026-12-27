@@ -1,22 +1,19 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Words, Silent, Small, Press, Ring, Along } from "widgets.slint";
+import { Frost } from "glass.slint";
 
 // What is open over the room. Only one of them at a time.
 export enum Panel { none, code, friend, who, manner, change, sounds, invite }
 
-// Where the screen and those before it are, and what is on the screen. The numbers are steps of Slint, and the mouse goes
-// from 0 to 1. `near` says on which side it is over a window.
+// Where the screen and those before it are. The numbers are steps of Slint, and the mouse goes from 0 to 1. `near` says on
+// which side it is over a window.
 export struct Shape {
-    picture: image,
     on: bool,
-    live: bool,
     bright: bool,
     side: float,
     base: float,
     people: float,
-    first: float,
-    pitch: float,
     mouse-x: float,
     mouse-y: float,
     near: int,
@@ -30,17 +27,18 @@ export global Room {
     in-out property <int> place;
     // What is on the clipboard goes into the field as soon as that is there.
     in-out property <bool> paste;
+    // Where the friend was clicked, in the row of the first page.
+    in-out property <length> near;
     // How far the row of people was pushed.
     in-out property <length> slid;
     // The first friend who shares right now.
     in property <string> caller;
     callback shape(Shape);
-    // Somebody came, went or has another connection.
-    callback look;
 
     // Only light, for the first page that anybody sees.
     in property <image> hello;
-    // A sharp picture of what is chosen, whose it is, and how wide it should be.
+    // A sharp picture of what is chosen, whose it is, and how wide it should be. The page of a share sets the width by
+    // itself, because the room is not drawn there.
     in property <image> sharp;
     in property <string> sharp-id;
     in-out property <int> sharp-wide: 960;
@@ -61,11 +59,10 @@ export global Room {
 }
 
 // The wall, the floor, and the screen with its light. All of that lies below this window, and here is only what can be
-// clicked. It is always there, so that nothing has to come up again when a share begins.
+// clicked. It is always there, so that the light only has to get brighter on the way back from another page.
 export component Stage inherits Rectangle {
     // One can see the screen. On any other page only its glow is left.
     in property <bool> on;
-    in property <bool> live;
     // Nothing is on it but light.
     in property <bool> bright;
     in property <image> picture;
@@ -74,12 +71,7 @@ export component Stage inherits Rectangle {
     in property <image> next;
     in property <image> before-that;
     in property <image> after-that;
-    // Those who watch, and everybody in the row.
-    in property <int> watching;
-    in property <int> count;
     in property <int> chosen;
-    // Which of two things is in the middle during a share.
-    in property <int> shown;
     // Said instead of a picture.
     in property <string> empty;
     callback step(int);
@@ -87,22 +79,16 @@ export component Stage inherits Rectangle {
     property <length> side: Room.side(root.width, root.height);
     property <length> base: Room.base(root.width, root.height);
     property <length> people: Room.people(root.width, root.height);
-    property <length> pitch: Room.pitch(root.width, root.count);
-    property <length> first: Room.start(root.width, root.count) + pitch / 2 + Room.slid;
     property <int> near;
 
     function tell() {
         if root.width > 0 && root.height > root.base {
             Room.shape({
-                picture: root.picture,
                 on: root.on,
-                live: root.live,
                 bright: root.bright,
                 side: root.side / 1px,
                 base: root.base / 1px,
                 people: root.people / 1px,
-                first: root.first / 1px,
-                pitch: root.pitch / 1px,
                 mouse-x: wall.has-hover ? wall.mouse-x / root.width : 0.5,
                 mouse-y: wall.has-hover ? wall.mouse-y / root.height : 0.5,
                 near: root.near,
@@ -116,15 +102,10 @@ export component Stage inherits Rectangle {
     changed before-that => { root.tell(); }
     changed after-that => { root.tell(); }
     changed on => { root.tell(); }
-    changed live => { root.tell(); }
     changed bright => { root.tell(); }
-    changed watching => { root.tell(); }
-    changed count => { root.tell(); }
     changed chosen => { root.tell(); }
-    changed shown => { root.tell(); }
     changed width => { root.tell(); }
     changed height => { root.tell(); }
-    changed first => { root.tell(); }
     changed near => { root.tell(); }
     property <image> sharp: Room.sharp;
     changed sharp => { root.tell(); }
@@ -138,7 +119,7 @@ export component Stage inherits Rectangle {
     clip: true;
     // The windows move a little with the mouse.
     wall := TouchArea {
-        enabled: root.on && !root.live && !Theme.still;
+        enabled: root.on && !Theme.still;
         changed mouse-x => { if self.enabled { root.tell(); } }
         changed mouse-y => { if self.enabled { root.tell(); } }
     }
@@ -151,7 +132,7 @@ export component Stage inherits Rectangle {
             x: (parent.width - self.width) / 2 + which * root.side * 0.76;
             y: root.base - root.side * 9 / 32 * 0.88 - self.height / 2;
             TouchArea {
-                enabled: !root.live && parent.visible;
+                enabled: parent.visible;
                 mouse-cursor: pointer;
                 changed has-hover => { root.near = self.has-hover ? which : 0; }
                 clicked => { root.step(which); }
@@ -185,21 +166,18 @@ export component Stage inherits Rectangle {
 
 // Everything that beam has to say comes out of the same place. Black in both themes, so that it is found at once.
 export component Island inherits Rectangle {
-    in property <bool> amber;
-    in property <length> most: 520px;
     property <float> there: 0;
     init => { there = 1; }
     animate there { duration: Theme.travel; easing: ease-out; }
     Rectangle {
         x: (parent.width - self.width) / 2;
         y: 12px - 8px * (1 - root.there);
-        width: min(root.most, inside.preferred-width);
+        width: min(520px, inside.preferred-width);
         height: 40px;
         border-radius: 20px;
         border-width: 1px;
-        border-color: root.amber ? transparent : Theme.edge;
-        background: root.amber ? Theme.amber : Theme.island;
-        animate background { duration: Theme.travel; easing: ease-out; }
+        border-color: Theme.edge;
+        background: Theme.island;
         // What is below it must not get the click.
         TouchArea { }
         inside := HorizontalLayout {
@@ -306,58 +284,6 @@ export component Main inherits Press {
     }
 }
 
-export component DockButton inherits Press {
-    in property <string> icon;
-    in property <string> label;
-    in property <string> key;
-    in property <bool> on;
-    in property <bool> amber;
-    // How much is new there.
-    in property <int> fresh;
-    name: label;
-    about: key;
-    width: max(68px, word.preferred-width + 20px);
-    height: 52px;
-    around: 24px;
-    property <color> ink: !root.enabled ? Theme.quiet : amber ? Theme.on-amber : Theme.text;
-    Rectangle {
-        border-radius: 24px;
-        transform-scale-x: root.give * 100%;
-        transform-scale-y: root.give * 100%;
-        background: root.amber ? (root.hover ? Theme.amber.darker(8%) : Theme.amber) : root.on || root.hover ? Theme.high : Theme.high.with-alpha(0);
-        animate background { duration: Theme.quick; }
-        VerticalLayout {
-            alignment: center;
-            spacing: 3px;
-            HorizontalLayout { alignment: center; Icon { shape: root.icon; ink: root.ink; size: 20px; } }
-            word := Silent { text: root.label; color: root.ink; font-size: 12px; font-weight: 600; horizontal-alignment: center; accessible-role: none; }
-        }
-        if root.fresh > 0: Rectangle {
-            x: parent.width / 2 + 7px;
-            y: 3px;
-            width: 16px;
-            height: 16px;
-            border-radius: 8px;
-            background: Theme.text;
-            Silent { text: root.fresh; font-size: 11px; font-weight: 700; color: Theme.raised; accessible-role: none; }
-        }
-    }
-    if root.key != "" && (root.hover || root.focused): Rectangle {
-        width: said.preferred-width + 20px;
-        height: 30px;
-        x: (parent.width - self.width) / 2;
-        y: -44px;
-        border-radius: 8px;
-        background: #f4f4f5;
-        said := Silent { font-size: Theme.small; text: root.key; color: #17171a; accessible-role: none; }
-    }
-}
-
-export component DockLine inherits Rectangle {
-    width: 13px;
-    Rectangle { width: 1px; height: 26px; background: Theme.line; }
-}
-
 // Somebody before the screen, as the first letter of their name.
 export component Figure inherits Press {
     in property <string> letter;
@@ -366,14 +292,12 @@ export component Figure inherits Press {
     in property <bool> grey;
     in property <string> line;
     in property <color> line-color: Theme.quiet;
-    // They get the light of the screen, or they share themselves.
+    // They share something right now, which a ring around them says.
     in property <bool> lit;
     in property <color> ring: Theme.rim;
-    in property <bool> leaving;
     property <float> there: 0;
     init => { there = 1; }
-    property <float> stays: leaving ? 0 : 1;
-    animate there, stays { duration: Theme.travel; easing: ease-out; }
+    animate there { duration: Theme.travel; easing: ease-out; }
     around: 14px;
     height: 96px;
     accessible-description: (root.about != "" ? root.about : root.line) + (root.more != "" ? ". " + root.more : "");
@@ -382,7 +306,7 @@ export component Figure inherits Press {
         width: 52px;
         height: 52px;
         border-radius: 26px;
-        transform-scale-x: root.give * (0.8 + 0.2 * root.there * root.stays) * (root.hover ? 1.05 : 1);
+        transform-scale-x: root.give * (0.8 + 0.2 * root.there) * (root.hover ? 1.05 : 1);
         transform-scale-y: self.transform-scale-x;
         background: root.grey ? Theme.high : @linear-gradient(180deg, Theme.faces[root.hue].brighter(38%) 0%, Theme.faces[root.hue] 46%, Theme.faces[root.hue].darker(38%) 100%);
         drop-shadow-blur: root.grey ? 0px : 14px;
@@ -445,6 +369,8 @@ export component Sheet inherits Rectangle {
     in property <bool> deeper;
     // There is a field in it, which has the keyboard from the start.
     in property <bool> typed;
+    // It lies over pictures, and shows a little of them.
+    in property <bool> glass;
     callback back;
     public function show(y: length, height: length) {
         inside.content-y = Theme.seen(inside.content-y, inside.height, y - inside.absolute-position.y - inside.content-y, height);
@@ -460,14 +386,19 @@ export component Sheet inherits Rectangle {
         y: (root.top >= 0px ? root.top : root.low - self.height) + 10px * (1 - root.there);
         width: root.wide;
         height: min(root.high, self.room);
-        border-radius: 22px;
-        border-width: 1px;
-        border-color: Theme.line;
-        background: Theme.raised;
-        drop-shadow-blur: 36px;
-        drop-shadow-offset-y: 12px;
-        drop-shadow-color: #00000066;
         TouchArea { }
+        if root.glass: Frost { round: 22px; }
+        Rectangle {
+            border-radius: 22px;
+            border-width: 1px;
+            border-color: root.glass ? Theme.pane-edge : Theme.line;
+            background: root.glass ? Theme.pane : Theme.raised;
+            drop-shadow-blur: root.glass ? 48px : 36px;
+            drop-shadow-offset-y: root.glass ? 18px : 12px;
+            drop-shadow-color: root.glass ? Theme.pane-shadow : #00000066;
+            inner-shadow-offset-y: 1px;
+            inner-shadow-color: root.glass ? Theme.shine : transparent;
+        }
         keys := FocusScope {
             focus-on-tab-navigation: false;
             focus-on-click: false;

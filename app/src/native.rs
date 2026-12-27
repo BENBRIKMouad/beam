@@ -511,6 +511,19 @@ pub fn pressed() -> Option<pause::Key> {
     codes.first().copied().map(key)
 }
 
+/// How many pictures a second this monitor shows. None if Windows does not say.
+pub fn rate_of(monitor: isize) -> Option<u32> {
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    let mut mode = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
+    let known = unsafe {
+        GetMonitorInfoW(monitor as _, (&raw mut info).cast()) != 0
+            && EnumDisplaySettingsW(info.szDevice.as_ptr(), ENUM_CURRENT_SETTINGS, &mut mode) != 0
+    };
+    // 0 and 1 stand for "whatever is usual".
+    Some(mode.dmDisplayFrequency).filter(|rate| known && *rate > 1)
+}
+
 /// What people know a program by.
 #[derive(Clone, Default)]
 pub struct Program {

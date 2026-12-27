@@ -1,5 +1,6 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
+import { Frost } from "glass.slint";
 import { Words, Silent, Small, Title, Button, Press, Face, Kind } from "widgets.slint";
 import { Say, Wants } from "trouble.slint";
 
@@ -117,16 +118,24 @@ component Both inherits HorizontalLayout {
 export component Asks inherits VerticalLayout {
     in property <[Ask]> asks;
     in property <int> most: 2;
+    // They lie over a picture.
+    in property <bool> glass;
     callback answer(string, bool);
     spacing: 12px;
     // The others move up once these are answered.
     for ask[i] in root.asks: Rectangle {
         visible: i < root.most;
         height: i < root.most ? row.preferred-height : 0px;
-        border-radius: 22px;
-        border-width: 1px;
-        border-color: Theme.line;
-        background: Theme.raised;
+        if root.glass: Frost { round: 22px; }
+        Rectangle {
+            border-radius: 22px;
+            border-width: 1px;
+            border-color: root.glass ? Theme.pane-edge : Theme.line;
+            background: root.glass ? Theme.pane : Theme.raised;
+            drop-shadow-blur: root.glass ? 48px : 0px;
+            drop-shadow-offset-y: root.glass ? 18px : 0px;
+            drop-shadow-color: root.glass ? Theme.pane-shadow : transparent;
+        }
         // What is below must not get the click.
         TouchArea { }
         row := VerticalLayout {

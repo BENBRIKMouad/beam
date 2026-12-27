@@ -4,12 +4,14 @@ import { Crew, Hello, Crowd } from "hello.slint";
 import { Wish } from "wish.slint";
 import { Both } from "two.slint";
 import { Board } from "board.slint";
+import { Room, Panel, Sheet } from "room.slint";
+import { Segments } from "glass.slint";
 import { Words, Silent, Small, Title, Button, IconButton, Info, Kind, Press, Choice, Switch } from "widgets.slint";
 
 // How sound and quality stand to what is remembered: nothing to say, as the last time, new, or as usual again.
 export enum Before { plain, last, new, usual }
 
-// What can be said about the next share in a few words, on the two buttons beside Share.
+// What can be said about the next share in a few words, on the buttons beside Share.
 export global Next {
     pure public function quality(n: int, tune: bool) -> string {
         tune ? @tr("Custom limits") : n == 0 ? @tr("Automatic") : n == 1 ? @tr("Save upload") : n == 2 ? @tr("Best motion") : @tr("Sharpest text")
@@ -25,6 +27,29 @@ export global Next {
             : @tr("Can use up to twice the usual bitrate for 120 fps. On a slow connection, frame rate falls before picture size, and the delay can grow to about 1 second. Full colour (4:4:4) is used only when every viewer supports it and the graphics card can process the larger picture; otherwise, standard colour is used.")
     }
     pure public function sound(on: bool) -> string { on ? @tr("Sound on") : @tr("Sound off") }
+    pure public function heard(on: bool, two: bool, monitor: bool) -> string {
+        !on ? @tr("Viewers will not hear audio from the shared source.")
+            : two ? @tr("Only audio from the source currently shown is shared.")
+            : monitor ? @tr("When sharing a monitor, beam captures system audio except from {}.", Wish.voices[Wish.voice]) : @tr("When sharing a window, beam captures audio only from that app.")
+    }
+    // Who can watch, and how they get in.
+    pure public function whom(friends-only: bool, only-them: bool, only: string, crew: bool) -> string {
+        friends-only ? (only-them ? @tr("Only {}", only) : @tr("My paired friends"))
+            : !crew ? @tr("With a code")
+            : !Hello.usable ? @tr("Who can join?")
+            : Hello.everyone ? @tr("All friends")
+            : !Hello.ready ? @tr("Choose a friend")
+            : Hello.chosen == 1 && Hello.first != "" ? Hello.first : @tr("{} friends", Hello.chosen)
+    }
+    pure public function entry(friends-only: bool, crew: bool, ask: bool) -> string {
+        friends-only ? @tr("No code needed")
+            : crew && Hello.crowd == Crowd.all-away ? @tr("Nobody is on right now")
+            : ask ? @tr("Approve each viewer") : @tr("No approval required")
+    }
+    // The longest side that is sent, by the name that everybody knows it by. 0 is as large as the source.
+    pure public function side(longest: int) -> string {
+        longest == 0 ? @tr("Source") : longest == 1280 ? "720p" : longest == 1920 ? "1080p" : longest == 2560 ? "1440p" : longest + " px"
+    }
 }
 
 // A number with a smaller and a larger one next to it.
@@ -106,7 +131,7 @@ export component Manners inherits VerticalLayout {
         padding-left: 12px;
         height: 28px;
         spacing: 8px;
-        Words { text: @tr("Picture quality"); font-weight: 600; horizontal-stretch: 1; }
+        Words { text: @tr("Stream quality"); font-weight: 600; horizontal-stretch: 1; }
         // What it is like is only said if it is not as usual.
         if root.remembers && root.past != Before.plain: VerticalLayout {
             alignment: center;
@@ -131,8 +156,8 @@ export component Manners inherits VerticalLayout {
     }
     if root.tune: VerticalLayout {
         padding-left: 12px;
-        Stepper { name: @tr("Frame rate"); more: @tr("Sets the maximum number of video frames sent per second. The actual frame rate can fall when the connection or PC cannot keep up."); value: root.tune-fps; reached => { root.reached(self.absolute-position.y, self.height); } step(by) => { root.step(0, by); } }
-        Stepper { name: @tr("Maximum picture size"); more: @tr("Limits the longest side of the encoded picture. beam does not enlarge a smaller source."); value: root.tune-size; reached => { root.reached(self.absolute-position.y, self.height); } step(by) => { root.step(1, by); } }
+        Stepper { name: @tr("Target frame rate"); more: @tr("Sets the maximum number of video frames sent per second. The actual frame rate can fall when the connection or PC cannot keep up."); value: root.tune-fps; reached => { root.reached(self.absolute-position.y, self.height); } step(by) => { root.step(0, by); } }
+        Stepper { name: @tr("Target resolution"); more: @tr("Limits the longest side of the encoded picture. beam does not enlarge a smaller source."); value: root.tune-size; reached => { root.reached(self.absolute-position.y, self.height); } step(by) => { root.step(1, by); } }
         Stepper { name: @tr("Maximum bitrate per viewer"); more: @tr("Sets the bitrate ceiling for one viewer. The total upload limit still applies across all viewers."); value: @tr("{} Mbps", root.rate); reached => { root.reached(self.absolute-position.y, self.height); } step(by) => { root.step(2, by); } }
     }
     HorizontalLayout {
@@ -176,13 +201,126 @@ export component Manners inherits VerticalLayout {
                 Rectangle { horizontal-stretch: 1; }
             }
             Small {
-                text: !root.sound ? @tr("Viewers will not hear audio from the shared source.")
-                    : Both.next.name != "" ? @tr("Only audio from the source currently shown is shared.")
-                    : root.monitor ? @tr("When sharing a monitor, beam captures system audio except from {}.", Wish.voices[Wish.voice]) : @tr("When sharing a window, beam captures audio only from that app.");
+                text: Next.heard(root.sound, Both.next.name != "", root.monitor);
                 wrap: word-wrap;
             }
         }
         VerticalLayout { alignment: center; Switch { name: @tr("Share audio"); on <=> root.sound; reached => { root.reached(self.absolute-position.y, self.height); } } }
+    }
+}
+
+component Preset inherits Press {
+    in property <bool> on;
+    accessible-role: radio-button;
+    accessible-checkable: true;
+    accessible-checked: on;
+    height: 40px;
+    around: 12px;
+    horizontal-stretch: 1;
+    Rectangle {
+        border-radius: 12px;
+        background: root.on ? Theme.cap : root.hover ? Theme.high.with-alpha(0.5) : Theme.high.with-alpha(0);
+        border-width: root.on ? 1px : 0px;
+        border-color: Theme.well-edge;
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 8px;
+            Silent { text: root.name; font-size: Theme.small; font-weight: 600; overflow: elide; horizontal-stretch: 1; accessible-role: none; }
+            if root.on: VerticalLayout { alignment: center; Icon { shape: Icons.check; ink: Theme.text; size: 18px; } }
+        }
+    }
+}
+
+// How good the picture is, in as few clicks as there can be. The room has the same with more to it, see Manners.
+export component Streaming inherits VerticalLayout {
+    in-out property <int> quality;
+    in-out property <bool> tune;
+    // The longest side that is sent, or 0 for that of the source, and the one of the source. That is 0 without one.
+    in property <int> longest;
+    in property <int> own;
+    in property <string> own-size;
+    in property <string> tune-size;
+    in property <int> tune-fps;
+    in property <int> rate;
+    // How this stands to the last time, as in the room.
+    in property <bool> remembers;
+    in property <Before> past;
+    callback step(int, int);
+    callback as-usual;
+    callback aim(int, int);
+    callback reached(length, length);
+    // That of the source, and those that are smaller. What is as large or larger would make no difference.
+    property <int> smaller: root.own == 0 || root.own > 2560 ? 3 : root.own > 1920 ? 2 : root.own > 1280 ? 1 : 0;
+    property <[int]> sides: root.smaller == 3 ? [0, 2560, 1920, 1280] : root.smaller == 2 ? [0, 1920, 1280] : root.smaller == 1 ? [0, 1280] : [0];
+    property <[string]> side-names: root.smaller == 3 ? [Next.side(0), Next.side(2560), Next.side(1920), Next.side(1280)]
+        : root.smaller == 2 ? [Next.side(0), Next.side(1920), Next.side(1280)] : root.smaller == 1 ? [Next.side(0), Next.side(1280)] : [Next.side(0)];
+    property <[int]> rates: [30, 60, 90, 120];
+    alignment: start;
+    padding: 18px;
+    HorizontalLayout {
+        height: 30px;
+        padding-bottom: 8px;
+        spacing: 8px;
+        Words { text: @tr("Stream quality"); font-weight: 600; horizontal-stretch: 1; }
+        if root.remembers && root.past != Before.plain: Button {
+            text: root.past == Before.usual ? @tr("As last time") : @tr("My usual");
+            said: root.past == Before.usual ? @tr("Sound and quality as last time") : @tr("Sound and quality as usual");
+            kind: Kind.bare;
+            clicked => { root.as-usual(); }
+            reached => { root.reached(self.absolute-position.y, self.height); }
+        }
+    }
+    for row in 2: HorizontalLayout {
+        padding-bottom: 4px;
+        spacing: 4px;
+        for column in 2: Preset {
+            property <int> which: row * 2 + column;
+            width: (root.width - 40px) / 2;
+            name: Next.quality(self.which, false);
+            more: Next.more(self.which);
+            on: !root.tune && root.quality == self.which;
+            clicked => {
+                root.tune = false;
+                root.quality = self.which;
+            }
+            reached => { root.reached(self.absolute-position.y, self.height); }
+        }
+    }
+    // Always as high as three lines, so that nothing below moves away under the mouse.
+    Small {
+        min-height: 58px;
+        font-size: 13px;
+        text: root.tune ? @tr("Your own limits. On a slow connection, beam still adapts as with “{}”.", Next.quality(root.quality, false)) : Next.about(root.quality);
+        wrap: word-wrap;
+        vertical-alignment: top;
+    }
+    Words { height: 28px; text: @tr("Target resolution"); font-size: Theme.small; font-weight: 600; vertical-alignment: top; }
+    Segments {
+        title: @tr("Target resolution");
+        all: root.side-names;
+        on: root.longest == 0 ? 0 : root.longest == 2560 ? max(0, root.smaller - 2) : root.longest == 1920 ? max(0, root.smaller - 1) : root.longest == 1280 ? root.smaller : -1;
+        pick(i) => { root.aim(root.tune-fps, root.sides[i]); }
+        reached(y, height) => { root.reached(y, height); }
+    }
+    Words { height: 42px; text: @tr("Target frame rate"); font-size: Theme.small; font-weight: 600; }
+    Segments {
+        title: @tr("Target frame rate");
+        all: [@tr("{} fps", 30), @tr("{} fps", 60), @tr("{} fps", 90), @tr("{} fps", 120)];
+        on: root.tune-fps == 30 ? 0 : root.tune-fps == 60 ? 1 : root.tune-fps == 90 ? 2 : root.tune-fps == 120 ? 3 : -1;
+        pick(i) => { root.aim(root.rates[i], root.longest); }
+        reached(y, height) => { root.reached(y, height); }
+    }
+    // Shows what the quality allows. A step from there is a limit of one's own.
+    VerticalLayout {
+        padding-top: 6px;
+        Stepper { name: @tr("Maximum bitrate per viewer"); more: @tr("Sets the bitrate ceiling for one viewer. The total upload limit still applies across all viewers."); value: @tr("{} Mbps", root.rate); reached => { root.reached(self.absolute-position.y, self.height); } step(by) => { root.step(2, by); } }
+    }
+    if root.own > 0: VerticalLayout {
+        padding-top: 14px;
+        spacing: 3px;
+        Small { font-size: 13px; text: @tr("The source is {}.", root.own-size); }
+        Small { font-size: 13px; color: Theme.text; font-weight: 600; text: @tr("Friends get up to {}, {} fps.", root.tune-size, root.tune-fps); wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
     }
 }
 
@@ -302,4 +440,63 @@ export component Sure inherits VerticalLayout {
     Rectangle { height: 2px; }
     Button { text: @tr("Ask me before each viewer joins"); large: true; clicked => { root.ask(); } }
     Button { text: @tr("Share without asking"); large: true; about: root.what; only-space: true; clicked => { root.go(); } }
+}
+
+// Who can watch, over the page. If everyone would get in, it asks once more.
+export component Asking inherits Rectangle {
+    // The middle of the button that opened it, and where the sheet ends.
+    in property <length> middle;
+    in property <length> low: root.height - 96px;
+    in property <bool> glass;
+    in-out property <bool> friends-only;
+    in property <string> only;
+    in-out property <bool> only-them;
+    in property <bool> only-asked;
+    in-out property <int> people;
+    in-out property <bool> ask;
+    in-out property <bool> sure;
+    in property <int> friend-count;
+    in property <bool> crew;
+    in property <bool> apart;
+    in property <string> what;
+    callback go-apart;
+    callback share-near;
+    callback go;
+    if Room.panel == Panel.who && !root.sure: sheet := Sheet {
+        glass: root.glass;
+        wide: 372px;
+        middle: root.middle;
+        low: root.low;
+        high: whom.preferred-height;
+        whom := Whom {
+            width: 372px;
+            friends-only <=> root.friends-only;
+            only: root.only;
+            only-them <=> root.only-them;
+            only-asked: root.only-asked;
+            people <=> root.people;
+            ask <=> root.ask;
+            friend-count: root.friend-count;
+            crew: root.crew;
+            apart: root.apart;
+            go-apart => { root.go-apart(); }
+            share-near => { root.share-near(); }
+            clicked => { sheet.hold(); }
+            reached(y, height) => { sheet.show(y, height); }
+        }
+    }
+    if Room.panel == Panel.who && root.sure: Sheet {
+        glass: root.glass;
+        wide: 372px;
+        low: root.low;
+        high: certain.preferred-height;
+        deeper: true;
+        back => { root.sure = false; }
+        certain := Sure {
+            width: 372px;
+            what: root.what;
+            ask => { root.ask = true; root.sure = false; }
+            go => { root.go(); }
+        }
+    }
 }
