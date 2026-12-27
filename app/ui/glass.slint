@@ -1,0 +1,275 @@
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Silent, Press } from "widgets.slint";
+
+// Something that can be shared.
+export struct Source { id: string, name: string, program: string, size: string, picture: image, icon: image, monitor: bool, taken: int }
+
+export global Shrunk {
+    // A picture made small, so that it has no jagged edges in a small place. See light.rs.
+    pure callback little(image) -> image;
+}
+
+// Blurs what is below it. The tint over it is up to whoever uses it.
+export component Frost inherits Rectangle {
+    in property <length> round;
+    border-radius: root.round;
+    backdrop-blur: 20px;
+}
+
+export struct Shelf-tab { name: string, count: int }
+
+// Two lists, of which one is shown.
+export component Tabs inherits Rectangle {
+    in property <[Shelf-tab]> all;
+    in property <int> on;
+    callback pick(int);
+    // Where an arrow led.
+    property <int> to: -1;
+    height: 42px;
+    width: row.preferred-width;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.well-edge;
+    background: Theme.well;
+    inner-shadow-blur: 3px;
+    inner-shadow-offset-y: 1px;
+    inner-shadow-color: Theme.well-shade;
+    accessible-role: tab-list;
+    FocusScope {
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.LeftArrow || event.text == Key.RightArrow {
+                root.to = mod(root.on + 1, root.all.length);
+                root.pick(root.to);
+                return accept;
+            }
+            reject
+        }
+        row := HorizontalLayout {
+            padding: 4px;
+            for part[i] in root.all: one := Press {
+                property <bool> on: root.on == i;
+                property <bool> called: self.on && root.to == i;
+                changed called => {
+                    if self.called {
+                        self.focus();
+                        root.to = -1;
+                    }
+                }
+                height: 34px;
+                around: 8px;
+                stop: self.on;
+                name: part.name;
+                about: part.count;
+                accessible-role: tab;
+                accessible-item-selectable: true;
+                accessible-item-selected: self.on;
+                accessible-item-index: i;
+                accessible-item-count: root.all.length;
+                clicked => { root.pick(i); }
+                Rectangle {
+                    border-radius: 9px;
+                    background: one.on ? Theme.cap : transparent;
+                    border-width: one.on ? 1px : 0px;
+                    border-color: Theme.cap-edge;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 8px;
+                        Silent { text: part.name; font-size: Theme.small; font-weight: 600; color: one.on || one.hover ? Theme.text : Theme.quiet; accessible-role: none; }
+                        Silent { text: part.count; font-size: 12.5px; font-weight: 600; color: Theme.quiet; accessible-role: none; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// One of a few, beside each other. Tab gets to the one that is on, and the arrows to the others.
+export component Segments inherits Rectangle {
+    in property <string> title;
+    in property <[string]> all;
+    in property <int> on;
+    callback pick(int);
+    callback reached(length, length);
+    property <int> to: -1;
+    property <length> wide: (root.width - 8px) / max(1, root.all.length);
+    height: 40px;
+    border-radius: Theme.round;
+    border-width: 1px;
+    border-color: Theme.well-edge;
+    background: Theme.well;
+    inner-shadow-blur: 3px;
+    inner-shadow-offset-y: 1px;
+    inner-shadow-color: Theme.well-shade;
+    accessible-role: radio-group;
+    accessible-label: root.title;
+    function take(i: int) {
+        root.to = i;
+        root.pick(i);
+    }
+    function go(by: int) {
+        if root.on + by >= 0 && root.on + by < root.all.length { root.take(root.on + by); }
+    }
+    FocusScope {
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.RightArrow || event.text == Key.DownArrow { root.go(1); return accept; }
+            if event.text == Key.LeftArrow || event.text == Key.UpArrow { root.go(-1); return accept; }
+            reject
+        }
+        for part[i] in root.all: one := Press {
+            property <bool> on: root.on == i;
+            property <bool> called: self.on && root.to == i;
+            changed called => {
+                if self.called {
+                    self.focus();
+                    root.to = -1;
+                }
+            }
+            x: 4px + i * root.wide;
+            y: 4px;
+            width: root.wide;
+            height: 32px;
+            around: 7px;
+            stop: self.on || (root.on < 0 && i == 0);
+            name: part;
+            said: root.title + ": " + part;
+            accessible-role: radio-button;
+            accessible-checkable: true;
+            accessible-checked: self.on;
+            reached => { root.reached(self.absolute-position.y, self.height); }
+            clicked => { root.pick(i); }
+            Rectangle {
+                border-radius: 7px;
+                background: one.on ? Theme.lit : transparent;
+                border-width: one.on ? 1px : 0px;
+                border-color: Theme.lit-edge;
+                Silent {
+                    width: parent.width - 8px;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                    text: part;
+                    font-size: Theme.small;
+                    font-weight: 600;
+                    color: one.on || one.hover ? Theme.text : Theme.quiet;
+                    accessible-role: none;
+                }
+            }
+        }
+    }
+}
+
+// Something that is set for the next share, in the bar at the bottom. With `turns`, a click switches it.
+export component Setting inherits Press {
+    in property <string> icon;
+    in property <string> title;
+    in property <string> line;
+    // Every text that it may show there. If given, only these make its width, so that it never moves the others. What is
+    // longer, like the name of a friend, is cut off.
+    in property <[string]> titles;
+    in property <[string]> lines;
+    in property <bool> open;
+    in property <bool> turns;
+    in property <bool> on;
+    // As wide as its texts may get.
+    in property <length> most: 200px;
+    height: 52px;
+    around: 12px;
+    property <length> title-room: root.titles.length > 0 ? all-titles.preferred-width : first.preferred-width;
+    property <length> line-room: root.lines.length > 0 ? all-lines.preferred-width : second.preferred-width;
+    width: min(root.most, max(root.title-room, root.line-room) + 54px) + (root.turns ? 50px : 0px);
+    // Never seen. It only measures the texts, each list in its own font.
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 0px;
+        height: 0px;
+        visible: false;
+        all-titles := VerticalLayout { for text in root.titles: Silent { text: text; font-size: Theme.small; font-weight: 600; accessible-role: none; } }
+        all-lines := VerticalLayout { for text in root.lines: Silent { text: text; font-size: 12.5px; accessible-role: none; } }
+    }
+    Rectangle {
+        border-radius: 12px;
+        background: root.open || root.hover ? Theme.high.with-alpha(0.7) : Theme.high.with-alpha(0);
+        animate background { duration: Theme.quick; }
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 10px;
+            VerticalLayout { alignment: center; Icon { shape: root.icon; ink: Theme.text; size: 20px; } }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                spacing: 1px;
+                first := Silent { text: root.title; font-size: Theme.small; font-weight: 600; overflow: elide; accessible-role: none; }
+                second := Silent { text: root.line; font-size: 12.5px; color: Theme.quiet; overflow: elide; accessible-role: none; }
+            }
+            if root.turns: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 40px;
+                    height: 22px;
+                    border-radius: 11px;
+                    border-width: 1px;
+                    border-color: root.on ? Theme.ice.with-alpha(0.5) : Theme.quiet;
+                    background: root.on ? Theme.flowing : Theme.well;
+                    Rectangle {
+                        x: root.on ? 21px : 4px;
+                        width: 14px;
+                        height: 14px;
+                        border-radius: 7px;
+                        background: root.on ? Theme.on-face : Theme.quiet;
+                        animate x { duration: Theme.quick; easing: ease-out; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The words on a button. The letters of the font stand low in their line, so they are lifted to the middle of the button.
+export component Raised inherits VerticalLayout {
+    in property <string> text;
+    in property <color> ink;
+    padding-bottom: 3px;
+    Silent { text: root.text; color: root.ink; font-size: Theme.small; font-weight: 600; horizontal-alignment: center; accessible-role: none; }
+}
+
+// The one thing that the page is for.
+export component Warm inherits Press {
+    height: 44px;
+    width: max(128px, word.preferred-width + 40px);
+    Rectangle {
+        border-radius: Theme.round;
+        transform-scale-x: root.give * 100%;
+        transform-scale-y: root.give * 100%;
+        background: root.enabled ? @linear-gradient(180deg, Theme.warm-top 0%, Theme.warm 46%, Theme.warm-low 100%) : Theme.high;
+        drop-shadow-blur: root.down ? 10px : root.hover ? 26px : 20px;
+        drop-shadow-offset-y: root.down ? 1px : 4px;
+        drop-shadow-color: Theme.warm-glow.with-alpha(!root.enabled ? 0 : root.down ? 0.25 : root.hover ? 0.55 : 0.38);
+        animate drop-shadow-blur, drop-shadow-color { duration: Theme.quick; }
+        if root.enabled: Rectangle {
+            border-radius: Theme.round;
+            border-width: 1px;
+            border-color: @linear-gradient(180deg, Theme.warm-edge.with-alpha(0.65) 0%, Theme.warm-edge.with-alpha(0.16) 40%, Theme.warm-edge.with-alpha(0.10) 100%);
+            background: @linear-gradient(180deg, Theme.warm-edge.with-alpha(root.hover ? 0.34 : 0.26) 0%, Theme.warm-edge.with-alpha(0) 36%);
+        }
+        word := Raised { text: root.name; ink: root.enabled ? Theme.on-rose : Theme.quiet; }
+    }
+}
+
+// Closes something, or stands beside the warm one.
+export component Quiet inherits Press {
+    height: 44px;
+    width: word.preferred-width + 32px;
+    Rectangle {
+        border-radius: Theme.round;
+        background: root.hover ? Theme.high.with-alpha(0.7) : Theme.high.with-alpha(0);
+        animate background { duration: Theme.quick; }
+        word := Raised { text: root.name; ink: Theme.text; }
+    }
+}

@@ -110,6 +110,8 @@ pub fn show_settings(window: &MainWindow, settings: &Settings) {
     wish.set_corner_games(settings.corner_games);
     wish.set_tray(settings.tray);
     wish.set_start(settings.start);
+    wish.set_slides(settings.slides);
+    wish.set_bar(settings.bar);
     let languages = LANGUAGES.iter().map(|l| l.0.into());
     let first = window.global::<Say>().invoke_as_windows();
     match wish.get_languages() {
@@ -472,6 +474,7 @@ impl App {
             on_weigh() => |app| app.weigh();
             on_as_usual() => |app| app.as_usual();
             on_step_tune(which, by) => |app, which: i32, by: i32| app.step(which, by);
+            on_aim(fps, longest) => |app, fps: i32, longest: i32| app.aim(fps, longest);
             on_go() => |app| app.go();
             on_copy() => |app| app.copy();
             on_pause() => |app| app.control(Control::pause);
@@ -505,6 +508,7 @@ impl App {
         wish.on_stop_update(|| later(App::stop_update));
         w.on_types(|text| code::types(&text));
         find::connect(w);
+        shrink(w);
         w.window().on_close_requested(|| {
             later(App::close);
             slint::CloseRequestResponse::KeepWindowShown
@@ -681,7 +685,11 @@ impl App {
         let whole = |(n, f): (usize, &Found)| Source {
             id: f.target.id().to_string().into(),
             name: say.invoke_monitor(n as i32 + 1),
-            size: format!("{} x {}", f.size.0, f.size.1).into(),
+            size: match native::rate_of(f.target.id()) {
+                Some(rate) => format!("{} x {}, {rate} Hz", f.size.0, f.size.1),
+                None => format!("{} x {}", f.size.0, f.size.1),
+            }
+            .into(),
             monitor: true,
             taken: picks.taken(f).map_or(0, |place| place as i32 + 1),
             ..Default::default()
@@ -689,6 +697,7 @@ impl App {
         let source = |f| Source { taken: picks.taken(f).map_or(0, |place| place as i32 + 1), ..source(f) };
         fill(&self.window.get_windows(), windows.into_iter().map(source).collect());
         fill(&self.window.get_monitors(), monitors.into_iter().enumerate().map(whole).collect());
+        self.window.set_open_windows(picks.windows() as i32);
         self.window.set_chosen(picks.place().map_or(-1, |p| p as i32));
         drop(picks);
         self.weigh();
@@ -717,12 +726,13 @@ impl App {
     /// Only what is in the middle of the room has to be sharp.
     fn look_closely(&self) {
         let picks = self.picks.borrow();
-        let found = picks.chosen().filter(|_| self.window.get_page() == Page::Home && !self.window.window().is_minimized());
+        let room = self.window.get_page() == Page::Home && self.window.global::<Wish>().get_slides();
+        let found = picks.chosen().filter(|_| room && !self.window.window().is_minimized());
         let what = found.map(|f| (f.target.id(), self.sharp_size()));
         self.looker.borrow().as_ref().inspect(|l| l.look_at(what));
     }
 
-    /// How large the screen in the room is. A few more pixels than there are make letters easier to read.
+    /// How large the picture on the page is. A few more pixels than there are make letters easier to read.
     fn sharp_size(&self) -> (u32, u32) {
         let wide = self.window.global::<Room>().get_sharp_wide().max(320) as u32 * 5 / 4;
         (wide, wide)
@@ -761,7 +771,11 @@ impl App {
                 manner
             }
         };
-        let (format, name) = (manner.plan(size).1, self.called_here(&thing));
+        let ((limits, format), name) = (manner.plan(size), self.called_here(&thing));
+        let own = size.0.max(size.1);
+        w.set_own(own as i32);
+        w.set_own_size(format!("{} x {}", size.0, size.1).into());
+        w.set_tune_longest(limits.longest.filter(|longest| *longest < own).unwrap_or(0) as i32);
         w.set_tune_size(format!("{} x {}", format.width, format.height).into());
         w.set_tune_fps(format.fps as i32);
         // Of two things, only one goes to each viewer.
@@ -803,6 +817,17 @@ impl App {
         let size = self.picks.borrow().chosen().map_or(SIZE, |f| f.size);
         if let Some(draft) = self.drafts.borrow_mut().now() {
             draft.step(which, by > 0, size);
+            show_manner(&self.window, draft);
+        }
+        self.weigh();
+    }
+
+    /// Another number of pictures per second, or another size, in place of the quality.
+    fn aim(&self, fps: i32, longest: i32) {
+        self.weigh();
+        if let Some(draft) = self.drafts.borrow_mut().now() {
+            draft.aim(fps.max(0) as u32, longest.max(0) as u32);
+            show_manner(&self.window, draft);
         }
         self.weigh();
     }
@@ -903,7 +928,6 @@ impl App {
         self.window.set_exposed(!done(self.window.window()) && hide);
         self.window.set_seen(!hide && !self.monitors.borrow().is_empty());
         self.corner.borrow().as_ref().inspect(|corner| _ = done(corner.window()));
-        self.bar.borrow().as_ref().inspect(|bar| _ = done(bar.window()));
         // The video too. Someone who shares and watches at once would show it to itself without end.
         if let Some(overlay) = self.watch.borrow().as_ref().and_then(|w| w.overlay.as_ref()) {
             overlay.cover(hide);
@@ -948,7 +972,7 @@ impl App {
         });
         self.window.set_since(native::time_of_day().into());
         self.window.set_copied(false);
-        // What was on the screen of the room stays there until there is a picture of the share itself.
+        // What was chosen stays there until there is a picture of the share itself.
         let shown = state.now().map(|p| self.picture_of(p.id)).unwrap_or_default();
         self.window.set_preview(shown);
         fill::<Viewer>(&self.window.get_viewers(), Vec::new());
@@ -1168,7 +1192,6 @@ impl App {
             }
         }
         fill(&all, rows);
-        self.window.global::<Room>().invoke_look();
     }
 
     // Watching.
@@ -1454,6 +1477,7 @@ impl App {
             now.usual =
                 Manner { sound: wish.get_usual_sound(), quality: wish.get_usual_quality().clamp(0, 3) as usize, tune: None };
             (now.tell, now.hear, now.tray) = (wish.get_tell(), wish.get_hear(), wish.get_tray());
+            (now.slides, now.bar) = (wish.get_slides(), wish.get_bar());
             (now.asks, now.corner) = (wish.get_asks(), wish.get_corner());
             (now.corner_sound, now.corner_games) = (wish.get_corner_sound(), wish.get_corner_games());
             // Whoever has found it needs no offer.
@@ -1554,7 +1578,7 @@ impl App {
     /// Runs only while there is something to look at.
     fn start_clock(&self) {
         self.clock.start(TimerMode::Repeated, Duration::from_millis(500), || later(App::tick));
-        // Whoever looks at the room sees what they share as it moves.
+        // Whoever looks at the page sees what they share as it moves.
         self.glances.start(TimerMode::Repeated, Duration::from_millis(100), || {
             later(|app| {
                 if native::in_front() {
@@ -1571,6 +1595,7 @@ impl App {
             self.glances.stop();
             return self.clock.stop();
         }
+        self.keep_bar();
         self.steer();
         self.glance(ticks % 8 < 2);
         let w = &self.window;
@@ -1652,6 +1677,15 @@ fn source(found: &Found) -> Source {
 
 fn picture((width, height): (u32, u32), rgba: &[u8]) -> Image {
     Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(rgba, width, height))
+}
+
+/// Lets the picker ask for small copies of pictures.
+pub fn shrink(window: &MainWindow) {
+    window.global::<Shrunk>().on_little(|large| {
+        let Some(pixels) = large.to_rgba8() else { return large };
+        let (size, rgba) = crate::light::little((pixels.width(), pixels.height()), pixels.as_bytes());
+        picture(size, &rgba)
+    });
 }
 
 /// Something in a list that stays the same while its details change.

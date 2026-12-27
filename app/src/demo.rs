@@ -1,6 +1,6 @@
 //! Every screen in every state, with made-up people, programs and pictures.
 use crate::code;
-use crate::live::{Crew, card, explain, show_friends, show_known, show_outcome, show_people, show_settings, show_test};
+use crate::live::{Crew, card, explain, show_friends, show_known, show_outcome, show_people, show_settings, show_test, shrink};
 use crate::manner::{Manner, Thing, Tune};
 use crate::motion::{self, Motion};
 use crate::settings::Settings;
@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-pub const SCREENS: [&str; 190] = [
+pub const SCREENS: [&str; 210] = [
     "home",
     "home-empty",
     "home-asks",
@@ -48,6 +48,13 @@ pub const SCREENS: [&str; 190] = [
     "manner-monitor",
     "picker-keys",
     "picker-only",
+    "picker-many",
+    "picker-monitors",
+    "picker-quality",
+    "picker-limits",
+    "picker-who",
+    "picker-small",
+    "picker-nothing",
     // Two things in one share.
     "picker-two",
     "picker-adding",
@@ -154,6 +161,19 @@ pub const SCREENS: [&str; 190] = [
     "watching-plain",
     "watching-names",
     "home-keys",
+    "slides-home",
+    "slides-home-empty",
+    "slides-home-asks",
+    "slides-home-offer",
+    "slides-home-code",
+    "slides-home-friend",
+    "slides-home-newer",
+    "slides-home-many",
+    "slides-home-narrow",
+    "slides-picker-two",
+    "slides-who",
+    "slides-manner",
+    "slides-now-tune",
     "watching-trouble",
     "watching-paused",
     // As far as the app has come, without what is still to be built.
@@ -266,7 +286,6 @@ fn asks(say: &Say, wants: Wants, name: &str, corner: bool) -> Ask {
 fn set_viewers(window: &MainWindow, count: usize) {
     window.set_viewers(viewers(count));
     window.set_watching(count as i32);
-    window.global::<Room>().invoke_look();
 }
 
 /// Closes the gap first, and then takes them out of the list.
@@ -277,7 +296,6 @@ fn remove(window: &MainWindow, row: usize) {
     let name = viewer.name.clone();
     all.set_row_data(row, viewer);
     window.set_watching(window.get_watching() - 1);
-    window.global::<Room>().invoke_look();
     slint::Timer::single_shot(Duration::from_millis(250), move || {
         let all = all.as_any().downcast_ref::<VecModel<Viewer>>().expect("made above");
         if let Some(row) = all.iter().position(|v| v.leaving && v.name == name) {
@@ -747,15 +765,32 @@ fn crew(window: &MainWindow, screen: &str) {
     }
 }
 
+/// What the quality comes to, for something that is as large as the first monitor.
+fn measure(window: &MainWindow) {
+    let longest = Some(window.get_tune_longest() as u32).filter(|longest| *longest > 0);
+    let tune = window.get_tune().then(|| Tune { fps: window.get_tune_fps() as u32, longest, mbps: None });
+    let (limits, format) = Manner { sound: true, quality: window.get_quality() as usize, tune }.plan((3440, 1440));
+    window.set_tune_size(format!("{} x {}", format.width, format.height).into());
+    window.set_tune_fps(format.fps as i32);
+    window.set_tune_longest(limits.longest.unwrap_or(0) as i32);
+}
+
 fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
+    // Without the slideshow, the page with all windows belongs to a share.
+    let (screen, slides) = match screen.strip_prefix("slides-") {
+        Some(screen) => (screen, true),
+        None => (screen, screen.starts_with("picker") && screen != "picker-two"),
+    };
     let window = MainWindow::new()?;
     let (windows, monitors, game) = sources();
     let sharing = if matches!(screen, "home-sharing" | "sharing") { "Mika" } else { "" };
-    show_settings(&window, &Settings::default());
+    show_settings(&window, &Settings { slides, ..Settings::default() });
     find::connect(&window);
+    shrink(&window);
     crate::stage::connect(&window);
     window.set_windows(windows);
     window.set_monitors(monitors);
+    window.set_tune_fps(120);
     window.set_preview(if screen == "paused" { rest() } else { game });
     window.set_what("Glider over Lake Aru".into());
     window.set_since("12:41".into());
@@ -768,6 +803,8 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
     window.on_types(|text| code::types(&text));
     let pals = window.global::<Pals>();
     let open = |panel| window.global::<Room>().set_panel(panel);
+    // Only the slideshow has to open something for a code.
+    let open_code = || open(if slides { Panel::Code } else { Panel::None });
     match screen {
         "home-empty" => show_friends(&window, Vec::new()),
         "home-asks" => show_friends(&window, askable(&window)),
@@ -792,14 +829,48 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
             window.set_only_them(true);
         }
         "home-code" => {
-            open(Panel::Code);
+            open_code();
             window.set_code(CODE.into());
         }
         "home-wrong" => {
-            open(Panel::Code);
+            open_code();
             window.set_code("copper-ottre-lantern".into());
         }
         "picker" | "picker-keys" => window.set_page(Page::Picker),
+        "picker-many" | "picker-quality" | "picker-limits" | "picker-who" | "picker-small" => {
+            let few: Vec<Source> = window.get_windows().iter().collect();
+            let names = ["", " 2", " 3"];
+            let more = names.iter().flat_map(|n| few.iter().map(move |s| (n, s)));
+            window.set_windows(list(more.map(|(n, s)| Source {
+                id: format!("{}{n}", s.id).into(),
+                name: format!("{}{n}", s.name).into(),
+                ..s.clone()
+            })));
+            window.set_page(Page::Picker);
+            match screen {
+                "picker-quality" => open(Panel::Manner),
+                "picker-limits" => {
+                    window.set_tune(true);
+                    window.set_tune_longest(1920);
+                    open(Panel::Manner);
+                }
+                "picker-who" => {
+                    window.set_friends_only(false);
+                    open(Panel::Who);
+                }
+                "picker-small" => window.window().set_size(slint::LogicalSize::new(760.0, 560.0)),
+                _ => {}
+            }
+        }
+        "picker-monitors" => {
+            window.set_chosen(4);
+            window.set_page(Page::Picker);
+        }
+        "picker-nothing" => {
+            window.set_windows(list([]));
+            window.set_chosen(-1);
+            window.set_page(Page::Picker);
+        }
         "who" => open(Panel::Who),
         "who-code" => {
             open(Panel::Who);
@@ -816,7 +887,7 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
             window.set_number("".into());
         }
         "now-offer" => {
-            open(Panel::Code);
+            open_code();
             window.set_offer(true);
         }
         "now-live" => {
@@ -1076,7 +1147,7 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         window.set_page(Page::Sharing);
         window.set_friends_only(matches!(screen, "sharing-friends" | "sharing-asked" | "sharing-only"));
         match screen {
-            "sharing" => set_viewers(&window, 3),
+            "sharing" => set_viewers(&window, 2),
             "sharing-invite" => open(Panel::Invite),
             "sharing-change" => open(Panel::Change),
             "sharing-watch" => open(Panel::Code),
@@ -1143,6 +1214,7 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         });
         two(&window, screen);
     }
+    window.set_open_windows(if screen == "now-picker-none" { 4 } else { window.get_windows().row_count() as i32 });
     window.set_live(window.get_page() == Page::Sharing);
     explain(&window, &window.get_code(), None, false);
 
@@ -1170,6 +1242,15 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         w.set_live(true);
         w.set_page(Page::Sharing);
     }));
+    window.on_weigh(on(measure));
+    let weak = window.as_weak();
+    window.on_aim(move |fps, longest| {
+        let window = weak.unwrap();
+        window.set_tune(true);
+        window.set_tune_fps(fps);
+        window.set_tune_longest(longest);
+        measure(&window);
+    });
     window.on_join(on(|w| w.set_page(Page::Waiting)));
     window.on_cancel(on(|w| w.set_page(Page::Home)));
     window.on_help(|_| ());
@@ -1268,12 +1349,12 @@ fn controls_window(screen: &str) -> Result<ControlsWindow> {
 pub fn frames() -> Result<()> {
     let window = main_window("home", Motion::Always)?;
     let weak = window.as_weak();
-    motion::measure(&window, 39, move |turn| {
+    motion::measure(&window, 48, move |turn| {
         let w = weak.unwrap();
         let wish = w.global::<Wish>();
-        match turn % 13 {
+        match turn % 16 {
             0 => w.set_chosen((w.get_chosen() + 1) % 4),
-            1 => w.global::<Room>().set_panel(if turn < 13 { Panel::Manner } else { Panel::Who }),
+            1 => w.global::<Room>().set_panel(if turn < 16 { Panel::Manner } else { Panel::Who }),
             2 => {
                 w.global::<Room>().set_panel(Panel::None);
                 w.invoke_go();
@@ -1285,6 +1366,9 @@ pub fn frames() -> Result<()> {
             8 => w.set_page(Page::Settings),
             9 | 10 => wish.set_tab((wish.get_tab() + 1) % 6),
             11 => wish.set_search("share".into()),
+            12 => w.set_page(Page::Picker),
+            13 => w.set_chosen((w.get_chosen() + 1) % 4),
+            14 => w.global::<Room>().set_panel(Panel::Manner),
             _ => w.set_page(Page::Home),
         }
     })
@@ -1464,6 +1548,7 @@ pub mod tests {
                 let wish = window.global::<Wish>();
                 let on = [
                     ("visible", wish.get_visible()),
+                    ("bar", wish.get_bar()),
                     ("private", wish.get_private()),
                     ("no ports", !wish.get_ports()),
                     ("decides for each", wish.get_join() == 1),
@@ -1478,6 +1563,7 @@ pub mod tests {
                     ("start", wish.get_start()),
                     ("updates", wish.get_updates()),
                     ("quits", !wish.get_tray()),
+                    ("slides", wish.get_slides()),
                     ("goes on when away", !wish.get_away()),
                     ("forgets everything new", !wish.get_remember()),
                     ("usually silent", !wish.get_usual_sound()),
@@ -1706,19 +1792,21 @@ pub mod tests {
     #[test]
     fn the_keyboard_goes_on_behind_small_windows() {
         init_no_event_loop();
-        has(&reach("home-code", Key::Space, 8), &["page Settings", "join", "chosen 1"]);
+        has(&reach("home-code", Key::Space, 20), &["page Settings", "join", "go"]);
+        has(&reach("slides-home-code", Key::Space, 8), &["page Settings", "join", "chosen 1"]);
         // With the mouse, the first click beside a small window only closes it. The keyboard goes on behind it.
         for (screen, tabs, wanted) in [
-            ("crew", 24, "go"),
-            ("crew-choose", 28, "go"),
-            ("crew-shut", 24, "go"),
-            ("crew-away", 24, "go"),
-            ("crew-unasked", 24, "sure true"),
-            ("now-door", 24, "sure true"),
-            ("picker-only", 18, "go"),
+            ("crew", 34, "go"),
+            ("crew-choose", 40, "go"),
+            ("crew-shut", 34, "go"),
+            ("crew-away", 34, "go"),
+            ("crew-unasked", 34, "sure true"),
+            ("now-door", 34, "sure true"),
+            ("picker-only", 34, "go"),
             // These are only there after a bit of scrolling.
             ("crew-many", 24, "turn 11"),
             ("sounds-many", 18, "play 8"),
+            ("home-asks", 14, "watch Theo"),
         ] {
             has(&reach(screen, Key::Space, tabs), &[wanted]);
         }
@@ -1751,11 +1839,19 @@ pub mod tests {
     }
 
     fn home_and_picker(enter: Does, space: Does) {
-        has(&enter("home", 13), &["panel Code", "page Settings", "chosen 1", "page Picker", "panel Friend Anna", "page Pair"]);
-        has(&enter("home", 13), &["panel Who", "go", "panel Manner", "adding true"]);
+        has(&enter("home", 16), &["page Settings", "panel Friend Anna", "page Pair"]);
+        has(&enter("home", 16), &["panel Who", "sound false", "go", "panel Manner", "adding true"]);
         has(&enter("home-code", 12), &["join"]);
         has(&enter("home-friend", 6), &["watch Anna", "ask Anna", "page Friend"]);
         has(&enter("home-empty", 8), &["page Pair"]);
+        has(&enter("home-many", 22), &["panel Friend Anna", "page Pair"]);
+        let old = ["panel Code", "page Settings", "chosen 1", "page Picker", "panel Friend Anna", "page Pair"];
+        has(&enter("slides-home", 13), &old);
+        has(&enter("slides-home", 13), &["panel Who", "go", "panel Manner", "adding true"]);
+        has(&enter("slides-home-code", 12), &["join"]);
+        has(&enter("slides-home-friend", 6), &["watch Anna", "ask Anna", "page Friend"]);
+        has(&enter("slides-home-empty", 8), &["page Pair"]);
+        has(&enter("slides-picker-two", 26), &["turn", "second -1", "go"]);
         has(&enter("pair", 8), &["page Home", "invite"]);
         has(&enter("pair-code", 8), &["page Home", "copy"]);
         has(&enter("pair-private", 8), &["copy way 0", "copy way 1"]);
@@ -1764,19 +1860,23 @@ pub mod tests {
         has(&enter("pair-done", 8), &["page Home"]);
         has(&space("friend", 12), &["page Home", "ask", "may ask"]);
         has(&enter("friend-forget", 12), &["forget"]);
-        has(&enter("picker", 12), &["page Home", "chosen 1", "chosen 2", "chosen 3", "chosen 4", "chosen 5"]);
+        has(&enter("picker", 12), &["page Home", "panel Who", "sound false", "panel Manner", "go"]);
+        has(&enter("picker-who", 12), &["friends only true"]);
+        has(&enter("picker-monitors", 12), &["page Home", "go"]);
         has(&space("who", 6), &["friends only false", "friends play false"]);
-        has(&space("manner", 8), &["sound false"]);
+        has(&space("slides-manner", 8), &["sound false"]);
         // The second one is on show first only with its own button, and with a click it cannot be the first.
         let two = enter("picker-two", 26);
         has(&two, &["turn", "second -1", "go"]);
-        assert!(!two.iter().any(|s| s.starts_with("chosen")), "{two:?}");
+        assert!(!two.contains(&"chosen 1".into()), "{two:?}");
+        let old = enter("slides-picker-two", 26);
+        assert!(!old.iter().any(|s| s.starts_with("chosen")), "{old:?}");
         let adding = enter("picker-adding", 26);
-        has(&adding, &["second 1", "second 5", "adding false"]);
+        has(&adding, &["adding false"]);
         assert!(!adding.iter().any(|s| s == "go" || s == "second 0" || s.starts_with("chosen")), "{adding:?}");
         // What is shared already cannot be added.
         let more = enter("picker-more", 26);
-        has(&more, &["chosen 2", "go"]);
+        has(&more, &["page Sharing", "go"]);
         assert!(!more.contains(&"chosen 0".into()));
         has(&enter("sharing-two", 26), &["swap", "pause", "stop"]);
         has(&enter("sharing-two-change", 6), &["take away", "page Picker"]);
@@ -1820,7 +1920,7 @@ pub mod tests {
         has(&enter("crew-watched", 20), &["copy way 0", "copy way 1"]);
         has(&space("pair-hello", 20), &["invite"]);
         has(&space("pair-hello-some", 20), &["turn 0", "turn 4"]);
-        has(&enter("sharing", 14), &["shrink", "pause", "panel Change", "panel Sounds", "panel Invite", "stop", "watch Mika"]);
+        has(&enter("sharing", 14), &["pause", "panel Change", "panel Sounds", "panel Invite", "stop", "watch Mika"]);
         has(&enter("sharing-invite", 4), &["copied"]);
         has(&enter("sharing-change", 4), &["page Picker"]);
         has(&enter("sharing-watch", 6), &["watch Anna", "watch Mika"]);
@@ -1829,13 +1929,13 @@ pub mod tests {
     }
 
     fn settings_work(enter: Does, space: Does) {
-        has(&enter("now-home", 6), &["page Settings"]);
+        has(&enter("now-home", 8), &["page Settings"]);
         // Of several that belong together, Tab only gets to one, see below.
-        has(&space("now-settings", 9), &["page Home", "start"]);
-        has(&space("now-settings-pause", 9), &["goes on when away", "listen Pause"]);
+        has(&space("now-settings", 9), &["page Home", "slides", "start"]);
+        has(&space("now-settings-pause", 10), &["goes on when away", "listen Pause"]);
         has(&space("now-settings-gif", 9), &["own GIF true", "choose a GIF"]);
         has(&space("sharing-change", 5), &["mind"]);
-        has(&space("now-settings-sharing", 34), &["visible", "goes on when away", "usually silent"]);
+        has(&space("now-settings-sharing", 35), &["visible", "bar", "goes on when away", "usually silent"]);
         has(&space("now-settings-known", 13), &["forget 0", "forget 2"]);
         has(&space("now-settings-forgets", 9), &["undo"]);
         has(&enter("now-last", 26), &["as usual"]);
@@ -1851,14 +1951,18 @@ pub mod tests {
     }
 
     fn questions_and_updates(enter: Does, space: Does) {
-        has(&enter("home-asks", 22), &["panel Friend Jo", "watch Sana", "watch Theo"]);
-        assert!(!enter("home-asks", 22).contains(&"ask Ben".to_string()), "too soon");
-        has(&space("home-asked", 12), &["Show Ben: false", "Show Ben: true", "Show Anna: true"]);
-        has(&enter("home-offer", 12), &["offered false", "offered true"]);
+        has(&enter("slides-home-asks", 22), &["panel Friend Jo", "watch Sana", "watch Theo"]);
+        for screen in ["home-asks", "slides-home-asks"] {
+            assert!(!enter(screen, 22).contains(&"ask Ben".to_string()), "too soon");
+        }
+        has(&space("home-asked", 26), &["Show Ben: false", "Show Ben: true", "Show Anna: true"]);
+        has(&enter("home-offer", 22), &["offered false", "offered true"]);
+        has(&enter("slides-home-offer", 12), &["offered false", "offered true"]);
         has(&space("sharing-asked", 24), &["Join Ben: false", "Join Ben: true"]);
         has(&space("sharing-asked-guest", 24), &["Guest : false", "Guest : true"]);
         has(&space("picker-only", 6), &["friends only false"]);
         has(&enter("home-newer", 8), &["page Update"]);
+        has(&enter("slides-home-newer", 8), &["page Update"]);
         has(&enter("home-old", 8), &["page Update"]);
         has(&enter("update-private", 4), &["look outside", "page Home"]);
         has(&enter("update", 4), &["update", "visit Releases", "page Home"]);
@@ -1890,13 +1994,14 @@ pub mod tests {
         }
         // Everything there is can be clicked on its tab, down to the last of several.
         for (screen, wanted) in [
-            ("now-settings", vec!["theme 1", "theme 2", "language 4", "start", "quits"]),
+            ("now-settings", vec!["theme 1", "theme 2", "language 4", "slides", "start", "quits"]),
             (
                 "now-settings-sharing",
                 vec![
                     "upload 6",
                     "voice 8",
                     "visible",
+                    "bar",
                     "usual 3",
                     "usually silent",
                     "forgets everything new",
@@ -2022,7 +2127,7 @@ pub mod tests {
         init_no_event_loop();
         let window = main_window("now-settings-sharing", Motion::Never).unwrap();
         started(window.window(), 920.0, 600.0);
-        let place = || middle(&window, "Picture quality: Best motion").y;
+        let place = || middle(&window, "Stream quality: Best motion").y;
         let (before, button) = (place(), PointerEventButton::Left);
         let at = |y| LogicalPosition::new(914.0, y);
         window.window().dispatch_event(WindowEvent::PointerMoved { position: at(150.0) });
@@ -2149,17 +2254,52 @@ pub mod tests {
     #[test]
     fn a_code_can_be_typed_as_soon_as_its_panel_is_open() {
         init_no_event_loop();
-        for (screen, button) in [("home", "Enter a code"), ("sharing", "Watch a friend too")] {
+        let (field, none) = ("Code from your friend", Panel::None);
+        for (screen, button, panel) in
+            [("home", field, none), ("sharing", field, none), ("slides-home", "Enter a code", Panel::Code)]
+        {
             let window = main_window(screen, Motion::Never).unwrap();
             started(window.window(), 920.0, 660.0);
             window.set_code("".into());
             click(window.window(), middle(&window, button));
             i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
             press(window.window(), "a");
-            assert_eq!((window.get_code().as_str(), window.global::<Room>().get_panel()), ("a", Panel::Code), "{screen}");
+            assert_eq!((window.get_code().as_str(), window.global::<Room>().get_panel()), ("a", panel), "{screen}");
+            // The keyboard is with the page again, where letters mean something else.
             press(window.window(), Key::Escape);
             assert_eq!(window.global::<Room>().get_panel(), Panel::None, "{screen}");
+            press(window.window(), "b");
+            assert_eq!(window.get_code(), "a", "{screen}");
         }
+    }
+
+    #[test]
+    fn one_click_leads_from_one_small_window_to_the_next() {
+        init_no_event_loop();
+        let window = main_window("sharing-change", Motion::Never).unwrap();
+        started(window.window(), 1040.0, 720.0);
+        for (button, panel) in [("Soundboard", Panel::Sounds), ("Invite", Panel::Invite), ("Change", Panel::Change)] {
+            click_on(&window, button);
+            assert_eq!(window.global::<Room>().get_panel(), panel);
+        }
+    }
+
+    #[test]
+    fn a_second_click_on_start_does_not_stop_the_share() {
+        init_no_event_loop();
+        let window = main_window("now-getting-ready", Motion::Never).unwrap();
+        started(window.window(), 1040.0, 720.0);
+        let stopped = Rc::new(Cell::new(0));
+        let count = stopped.clone();
+        window.on_stop(move || count.set(count.get() + 1));
+        // The page is made when somebody looks at it for the first time.
+        targets(&window);
+        window.set_open(true);
+        click_on(&window, "Stop sharing");
+        assert_eq!(stopped.get(), 0);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(1100));
+        click_on(&window, "Stop sharing");
+        assert_eq!(stopped.get(), 1);
     }
 
     #[test]
@@ -2332,6 +2472,284 @@ pub mod tests {
         assert_eq!((said.take(), window.get_chosen()), (vec!["second 1".to_string()], 0));
     }
 
+    /// A picker of which all is noted that it starts.
+    fn picker(screen: &str) -> (MainWindow, Rc<RefCell<Vec<String>>>) {
+        let window = main_window(screen, Motion::Never).unwrap();
+        started(window.window(), 1040.0, 720.0);
+        let said = Rc::new(RefCell::new(Vec::new()));
+        let (go, add, aim) = (said.clone(), said.clone(), said.clone());
+        window.on_go(move || go.borrow_mut().push("go".to_string()));
+        window.global::<Both>().on_add(move |place| add.borrow_mut().push(format!("second {place}")));
+        window.on_aim(move |fps, longest| aim.borrow_mut().push(format!("aim {fps} {longest}")));
+        a_moment(&window);
+        (window, said)
+    }
+
+    /// Lets what waits for a change have its turn.
+    fn a_moment(window: &MainWindow) {
+        targets(window);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+    }
+
+    fn click_on(window: &MainWindow, name: &str) {
+        let all = targets(window);
+        let place = all.iter().find(|(n, _)| n.starts_with(name)).unwrap_or_else(|| panic!("no {name} in {all:?}")).1;
+        click(window.window(), place);
+        a_moment(window);
+    }
+
+    #[test]
+    fn a_click_chooses_and_two_share_once() {
+        init_no_event_loop();
+        let (window, said) = picker("picker");
+        click_on(&window, "Cabins");
+        assert_eq!((window.get_chosen(), window.get_page(), said.take()), (1, Page::Picker, vec![]));
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_secs(2));
+        // A late second click is one click.
+        click_on(&window, "Cabins");
+        assert!(said.take().is_empty());
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_secs(2));
+        (0..2).for_each(|_| click_on(&window, "notes.txt"));
+        assert_eq!((window.get_chosen(), said.take()), (2, vec!["go".to_string()]));
+        click_on(&window, "Entire screen");
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_secs(2));
+        (0..2).for_each(|_| click_on(&window, "Monitor 2"));
+        assert_eq!((window.get_chosen(), said.take()), (5, vec!["go".to_string()]));
+        // Something else for a share that runs takes the button.
+        let (window, said) = picker("now-instead");
+        (0..2).for_each(|_| click_on(&window, "Cabins"));
+        assert!(said.take().is_empty());
+        click_on(&window, "Share this instead");
+        assert_eq!((window.get_chosen(), said.take()), (1, vec!["go".to_string()]));
+    }
+
+    #[test]
+    fn the_second_half_of_two_clicks_shares_nothing() {
+        init_no_event_loop();
+        let (window, said) = picker("picker");
+        let place = targets(&window).into_iter().find(|(name, _)| name.starts_with("Glider")).unwrap().1;
+        window.set_page(Page::Settings);
+        a_moment(&window);
+        // The first one leads here, and the second one is on what appears below the mouse.
+        let button = PointerEventButton::Left;
+        window.window().dispatch_event(WindowEvent::PointerMoved { position: place });
+        window.window().dispatch_event(WindowEvent::PointerPressed { position: place, button });
+        window.window().dispatch_event(WindowEvent::PointerReleased { position: place, button });
+        window.set_page(Page::Picker);
+        a_moment(&window);
+        click(window.window(), place);
+        assert!(said.take().is_empty());
+    }
+
+    #[test]
+    fn the_arrows_and_enter_choose_and_share() {
+        init_no_event_loop();
+        let (window, said) = picker("picker-many");
+        let key = |key: Key| {
+            press(window.window(), key);
+            a_moment(&window);
+        };
+        // The first one leads to what is chosen.
+        key(Key::DownArrow);
+        for (arrow, place) in
+            [(Key::RightArrow, 1), (Key::DownArrow, 4), (Key::LeftArrow, 3), (Key::UpArrow, 0), (Key::UpArrow, 0)]
+        {
+            key(arrow);
+            key(Key::Space);
+            assert_eq!(window.get_chosen(), place);
+        }
+        assert!(said.take().is_empty());
+        key(Key::RightArrow);
+        // Enter is held down.
+        window.window().dispatch_event(WindowEvent::KeyPressed { text: Key::Return.into() });
+        a_moment(&window);
+        (0..5).for_each(|_| window.window().dispatch_event(WindowEvent::KeyPressRepeated { text: Key::Return.into() }));
+        window.window().dispatch_event(WindowEvent::KeyReleased { text: Key::Return.into() });
+        assert_eq!((window.get_chosen(), said.take()), (1, vec![]));
+        key(Key::Return);
+        assert_eq!(said.take(), ["go"]);
+        // Two things, the second one by the keyboard.
+        let (window, said) = picker("picker-adding");
+        for key in [Key::DownArrow, Key::RightArrow, Key::Return] {
+            press(window.window(), key);
+            a_moment(&window);
+        }
+        assert_eq!((said.take(), window.get_page()), (vec!["second 1".to_string()], Page::Home));
+        // What is shared already is passed over.
+        let (window, said) = picker("picker-more");
+        for key in [Key::DownArrow, Key::LeftArrow, Key::Return, Key::Return] {
+            press(window.window(), key);
+            a_moment(&window);
+        }
+        assert_eq!((said.take(), window.get_chosen()), (vec![], 1));
+    }
+
+    #[test]
+    fn nobody_gets_in_unasked_from_the_picker_either() {
+        init_no_event_loop();
+        for with_the_mouse in [false, true] {
+            let (window, said) = picker("picker");
+            window.set_friends_only(false);
+            window.set_ask(false);
+            if with_the_mouse {
+                (0..2).for_each(|_| click_on(&window, "Glider"));
+            } else {
+                click_on(&window, "Start sharing");
+            }
+            assert!(said.take().is_empty());
+            assert_eq!((window.get_sure(), window.global::<Room>().get_panel()), (true, Panel::Who));
+            click_on(&window, "Share without asking");
+            assert_eq!((said.take(), window.global::<Room>().get_panel()), (vec!["go".to_string()], Panel::None));
+        }
+        // In private mode with nobody there, it says so first.
+        let (window, said) = picker("picker");
+        window.global::<Hello>().set_crowd(Crowd::Nobody);
+        window.global::<Wish>().set_private(true);
+        window.set_friends_only(false);
+        click_on(&window, "Start sharing");
+        assert!(said.take().is_empty());
+        assert_eq!(window.global::<Room>().get_panel(), Panel::Who);
+    }
+
+    #[test]
+    fn escape_goes_back_one_step_at_a_time() {
+        init_no_event_loop();
+        let (window, _) = picker("picker-monitors");
+        let key = |key: SharedString| {
+            press(window.window(), key);
+            a_moment(&window);
+        };
+        // A letter searches, and only windows can be searched.
+        key("g".into());
+        key("l".into());
+        assert_eq!(window.get_search(), "gl");
+        assert!(targets(&window).iter().any(|(name, _)| name.starts_with("notes.txt")), "the windows are not shown");
+        click_on(&window, "Stream quality");
+        assert_eq!(window.global::<Room>().get_panel(), Panel::Manner);
+        let escape = || key(Key::Escape.into());
+        escape();
+        assert_eq!((window.global::<Room>().get_panel(), window.get_search()), (Panel::None, "gl".into()));
+        escape();
+        assert_eq!((window.get_search(), window.get_page()), ("".into(), Page::Picker));
+        escape();
+        assert_eq!(window.get_page(), Page::Home);
+    }
+
+    #[test]
+    fn the_target_can_be_chosen_with_mouse_and_keyboard() {
+        init_no_event_loop();
+        let (window, said) = picker("picker-quality");
+        let sizes = |own| {
+            window.set_own(own);
+            let all = targets(&window).into_iter();
+            all.filter_map(|(name, _)| Some(name.strip_prefix("Target resolution: ")?.to_string())).collect::<Vec<_>>()
+        };
+        // Only what is smaller than the source.
+        assert_eq!(sizes(3440), ["Source", "1440p", "1080p", "720p"]);
+        assert_eq!(sizes(1920), ["Source", "720p"]);
+        assert_eq!(sizes(800), ["Source"]);
+        assert_eq!(sizes(2560), ["Source", "1080p", "720p"]);
+        click_on(&window, "Target resolution: 1080p");
+        click_on(&window, "Target frame rate: 60 fps");
+        assert_eq!(said.take(), ["aim 120 1920", "aim 60 0"]);
+        click_on(&window, "Save upload");
+        assert_eq!((window.get_quality(), window.get_tune()), (1, false));
+        // The bitrate can be changed without limits of one's own before.
+        let steps = said.clone();
+        window.on_step_tune(move |which, by| steps.borrow_mut().push(format!("step {which} {by}")));
+        click_on(&window, "Maximum bitrate per viewer: less");
+        assert_eq!(said.take(), ["step 2 -1"]);
+        // From the source, the arrow goes to the next smaller one.
+        let (window, said) = picker("picker-quality");
+        window.set_own(1920);
+        for _ in 0..5 {
+            press(window.window(), Key::Tab);
+        }
+        press(window.window(), Key::RightArrow);
+        assert_eq!(said.take(), ["aim 120 1280"]);
+    }
+
+    /// Where each button of the bar at the bottom begins, and how wide it is.
+    fn in_the_bar(window: &MainWindow, high: f32) -> Vec<(f32, f32)> {
+        use AccessibleRole::*;
+        a_moment(window);
+        let all = window.root_element().query_descendants().find_all().into_iter();
+        all.filter(|e| matches!(e.accessible_role(), Some(Button | Checkbox)) && e.absolute_position().y >= high - 77.0)
+            .map(|e| (e.absolute_position().x, e.size().width))
+            .collect()
+    }
+
+    #[test]
+    fn no_button_of_the_bar_moves_another_one() {
+        init_no_event_loop();
+        for (_, language) in crate::settings::LANGUAGES {
+            for wide in [760.0, 1040.0, 1500.0] {
+                let (window, _) = picker("picker");
+                slint::select_bundled_translation(language).unwrap();
+                window.window().dispatch_event(WindowEvent::Resized { size: slint::LogicalSize::new(wide, 720.0) });
+                window.set_friends_only(false);
+                window.set_sound(true);
+                // The size of the bar follows its texts one step later.
+                (0..3).for_each(|_| a_moment(&window));
+                let before = in_the_bar(&window, 720.0);
+                assert!(before.len() >= 3, "{before:?}");
+                let same = |what: &str| assert_eq!(in_the_bar(&window, 720.0), before, "{what}, {language} at {wide}");
+                if language.is_empty() && wide > 1000.0 {
+                    for name in ["Who can watch", "Share audio", "Stream quality", "Start sharing"] {
+                        assert!(targets(&window).iter().any(|(n, place)| n == name && place.y > 643.0), "{name} at {wide}");
+                    }
+                    click_on(&window, "Share audio");
+                    assert!(!window.get_sound());
+                }
+                window.set_sound(false);
+                same("no sound");
+                window.set_ask(!window.get_ask());
+                same("asked or not");
+                window.set_friends_only(true);
+                same("paired friends");
+                window.set_only("Somebody with a very long name indeed".into());
+                window.set_only_them(true);
+                same("one friend");
+                for quality in 0..4 {
+                    window.set_quality(quality);
+                    same("another quality");
+                }
+                window.set_tune(true);
+                window.set_tune_longest(3440);
+                same("limits");
+            }
+            for wide in [760.0, 1040.0, 1500.0] {
+                let window = main_window("sharing", Motion::Never).unwrap();
+                slint::select_bundled_translation(language).unwrap();
+                started(window.window(), wide, 720.0);
+                (0..3).for_each(|_| a_moment(&window));
+                let before = in_the_bar(&window, 720.0);
+                assert!(before.len() >= 4, "{before:?}");
+                window.global::<Theme>().set_paused(true);
+                assert_eq!(in_the_bar(&window, 720.0), before, "paused, {language} at {wide}");
+            }
+        }
+        slint::select_bundled_translation("").unwrap();
+    }
+
+    #[test]
+    fn the_small_bar_is_only_offered_to_those_who_want_it() {
+        init_no_event_loop();
+        let window = main_window("sharing", Motion::Never).unwrap();
+        started(window.window(), 1040.0, 720.0);
+        a_moment(&window);
+        let offered = || targets(&window).iter().any(|(name, _)| name == "Minimize to bar");
+        assert!(!offered());
+        window.global::<Wish>().set_bar(true);
+        a_moment(&window);
+        assert!(offered());
+        let shrunk = Rc::new(RefCell::new(0));
+        let count = shrunk.clone();
+        window.on_shrink(move || *count.borrow_mut() += 1);
+        click_on(&window, "Minimize to bar");
+        assert_eq!(*shrunk.borrow(), 1);
+    }
+
     #[test]
     fn a_soundboard_that_is_off_is_nowhere() {
         init_no_event_loop();
@@ -2475,6 +2893,18 @@ pub mod tests {
             pairs.push(("chosen", t.get_ground(), t.get_text()));
             pairs.push(("green", t.get_green(), t.get_raised()));
             pairs.push(("wrong", t.get_wrong(), t.get_raised()));
+            // On glass, whatever picture is below it.
+            let worst = if dark { 255.0 } else { 0.0 };
+            for glass in [t.get_bar_top(), t.get_bar_low(), t.get_pane_top(), t.get_pane_middle(), t.get_pane_low()] {
+                let part = f32::from(glass.alpha()) / 255.0;
+                let over = |c: u8| (f32::from(c) * part + worst * (1.0 - part)).round() as u8;
+                let under = slint::Color::from_rgb_u8(over(glass.red()), over(glass.green()), over(glass.blue()));
+                pairs.push(("text on glass", t.get_text(), under));
+                pairs.push(("quiet on glass", t.get_quiet(), under));
+            }
+            for warm in [t.get_warm_top(), t.get_warm(), t.get_warm_low()] {
+                pairs.push(("white on warm", t.get_on_rose(), warm));
+            }
             for (name, ink, under) in pairs {
                 let (a, b) = (light(ink).max(light(under)), light(ink).min(light(under)));
                 let ratio = (a + 0.05) / (b + 0.05);
