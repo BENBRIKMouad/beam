@@ -46,7 +46,7 @@ Copy-Item third_party\ffmpeg\LICENSE.txt "$out\LGPL-3.0.txt"
 
 # The text of every licence, once, with the crates it covers.
 $texts = [ordered]@{}
-foreach ($package in $meta.packages | Where-Object { $used.Contains($_.id) -and $_.name -notin 'beam', 'beam-app' } | Sort-Object name) {
+foreach ($package in $meta.packages | Where-Object { $used.Contains($_.id) -and $_.name -notin 'beam', 'beam-app', 'beam-ui' } | Sort-Object name) {
     $name = "$($package.name) $($package.version) ($($package.license))"
     $folder = Split-Path $package.manifest_path
     $files = @(Get-ChildItem $folder -File | Where-Object Name -Match '^(licen[sc]e|copying|notice|unlicense)') +

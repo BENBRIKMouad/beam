@@ -22,9 +22,8 @@ mod tray;
 mod turns;
 mod updates;
 
-slint::include_modules!();
-
 use anyhow::Result;
+use beam_ui::*;
 use clap::Parser;
 use slint::winit_030::winit::{
     dpi::PhysicalSize,

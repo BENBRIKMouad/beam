@@ -555,7 +555,7 @@ pub mod tests {
         let used: std::collections::BTreeSet<String> = quoted(&pages, "@tr(").into_iter().collect();
         assert!(used.len() > 300);
         for (_, language) in LANGUAGES.iter().filter(|l| !l.1.is_empty()) {
-            let text = read(here.join("lang").join(language).join("LC_MESSAGES").join("beam-app.po"));
+            let text = read(here.join("lang").join(language).join("LC_MESSAGES").join("beam-ui.po"));
             // Without the first one, which is about the file.
             let (from, to) = (quoted(&text, "\nmsgid "), quoted(&text, "\nmsgstr "));
             let known: BTreeMap<_, _> = from.iter().zip(&to).skip(1).collect();
