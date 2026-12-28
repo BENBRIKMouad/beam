@@ -8,6 +8,19 @@ Every time you add, change or remove a feature, compare [GUIDE.md](GUIDE.md) wit
    numbers from the code.
 3. Say in your answer what you changed in the guide, or that it is still right.
 
+# Heavy work
+
+- Run one heavy job at a time on a PC, counting all threads and agents: a build, all the tests, the stripes test, or an
+  FFmpeg or VMAF job. The desktop went down twice while five or six FFmpeg and VMAF jobs ran at once.
+- Start a command that takes more than about a minute in the background, and go on with something that is not heavy.
+- Build with `--release` only to measure something or to try the real app. For everything else, use `cargo check` and
+  debug builds: after an edit in the app, a release build takes about twice as long.
+- Do not set `RUSTFLAGS` or a new `CARGO_TARGET_DIR` for a build in between. Cargo then builds all libraries once more and
+  keeps both copies.
+- Do not run `du` or a recursive search over `target`. It holds many small files, and one look can take more than a minute.
+  For the free space, use `df -h .` in Git Bash.
+- When a worktree is finished, delete its `target` folder. One takes around 10 GB.
+
 # Pictures of the app
 
 Take all pictures of the app's screens with one start, instead of one start with `--demo` and `--picture` for each:
