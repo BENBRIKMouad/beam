@@ -10,6 +10,7 @@ description = "beam, with a window"
 [dependencies]
 anyhow = "1"
 beam = { path = ".." }
+beam-ui = { path = "ui" }
 clap = { version = "4", features = ["derive"] }
 png = "0.18"
 # Slint brings it along anyway. The room is drawn with it, see scene.rs.
@@ -44,6 +45,3 @@ windows-sys = { version = "0.61", features = [
 [dev-dependencies]
 # Presses keys and reads names in the tests, without a window.
 i-slint-backend-testing = "=1.19.1"
-
-[build-dependencies]
-slint-build = "1.19"

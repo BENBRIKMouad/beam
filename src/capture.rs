@@ -363,7 +363,6 @@ mod tests {
     fn only_the_same_monitor_comes_back() {
         let all = monitors();
         for monitor in &all {
-            println!("{}: {}", monitor.name, String::from_utf16_lossy(&monitor.screen));
             assert_eq!(monitor.again().map(|m| m.id()), Some(monitor.id()));
             assert!(monitor.replaced().again().is_none());
             assert!(Target { screen: Vec::new(), ..monitor.clone() }.again().is_none());
@@ -371,8 +370,5 @@ mod tests {
             assert!(Target::window(monitor.name.clone(), monitor.handle).again().is_none());
             assert_eq!(all.iter().filter(|m| m.screen == monitor.screen).count(), 1);
         }
-        let begun = Instant::now();
-        (0..100).for_each(|_| _ = monitors());
-        println!("looking for monitors takes {:?}", begun.elapsed() / 100);
     }
 }

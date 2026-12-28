@@ -144,7 +144,6 @@ mod tests {
                 while door.try_recv_from(&mut heard).is_ok() {}
             }
         }
-        host.close().await;
     }
 
     #[tokio::test]
@@ -190,7 +189,6 @@ mod tests {
         let keeping = keep_asking(Net::Private([near].into()), way(Hello::Everyone).into(), AGAIN, Vec::new);
         _ = tokio::time::timeout(Duration::from_millis(50), keeping).await;
         assert_eq!(*told.lock().unwrap(), [Pcs::All]);
-        endpoint.close().await;
     }
 
     #[tokio::test]
@@ -219,10 +217,14 @@ mod tests {
         let mut heard = [0; 2000];
         let come = tokio::time::timeout(Duration::from_secs(1), door.recv_from(&mut heard));
         come.await.expect("the packets went on").unwrap();
-        tokio::time::sleep(Duration::from_millis(2500)).await;
-        assert!(asked.load(Relaxed) > 2 && !keeping.is_finished());
+        let again = async {
+            while asked.load(Relaxed) == 2 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(9), again).await.expect("it asks again after the late answer");
+        assert!(!keeping.is_finished());
         keeping.abort();
-        endpoint.close().await;
     }
 
     #[tokio::test]
@@ -256,6 +258,5 @@ mod tests {
             });
             assert_eq!(heard.collect::<Vec<_>>(), expected);
         }
-        endpoint.close().await;
     }
 }

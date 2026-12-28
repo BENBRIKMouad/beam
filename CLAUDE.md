@@ -8,6 +8,29 @@ Every time you add, change or remove a feature, compare [GUIDE.md](GUIDE.md) wit
    numbers from the code.
 3. Say in your answer what you changed in the guide, or that it is still right.
 
+# Heavy work
+
+- Run one heavy job at a time on a PC, counting all threads and agents: a build, all the tests, the stripes test, or an
+  FFmpeg or VMAF job. The desktop went down twice while five or six FFmpeg and VMAF jobs ran at once.
+- Start a command that takes more than about a minute in the background, and go on with something that is not heavy.
+- Build with `--release` only to measure something or to try the real app. For everything else, use `cargo check` and
+  debug builds: after an edit in the app, a release build takes about twice as long.
+- Do not set `RUSTFLAGS` or a new `CARGO_TARGET_DIR` for a build in between. Cargo then builds all libraries once more and
+  keeps both copies.
+- Do not run `du` or a recursive search over `target`. It holds many small files, and one look can take more than a minute.
+  For the free space, use `df -h .` in Git Bash.
+- When a worktree is finished, delete its `target` folder. One takes around 10 GB.
+
+# Pictures of the app
+
+Take all pictures of the app's screens with one start, instead of one start with `--demo` and `--picture` for each:
+
+    target/release/beam-app.exe --language en,de --pictures <folder> home sharing     # these two, in two languages
+    target/release/beam-app.exe --light --pictures <folder> all                       # every screen
+    app/pictures.sh <folder>                                                          # every screen, dark, light, 1x and 2x
+
+`SLINT_SCALE_FACTOR=2` in front makes them twice as large. `--demo list` prints the names of the screens.
+
 # The stripes test
 
 "The stripes test" is `beam bench`: moving bands of text-like detail, where each picture has its own number burned in. It
@@ -15,8 +38,11 @@ counts lost, late and wrong pictures. Run it after every change to capture, enco
 viewer, and whenever the user asks for a thorough test. It adds to a try in the real app and does not replace it: it
 skips the app's windows and buttons, and only `--capture` captures the screen.
 
-Compare the new version with the one before the change. Build both with `cargo build --release`, each with its own
-`CARGO_TARGET_DIR`, then do all three parts.
+Compare the new version with the one before the change. Build the new one with `cargo build --release`, in the build folder
+you use anyway. `.\old-version.ps1 (git merge-base main HEAD)` builds the old one, from where your branch left `main`, and
+says where its `beam.exe` is. `main` itself may have other changes by now. If your change is on `main` already, name the
+commit before it instead. The script takes a commit, a branch or a tag, and builds each commit only once. Do not make a
+`CARGO_TARGET_DIR` for a comparison: it builds all libraries again. Then do all three parts.
 
 To only try a change in the real app, build with `cargo quick -p beam-app` instead of `cargo build --release`. From the second
 build on it takes about 17 seconds instead of 80. Its program can be slower, so never measure, compare or release with it.
@@ -69,3 +95,8 @@ file and its two commands copied into it.
 
 A start can go wrong without any picture being lost: beam slows down before the first one. So also look at the size and
 the rate in the first second, and at how many keyframes there are. A good start has 3.
+
+# A new worktree
+
+Make one with `new-worktree.ps1 <branch> [<start>]`, not with `git worktree add` alone. It also brings FFmpeg, GStreamer and
+the finished libraries from the main folder, so the first build only builds beam. Add `-Release` if you need release builds.

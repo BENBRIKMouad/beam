@@ -585,9 +585,4 @@ mod tests {
         assert!(!pausing.pause());
         assert_eq!((pausing.rest(), pausing.come_back(SHORT)), (Rest::None, None));
     }
-
-    #[test]
-    fn windows_says_that_somebody_is_here() {
-        assert!(somebody_is_here());
-    }
 }

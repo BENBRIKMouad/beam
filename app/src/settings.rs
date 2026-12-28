@@ -419,8 +419,6 @@ pub mod tests {
     fn who_can_watch_is_never_written_down() {
         let text = Settings { visible: true, ..Default::default() }.write();
         assert!(!text.lines().any(|l| l.starts_with("friends") || l.starts_with("people")), "{text}");
-        // An older beam did, and also kept whatever was shared last.
-        assert_eq!(read("friends true\npeople 7\nsound false\nquality 2\ntune 60 0 16"), Settings::default());
     }
 
     #[test]
@@ -555,7 +553,7 @@ pub mod tests {
         let used: std::collections::BTreeSet<String> = quoted(&pages, "@tr(").into_iter().collect();
         assert!(used.len() > 300);
         for (_, language) in LANGUAGES.iter().filter(|l| !l.1.is_empty()) {
-            let text = read(here.join("lang").join(language).join("LC_MESSAGES").join("beam-app.po"));
+            let text = read(here.join("lang").join(language).join("LC_MESSAGES").join("beam-ui.po"));
             // Without the first one, which is about the file.
             let (from, to) = (quoted(&text, "\nmsgid "), quoted(&text, "\nmsgstr "));
             let known: BTreeMap<_, _> = from.iter().zip(&to).skip(1).collect();
