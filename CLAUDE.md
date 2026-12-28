@@ -13,8 +13,10 @@ Every time you add, change or remove a feature, compare [GUIDE.md](GUIDE.md) wit
 - Run one heavy job at a time on a PC, counting all threads and agents: a build, all the tests, the stripes test, or an
   FFmpeg or VMAF job. The desktop went down twice while five or six FFmpeg and VMAF jobs ran at once.
 - Start a command that takes more than about a minute in the background, and go on with something that is not heavy.
-- Build with `--release` only to measure something or to try the real app. For everything else, use `cargo check` and
-  debug builds: after an edit in the app, a release build takes about twice as long.
+- To try a change in the real app, build with `cargo quick -p beam-app`. From the second build on it takes about 6 seconds
+  after an edit in the app or the engine, and 20 after one in a window. `cargo build --release` takes 11, 25 and 70.
+- Never measure, compare or release with a quick build, because it can be slower. It lies in the same place as a normal one,
+  so run `cargo build --release` first. For everything else, use `cargo check` and debug builds.
 - Do not set `RUSTFLAGS` or a new `CARGO_TARGET_DIR` for a build in between. Cargo then builds all libraries once more and
   keeps both copies.
 - Do not run `du` or a recursive search over `target`. It holds many small files, and one look can take more than a minute.
@@ -43,9 +45,6 @@ you use anyway. `.\old-version.ps1 (git merge-base main HEAD)` builds the old on
 says where its `beam.exe` is. `main` itself may have other changes by now. If your change is on `main` already, name the
 commit before it instead. The script takes a commit, a branch or a tag, and builds each commit only once. Do not make a
 `CARGO_TARGET_DIR` for a comparison: it builds all libraries again. Then do all three parts.
-
-To only try a change in the real app, build with `cargo quick -p beam-app` instead of `cargo build --release`. From the second
-build on it takes about 17 seconds instead of 80. Its program can be slower, so never measure, compare or release with it.
 
 ## 1. On the desktop
 
