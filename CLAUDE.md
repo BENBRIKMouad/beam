@@ -18,6 +18,9 @@ skips the app's windows and buttons, and only `--capture` captures the screen.
 Compare the new version with the one before the change. Build both with `cargo build --release`, each with its own
 `CARGO_TARGET_DIR`, then do all three parts.
 
+To only try a change in the real app, build with `cargo quick -p beam-app` instead of `cargo build --release`. From the second
+build on it takes about 17 seconds instead of 80. Its program can be slower, so never measure, compare or release with it.
+
 ## 1. On the desktop
 
 Run each version over `clean`, `lossy`, `wifi`, `squeeze` and `outage`:
