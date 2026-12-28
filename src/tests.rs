@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
-use windows::Win32::Graphics::Gdi::CreateSolidBrush;
+use windows::Win32::Graphics::Gdi::{CreateSolidBrush, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Interface, w};
 
@@ -338,6 +338,12 @@ impl Green {
             RegisterClassW(&class);
             let mut at = POINT::default();
             GetCursorPos(&mut at).unwrap();
+            // All of it stays on the screen, also once it grows, because Windows does not paint what lies beyond the edge.
+            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mut info).unwrap();
+            let screen = info.rcMonitor;
+            at.x = at.x.clamp(screen.left + 200, screen.right - 300);
+            at.y = at.y.clamp(screen.top + 150, screen.bottom - 150);
             let (style, title) = (WS_EX_TOPMOST | WS_EX_NOACTIVATE, w!("beam capture test"));
             let hwnd = CreateWindowExW(
                 style,
