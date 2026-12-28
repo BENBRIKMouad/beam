@@ -25,8 +25,11 @@ counts lost, late and wrong pictures. Run it after every change to capture, enco
 viewer, and whenever the user asks for a thorough test. It adds to a try in the real app and does not replace it: it
 skips the app's windows and buttons, and only `--capture` captures the screen.
 
-Compare the new version with the one before the change. Build both with `cargo build --release`, each with its own
-`CARGO_TARGET_DIR`, then do all three parts.
+Compare the new version with the one before the change. Build the new one with `cargo build --release`, in the build folder
+you use anyway. `.\old-version.ps1 (git merge-base main HEAD)` builds the old one, from where your branch left `main`, and
+says where its `beam.exe` is. `main` itself may have other changes by now. If your change is on `main` already, name the
+commit before it instead. The script takes a commit, a branch or a tag, and builds each commit only once. Do not make a
+`CARGO_TARGET_DIR` for a comparison: it builds all libraries again. Then do all three parts.
 
 ## 1. On the desktop
 
