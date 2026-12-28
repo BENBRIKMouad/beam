@@ -394,7 +394,9 @@ fn a_window_is_captured_with_the_cursor_until_it_closes() {
             GetWindowRect(window.0, &mut frame).unwrap();
         }
         let (x, y) = (cursor.ptScreenPos.x - frame.left, cursor.ptScreenPos.y - frame.top);
-        pointer_expected |= cursor.flags == CURSOR_SHOWING && (50..350).contains(&x) && (50..250).contains(&y);
+        // Nor is it in the picture while another window, such as the small one of beam, lies between the two.
+        let on_top = unsafe { WindowFromPoint(cursor.ptScreenPos) } == window.0;
+        pointer_expected |= on_top && cursor.flags == CURSOR_SHOWING && (50..350).contains(&x) && (50..250).contains(&y);
         let mut marks = (0..400 * 300).filter(|i| pixels[*i as usize] != [0, 255, 0, 255]).peekable();
         pointer_seen |= marks.peek().is_some() && marks.all(|i| (i % 400 - x).abs() < 50 && (i / 400 - y).abs() < 50);
         if pointer_seen {
@@ -403,7 +405,6 @@ fn a_window_is_captured_with_the_cursor_until_it_closes() {
     }
     assert!(pictures > 0, "nothing was captured");
     assert!(pointer_seen || !pointer_expected, "the mouse pointer is missing");
-    println!("mouse pointer: expected {pointer_expected}, seen {pointer_seen}");
 
     // A new size arrives even if nothing moves afterwards.
     unsafe { SetWindowPos(window.0, None, 0, 0, 500, 200, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE).unwrap() };
