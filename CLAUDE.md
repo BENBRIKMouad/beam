@@ -1,3 +1,12 @@
+# Waiting
+
+- Start a command that takes more than about a minute in the background, and go on with something that does not need its
+  result. You get a message when it ends, so never `sleep` or poll for your own background jobs.
+- Wait with a loop only for what sends no message, such as another PC. Look every few seconds and stop as soon as it is
+  there, instead of one long `sleep`.
+- Do not run `du` or a recursive search over `target`. It holds tens of GB in many small files, and one look takes more
+  than a minute. For the free space, use `df -h .`.
+
 # Keep the guide true
 
 Every time you add, change or remove a feature, compare [GUIDE.md](GUIDE.md) with it in the same change:
