@@ -12,7 +12,7 @@ use beam::speed::Outcome;
 use beam::tailscale::Person;
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, Image, LogicalPosition, Model, ModelRc, SharedPixelBuffer, SharedString, VecModel, Window};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -1297,12 +1297,43 @@ pub fn run(language: &str, screen: &str, dark: bool, motion: Motion, picture: Op
     // Slint knows of the languages once there is a window.
     let _first = MainWindow::new()?;
     slint::select_bundled_translation(language)?;
+    let taken = show(screen, dark, motion, picture.is_some())?;
+    taken.zip(picture).map_or(Ok(()), |(taken, path)| save(&taken, &path))
+}
+
+/// Writes pictures of several screens into a folder, or of all. That takes a tenth of the time of one start for each.
+pub fn pictures(languages: &[String], screens: &[String], dark: bool, folder: &Path) -> Result<()> {
+    let all = screens.is_empty() || screens == ["all"];
+    let screens = if all { SCREENS.to_vec() } else { screens.iter().map(|s| &s[..]).collect() };
+    if let Some(wrong) = screens.iter().find(|s| !SCREENS.contains(s)) {
+        bail!("no such screen: {wrong}, see --demo list");
+    }
+    std::fs::create_dir_all(folder)?;
+    let _first = MainWindow::new()?;
+    let mut files = Vec::new();
+    for language in languages {
+        slint::select_bundled_translation(language)?;
+        for screen in &screens {
+            let name = [*screen, &language[..], if dark { "" } else { "light" }];
+            let name = name.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-");
+            let path = folder.join(name + ".png");
+            let taken = show(screen, dark, Motion::Always, true)?.context("no picture")?;
+            // Packing one takes as long as the next picture.
+            files.push(std::thread::spawn(move || save(&taken, &path)));
+        }
+    }
+    files.into_iter().try_for_each(|file| file.join().expect("saving a picture"))
+}
+
+type Picture = SharedPixelBuffer<slint::Rgba8Pixel>;
+
+fn show(screen: &str, dark: bool, motion: Motion, picture: bool) -> Result<Option<Picture>> {
     // Each window has a theme of its own.
     macro_rules! show {
         ($window:expr, $calm:expr) => {{
             let window = $window;
             // Pictures show how things look once they have come to rest.
-            if picture.is_none() {
+            if !picture {
                 motion.allow(&window, &Rc::new(Some(!dark).into()), $calm);
             }
             window.global::<Theme>().set_dark(dark);
@@ -1332,47 +1363,63 @@ pub fn run(language: &str, screen: &str, dark: bool, motion: Motion, picture: Op
         s if s.starts_with("controls") => show!(controls_window(s)?, |_| false),
         s if s.starts_with("watching") => {
             let window = watch_window(s)?;
-            window.set_hides(picture.is_none() && s == "watching");
+            window.set_hides(!picture && s == "watching");
             show!(window, |_| false)
         }
         s => show!(main_window(s, motion)?, |w| w.get_page() == Page::Sharing),
     }
 }
 
-fn finish(screen: &str, window: &(impl ComponentHandle + 'static), picture: Option<PathBuf>) -> Result<()> {
-    let Some(path) = picture else { return Ok(window.run()?) };
+fn finish(screen: &str, window: &(impl ComponentHandle + 'static), picture: bool) -> Result<Option<Picture>> {
+    if !picture {
+        window.run()?;
+        return Ok(None);
+    }
     window.show()?;
     let screen = screen.to_owned();
     let result = std::rc::Rc::new(std::cell::RefCell::new(None));
     let done = result.clone();
     let weak = window.as_weak();
-    // What only shows up while somebody uses it.
-    let weak_too = window.as_weak();
-    slint::Timer::single_shot(Duration::from_millis(100), move || {
-        let Some(window) = weak_too.upgrade() else { return };
-        let send = |event| _ = window.window().dispatch_event_with_result(event);
-        match &screen[..] {
-            "watching-names" => send(WindowEvent::PointerMoved { position: LogicalPosition::new(988.0, 406.0) }),
-            "home-keys" | "picker-keys" => {
-                let times = if screen == "home-keys" { 2 } else { 8 };
-                for _ in 0..times {
-                    send(WindowEvent::KeyPressed { text: Key::Tab.into() });
-                    send(WindowEvent::KeyReleased { text: Key::Tab.into() });
-                }
-            }
-            _ => {}
+    // Nothing moves in a picture, so it is taken as soon as the window is at rest. Some things turn for ever, and
+    // for those half a second is enough.
+    let (timer, mut turns, mut used) = (slint::Timer::default(), 0, false);
+    timer.start(slint::TimerMode::Repeated, Duration::from_millis(10), move || {
+        let Some(window) = weak.upgrade() else { return };
+        let window = window.window();
+        turns += 1;
+        if turns % 2 != 0 || (window.has_active_animations() && turns < 50) {
+            return;
         }
-    });
-    slint::Timer::single_shot(Duration::from_millis(500), move || {
-        *done.borrow_mut() = Some(weak.upgrade().context("no window").and_then(|w| save(w.window(), &path)));
+        // What only shows up while somebody uses it.
+        if !std::mem::replace(&mut used, true) && use_it(window, &screen) {
+            return;
+        }
+        *done.borrow_mut() = Some(window.take_snapshot());
         _ = slint::quit_event_loop();
     });
-    slint::run_event_loop()?;
-    result.take().context("no picture")?
+    slint::run_event_loop_until_quit()?;
+    window.hide()?;
+    Ok(Some(result.take().context("no picture")??))
 }
 
-fn save(window: &Window, path: &std::path::Path) -> Result<()> {
-    let picture = window.take_snapshot()?;
+/// Moves the mouse or presses keys, on those screens that are about that.
+fn use_it(window: &Window, screen: &str) -> bool {
+    let send = |event| _ = window.dispatch_event_with_result(event);
+    match screen {
+        "watching-names" => send(WindowEvent::PointerMoved { position: LogicalPosition::new(988.0, 406.0) }),
+        "home-keys" | "picker-keys" => {
+            let times = if screen == "home-keys" { 2 } else { 8 };
+            for _ in 0..times {
+                send(WindowEvent::KeyPressed { text: Key::Tab.into() });
+                send(WindowEvent::KeyReleased { text: Key::Tab.into() });
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn save(picture: &Picture, path: &Path) -> Result<()> {
     let mut encoder = png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(path)?), picture.width(), picture.height());
     encoder.set_color(png::ColorType::Rgba);
     encoder.write_header()?.write_image_data(picture.as_bytes())?;

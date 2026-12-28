@@ -49,6 +49,10 @@ struct Args {
     /// Writes a picture of it and ends, without showing anything
     #[arg(long, hide = true)]
     picture: Option<std::path::PathBuf>,
+    /// Writes pictures of many screens into this folder with one start: those named after it, or all.
+    /// --language takes several here, such as en,de
+    #[arg(long, hide = true, num_args = 1.., value_names = ["FOLDER", "SCREEN"], conflicts_with_all = ["demo", "picture"])]
+    pictures: Option<Vec<String>>,
     /// Keeps the window out of sight, for checks by other programs
     #[arg(long, hide = true)]
     aside: bool,
@@ -82,12 +86,18 @@ pub fn quiet_window() {
 fn main() {
     beam::begin();
     let args = Args::parse();
+    let pictures = args.picture.is_some() || args.pictures.is_some();
     let result = catch_unwind(|| start(args));
     let why = match result {
         Ok(Ok(())) => return,
         Ok(Err(error)) => format!("{error:#}"),
         Err(_) => "beam made a mistake.".into(),
     };
+    // A script takes the pictures, and it would wait for ever until somebody closes the message.
+    if pictures {
+        eprintln!("{why}");
+        std::process::exit(1);
+    }
     // Whatever was shared ends with this program.
     native::complain(&format!("beam had to stop. If you were sharing, nobody sees anything any more.\n\n{why}"));
     std::process::exit(1);
@@ -102,11 +112,11 @@ fn start(args: Args) -> Result<()> {
         updates::swap(before);
         return Ok(());
     }
-    let real = args.demo.is_none() && !args.frames;
+    let real = args.demo.is_none() && args.pictures.is_none() && !args.frames;
     if real && !native::is_first(live::come_forward) {
         return Ok(());
     }
-    let aside = args.aside || args.picture.is_some();
+    let aside = args.aside || args.picture.is_some() || args.pictures.is_some();
     slint::BackendSelector::new()
         .with_winit_window_attributes_hook(move |attributes| {
             let attributes = if aside {
@@ -124,6 +134,10 @@ fn start(args: Args) -> Result<()> {
         .select()?;
     if args.frames {
         return demo::frames();
+    }
+    if let Some([folder, screens @ ..]) = args.pictures.as_deref() {
+        let languages: Vec<String> = args.language.split(',').map(|l| if l == "en" { "" } else { l }.into()).collect();
+        return demo::pictures(&languages, screens, !args.light, folder.as_ref());
     }
     match args.demo {
         Some(screen) => {
