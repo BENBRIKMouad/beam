@@ -8,6 +8,16 @@ Every time you add, change or remove a feature, compare [GUIDE.md](GUIDE.md) wit
    numbers from the code.
 3. Say in your answer what you changed in the guide, or that it is still right.
 
+# Pictures of the app
+
+Take all pictures of the app's screens with one start, instead of one start with `--demo` and `--picture` for each:
+
+    target/release/beam-app.exe --language en,de --pictures <folder> home sharing     # these two, in two languages
+    target/release/beam-app.exe --light --pictures <folder> all                       # every screen
+    app/pictures.sh <folder>                                                          # every screen, dark, light, 1x and 2x
+
+`SLINT_SCALE_FACTOR=2` in front makes them twice as large. `--demo list` prints the names of the screens.
+
 # The stripes test
 
 "The stripes test" is `beam bench`: moving bands of text-like detail, where each picture has its own number burned in. It
