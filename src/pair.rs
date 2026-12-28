@@ -224,12 +224,12 @@ mod tests {
         let secrets = Arc::new(Secrets::derive(CODE));
         let (first, second) = (open(&net, &secrets).await.unwrap(), visitor(&net).await.unwrap());
         let host = EndpointAddr::new(first.id()).with_ip_addr(first.bound_sockets()[0]);
-        // A stranger who does not have the code changes nothing.
-        let stranger = second.connect(host.clone(), ALPN).await;
         let waiting = tokio::spawn({
             let (net, first, secrets) = (net.clone(), first.clone(), secrets.clone());
             async move { wait(&net, &first, secrets).await.unwrap() }
         });
+        // Neither a stranger who says nothing nor one with the wrong code changes anything.
+        let stranger = second.connect(host.clone(), ALPN).await.unwrap();
         let wrong = second.connect(host.clone(), ALPN).await.unwrap();
         assert!(join(&net, wrong, &Secrets::derive("abacus-abdomen-zoom-yam-yam"), &silent()).await.is_err());
         drop(stranger);

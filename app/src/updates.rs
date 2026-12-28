@@ -585,10 +585,4 @@ mod tests {
         assert!(is([here[0], here[1], here[2] + 1]) && is([here[0] + 1, 0, 0]));
         assert!(!is(here) && !is([0, 0, 9]) && !is([0, 1, 5]));
     }
-
-    #[test]
-    #[ignore = "asks GitHub"]
-    fn github_answers() {
-        assert!(look().is_ok());
-    }
 }

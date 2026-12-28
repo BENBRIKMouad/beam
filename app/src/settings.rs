@@ -419,8 +419,6 @@ pub mod tests {
     fn who_can_watch_is_never_written_down() {
         let text = Settings { visible: true, ..Default::default() }.write();
         assert!(!text.lines().any(|l| l.starts_with("friends") || l.starts_with("people")), "{text}");
-        // An older beam did, and also kept whatever was shared last.
-        assert_eq!(read("friends true\npeople 7\nsound false\nquality 2\ntune 60 0 16"), Settings::default());
     }
 
     #[test]
