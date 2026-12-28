@@ -1815,9 +1815,24 @@ mod tests {
             Self { shared, heard, viewer, _frames: frames }
         }
 
-        /// What came about sounds since the last time.
-        async fn news(&self) -> Vec<String> {
-            tokio::time::sleep(Duration::from_millis(250)).await;
+        /// Waits until exactly this has come about sounds since the last time.
+        async fn hears(&self, expected: &[&str]) {
+            let mut news = Vec::new();
+            let all = async {
+                while news.len() < expected.len() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    news.extend(self.news());
+                }
+            };
+            _ = timeout(Duration::from_secs(9), all).await;
+            if expected.is_empty() {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                news.extend(self.news());
+            }
+            assert_eq!(news, expected);
+        }
+
+        fn news(&self) -> Vec<String> {
             let words = |event| match event {
                 Event::Buttons(b) => {
                     let all = b.all.iter().map(|b| format!("{}{}", b.label.name, if b.waits { "?" } else { "" }));
@@ -1850,44 +1865,50 @@ mod tests {
         let theirs = Friend { first: !friend.first, ..friend.clone() };
         let anna = Listener::new(&rig, Some(&theirs)).await;
         let (ben, ()) = tokio::join!(Listener::new(&rig, None), rig.answer(true));
-        assert_eq!(anna.news().await, [r#"1111 ["Long", "Short"]"#]);
+        anna.hears(&[r#"1111 ["Long", "Short"]"#]).await;
         // Ben has the code and nothing else.
-        assert_eq!(ben.news().await, ["1100 []"]);
+        ben.hears(&["1100 []"]).await;
         ben.shared.play(1);
-        assert!(ben.news().await.is_empty());
+        ben.hears(&[]).await;
 
         anna.shared.play(1);
-        assert_eq!(
-            (anna.news().await, ben.news().await),
-            (vec!["Long by You".into()], vec!["Long by Friend(\"anna\")".to_string()])
-        );
+        anna.hears(&["Long by You"]).await;
+        ben.hears(&["Long by Friend(\"anna\")"]).await;
         assert_eq!(rig.room.soundboard().now.unwrap().viewer, Some(anna.viewer));
         // Nothing else plays meanwhile, and Ben cannot end it.
         rig.room.play(None, 2);
         ben.shared.play(1);
-        assert!(ben.news().await.is_empty());
+        ben.hears(&[]).await;
         rig.room.let_play(Some(anna.viewer), false);
-        assert_eq!(anna.news().await, ["1100 []", "hushed"]);
-        assert_eq!(ben.news().await, ["hushed"]);
+        anna.hears(&["1100 []", "hushed"]).await;
+        ben.hears(&["hushed"]).await;
         assert!(rig.room.soundboard().now.is_none());
 
         // Only one of them hears the next one. It ends by itself.
         rig.room.let_hear(Some(anna.viewer), false);
         rig.room.play(None, 2);
-        assert_eq!((anna.news().await, ben.news().await), (vec!["1000 []".to_string()], vec!["Short by Host".to_string()]));
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        assert!(rig.room.soundboard().now.is_none() && !rig.room.soundboard().wait.is_zero());
+        anna.hears(&["1000 []"]).await;
+        ben.hears(&["Short by Host"]).await;
+        let over = async {
+            while rig.room.soundboard().now.is_some() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        timeout(Duration::from_secs(9), over).await.expect("it never ends");
+        assert!(!rig.room.soundboard().wait.is_zero());
+        anna.hears(&[]).await;
 
         // Off is off, at once.
         rig.room.let_play(Some(ben.viewer), true);
-        assert_eq!(ben.news().await, [r#"1110 ["Long", "Short"]"#]);
+        ben.hears(&[r#"1110 ["Long", "Short"]"#]).await;
         ben.shared.play(1);
-        assert_eq!(ben.news().await, ["Long by You"]);
+        ben.hears(&["Long by You"]).await;
         rig.room.sounds(Sounds { on: false, ..some_sounds() });
-        assert_eq!(ben.news().await, ["0000 []", "hushed"]);
+        ben.hears(&["0000 []", "hushed"]).await;
         ben.shared.play(1);
         rig.room.play(None, 1);
-        assert!(ben.news().await.is_empty() && rig.room.soundboard().now.is_none());
+        ben.hears(&[]).await;
+        assert!(rig.room.soundboard().now.is_none());
         // Whoever shares is told each time.
         let told = events.try_iter().filter(|e| matches!(e, Event::Played(_) | Event::Hushed)).count();
         assert_eq!(told, 6);
@@ -1898,18 +1919,18 @@ mod tests {
         let rig = Rig::new(1).await;
         rig.room.sounds(some_sounds());
         let ben = Listener::new(&rig, None).await;
-        ben.news().await;
+        ben.hears(&["1100 []"]).await;
         rig.room.play(None, 1);
-        assert_eq!(ben.news().await, ["Long by Host"]);
+        ben.hears(&["Long by Host"]).await;
         rig.room.pausing.pause();
-        assert_eq!(ben.news().await, ["hushed"]);
+        ben.hears(&["hushed"]).await;
         rig.room.let_play(None, true);
-        ben.news().await;
+        ben.hears(&[r#"1110 ["Long", "Short"]"#]).await;
         ben.shared.play(2);
-        assert!(ben.news().await.is_empty());
+        ben.hears(&[]).await;
         rig.room.pausing.pause();
         ben.shared.play(2);
-        assert_eq!(ben.news().await, ["Short by You"]);
+        ben.hears(&["Short by You"]).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1927,13 +1948,14 @@ mod tests {
         let ben = Listener::new(&rig, None).await;
         rig.room.let_play(Some(ben.viewer), true);
         ben.shared.bring(&label, &clip);
-        ben.news().await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        ben.news();
         assert!(events.try_recv().is_err());
 
         // Whoever is recognised as a friend later in the share is one from the next time they come.
         rig.room.members.lock().unwrap()[0].friend = Some(("ben".into(), "tag of ben".into()));
         rig.room.let_play(None, true);
-        assert_eq!(ben.news().await, [r#"1111 ["Long", "Short"]"#]);
+        ben.hears(&[r#"1111 ["Long", "Short"]"#]).await;
         ben.shared.bring(&label, &clip);
         let gift = events.recv_timeout(Duration::from_secs(20)).unwrap();
         assert_eq!((gift.tag.as_str(), &gift.label, gift.clip.length()), ("tag of ben", &label, clip.length()));
@@ -1943,15 +1965,15 @@ mod tests {
             Sounds { gifts: vec![crate::jukebox::Gift { id: 9, friend, label, clip, allowed }], ..some_sounds() }
         };
         rig.room.sounds(with(false));
-        assert_eq!(ben.news().await, [r#"1111 ["Door bell?", "Long", "Short"]"#]);
+        ben.hears(&[r#"1111 ["Door bell?", "Long", "Short"]"#]).await;
         ben.shared.play(9);
-        assert!(ben.news().await.is_empty());
+        ben.hears(&[]).await;
         rig.room.sounds(with(true));
-        assert_eq!(ben.news().await, [r#"1111 ["Door bell", "Long", "Short"]"#]);
+        ben.hears(&[r#"1111 ["Door bell", "Long", "Short"]"#]).await;
         ben.shared.play(9);
-        assert_eq!(ben.news().await, ["Door bell by You"]);
+        ben.hears(&["Door bell by You"]).await;
         rig.room.sounds(some_sounds());
-        assert_eq!(ben.news().await, [r#"1111 ["Long", "Short"]"#, "hushed"]);
+        ben.hears(&[r#"1111 ["Long", "Short"]"#, "hushed"]).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -2812,7 +2834,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(500)).await;
         // With friends of their own or without.
         let (alone, paired) = (rig.door(CODE, false).await, with_code(&rig, &[&friend("cleo")]).await);
-        let patience = Duration::from_secs(5);
+        let patience = Duration::from_secs(2);
         let (alone, paired) = tokio::join!(alone.persist(patience), paired.persist(patience));
         for busy in [alone, paired] {
             assert_eq!(busy.err().unwrap().downcast_ref(), Some(&Bye::Busy));

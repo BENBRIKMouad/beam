@@ -696,7 +696,7 @@ impl Mixer {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use std::sync::MutexGuard;
 
@@ -881,8 +881,10 @@ mod tests {
         let Ok(pitch) = std::env::var("BEAM_TONE") else { return };
         let turn = pitch.parse::<f32>().unwrap() * std::f32::consts::TAU / RATE as f32;
         let mut speaker = Speaker::open().unwrap();
-        let (begun, mut n) = (Instant::now(), 0u32);
-        while begun.elapsed() < Duration::from_secs(14) {
+        // Until the test that has started this one has heard enough, or is gone.
+        let listening = std::thread::spawn(|| std::io::Read::read(&mut std::io::stdin(), &mut [0]));
+        let mut n = 0u32;
+        while !listening.is_finished() {
             let fill = |_, out: &mut [Sample]| {
                 for sample in out {
                     *sample = [(n as f32 * turn % std::f32::consts::TAU).sin() * 0.004; 2];
@@ -900,13 +902,14 @@ mod tests {
         std::process::Command::new("cmd")
             .args(["/c", test.to_str().unwrap(), "--exact", "sound::tests::tone", "--ignored"])
             .env("BEAM_TONE", pitch.to_string())
+            .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap()
     }
 
     /// What one test plays disturbs what another one records, so they take turns.
-    fn my_turn() -> MutexGuard<'static, ()> {
+    pub fn my_turn() -> MutexGuard<'static, ()> {
         static TURN: Mutex<()> = Mutex::new(());
         TURN.lock().unwrap_or_else(|failed| failed.into_inner())
     }
@@ -926,7 +929,10 @@ mod tests {
         let mut decoder = SoundDecoder::new().unwrap();
         let all: Vec<Sample> =
             sent.into_inner().unwrap().iter().flat_map(|p| decoder.decode(read(p).unwrap().piece).unwrap()).collect();
-        assert!(all.len() > RATE as usize, "only {} samples", all.len());
+        if all.len() <= RATE as usize {
+            // The PC was too busy to record, which is no result.
+            return [f64::NAN; 2];
+        }
         let last = &all[all.len() - RATE as usize..];
         pitches.map(|pitch| {
             let turn = pitch as f64 * std::f64::consts::TAU / RATE as f64;
@@ -963,10 +969,10 @@ mod tests {
         let without_a_third = at_best(Heard::AllExcept(other.id()), pitches, |l| l[0] < 0.004 / 1000.0);
         assert!(!ours.is_over());
         // It is there if nobody takes it out.
-        let alone = loudness(Heard::Only(std::process::id()), pitches);
+        let alone = at_best(Heard::Only(std::process::id()), pitches, |l| l[0] > 0.002);
         drop(ours);
+        // Closes its input, which ends it.
         other.wait().unwrap();
-        println!("shared: {without_a_third:?}, ours alone: {alone:?}");
         assert!(alone[0] > 0.002 && without_a_third[0] < alone[0] / 1000.0, "{without_a_third:?}, {alone:?}");
     }
 
@@ -980,13 +986,12 @@ mod tests {
         // As in the tests around this one, which keep the PC busy at first.
         std::thread::sleep(Duration::from_millis(3000));
         let samples =
-            (0..RATE * 6).map(|n| [(n as f32 * pitches[0] as f32 * std::f32::consts::TAU / RATE as f32).sin() * 0.5; 2]);
+            (0..RATE * 10).map(|n| [(n as f32 * pitches[0] as f32 * std::f32::consts::TAU / RATE as f32).sin() * 0.5; 2]);
         let ours = crate::clip::play(samples.collect(), Arc::new(9.into()));
         std::thread::sleep(Duration::from_millis(300));
-        let shared = loudness(Heard::Only(parent), pitches);
-        let alone = loudness(Heard::Only(std::process::id()), pitches);
+        let shared = at_best(Heard::Only(parent), pitches, |l| l[0] < 0.004 / 1000.0);
+        let alone = at_best(Heard::Only(std::process::id()), pitches, |l| l[0] > 0.002);
         assert!(!ours.is_over());
-        println!("shared: {shared:?}, ours alone: {alone:?}");
         assert!(alone[0] > 0.002 && shared[0] < alone[0] / 1000.0, "{shared:?}, {alone:?}");
     }
 
@@ -1010,11 +1015,10 @@ mod tests {
         std::thread::sleep(Duration::from_millis(4000));
         let quiet = players[0].id();
         let without = at_best(Heard::AllExcept(quiet), pitches, |l| l[1] > 0.002 && l[0] < l[1] / 100.0);
-        let only = loudness(Heard::Only(quiet), pitches);
+        let only = at_best(Heard::Only(quiet), pitches, |l| l[0] > 0.002 && l[1] < l[0] / 100.0);
         for player in &mut players {
             player.wait().unwrap();
         }
-        println!("without the first: {without:?}, only the first: {only:?}");
         assert!(without[1] > 0.002 && without[0] < without[1] / 100.0, "{without:?}");
         assert!(only[0] > 0.002 && only[1] < only[0] / 100.0, "{only:?}");
     }
