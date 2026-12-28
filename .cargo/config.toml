@@ -15,3 +15,7 @@ SYSTEM_DEPS_GSTREAMER_1_0_LIB = "gstreamer-1.0"
 [target.x86_64-pc-windows-msvc]
 # So that beam.exe itself needs no Visual C++ runtime.
 rustflags = ["-C", "target-feature=+crt-static"]
+
+[alias]
+# A release build that only builds again what an edit touched. To try something in the app, not to measure or to release.
+quick = ["build", "--release", "--config", "profile.release.incremental=true"]

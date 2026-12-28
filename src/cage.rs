@@ -811,8 +811,12 @@ mod tests {
         std::fs::write(&secret, "secret").unwrap();
         // Both at an address of this PC in its network, because a cage always blocks 127.0.0.1.
         let near = crate::private::networks().first().map_or([127, 0, 0, 1].into(), |n| n.address.addr());
-        let tcp = TcpListener::bind((near, 0)).unwrap();
-        let udp = UdpSocket::bind(tcp.local_addr().unwrap()).unwrap();
+        // Windows keeps whole blocks of ports for itself, and not the same ones for both. Then the next port may do.
+        let both = (0..5000).find_map(|_| {
+            let tcp = TcpListener::bind((near, 0)).unwrap();
+            UdpSocket::bind(tcp.local_addr().unwrap()).ok().map(|udp| (tcp, udp))
+        });
+        let (tcp, udp) = both.expect("no port is free for both");
         udp.set_nonblocking(true).unwrap();
         let hex = |p: &Path| crate::friends::to_hex(p.to_str().unwrap().as_bytes());
         // In the folder that Windows made for it.

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
-use windows::Win32::Graphics::Gdi::CreateSolidBrush;
+use windows::Win32::Graphics::Gdi::{CreateSolidBrush, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Interface, w};
 
@@ -353,6 +353,12 @@ impl Green {
             RegisterClassW(&class);
             let mut at = POINT::default();
             GetCursorPos(&mut at).unwrap();
+            // All of it stays on the screen, also once it grows, because Windows does not paint what lies beyond the edge.
+            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mut info).unwrap();
+            let screen = info.rcMonitor;
+            at.x = at.x.clamp(screen.left + 200, screen.right - 300);
+            at.y = at.y.clamp(screen.top + 150, screen.bottom - 150);
             let (style, title) = (WS_EX_TOPMOST | WS_EX_NOACTIVATE, w!("beam capture test"));
             let hwnd = CreateWindowExW(
                 style,
@@ -409,7 +415,9 @@ fn a_window_is_captured_with_the_cursor_until_it_closes() {
             GetWindowRect(window.0, &mut frame).unwrap();
         }
         let (x, y) = (cursor.ptScreenPos.x - frame.left, cursor.ptScreenPos.y - frame.top);
-        pointer_expected |= cursor.flags == CURSOR_SHOWING && (50..350).contains(&x) && (50..250).contains(&y);
+        // Nor is it in the picture while another window, such as the small one of beam, lies between the two.
+        let on_top = unsafe { WindowFromPoint(cursor.ptScreenPos) } == window.0;
+        pointer_expected |= on_top && cursor.flags == CURSOR_SHOWING && (50..350).contains(&x) && (50..250).contains(&y);
         let mut marks = (0..400 * 300).filter(|i| pixels[*i as usize] != [0, 255, 0, 255]).peekable();
         pointer_seen |= marks.peek().is_some() && marks.all(|i| (i % 400 - x).abs() < 50 && (i / 400 - y).abs() < 50);
         if pointer_seen {
@@ -418,7 +426,6 @@ fn a_window_is_captured_with_the_cursor_until_it_closes() {
     }
     assert!(pictures > 0, "nothing was captured");
     assert!(pointer_seen || !pointer_expected, "the mouse pointer is missing");
-    println!("mouse pointer: expected {pointer_expected}, seen {pointer_seen}");
 
     // A new size arrives even if nothing moves afterwards.
     unsafe { SetWindowPos(window.0, None, 0, 0, 500, 200, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE).unwrap() };

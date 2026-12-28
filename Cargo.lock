@@ -613,14 +613,22 @@ version = "0.4.0"
 dependencies = [
  "anyhow",
  "beam",
+ "beam-ui",
  "clap",
  "glow",
  "i-slint-backend-testing",
  "i-slint-core",
  "png",
  "slint",
- "slint-build",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "beam-ui"
+version = "0.1.0"
+dependencies = [
+ "slint",
+ "slint-build",
 ]
 
 [[package]]

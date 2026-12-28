@@ -459,7 +459,8 @@ fn rgb(color: Color) -> [f32; 3] {
 
 /// A screen that is only light: white in the middle, and rose towards its edges.
 fn hello() -> Image {
-    let size = (480_u32, 270_u32);
+    // The tests open thousands of windows, and never look at this.
+    let size = if cfg!(test) { (48_u32, 27_u32) } else { (480, 270) };
     let mut rgba = Vec::with_capacity((size.0 * size.1 * 4) as usize);
     for y in 0..size.1 {
         for x in 0..size.0 {

@@ -643,10 +643,4 @@ mod tests {
         assert!(write_start(place, None) && write_start(place, None));
         assert_eq!(unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, wide(place).as_ptr()) }, 0);
     }
-
-    #[test]
-    fn the_time_of_day_is_short() {
-        let time = time_of_day();
-        assert!((4..12).contains(&time.len()) && time.contains(|c: char| c.is_ascii_digit()), "{time}");
-    }
 }

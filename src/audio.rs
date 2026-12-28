@@ -278,6 +278,8 @@ mod tests {
 
     #[test]
     fn a_program_is_found_by_its_name() {
+        // While a sound test plays a tone, there is one of these that somebody else has started.
+        let _turn = crate::sound::tests::my_turn();
         let me = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().to_lowercase();
         let app: App = vec!["no such program.exe", me.leak()].leak();
         // Another test starts more of these below this one.

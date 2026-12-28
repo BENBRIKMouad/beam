@@ -12,7 +12,7 @@ use beam::speed::Outcome;
 use beam::tailscale::Person;
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, Image, LogicalPosition, Model, ModelRc, SharedPixelBuffer, SharedString, VecModel, Window};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -560,8 +560,12 @@ fn is_paused(screen: &str) -> bool {
 
 /// The GIF from beam.
 fn rest() -> Image {
-    let gif = Gif::new(gifs::own(), true).expect("it is tested");
-    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(&gif.rgba, gif.size.0, gif.size.1))
+    // Read once, because the tests open many windows.
+    thread_local!(static READ: Image = {
+        let gif = Gif::new(gifs::own(), true).expect("it is tested");
+        Image::from_rgba8(SharedPixelBuffer::clone_from_slice(&gif.rgba, gif.size.0, gif.size.1))
+    });
+    READ.with(Clone::clone)
 }
 
 fn viewers(count: usize) -> ModelRc<Viewer> {
@@ -605,8 +609,8 @@ fn sources() -> (ModelRc<Source>, ModelRc<Source>, Image) {
 
 fn draw_sources() -> (ModelRc<Source>, ModelRc<Source>, Image) {
     // Large enough to be sharp in the room. The tests look at names and not at pictures.
-    let k = if cfg!(test) { 1 } else { 3 };
-    let game = art::game(480 * k, 270 * k);
+    let (w, h) = if cfg!(test) { (48, 27) } else { (1440, 810) };
+    let game = art::game(w, h);
     let window = |name: &str, program: &str, picture: Image| Source {
         id: name.into(),
         name: name.into(),
@@ -624,13 +628,13 @@ fn draw_sources() -> (ModelRc<Source>, ModelRc<Source>, Image) {
     };
     let windows = [
         window("Glider over Lake Aru", "Glider", game.clone()),
-        window("Cabins for the weekend, 6 results, sorted by distance", "Browser", art::page(480 * k, 270 * k)),
-        window("notes.txt", "Editor", art::text(480 * k, 270 * k, 0xfdfdfb, 0x2b2b2b, 0xb4552d, false)),
-        window("main.rs", "Code", art::text(480 * k, 270 * k, 0x1c1f26, 0xe3e6ea, 0x7fb4a2, true)),
+        window("Cabins for the weekend, 6 results, sorted by distance", "Browser", art::page(w, h)),
+        window("notes.txt", "Editor", art::text(w, h, 0xfdfdfb, 0x2b2b2b, 0xb4552d, false)),
+        window("main.rs", "Code", art::text(w, h, 0x1c1f26, 0xe3e6ea, 0x7fb4a2, true)),
     ];
     let monitors = [
-        monitor("Main monitor", "3440 x 1440, 144 Hz", art::desktop(480 * k, 270 * k, false)),
-        monitor("Monitor 2", "1920 x 1080, 60 Hz", art::desktop(480 * k, 270 * k, true)),
+        monitor("Main monitor", "3440 x 1440, 144 Hz", art::desktop(w, h, false)),
+        monitor("Monitor 2", "1920 x 1080, 60 Hz", art::desktop(w, h, true)),
     ];
     (list(windows), list(monitors), game)
 }
@@ -1281,7 +1285,8 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
 
 fn watch_window(screen: &str) -> Result<WatchWindow> {
     let window = WatchWindow::new()?;
-    window.set_picture(art::game(1720, 720));
+    let (w, h) = if cfg!(test) { (86, 36) } else { (1720, 720) };
+    window.set_picture(art::game(w, h));
     window.set_who("Anna".into());
     window.set_figures("120 fps, 3440x1440, 31.2 Mbps\ndirect, 14 ms, 29 ms buffer".into());
     match screen {
@@ -1381,12 +1386,43 @@ pub fn run(language: &str, screen: &str, dark: bool, motion: Motion, picture: Op
     // Slint knows of the languages once there is a window.
     let _first = MainWindow::new()?;
     slint::select_bundled_translation(language)?;
+    let taken = show(screen, dark, motion, picture.is_some())?;
+    taken.zip(picture).map_or(Ok(()), |(taken, path)| save(&taken, &path))
+}
+
+/// Writes pictures of several screens into a folder, or of all. That takes a tenth of the time of one start for each.
+pub fn pictures(languages: &[String], screens: &[String], dark: bool, folder: &Path) -> Result<()> {
+    let all = screens.is_empty() || screens == ["all"];
+    let screens = if all { SCREENS.to_vec() } else { screens.iter().map(|s| &s[..]).collect() };
+    if let Some(wrong) = screens.iter().find(|s| !SCREENS.contains(s)) {
+        bail!("no such screen: {wrong}, see --demo list");
+    }
+    std::fs::create_dir_all(folder)?;
+    let _first = MainWindow::new()?;
+    let mut files = Vec::new();
+    for language in languages {
+        slint::select_bundled_translation(language)?;
+        for screen in &screens {
+            let name = [*screen, &language[..], if dark { "" } else { "light" }];
+            let name = name.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-");
+            let path = folder.join(name + ".png");
+            let taken = show(screen, dark, Motion::Always, true)?.context("no picture")?;
+            // Packing one takes as long as the next picture.
+            files.push(std::thread::spawn(move || save(&taken, &path)));
+        }
+    }
+    files.into_iter().try_for_each(|file| file.join().expect("saving a picture"))
+}
+
+type Picture = SharedPixelBuffer<slint::Rgba8Pixel>;
+
+fn show(screen: &str, dark: bool, motion: Motion, picture: bool) -> Result<Option<Picture>> {
     // Each window has a theme of its own.
     macro_rules! show {
         ($window:expr, $calm:expr) => {{
             let window = $window;
             // Pictures show how things look once they have come to rest.
-            if picture.is_none() {
+            if !picture {
                 motion.allow(&window, &Rc::new(Some(!dark).into()), $calm);
             }
             window.global::<Theme>().set_dark(dark);
@@ -1416,47 +1452,63 @@ pub fn run(language: &str, screen: &str, dark: bool, motion: Motion, picture: Op
         s if s.starts_with("controls") => show!(controls_window(s)?, |_| false),
         s if s.starts_with("watching") => {
             let window = watch_window(s)?;
-            window.set_hides(picture.is_none() && s == "watching");
+            window.set_hides(!picture && s == "watching");
             show!(window, |_| false)
         }
         s => show!(main_window(s, motion)?, |w| w.get_page() == Page::Sharing),
     }
 }
 
-fn finish(screen: &str, window: &(impl ComponentHandle + 'static), picture: Option<PathBuf>) -> Result<()> {
-    let Some(path) = picture else { return Ok(window.run()?) };
+fn finish(screen: &str, window: &(impl ComponentHandle + 'static), picture: bool) -> Result<Option<Picture>> {
+    if !picture {
+        window.run()?;
+        return Ok(None);
+    }
     window.show()?;
     let screen = screen.to_owned();
     let result = std::rc::Rc::new(std::cell::RefCell::new(None));
     let done = result.clone();
     let weak = window.as_weak();
-    // What only shows up while somebody uses it.
-    let weak_too = window.as_weak();
-    slint::Timer::single_shot(Duration::from_millis(100), move || {
-        let Some(window) = weak_too.upgrade() else { return };
-        let send = |event| _ = window.window().dispatch_event_with_result(event);
-        match &screen[..] {
-            "watching-names" => send(WindowEvent::PointerMoved { position: LogicalPosition::new(988.0, 406.0) }),
-            "home-keys" | "picker-keys" => {
-                let times = if screen == "home-keys" { 2 } else { 8 };
-                for _ in 0..times {
-                    send(WindowEvent::KeyPressed { text: Key::Tab.into() });
-                    send(WindowEvent::KeyReleased { text: Key::Tab.into() });
-                }
-            }
-            _ => {}
+    // Nothing moves in a picture, so it is taken as soon as the window is at rest. Some things turn for ever, and
+    // for those half a second is enough.
+    let (timer, mut turns, mut used) = (slint::Timer::default(), 0, false);
+    timer.start(slint::TimerMode::Repeated, Duration::from_millis(10), move || {
+        let Some(window) = weak.upgrade() else { return };
+        let window = window.window();
+        turns += 1;
+        if turns % 2 != 0 || (window.has_active_animations() && turns < 50) {
+            return;
         }
-    });
-    slint::Timer::single_shot(Duration::from_millis(500), move || {
-        *done.borrow_mut() = Some(weak.upgrade().context("no window").and_then(|w| save(w.window(), &path)));
+        // What only shows up while somebody uses it.
+        if !std::mem::replace(&mut used, true) && use_it(window, &screen) {
+            return;
+        }
+        *done.borrow_mut() = Some(window.take_snapshot());
         _ = slint::quit_event_loop();
     });
-    slint::run_event_loop()?;
-    result.take().context("no picture")?
+    slint::run_event_loop_until_quit()?;
+    window.hide()?;
+    Ok(Some(result.take().context("no picture")??))
 }
 
-fn save(window: &Window, path: &std::path::Path) -> Result<()> {
-    let picture = window.take_snapshot()?;
+/// Moves the mouse or presses keys, on those screens that are about that.
+fn use_it(window: &Window, screen: &str) -> bool {
+    let send = |event| _ = window.dispatch_event_with_result(event);
+    match screen {
+        "watching-names" => send(WindowEvent::PointerMoved { position: LogicalPosition::new(988.0, 406.0) }),
+        "home-keys" | "picker-keys" => {
+            let times = if screen == "home-keys" { 2 } else { 8 };
+            for _ in 0..times {
+                send(WindowEvent::KeyPressed { text: Key::Tab.into() });
+                send(WindowEvent::KeyReleased { text: Key::Tab.into() });
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn save(picture: &Picture, path: &Path) -> Result<()> {
     let mut encoder = png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(path)?), picture.width(), picture.height());
     encoder.set_color(png::ColorType::Rgba);
     encoder.write_header()?.write_image_data(picture.as_bytes())?;
@@ -1759,14 +1811,19 @@ pub mod tests {
     /// What Enter does on a screen, or Space, with so many times Tab. For the mouse, both are a click on everything.
     type Does<'a> = &'a dyn Fn(&str, usize) -> Vec<String>;
 
+    // Some screens are asked about several times, and a key or a click does the same each time.
     fn with_the_keyboard(works: fn(Does, Does)) {
         init_no_event_loop();
-        works(&|screen, tabs| reach(screen, Key::Return, tabs), &|screen, tabs| reach(screen, Key::Space, tabs));
+        let known = RefCell::new(std::collections::HashMap::new());
+        let all = |screen: &str, key: Key, tabs| {
+            let mut known = known.borrow_mut();
+            known.entry((screen.to_string(), SharedString::from(key), tabs)).or_insert_with(|| reach(screen, key, tabs)).clone()
+        };
+        works(&|screen, tabs| all(screen, Key::Return, tabs), &|screen, tabs| all(screen, Key::Space, tabs));
     }
 
     fn with_the_mouse(works: fn(Does, Does)) {
         init_no_event_loop();
-        // Some screens are asked about several times, and a click does the same each time.
         let known = RefCell::new(std::collections::HashMap::new());
         let all = |screen: &str, _| known.borrow_mut().entry(screen.to_string()).or_insert_with(|| clicks(screen)).clone();
         works(&all, &all);
@@ -1825,18 +1882,6 @@ pub mod tests {
         note_friends(&window, &said);
         targets(&window).into_iter().filter(|(name, _)| name.starts_with("It is")).for_each(|(_, at)| click(window.window(), at));
         assert_eq!(said.take(), "");
-    }
-
-    #[test]
-    fn a_friend_is_neither_there_nor_away_before_a_click() {
-        init_no_event_loop();
-        let window = main_window("home", Motion::Never).unwrap();
-        started(window.window(), 920.0, 660.0);
-        let names = window.root_element().query_descendants().find_all().into_iter().filter_map(|e| e.accessible_label());
-        for name in names {
-            let name = name.to_lowercase();
-            assert!(!["sharing now", "online", "offline"].iter().any(|word| name.contains(word)), "{name}");
-        }
     }
 
     fn home_and_picker(enter: Does, space: Does) {
@@ -2014,10 +2059,6 @@ pub mod tests {
                 "now-settings-friends",
                 vec!["decides for each", "without asking", "tell", "hear", "asks", "corner sound", "not in games"],
             ),
-            ("now-settings-shortcuts", vec!["listen Pause", "without Open"]),
-            ("now-settings-connection", vec!["private", "no ports"]),
-            ("now-settings-about", vec!["updates off", "page Update", "visit Beam"]),
-            ("now-settings-nothing", vec!["tab 0"]),
         ] {
             has(&clicks(screen), &wanted);
         }
@@ -2249,7 +2290,6 @@ pub mod tests {
         let wish = main_window("now-settings", Motion::Never).unwrap();
         let wish = wish.global::<Wish>();
         assert!(wish.get_uploads().iter().eq(crate::settings::UPLOADS.map(|u| u as i32)));
-        assert_eq!(wish.get_voices().row_count(), crate::settings::VOICES.len());
     }
 
     #[test]

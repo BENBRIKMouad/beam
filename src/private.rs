@@ -146,7 +146,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_private_endpoint_knows_no_server_and_uses_no_other_address() {
-        for net in [net_of("127.0.0.1/8"), host().unwrap_or(net_of("127.0.0.1/8"))] {
+        let quiet = async |net: Net| {
             let endpoint = net::endpoint(&net, SecretKey::generate()).await.unwrap();
             let sockets = endpoint.bound_sockets();
             assert!(!sockets.is_empty());
@@ -158,7 +158,8 @@ mod tests {
             assert!(address.addrs.iter().all(|a| allows(&net, a)), "{address:?}");
             assert!(endpoint.address_lookup().unwrap().is_empty());
             endpoint.close().await;
-        }
+        };
+        tokio::join!(quiet(net_of("127.0.0.1/8")), quiet(host().unwrap_or(net_of("127.0.0.1/8"))));
     }
 
     #[tokio::test]

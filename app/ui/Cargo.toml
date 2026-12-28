@@ -1,0 +1,18 @@
+# The windows of the app, as Slint makes them out of the files next to this one. That is more than 200,000 lines of Rust.
+# In a crate of their own they are built again only when a window changes, and not with every change to the app.
+
+[package]
+name = "beam-ui"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "The windows of beam-app"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2"] }
+
+[build-dependencies]
+slint-build = "1.19"
