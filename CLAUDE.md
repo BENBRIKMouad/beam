@@ -66,3 +66,8 @@ file and its two commands copied into it.
 
 A start can go wrong without any picture being lost: beam slows down before the first one. So also look at the size and
 the rate in the first second, and at how many keyframes there are. A good start has 3.
+
+# A new worktree
+
+Make one with `new-worktree.ps1 <branch> [<start>]`, not with `git worktree add` alone. It also brings FFmpeg, GStreamer and
+the finished libraries from the main folder, so the first build only builds beam. Add `-Release` if you need release builds.
