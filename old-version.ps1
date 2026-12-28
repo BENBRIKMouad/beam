@@ -1,5 +1,5 @@
 # Builds beam.exe of an older commit, once, and says where it is. To compare a change with the version before it:
-#     $old = .\old-version.ps1 main
+#     $old = .\old-version.ps1 (git merge-base main HEAD)
 #     & $old bench --link wifi --size 3440x1440 --fps 120 --seconds 20
 # Everything lies in target\versions of the main folder, so all worktrees share it. Only beam itself is built for each commit:
 # the libraries stay from the last time. To get rid of it: git worktree remove --force target\versions\source, then delete target\versions.
