@@ -91,6 +91,13 @@ iroh = { path = "vendor/iroh" }
 [profile.release]
 debug = "line-tables-only"
 
+# Enough for the lines in a backtrace. The rest is only for a debugger, and took most of the disk and much of the linking.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # Making keys out of a code is slow on purpose, and without this it takes the tests seconds each time.
 [profile.dev.package.argon2]
 opt-level = 3
