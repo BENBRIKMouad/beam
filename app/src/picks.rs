@@ -160,6 +160,10 @@ fn list(before: &[Found], programs: &mut HashMap<u32, Arc<Program>>) -> Vec<Foun
 }
 
 fn keep_order(before: &[Found], now: &mut [Found]) {
+    let key = |f: &Found| (f.target.id(), f.target.is_window());
+    if before.iter().map(key).eq(now.iter().map(key)) {
+        return;
+    }
     let mut places = HashMap::with_capacity(before.len());
     for (i, found) in before.iter().enumerate() {
         places.entry(found.target.id()).or_insert(i);
@@ -361,9 +365,9 @@ mod tests {
     #[test]
     fn old_windows_keep_their_places_and_new_ones_keep_their_order() {
         let before = [window(1, "First"), window(2, "Closed"), window(3, "Third"), window(1, "Duplicate")];
-        let mut now = [window(5, "New"), window(3, "Third"), window(4, "Also new"), window(1, "First")];
+        let mut now = [window(5, "New"), window(3, "Third"), window(4, "Also new"), window(1, "First"), window(1, "Duplicate")];
         keep_order(&before, &mut now);
-        assert_eq!(now.map(|f| f.target.id()), [1, 3, 5, 4]);
+        assert_eq!(now.map(|f| f.target.name), ["First", "Duplicate", "Third", "New", "Also new"]);
     }
 
     #[test]
