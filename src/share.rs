@@ -3,7 +3,7 @@ use crate::care::Care;
 use crate::clip::{self, Clip};
 use crate::code::{self, Secrets};
 use crate::codec::{Format, Packet};
-use crate::event::{Brought, Buttons, By, Event, Failure, Offer, Played, Viewer, Watcher};
+use crate::event::{Brought, Buttons, By, Event, Failure, Offer, Played, Rest, Viewer, Watcher};
 use crate::friends::{Asks, Friend};
 use crate::guest::{Answer, Guests};
 use crate::host::Orders;
@@ -188,6 +188,10 @@ struct Member {
     av1: bool,
     /// Can show pictures with full colours.
     colours: bool,
+    /// Has minimised the window, so gets no pictures but the first one of a pause and the first one after it.
+    hidden: bool,
+    /// Whether the last picture they got was one of a pause, and of which kind.
+    rest: Option<(bool, bool)>,
     /// The rate for this link. Nothing while its route is not settled yet.
     want: Option<u64>,
     /// When this link last filled up.
@@ -260,8 +264,18 @@ impl Room {
 
     /// Hands a frame to everyone who sees what is in this place. One that has fallen behind misses it, and notices.
     pub fn send(&self, place: usize, packet: &Packet) {
-        for member in self.members.lock().unwrap().iter().filter(|m| m.want.is_some() && self.seen(m) == place) {
-            _ = member.packets.try_send((place, packet.clone()));
+        let rest = Some((packet.paused, packet.away));
+        for member in self.members.lock().unwrap().iter_mut().filter(|m| m.want.is_some() && self.seen(m) == place) {
+            if member.hidden && member.rest == rest {
+                continue;
+            }
+            if member.hidden && !packet.key {
+                self.orders[place].key.store(true, Relaxed);
+                continue;
+            }
+            if member.packets.try_send((place, packet.clone())).is_ok() {
+                member.rest = rest;
+            }
         }
     }
 
@@ -389,7 +403,7 @@ impl Room {
         let mut bad = 0;
         loop {
             tokio::time::sleep(LOOK).await;
-            let two = self.orders.iter().all(|o| o.watched.load(Relaxed));
+            let two = self.orders.iter().all(|o| o.watched.load(Relaxed) && !o.unseen.load(Relaxed));
             let slow = self.orders.iter().any(Orders::was_slow);
             bad = if two && slow { bad + 1 } else { 0 };
             self.weigh(two, bad >= OFTEN);
@@ -415,7 +429,7 @@ impl Room {
     fn least_watched(&self) -> usize {
         let members = self.members.lock().unwrap();
         let shown = self.shown.load(Relaxed);
-        let see = |place| members.iter().filter(|m| m.want.is_some() && self.seen(m) == place).count();
+        let see = |place| members.iter().filter(|m| m.want.is_some() && !m.hidden && self.seen(m) == place).count();
         if see(shown) < see(1 - shown) { shown } else { 1 - shown }
     }
 
@@ -817,6 +831,8 @@ impl Room {
             flow,
             av1,
             colours: false,
+            hidden: false,
+            rest: None,
             want: None,
             full: None,
             held_back: false,
@@ -828,19 +844,27 @@ impl Room {
     fn settle(&self, members: &[Member]) {
         for (place, orders) in self.orders.iter().enumerate() {
             let here = || members.iter().filter(|m| self.seen(m) == place);
-            let Some(target) = here().filter_map(|m| m.want).min() else {
+            // A link that carries no pictures cannot show that it takes more by now, so it must not hold back the others.
+            let looking = here().filter(|m| !m.hidden).filter_map(|m| m.want).min();
+            let Some(target) = looking.or_else(|| here().filter_map(|m| m.want).min()) else {
                 orders.watched.store(false, Relaxed);
                 continue;
             };
             for member in here() {
                 member.flow.even.store(orders.aim.lock().unwrap().care == Care::Sharp, Relaxed);
-                member.flow.set(target, member.full.is_some_and(|t| t.elapsed() < Duration::from_secs(1)));
+                member.flow.set(
+                    member.want.map_or(target, |w| w.min(target)),
+                    member.full.is_some_and(|t| t.elapsed() < Duration::from_secs(1)),
+                );
             }
             // Sound comes first where there is little room, because it is worse to miss.
             let video = target.saturating_sub(Quality::suits(target).cost());
             orders.bitrate.store(if target < SPACIOUS { video.max(100_000) } else { target }, Relaxed);
             orders.full.store(here().filter(|m| m.want.is_some()).all(|m| m.colours), Relaxed);
             orders.av1.store(here().filter(|m| m.want.is_some()).all(|m| m.av1), Relaxed);
+            let rest = self.pausing.rest();
+            let rest = Some((rest != Rest::None, rest == Rest::Away));
+            orders.unseen.store(here().filter(|m| m.want.is_some()).all(|m| m.hidden && m.rest == rest), Relaxed);
             // Last, because the encoder starts with what it finds then.
             orders.watched.store(true, Release);
         }
@@ -1141,9 +1165,10 @@ impl Room {
         let _punctual = Punctual::new();
         // The place of what they see.
         let mut seen = self.seen_by(seat.viewer.id);
-        // Unless others already watch.
+        // Unless others already watch, and get pictures.
         let orders = &self.orders[seen];
-        let start = if orders.watched.load(Relaxed) { orders.bitrate.load(Relaxed) } else { self.start(&route, seen) };
+        let watched = orders.watched.load(Relaxed) && !orders.unseen.load(Relaxed);
+        let start = if watched { orders.bitrate.load(Relaxed) } else { self.start(&route, seen) };
         let mut adapt = self.adapt(&route, start, seen);
         // What arrived is counted for all routes together, so leave out what went by others.
         let elsewhere = |route: &Route| flow.delivered.load(Relaxed).saturating_sub(route.sent.saturating_sub(route.lost));
@@ -1160,6 +1185,8 @@ impl Room {
         // When confirmations last came another way, and until when the round trip changes because of that. The first ones
         // may still come that way after a switch.
         let (mut came_around, mut around, mut unsettled) = (0, Instant::now(), Instant::now());
+        // They need no pictures.
+        let mut hidden = false;
         loop {
             tokio::select! {
                 packet = packets.recv() => {
@@ -1198,6 +1225,12 @@ impl Room {
                         match kind {
                             WANT_KEY => self.orders[seen].key.store(true, Relaxed),
                             talk::PICK => self.pick(seat.viewer.id, talk::read_pick(&what)?),
+                            talk::HIDDEN => {
+                                if std::mem::replace(&mut hidden, what.first() == Some(&1)) && !hidden {
+                                    adapt.go_on(route.rtt);
+                                }
+                                self.hide(seat.viewer.id, hidden);
+                            }
                             talk::FULL => self.can_show_all(seat.viewer.id),
                             talk::PLAY => self.play(Some(seat.viewer.id), talk::read_number(&what)?),
                             talk::GIFT => {
@@ -1242,7 +1275,9 @@ impl Room {
                     let oldest = line.overdue(adapt.want);
                     let Route { rtt, sent, lost, .. } = route;
                     let sample = Sample { at: Instant::now(), rtt, oldest, sent, lost, arrived: flow.delivered.load(Relaxed).saturating_sub(others), burst: line.bursting(adapt.want, rtt), waiting: line.waiting() };
-                    match adapt.update(sample) {
+                    // Without pictures, there is nothing to learn about the link.
+                    let idle = hidden && hold.is_none();
+                    match if idle { Verdict::Fine } else { adapt.update(sample) } {
                         Verdict::TooSlow => return Ok(Verdict::TooSlow),
                         Verdict::Late(wait) => {
                             line.clear();
@@ -1262,6 +1297,7 @@ impl Room {
                     }
                     if hold.take().is_some() {
                         self.orders[seen].key.store(true, Relaxed);
+                        self.forget_rest(seat.viewer.id);
                     }
                     match news.take() {
                         Some(full) => seat.want(adapt.want, full),
@@ -1294,6 +1330,20 @@ impl Room {
 
     fn care(&self, seen: usize) -> Care {
         self.orders[seen].aim.lock().unwrap().care
+    }
+
+    /// Someone needs no pictures from now on, or needs them again.
+    fn hide(&self, viewer: u64, hidden: bool) {
+        let mut members = self.members.lock().unwrap();
+        let Some(member) = members.iter_mut().find(|m| m.id == viewer) else { return };
+        member.hidden = hidden;
+        let place = self.seen(member);
+        if hidden { self.settle(&members) } else { self.moved(&members, place) }
+    }
+
+    /// Pictures for them were dropped. If the first one of a pause was among them, they need another.
+    fn forget_rest(&self, viewer: u64) {
+        self.members.lock().unwrap().iter_mut().filter(|m| m.id == viewer).for_each(|m| m.rest = None);
     }
 
     fn can_show_all(&self, viewer: u64) {
@@ -1702,6 +1752,88 @@ mod tests {
         fn watched(&self) -> [bool; 2] {
             self.room.orders.each_ref().map(|o| o.watched.load(Relaxed))
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn whoever_minimises_gets_no_pictures_and_others_all() {
+        let rig = Rig::new(2).await;
+        rig.room.put(0, "Glider".into());
+        let (tom, anna) = (Seer::new(&rig).await, Seer::new(&rig).await);
+        let unseen = || rig.room.orders[0].unseen.load(Relaxed);
+        rig.play().await;
+        assert_eq!((tom.frames.try_iter().count(), anna.frames.try_iter().count()), (12, 12));
+        tom.shared.hide(true);
+        rig.play().await;
+        assert_eq!((tom.frames.try_iter().count(), anna.frames.try_iter().count(), unseen()), (0, 12, false));
+        anna.shared.hide(true);
+        rig.play().await;
+        assert_eq!((tom.frames.try_iter().count(), anna.frames.try_iter().count(), unseen()), (0, 0, true));
+        // Of a pause they get the first picture, or they would not know why nothing comes.
+        rig.room.pausing.pause();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!unseen());
+        rig.room.send(0, &Packet { paused: true, ..packet(9000, true) });
+        rig.room.send(0, &Packet { paused: true, ..packet(9001, false) });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!((tom.frames.try_iter().count(), anna.frames.try_iter().count(), unseen()), (1, 1, true));
+        assert_eq!(tom.shared.board.rest(), Rest::ByHand);
+        rig.room.pausing.pause();
+        rig.room.send(0, &packet(9002, true));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!((tom.frames.try_iter().count(), anna.frames.try_iter().count(), unseen()), (1, 1, true));
+        assert_eq!(tom.shared.board.rest(), Rest::None);
+        // It begins with a keyframe.
+        rig.room.count.fetch_add(10_000, Relaxed);
+        tom.shared.hide(false);
+        rig.play().await;
+        let got: Vec<_> = tom.frames.try_iter().collect();
+        assert_eq!((got.len(), got[0].key, anna.frames.try_iter().count(), unseen()), (12, true, 0, false));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_minimised_viewer_holds_nobody_back() {
+        let rig = Rig::new(2).await;
+        rig.room.put(0, "Glider".into());
+        let _both = (Seer::new(&rig).await, Seer::new(&rig).await);
+        let rate = || rig.room.orders[0].bitrate.load(Relaxed);
+        let (toms, annas) = {
+            let members = rig.room.members.lock().unwrap();
+            (members[0].id, members[1].id)
+        };
+        let want = |id, want| {
+            rig.room.members.lock().unwrap().iter_mut().find(|m| m.id == id).unwrap().want = Some(want);
+        };
+        // Tom's link takes less than Anna's.
+        want(toms, 4_000_000);
+        want(annas, 20_000_000);
+        rig.room.hide(toms, true);
+        assert_eq!(rate(), 20_000_000);
+        rig.room.hide(annas, true);
+        assert_eq!(rate(), 4_000_000);
+        rig.room.hide(annas, false);
+        assert_eq!(rate(), 20_000_000);
+        rig.room.hide(toms, false);
+        assert_eq!(rate(), 4_000_000);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn whoever_comes_back_minimised_gets_one_picture_and_the_sound() {
+        let rig = Rig::new(1).await;
+        rig.room.put(0, "Glider".into());
+        let mut session = rig.door(CODE, false).await.join().await.unwrap();
+        let (give, frames) = std::sync::mpsc::channel();
+        let shared = Shared::new(false, silent());
+        shared.hide(true);
+        tokio::spawn({
+            let shared = shared.clone();
+            async move { watch::receive(&mut session, &give, &shared).await }
+        });
+        rig.settled().await;
+        assert!(!rig.room.orders[0].unseen.load(Relaxed));
+        rig.play().await;
+        // The first one says whether it is paused.
+        assert_eq!((frames.try_iter().count(), rig.room.orders[0].unseen.load(Relaxed)), (1, true));
+        assert!(rig.room.orders[0].sound().is_some());
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -292,6 +292,12 @@ impl Adapt {
         self.recent.clear();
     }
 
+    /// Pictures are sent again after a while without any. What was measured before says nothing about now.
+    pub fn go_on(&mut self, rtt: Duration) {
+        self.new_round_trip(rtt);
+        self.hopeless = None;
+    }
+
     /// Whether everything sent has arrived or is known to be lost, so that waiting any longer is no use.
     pub fn drained(&mut self, s: Sample) -> bool {
         let empty = s.sent.saturating_sub(s.lost + s.arrived) < 20_000;
@@ -618,6 +624,22 @@ mod tests {
         });
         let seconds = gave_up.expect("never gave up") as f64 * 0.05;
         assert!((5.0..15.0).contains(&seconds), "after {seconds} s");
+    }
+
+    #[test]
+    fn a_break_does_not_make_a_link_hopeless() {
+        let mut adapt = Adapt::new(36_000_000, 3_000_000, 3_000_000);
+        let start = Instant::now();
+        let look = |adapt: &mut Adapt, step: u64| {
+            let (at, rtt) = (start + Duration::from_millis(step * 50), Duration::from_millis(if step == 0 { 30 } else { 900 }));
+            let (sent, arrived) = (step * 20_000, step * 5_000);
+            adapt.update(Sample { at, rtt, oldest: Duration::from_secs(2), sent, lost: 0, arrived, burst: false, waiting: 0 })
+        };
+        assert!((0..60).all(|step| look(&mut adapt, step) != Verdict::TooSlow));
+        // Half a minute without pictures.
+        adapt.go_on(Duration::from_millis(30));
+        assert!((600..660).all(|step| look(&mut adapt, step) != Verdict::TooSlow));
+        assert!((660..800).any(|step| look(&mut adapt, step) == Verdict::TooSlow));
     }
 
     /// Like a public relay: far too slow, and it queues seconds of data without losing any.

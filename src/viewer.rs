@@ -337,6 +337,10 @@ pub struct Led {
     pub title: String,
 }
 
+/// How long the window has to be minimised before the host stops sending pictures. The first new one afterwards takes a
+/// moment, so not every quick look at something else should cost that.
+const HIDDEN: Duration = Duration::from_secs(2);
+
 /// Shows the stream until it ends or the user closes the window.
 pub fn run(gpu: &Gpu, feed: Feed, size: (u32, u32), telemetry: Option<Arc<Telemetry>>) -> Result<()> {
     let tell = feed.shared.as_ref().map(|s| s.tell.clone()).filter(|_| feed.led.is_some());
@@ -376,9 +380,14 @@ pub fn run(gpu: &Gpu, feed: Feed, size: (u32, u32), telemetry: Option<Arc<Teleme
     });
 
     let mut words = String::new();
+    let mut minimised = None::<Instant>;
     let mut interlude = None::<Interlude>;
     let (mut shown, mut since, mut fps) = (0, Instant::now(), 0.0);
     while window.pump() && !board.close.load(SeqCst) {
+        minimised = unsafe { IsIconic(window.hwnd) }.as_bool().then(|| minimised.unwrap_or_else(Instant::now));
+        if let Some(shared) = &shared {
+            shared.hide(minimised.is_some_and(|since| since.elapsed() > HIDDEN));
+        }
         if since.elapsed() > Duration::from_secs(1) {
             fps = shown as f64 / since.elapsed().as_secs_f64();
             (shown, since) = (0, Instant::now());

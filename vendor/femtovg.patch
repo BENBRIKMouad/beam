@@ -1,6 +1,417 @@
+--- a/src/renderer/opengl.rs
++++ b/src/renderer/opengl.rs
+@@ -41,13 +41,9 @@
+     is_opengles_2_0: bool,
+     view: [f32; 2],
+     screen_view: [f32; 2],
+-    // All types of the vertex/fragment shader, indexed by shader_type when has_glyph_texture is true
+-    main_programs_with_glyph_texture: [Option<MainProgram>; 19],
+-    // Same shader programs but with has_glyph_texture being false
+-    main_programs_without_glyph_texture: [Option<MainProgram>; 19],
+-    // The programs of draws under a clip shape, by shader type and glyph texture use, each built when first drawn
+-    // with (None if that failed): no other program evaluates a shape, and few of them are ever drawn under one.
+-    clip_programs: FnvHashMap<(u8, bool, (bool, bool)), Option<MainProgram>>,
++    // Changed for beam: all programs, by shader type, glyph texture use, and whether they are for draws under a clip
++    // shape and a coverage mask. Each is built when first drawn with (None if that failed), because few of them ever are.
++    programs: FnvHashMap<(u8, bool, (bool, bool)), Option<MainProgram>>,
+     // The scissor rect of the draws under a clip; none is no scissor.
+     current_clip_bounds: Option<[u32; 4]>,
+     current_program: u8,
+@@ -154,165 +150,10 @@
+             _ => 2048,
+         };
+ 
+-        let generate_shader_program_variants = |with_glyph_texture| -> Result<_, ErrorKind> {
+-            Ok([
+-                Some(MainProgram::new(
+-                    &context,
+-                    antialias,
+-                    ShaderType::FillGradient,
+-                    with_glyph_texture,
+-                )?),
+-                Some(MainProgram::new(
+-                    &context,
+-                    antialias,
+-                    ShaderType::FillImage,
+-                    with_glyph_texture,
+-                )?),
+-                if with_glyph_texture {
+-                    // No stencil fill with glyph texture
+-                    None
+-                } else {
+-                    Some(MainProgram::new(&context, antialias, ShaderType::Stencil, false)?)
+-                },
+-                Some(MainProgram::new(
+-                    &context,
+-                    antialias,
+-                    ShaderType::FillImageGradient,
+-                    with_glyph_texture,
+-                )?),
+-                if with_glyph_texture {
+-                    // Image filter is unrelated to glyph rendering
+-                    None
+-                } else {
+-                    Some(MainProgram::new(&context, antialias, ShaderType::FilterImage, false)?)
+-                },
+-                Some(MainProgram::new(
+-                    &context,
+-                    antialias,
+-                    ShaderType::FillColor,
+-                    with_glyph_texture,
+-                )?),
+-                if with_glyph_texture {
+-                    // Texture blitting is unrelated to glyph rendering
+-                    None
+-                } else {
+-                    Some(MainProgram::new(
+-                        &context,
+-                        antialias,
+-                        ShaderType::TextureCopyUnclipped,
+-                        false,
+-                    )?)
+-                },
+-                None,
+-                Some(MainProgram::new(
+-                    &context,
+-                    antialias,
+-                    ShaderType::FillGradientConic,
+-                    with_glyph_texture,
+-                )?),
+-                Some(MainProgram::new(
+-                    &context,
+-                    antialias,
+-                    ShaderType::FillImageGradientConic,
+-                    with_glyph_texture,
+-                )?),
+-                if with_glyph_texture {
+-                    // Image filter is unrelated to glyph rendering
+-                    None
+-                } else {
+-                    Some(MainProgram::new(
+-                        &context,
+-                        antialias,
+-                        ShaderType::FilterImageColorMatrix,
+-                        false,
+-                    )?)
+-                },
+-                Some(MainProgram::new(
+-                    &context,
+-                    antialias,
+-                    ShaderType::FillGradientTwoPointRadial,
+-                    with_glyph_texture,
+-                )?),
+-                Some(MainProgram::new(
+-                    &context,
+-                    antialias,
+-                    ShaderType::FillImageGradientTwoPointRadial,
+-                    with_glyph_texture,
+-                )?),
+-                if with_glyph_texture {
+-                    None
+-                } else {
+-                    Some(MainProgram::new(
+-                        &context,
+-                        antialias,
+-                        ShaderType::FilterImageTurbulence,
+-                        false,
+-                    )?)
+-                },
+-                if with_glyph_texture {
+-                    None
+-                } else {
+-                    Some(MainProgram::new(
+-                        &context,
+-                        antialias,
+-                        ShaderType::FilterImageTransfer,
+-                        false,
+-                    )?)
+-                },
+-                // The blend pass samples its backdrop through the glyph
+-                // texture, so it only exists in that variant.
+-                if with_glyph_texture {
+-                    Some(MainProgram::new(
+-                        &context,
+-                        antialias,
+-                        ShaderType::FilterImageBlend,
+-                        true,
+-                    )?)
+-                } else {
+-                    None
+-                },
+-                if with_glyph_texture {
+-                    None
+-                } else {
+-                    Some(MainProgram::new(
+-                        &context,
+-                        antialias,
+-                        ShaderType::FilterImageMorphology,
+-                        false,
+-                    )?)
+-                },
+-                if with_glyph_texture {
+-                    None
+-                } else {
+-                    Some(MainProgram::new(
+-                        &context,
+-                        antialias,
+-                        ShaderType::FilterImageOffset,
+-                        false,
+-                    )?)
+-                },
+-                if with_glyph_texture {
+-                    None
+-                } else {
+-                    Some(MainProgram::new(&context, antialias, ShaderType::FillBlur, false)?)
+-                },
+-            ])
+-        };
+-
+-        let main_programs_with_glyph_texture = generate_shader_program_variants(true)?;
+-        let main_programs_without_glyph_texture = generate_shader_program_variants(false)?;
+-        // One of them now: a driver that cannot build the clip shape's code fails here, not at a draw.
+-        let mut clip_programs = FnvHashMap::default();
+-        clip_programs.insert(
+-            (ShaderType::FillColor.to_u8(), false, (true, true)),
+-            Some(MainProgram::with_clip(
+-                &context,
+-                antialias,
+-                ShaderType::FillColor,
+-                false,
+-                (true, true),
+-            )?),
+-        );
++        // The one that each frame begins with: a driver that cannot build shaders fails here, not at a draw.
++        let first = MainProgram::new(&context, antialias, ShaderType::FillColor, false)?;
++        let mut programs = FnvHashMap::default();
++        programs.insert((ShaderType::FillColor.to_u8(), false, (false, false)), Some(first));
+ 
+         let mut opengl = Self {
+             debug,
+@@ -320,12 +161,10 @@
+             is_opengles_2_0: false,
+             view: [0.0, 0.0],
+             screen_view: [0.0, 0.0],
+-            main_programs_with_glyph_texture,
+-            main_programs_without_glyph_texture,
+-            clip_programs,
++            programs,
+             current_clip_bounds: None,
+-            current_program: 0,
+-            current_program_needs_glyph_texture: true,
++            current_program: ShaderType::FillColor.to_u8(),
++            current_program_needs_glyph_texture: false,
+             current_program_clips: (false, false),
+             vert_arr: None,
+             vert_buff: None,
+@@ -438,6 +277,9 @@
+     /// intersects for free), then one quad clears the clip bit wherever no
+     /// winding arrived and a second clears the winding bits.
+     fn clip_fill(&mut self, images: &ImageStore<GlTexture>, cmd: &Command, stencil_paint: &Params) {
++        if !self.can_draw(stencil_paint) {
++            return;
++        }
+         self.set_uniforms(images, stencil_paint, None, GlyphTexture::None);
+         unsafe {
+             self.context.enable(glow::STENCIL_TEST);
+@@ -491,6 +333,9 @@
+ 
+     /// Resets the stencil clip to "everything visible" (0x80 everywhere).
+     fn clip_reset(&mut self, images: &ImageStore<GlTexture>, cmd: &Command, stencil_paint: &Params, visible: bool) {
++        if !self.can_draw(stencil_paint) {
++            return;
++        }
+         self.set_uniforms(images, stencil_paint, None, GlyphTexture::None);
+         unsafe {
+             self.context.enable(glow::STENCIL_TEST);
+@@ -528,6 +373,9 @@
+     }
+ 
+     fn convex_fill(&mut self, images: &ImageStore<GlTexture>, cmd: &Command, fans: Option<u32>, gpu_paint: &Params) {
++        if !self.can_draw(gpu_paint) {
++            return;
++        }
+         self.begin_clip_guard(cmd.clip_active);
+         self.set_uniforms(images, gpu_paint, cmd.image, cmd.glyph_texture);
+         let mut first = fans;
+@@ -557,6 +405,9 @@
+         stencil_paint: &Params,
+         fill_paint: &Params,
+     ) {
++        if !self.can_draw(stencil_paint) || !self.can_draw(fill_paint) {
++            return;
++        }
+         let clip = cmd.clip_active;
+         unsafe {
+             self.context.enable(glow::STENCIL_TEST);
+@@ -653,6 +504,9 @@
+     }
+ 
+     fn stroke(&mut self, images: &ImageStore<GlTexture>, cmd: &Command, paint: &Params) {
++        if !self.can_draw(paint) {
++            return;
++        }
+         self.begin_clip_guard(cmd.clip_active);
+         self.set_uniforms(images, paint, cmd.image, cmd.glyph_texture);
+ 
+@@ -670,6 +524,9 @@
+     }
+ 
+     fn stencil_stroke(&mut self, images: &ImageStore<GlTexture>, cmd: &Command, paint1: &Params, paint2: &Params) {
++        if !self.can_draw(paint1) || !self.can_draw(paint2) {
++            return;
++        }
+         unsafe {
+             self.context.enable(glow::STENCIL_TEST);
+ 
+@@ -747,6 +604,9 @@
+     }
+ 
+     fn triangles(&mut self, images: &ImageStore<GlTexture>, cmd: &Command, paint: &Params) {
++        if !self.can_draw(paint) {
++            return;
++        }
+         self.begin_clip_guard(cmd.clip_active);
+         self.set_uniforms(images, paint, cmd.image, cmd.glyph_texture);
+ 
+@@ -1203,6 +1063,9 @@
+         // Every OpenGL target holds its rows bottom-up.
+         let flip_y = Transform2D([1.0, 0.0, 0.0, -1.0, 0.0, size[1]]);
+         let params = Params::blur_axis(size, sigma, [1.0, 0.0], &(sample_transform * flip_y));
++        if !self.can_draw(&params) {
++            return false;
++        }
+ 
+         let original_render_target = self.current_render_target;
+         self.set_target(images, RenderTarget::Image(target_image));
+@@ -1306,47 +1169,43 @@
+     }
+ 
+     fn main_program(&self) -> &MainProgram {
+-        if self.current_program_clips != (false, false) {
+-            return self
+-                .clip_programs
+-                .get(&(
+-                    self.current_program,
+-                    self.current_program_needs_glyph_texture,
+-                    self.current_program_clips,
+-                ))
+-                .and_then(Option::as_ref)
+-                .expect("internal error: clip program selected before it was built");
+-        }
+-        let programs = if self.current_program_needs_glyph_texture {
+-            &self.main_programs_with_glyph_texture
+-        } else {
+-            &self.main_programs_without_glyph_texture
+-        };
+-        programs[self.current_program as usize]
+-            .as_ref()
+-            .expect("internal error: invalid shader program selected for given paint")
++        self.programs
++            .get(&(
++                self.current_program,
++                self.current_program_needs_glyph_texture,
++                self.current_program_clips,
++            ))
++            .and_then(Option::as_ref)
++            .expect("internal error: program selected before it was built")
+     }
+ 
+     /// Whether the program for `params` under `clips` - a clip shape, a coverage mask - is there, building it when
+     /// first asked for. Start-up built one, so the driver can; what fails later is a lost context, which draws
+     /// nothing with any program.
+-    fn has_clip_program(&mut self, params: &Params, clips: (bool, bool)) -> bool {
++    fn has_program(&mut self, params: &Params, clips: (bool, bool)) -> bool {
+         let (context, antialias) = (&self.context, self.antialias);
+         let (shader_type, with_glyph_texture) = (params.shader_type, params.uses_glyph_texture());
+-        self.clip_programs
++        self.programs
+             .entry((shader_type.to_u8(), with_glyph_texture, clips))
+             .or_insert_with(|| {
+                 MainProgram::with_clip(context, antialias, shader_type, with_glyph_texture, clips)
+-                    .map_err(|error| log::error!("clip program for {shader_type:?}: {error}"))
++                    .map_err(|error| log::error!("program for {shader_type:?}: {error}"))
+                     .ok()
+             })
+             .is_some()
+     }
+ 
++    /// Added for beam: whether there is a program for `params`, if need be the one without the clip. A draw without any is
++    /// left out, because the program of the draw before would paint something else.
++    fn can_draw(&mut self, params: &Params) -> bool {
++        let clips = (params.clip.is_some(), params.clip_mask.is_some());
++        self.has_program(params, clips) || self.has_program(params, (false, false))
++    }
++
+     fn select_main_program(&mut self, params: &Params) {
+         let program_index = params.shader_type.to_u8();
+         let mut clips = (params.clip.is_some(), params.clip_mask.is_some());
+-        if clips != (false, false) && !self.has_clip_program(params, clips) {
++        if !self.has_program(params, clips) {
+             clips = (false, false);
+         }
+         if program_index != self.current_program
+@@ -1415,9 +1274,12 @@
+         verts: &[Vertex],
+         commands: Vec<Command>,
+     ) {
+-        self.current_program = 0;
++        self.current_program = ShaderType::FillColor.to_u8();
++        self.current_program_needs_glyph_texture = false;
+         self.current_program_clips = (false, false);
+         self.main_program().bind();
++        // The window can have another size since the last frame, and the first draw may well need this very program.
++        self.main_program().set_view(self.view);
+ 
+         unsafe {
+             self.context.enable(glow::CULL_FACE);
+--- a/src/renderer/opengl/program.rs
++++ b/src/renderer/opengl/program.rs
+@@ -13,7 +13,7 @@
+ 
+ impl Shader {
+     pub fn new(context: &Rc<glow::Context>, src: &str, kind: u32) -> Result<Self, ErrorKind> {
+-        let id = unsafe { context.create_shader(kind).unwrap() };
++        let id = unsafe { context.create_shader(kind) }.map_err(ErrorKind::GeneralError)?;
+ 
+         // Compile
+         unsafe {
+@@ -65,7 +65,7 @@
+     pub fn new(context: &Rc<glow::Context>, shaders: &[Shader], attrib_locations: &[&str]) -> Result<Self, ErrorKind> {
+         let program = Self {
+             context: context.clone(),
+-            id: unsafe { context.create_program().unwrap() },
++            id: unsafe { context.create_program() }.map_err(ErrorKind::GeneralError)?,
+         };
+ 
+         // Attach stages
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -608,7 +608,9 @@
+@@ -441,6 +441,8 @@
+     // Layer backing stores, filter scratches and shadow coverage, reused
+     // within the frame and deleted at the flush; see `transient.rs`.
+     transients: TransientPool,
++    // The last flush had nothing but clears, see `only_clears`.
++    cleared: bool,
+     filter_work: u64,
+     filter_work_budget: u64,
+     // Open layers from begin_layer(), innermost last.
+@@ -540,6 +542,7 @@
+             dist_tol: DIST_TOL,
+             gradients: GradientStore::new(),
+             transients: TransientPool::new(transient::DEFAULT_BUDGET),
++            cleared: false,
+             filter_work: 0,
+             filter_work_budget: DEFAULT_FILTER_WORK_BUDGET,
+             layers: Vec::new(),
+@@ -585,6 +588,7 @@
+             dist_tol: DIST_TOL,
+             gradients: GradientStore::new(),
+             transients: TransientPool::new(transient::DEFAULT_BUDGET),
++            cleared: false,
+             filter_work: 0,
+             filter_work_budget: DEFAULT_FILTER_WORK_BUDGET,
+             layers: Vec::new(),
+@@ -608,7 +612,9 @@
          let resized = width != self.width || height != self.height || dpi != self.device_px_ratio;
          self.width = width;
          self.height = height;
@@ -11,3 +422,115 @@
          self.tess_tol = TESS_TOL / dpi;
          self.dist_tol = DIST_TOL / dpi;
          self.device_px_ratio = dpi;
+@@ -716,6 +722,7 @@
+     ///
+     /// Call this at the end of each frame.
+     pub fn flush_to_output(&mut self, output: impl Into<T::RenderOutput>) -> T::CommandBuffer {
++        let only_clears = self.only_clears();
+         self.upload_fill_masks();
+         let command_buffer = self.renderer.render(
+             output,
+@@ -731,15 +738,25 @@
+             self.images.remove(&mut self.renderer, image);
+         }
+         self.release_pending_images();
+-        self.gradients
+-            .release_old_gradients(&mut self.images, &mut self.renderer);
+-        self.release_transient_images();
++        if !only_clears {
++            self.gradients
++                .release_old_gradients(&mut self.images, &mut self.renderer);
++            self.release_transient_images();
++        }
+         self.filter_work = self.layers.iter().map(|layer| layer.reserved_filter_work).sum();
+         if let Some(atlas) = self.ephemeral_glyph_atlas.take() {
+             atlas.clear(self);
+         }
+         self.reissue_render_target_after_flush();
+         command_buffer
++    }
++
++    /// Changed for beam: Slint flushes once more before each frame, when there is only a clear. That is no frame of its
++    /// own, so what the last one used stays for the next one. A second one in a row is a frame that shows nothing.
++    fn only_clears(&mut self) -> bool {
++        let clears = |cmd: &Command| matches!(cmd.cmd_type, CommandType::ClearRect { .. } | CommandType::SetRenderTarget(_));
++        self.cleared = !self.cleared && !self.commands.is_empty() && self.commands.iter().all(clears);
++        self.cleared
+     }
+ 
+     /// Returns a screenshot of the current canvas.
+--- a/src/transient.rs
++++ b/src/transient.rs
+@@ -112,6 +112,10 @@
+     /// Backend-estimated allocation charged for `images`.
+     bytes: usize,
+     budget: usize,
++    /// Changed for beam: the images of the last frame, for the next one that wants the same sizes. To make them again
++    /// for each frame took most of its time where there is a blur. They are not in `images` or `bytes`, but are the first
++    /// to go when both together would pass `budget`.
++    spare: FreeImages,
+ }
+ 
+ impl TransientPool {
+@@ -122,6 +126,7 @@
+             recorded: HashSet::new(),
+             bytes: 0,
+             budget,
++            spare: FreeImages::default(),
+         }
+     }
+ 
+@@ -181,7 +186,16 @@
+         if self.bytes.saturating_add(bytes).saturating_add(headroom) > self.budget {
+             return Err(ErrorKind::TransientImageBudgetExceeded);
+         }
+-        let id = images.alloc(renderer, info)?;
++        let id = match self.spare.take_exact(info) {
++            Some(id) => id,
++            None => {
++                let kept: usize = self.spare.ids.iter().map(|&id| image_cost(images, renderer, id)).sum();
++                if self.bytes.saturating_add(bytes).saturating_add(kept) > self.budget {
++                    self.drop_spare(images, renderer);
++                }
++                images.alloc(renderer, info)?
++            }
++        };
+         self.bytes = self.bytes.saturating_add(bytes);
+         self.images.push(id);
+         Ok(id)
+@@ -214,8 +228,15 @@
+         }
+     }
+ 
++    fn drop_spare<T: Renderer>(&mut self, images: &mut ImageStore<T::Image>, renderer: &mut T) {
++        for id in std::mem::take(&mut self.spare).ids {
++            images.remove(renderer, id);
++        }
++    }
++
+     /// Deletes every transient except those in `held` (the images of layers
+-    /// still open across the flush), which stay live and in use.
++    /// still open across the flush), which stay live and in use. Those of this frame wait in `spare` for the next one,
++    /// and are deleted after it if it had no use for them.
+     pub(crate) fn release_all<T: Renderer>(
+         &mut self,
+         images: &mut ImageStore<T::Image>,
+@@ -223,6 +244,7 @@
+         held: &[ImageId],
+     ) {
+         self.free.clear();
++        self.drop_spare(images, renderer);
+         let held: HashSet<ImageId> = held.iter().copied().collect();
+         let mut kept = Vec::new();
+         for id in std::mem::take(&mut self.images) {
+@@ -231,7 +253,9 @@
+             } else {
+                 self.bytes = self.bytes.saturating_sub(image_cost(images, renderer, id));
+                 self.recorded.remove(&id);
+-                images.remove(renderer, id);
++                if let Some(info) = images.info(id) {
++                    self.spare.insert(info, id);
++                }
+             }
+         }
+         self.images = kept;
