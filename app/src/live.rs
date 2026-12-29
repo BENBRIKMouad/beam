@@ -1088,6 +1088,7 @@ impl App {
 
     fn stop_sharing(&self) {
         if let Some(share) = self.share.take() {
+            self.glances.stop();
             share.running.stop();
             share.asker.as_ref().inspect(|asker| self.shows_no_more(asker));
             // Questions about it are over, and others may come now.
@@ -1588,11 +1589,17 @@ impl App {
 
     /// Runs only while there is something to look at.
     fn start_clock(&self) {
-        self.clock.start(TimerMode::Repeated, Duration::from_millis(500), || later(App::tick));
+        if !self.clock.running() {
+            self.clock.start(TimerMode::Repeated, Duration::from_millis(500), || later(App::tick));
+        }
+        if self.share.borrow().is_none() || self.glances.running() {
+            return;
+        }
         // Whoever looks at the page sees what they share as it moves.
         self.glances.start(TimerMode::Repeated, Duration::from_millis(100), || {
             later(|app| {
-                if native::in_front() {
+                // The share may have ended while this was waiting.
+                if app.share.borrow().is_some() && native::in_front() {
                     app.glance(false);
                 }
             })
@@ -1602,13 +1609,15 @@ impl App {
     fn tick(&self) {
         let ticks = self.ticks.get().wrapping_add(1);
         self.ticks.set(ticks);
-        if self.share.borrow().is_none() && self.watch.borrow().is_none() {
-            self.glances.stop();
+        let sharing = self.share.borrow().is_some();
+        if !sharing && self.watch.borrow().is_none() {
             return self.clock.stop();
         }
         self.keep_bar();
         self.steer();
-        self.glance(ticks % 8 < 2);
+        if sharing {
+            self.glance(ticks % 8 < 2);
+        }
         let w = &self.window;
         self.show_viewers();
         self.show_share();
@@ -1830,6 +1839,46 @@ mod tests {
             playful: sounds::Playful::new(friends_play),
         }));
         id
+    }
+
+    #[test]
+    fn only_sharing_needs_the_preview_timer() {
+        let (app, _own) = app();
+        watch(&app, "Anna");
+        app.start_clock();
+        assert!(app.clock.running() && !app.glances.running());
+        assert_eq!(app.clock.interval(), Duration::from_millis(500));
+
+        let id = share(&app, false);
+        app.start_clock();
+        assert!(app.clock.running() && app.glances.running());
+        assert_eq!(app.glances.interval(), Duration::from_millis(100));
+        app.share_ended(id, Ok(()));
+        assert!(app.clock.running() && !app.glances.running());
+        app.tick();
+        assert!(app.clock.running());
+
+        app.stop_watching();
+        app.tick();
+        assert!(!app.clock.running() && !app.glances.running());
+    }
+
+    #[test]
+    fn leaving_a_watch_keeps_the_share_preview_running() {
+        let (app, _own) = app();
+        share(&app, false);
+        app.start_clock();
+        assert!(app.glances.running());
+        watch(&app, "Anna");
+        app.start_clock();
+        app.stop_watching();
+        app.tick();
+        assert!(app.clock.running() && app.glances.running());
+
+        app.stop_sharing();
+        assert!(!app.glances.running());
+        app.tick();
+        assert!(!app.clock.running());
     }
 
     #[test]
