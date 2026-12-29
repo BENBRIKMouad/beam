@@ -1,9 +1,10 @@
 //! Reads a code while it is being typed or pasted.
 
 use std::net::SocketAddr;
+use std::sync::LazyLock;
 
 /// The list that the engine makes codes from.
-const WORDS: &str = include_str!("../../src/words.txt");
+static WORDS: LazyLock<Vec<&str>> = LazyLock::new(|| include_str!("../../src/words.txt").lines().collect());
 const LENGTH: usize = 5;
 
 #[derive(Debug, PartialEq)]
@@ -18,33 +19,34 @@ pub enum Typed {
     Whole(String),
 }
 
-fn find(word: &str) -> Option<&'static str> {
-    WORDS.lines().find(|w| *w == word)
+fn known(word: &str) -> bool {
+    WORDS.binary_search(&word).is_ok()
 }
 
 pub fn read(text: &str) -> Typed {
     let text = text.to_lowercase();
-    let words: Vec<&str> = text.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty()).collect();
     // Pasted from a message, with other words around it. A code is the only place with hyphens like that.
-    if let Some(code) = text.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_ascii_alphabetic())).find(|w| {
-        let parts: Vec<_> = w.split('-').collect();
-        parts.len() == LENGTH && parts.iter().all(|p| find(p).is_some())
-    }) {
+    if let Some(code) = text
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphabetic()))
+        .find(|w| w.split('-').count() == LENGTH && w.split('-').all(known))
+    {
         return Typed::Whole(code.into());
     }
+    let words: Vec<&str> = text.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty()).collect();
     let Some((last, before)) = words.split_last() else { return Typed::Nothing };
-    if let Some(wrong) = before.iter().find(|w| find(w).is_none()) {
+    if let Some(wrong) = before.iter().find(|w| !known(w)) {
         return Typed::Wrong(wrong.to_string(), closest(wrong));
     }
     if words.len() > LENGTH {
         return Typed::TooMany;
     }
-    if find(last).is_some() {
-        return if words.len() == LENGTH { Typed::Whole(words.join("-")) } else { Typed::Partly(words.len(), None) };
-    }
-    match WORDS.lines().find(|w| w.starts_with(last)) {
-        Some(word) => Typed::Partly(before.len(), Some(word)),
-        None => Typed::Wrong(last.to_string(), closest(last)),
+    match WORDS.binary_search(last) {
+        Ok(_) if words.len() == LENGTH => Typed::Whole(words.join("-")),
+        Ok(_) => Typed::Partly(words.len(), None),
+        // The first word with this prefix would be at the insertion point.
+        Err(i) if WORDS.get(i).is_some_and(|w| w.starts_with(last)) => Typed::Partly(before.len(), Some(WORDS[i])),
+        Err(_) => Typed::Wrong(last.to_string(), closest(last)),
     }
 }
 
@@ -91,26 +93,54 @@ pub fn types(key: &str) -> bool {
 
 /// A word that is one or two slips away.
 fn closest(word: &str) -> Option<&'static str> {
-    WORDS.lines().map(|w| (slips(word, w), w)).min().filter(|(n, _)| *n <= 2).map(|(_, w)| w)
+    let mut rows = Default::default();
+    let mut two_away = None;
+    for &w in WORDS.iter() {
+        let limit = if two_away.is_some() { 1 } else { 2 };
+        if w.len().abs_diff(word.len()) > limit {
+            continue;
+        }
+        // The list is alphabetical, so the first word wins a tie. Exact matches were already handled.
+        match distance(w, word, limit, &mut rows) {
+            0 | 1 => return Some(w),
+            2 if two_away.is_none() => two_away = Some(w),
+            _ => {}
+        }
+    }
+    two_away
 }
 
 /// Letters to add, drop, change or swap with the next one.
 pub fn slips(a: &str, b: &str) -> usize {
+    distance(a, b, usize::MAX, &mut Default::default())
+}
+
+/// Only a swap needs the row before the previous one. Reuse all three rows across suggestions.
+fn distance(a: &str, b: &str, limit: usize, rows: &mut [Vec<usize>; 3]) -> usize {
     let (a, b) = (a.as_bytes(), b.as_bytes());
-    let mut rows = vec![vec![0; b.len() + 1]; a.len() + 1];
-    for i in 0..=a.len() {
-        for j in 0..=b.len() {
-            rows[i][j] = if i == 0 || j == 0 {
-                i + j
-            } else {
-                let change = rows[i - 1][j - 1] + (a[i - 1] != b[j - 1]) as usize;
-                let best = change.min(rows[i - 1][j] + 1).min(rows[i][j - 1] + 1);
-                let swapped = i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1];
-                if swapped { best.min(rows[i - 2][j - 2] + 1) } else { best }
-            };
-        }
+    for row in rows.iter_mut() {
+        row.resize(b.len() + 1, 0);
     }
-    rows[a.len()][b.len()]
+    let [mut older, mut previous, mut row] = rows.each_mut();
+    for (j, cell) in previous.iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        row[0] = i;
+        let mut least = i;
+        for j in 1..=b.len() {
+            let change = previous[j - 1] + (a[i - 1] != b[j - 1]) as usize;
+            let best = change.min(previous[j] + 1).min(row[j - 1] + 1);
+            let swapped = i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1];
+            row[j] = if swapped { best.min(older[j - 2] + 1) } else { best };
+            least = least.min(row[j]);
+        }
+        if least > limit {
+            return least;
+        }
+        (older, previous, row) = (previous, row, older);
+    }
+    previous[b.len()]
 }
 
 #[cfg(test)]
@@ -118,6 +148,30 @@ mod tests {
     use super::*;
 
     const CODE: &str = "copper-otter-lantern-walnut-quill";
+
+    #[test]
+    fn lookups_and_ties_follow_dictionary_order() {
+        assert!(WORDS.is_sorted());
+        assert_eq!(read("copper-lan"), Typed::Partly(1, Some("lance")));
+        assert_eq!(read("coper"), Typed::Wrong("coper".into(), Some("cope")));
+        assert_eq!(read("zzz"), Typed::Wrong("zzz".into(), Some("buzz")));
+        assert_eq!(read("lnaetrn"), Typed::Wrong("lnaetrn".into(), Some("lantern")));
+    }
+
+    #[test]
+    fn a_long_paste_can_still_contain_a_code() {
+        let long = "q".repeat(1999);
+        assert_eq!(read(&format!("{long} ({CODE}), thanks")), Typed::Whole(CODE.into()));
+        assert_eq!(read(&long), Typed::Wrong(long, None));
+    }
+
+    #[test]
+    fn settings_search_gets_the_full_distance() {
+        assert_eq!(slips("lantern", ""), 7);
+        assert_eq!(slips("", "lantern"), 7);
+        assert_eq!(slips("abcd", "badc"), 2);
+        assert_eq!(slips("abcd", "wxyz"), 4);
+    }
 
     #[test]
     fn a_code_is_found_however_it_is_written() {
