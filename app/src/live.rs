@@ -601,7 +601,7 @@ impl App {
         if page == Page::Settings {
             self.open_memory();
         }
-        self.play();
+        self.play(true);
         self.left_sounds();
         if page == Page::Update {
             self.update_page();
@@ -1613,7 +1613,7 @@ impl App {
         self.show_viewers();
         self.show_share();
         self.show_board();
-        self.play();
+        self.play(false);
         if let Some(watch) = self.watch.borrow_mut().as_mut() {
             if let Some((figures, _)) = watch.remote.figures() {
                 watch.state.note(&figures);
