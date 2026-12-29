@@ -10,6 +10,8 @@
 - **beam does much less while your paired friends are offline.** With 20 of them, it takes about a quarter of the processor time it took before, and finds a friend who is online sooner.
 - **A minimized video costs next to nothing.** Whoever minimizes the window of a share gets only the sound, until they open it again. If nobody else watches, the PC that shares encodes nothing either. Both of you
   need this version.
+- **The picture goes on sooner after the network was gone for a moment.** After a break of five seconds it took between one and four more seconds, and now about a tenth of a second.
+  The PC that shares needs this version.
 
 ## 0.4.0
 

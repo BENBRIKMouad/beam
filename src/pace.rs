@@ -22,11 +22,22 @@ pub struct Flow {
     pub even: AtomicBool,
     /// Total bytes the other side has confirmed.
     pub delivered: AtomicU64,
+    /// How often a packet was let out although the window was full, see `knock`.
+    knocks: AtomicU64,
+    /// What had been confirmed when `knock` last looked.
+    known: AtomicU64,
 }
 
 impl Flow {
     pub fn new(rate: u64) -> Arc<Self> {
-        Arc::new(Self { rate: rate.into(), pace: (rate * 4).into(), even: false.into(), delivered: 0.into() })
+        Arc::new(Self {
+            rate: rate.into(),
+            pace: (rate * 4).into(),
+            even: false.into(),
+            delivered: 0.into(),
+            knocks: 0.into(),
+            known: 0.into(),
+        })
     }
 
     pub fn rate(&self) -> u64 {
@@ -43,11 +54,29 @@ impl Flow {
         };
         self.pace.store(pace, Relaxed);
     }
+
+    /// Asks a silent viewer for an answer. What went into a cut counts as under way until something newer is answered. It
+    /// fills the window, and QUIC itself asks less and less often, so the picture came back seconds after the network.
+    pub fn knock(&self, connection: &Connection) {
+        let delivered = self.delivered.load(Relaxed);
+        if self.known.swap(delivered, Relaxed) != delivered {
+            return;
+        }
+        let paths = connection.paths();
+        let Some(path) = paths.iter().find(|p| p.is_selected()) else { return };
+        let (Some(follow), Some(way)) = (Follow::of(connection, path.id()), connection.quic_path(path.id())) else { return };
+        if follow.is_stuck(Instant::now()) {
+            self.knocks.fetch_add(1, Relaxed);
+            _ = way.ping();
+        }
+    }
 }
 
 impl ControllerFactory for Flow {
     fn build(self: Arc<Self>, _: Instant, mtu: u16) -> Box<dyn Controller> {
-        Box::new(Follow { flow: self, rtt: Duration::from_millis(100), mtu, answered: None })
+        let knocks = self.knocks.load(Relaxed);
+        let rtt = Duration::from_millis(100);
+        Box::new(Follow { flow: self, rtt, mtu, answered: None, waiting: None, asked: None, knocks })
     }
 }
 
@@ -76,18 +105,45 @@ struct Follow {
     mtu: u16,
     /// When the newest packet was sent that the other side has confirmed.
     answered: Option<Instant>,
+    /// Since when no answer has come although something is under way, and when the last packet went out.
+    waiting: Option<Instant>,
+    asked: Option<Instant>,
+    /// The knocks that have had their packet.
+    knocks: u64,
+}
+
+impl Follow {
+    fn of(connection: &Connection, path: PathId) -> Option<Box<Self>> {
+        connection.congestion_state(path)?.into_any().downcast().ok()
+    }
+
+    /// Whether answers are overdue and nothing goes out that could bring one. On a slow or full link they keep coming.
+    fn is_stuck(&self, now: Instant) -> bool {
+        let longer = |t: Option<Instant>, than| t.is_some_and(|t| now.saturating_duration_since(t) >= than);
+        longer(self.waiting, Duration::from_millis(300).max(self.rtt * 3)) && longer(self.asked, Duration::from_millis(200))
+    }
 }
 
 /// When we sent the newest packet that the other side has confirmed, on this path.
 pub fn answered(connection: &Connection, path: PathId) -> Option<Instant> {
-    connection.congestion_state(path)?.into_any().downcast::<Follow>().ok()?.answered
+    Follow::of(connection, path)?.answered
 }
 
 impl Controller for Follow {
+    fn on_packet_sent(&mut self, now: Instant, _: u16, _: u64) {
+        self.waiting.get_or_insert(now);
+        self.asked = Some(now);
+        self.knocks = self.flow.knocks.load(Relaxed);
+    }
+
     fn on_ack(&mut self, _: Instant, sent: Instant, bytes: u64, _: u64, _: bool, rtt: &RttEstimator) {
         self.answered = self.answered.max(Some(sent));
         self.flow.delivered.fetch_add(bytes, Relaxed);
         self.rtt = rtt.get();
+    }
+
+    fn on_end_acks(&mut self, now: Instant, under_way: u64, _: bool, _: Option<u64>) {
+        self.waiting = (under_way > 0).then_some(now);
     }
 
     /// Losses are judged in `Adapt`, together with everything else.
@@ -98,6 +154,9 @@ impl Controller for Follow {
     }
 
     fn window(&self) -> u64 {
+        if self.knocks != self.flow.knocks.load(Relaxed) {
+            return u64::MAX;
+        }
         // Room for what the link holds, resends, and a tenth of a second of hiccup.
         let bytes = self.flow.rate.load(Relaxed) as f64 / 8.0 * (self.rtt.as_secs_f64() + 0.1) * 2.0;
         (bytes as u64).max(256 * 1024)
@@ -420,6 +479,40 @@ impl Adapt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_window_lets_one_packet_out_when_answers_stay_away() {
+        let (start, flow) = (Instant::now(), Flow::new(20_000_000));
+        let ms = |ms| start + Duration::from_millis(ms);
+        let mut path = Follow {
+            flow: flow.clone(),
+            rtt: Duration::from_millis(30),
+            mtu: 1400,
+            answered: None,
+            waiting: None,
+            asked: None,
+            knocks: 0,
+        };
+        let full = path.window();
+        // A slow link answers late, but all the time.
+        for now in (0..3000).step_by(50) {
+            path.on_packet_sent(ms(now), 1400, 0);
+            path.on_end_acks(ms(now + 20), full, false, None);
+            assert!(!path.is_stuck(ms(now + 40)));
+        }
+        // Then nothing more comes, and the full window keeps everything here.
+        assert!(!path.is_stuck(ms(3200)));
+        assert!(path.is_stuck(ms(3300)));
+        flow.knocks.fetch_add(1, Relaxed);
+        assert!(path.window() > full * 100);
+        path.on_packet_sent(ms(3300), 40, 0);
+        assert_eq!(path.window(), full, "more than one got out");
+        // Not at every look, but until there is an answer.
+        assert!(!path.is_stuck(ms(3450)));
+        assert!(path.is_stuck(ms(3500)));
+        path.on_end_acks(ms(3510), 0, false, None);
+        assert!(!path.is_stuck(ms(9000)));
+    }
 
     /// Runs `Adapt` against a link of `capacity` with 100 ms of buffer. Returns the time in
     /// seconds, the rate and the queueing delay at each step.
