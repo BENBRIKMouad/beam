@@ -91,6 +91,19 @@ impl Peeker {
     }
 }
 
+/// What previews are made with. It takes a while, and any thread can do it for another one.
+pub struct Tools {
+    gpu: Gpu,
+    peeker: Peeker,
+}
+
+impl Tools {
+    pub fn new() -> Result<Self> {
+        let gpu = Gpu::small()?;
+        Ok(Self { peeker: Peeker::new(&gpu)?, gpu })
+    }
+}
+
 /// Looks at one window or monitor after the other, and all the time at one of them.
 pub struct Previews {
     gpu: Gpu,
@@ -107,9 +120,8 @@ struct Close {
 }
 
 impl Previews {
-    pub fn new() -> Result<Self> {
-        let gpu = Gpu::small()?;
-        Ok(Self { peeker: Peeker::new(&gpu)?, gpu, close: None })
+    pub fn new(Tools { gpu, peeker }: Tools) -> Self {
+        Self { gpu, peeker, close: None }
     }
 
     /// Takes a few hundredths of a second. Afterwards, nothing goes on capturing.

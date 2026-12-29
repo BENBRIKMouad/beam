@@ -33,6 +33,7 @@ use slint::winit_030::winit::{
 use std::cell::Cell;
 use std::panic::catch_unwind;
 
+// An update starts the new version with --version first, see updates.rs. That has to go on opening and touching nothing.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
@@ -146,5 +147,16 @@ fn start(args: Args) -> Result<()> {
             let updated = (args.updated || args.not_updated).then_some(args.updated);
             live::run(args.motion.unwrap_or(motion::Motion::Windows), args.light.then_some(true), args.tray, updated)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asked_for_its_version_it_only_says_that() {
+        let end = Args::try_parse_from(["beam-app", "--version"]).err().map(|e| e.kind());
+        assert_eq!(end, Some(clap::error::ErrorKind::DisplayVersion));
     }
 }

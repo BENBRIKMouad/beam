@@ -15,17 +15,20 @@ use crate::strangers::Strangers;
 use crate::tailscale;
 use crate::talk::{Count, Ear, Mouth, PART};
 use anyhow::{Result, ensure};
+use iroh::address_lookup::{EndpointInfo, MemoryLookup, N0_DNS_PKARR_RELAY_PROD, PkarrRelayClient};
+use iroh::dns::{DnsError, DnsResolver, LookupError, N0_DNS_ENDPOINT_ORIGIN_PROD};
 use iroh::endpoint::{
     ConnectOptions, Connection, ConnectionError, IdleTimeout, QuicTransportConfig, RecvStream, SendStream, VarInt,
 };
-use iroh::{Endpoint, EndpointAddr, SecretKey, TransportAddr};
+use iroh::tls::{CaTlsConfig, default_provider};
+use iroh::{Endpoint, EndpointAddr, PublicKey, SecretKey, TransportAddr};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::runtime::Runtime;
-use tokio::sync::{Notify, oneshot, watch};
+use tokio::sync::{Notify, Semaphore, oneshot, watch};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{sleep, timeout};
 
@@ -338,6 +341,7 @@ async fn attend(net: Net, book: Book, all: Arc<All>) {
         shares: watch::Receiver<bool>,
     }
     let mut hung: Vec<Hung> = Vec::new();
+    let mut names = DnsResolver::new();
     let mut tasks = JoinSet::new();
     loop {
         // A list that cannot be read now stays as it was.
@@ -360,13 +364,18 @@ async fn attend(net: Net, book: Book, all: Arc<All>) {
                     old.endpoint.close().await
                 });
             }
+            if hung.is_empty() {
+                // This PC may be in another network by now, and only an endpoint tells the old one.
+                names = DnsResolver::new();
+            }
             for friend in friends {
                 if hung.iter().any(|h| h.post.friend.secret == friend.secret) {
                     continue;
                 }
                 let secrets = friend.bell(false, day);
                 let port = if matches!(net, Net::Private(_)) { port(&secrets) } else { 0 };
-                let Ok(endpoint) = net::endpoint_at(&net, secrets.host.clone(), port).await else { continue };
+                let endpoint = net::endpoint_with(&net, secrets.host.clone(), port, Some(names.clone())).await;
+                let Ok(endpoint) = endpoint else { continue };
                 endpoint.set_alpns(endpoint_alpns(all.hear));
                 let post = Post::new(friend);
                 all.posts.lock().unwrap().push(post.clone());
@@ -547,7 +556,9 @@ async fn call(net: Net, own: Endpoint, book: Book, post: Arc<Post>, all: Arc<All
             continue;
         }
         let flow = Flow::new(1_000_000);
-        if let Some((endpoint, connection, say, hear)) = reach(&net, Some(&own), &book, &post.friend, ALPN, &flow).await {
+        if let Some((endpoint, connection, say, hear)) =
+            reach(&net, Some(&own), tries == 0, &book, &post.friend, ALPN, &flow).await
+        {
             let mouth = Mouth::new(say, PART, || 500_000);
             hold(post.clone(), all.clone(), connection, mouth, hear).await;
             if endpoint.id() != own.id() {
@@ -650,7 +661,8 @@ async fn ask_for_test(net: &Net, book: &Book, post: &Post, all: &All) -> Test {
     } else {
         None
     };
-    let Some((endpoint, connection, say, mut hear)) = reach(net, own.as_ref(), book, &post.friend, speed::ALPN, &flow).await
+    let Some((endpoint, connection, say, mut hear)) =
+        reach(net, own.as_ref(), false, book, &post.friend, speed::ALPN, &flow).await
     else {
         return Test::NotThere;
     };
@@ -691,9 +703,11 @@ async fn ask_for_test(net: &Net, book: &Book, post: &Post, all: &All) -> Test {
 }
 
 /// Calls a friend, for one of the things that can be talked about there. `own` is where calls come from in private mode.
+/// Whoever `starts` waits a moment for a friend who starts too.
 async fn reach(
     net: &Net,
     own: Option<&Endpoint>,
+    starts: bool,
     book: &Book,
     friend: &Friend,
     alpn: &[u8],
@@ -704,25 +718,78 @@ async fn reach(
     if private && at.is_empty() {
         return None;
     }
-    let day = today();
+    let names = own.filter(|_| matches!(net, Net::Internet { .. })).and_then(|own| own.dns_resolver().ok());
+    let now = today();
     // Their clock may be ahead or behind.
-    for day in [day, day - 1, day + 1] {
+    for day in [now, now - 1, now + 1] {
+        let secrets = friend.bell(true, day);
+        let mut found = None;
+        if let Some(names) = names {
+            let looking = find(names, secrets.host.public(), starts && day == now);
+            found = timeout(LISTEN, looking).await.ok().flatten();
+            if found.is_none() {
+                continue;
+            }
+        }
         // As new as the call, so that nobody can tell who calls. In private mode nobody else sees it, and the firewall of
         // the other side knows our usual port.
         let endpoint = if let Some(own) = own.filter(|_| private) {
             own.clone()
         } else {
-            let endpoint = net::endpoint(net, SecretKey::generate()).await.ok()?;
+            let endpoint = net::endpoint_with(net, SecretKey::generate(), 0, names.cloned()).await.ok()?;
+            if let (Some(found), Ok(lookup)) = (found, endpoint.address_lookup()) {
+                // It need not ask again.
+                lookup.clear();
+                lookup.add(MemoryLookup::from_endpoint_info([found]));
+            }
             tokio::spawn(net::refuse(endpoint.clone()));
             endpoint
         };
-        let secrets = friend.bell(true, day);
         let to: Vec<SocketAddr> = at.iter().map(|ip| (*ip, port(&secrets)).into()).collect();
         if let Ok(Ok((connection, say, hear))) = timeout(LISTEN, dial(&endpoint, &secrets, &to, alpn, flow)).await {
             return Some((endpoint, connection, say, hear));
         }
         if !private {
             endpoint.close().await;
+        }
+    }
+    None
+}
+
+/// Where a friend's way in is, as the public servers know once their beam has opened it. A call would ask the same ones and
+/// find nobody either, but it takes an endpoint, which costs far more. With `again`, a no is not believed at once.
+async fn find(names: &DnsResolver, id: PublicKey, again: bool) -> Option<EndpointInfo> {
+    /// With many friends, all of these at once are too much for some name servers.
+    static TURNS: Semaphore = Semaphore::const_new(16);
+    // It takes 3.3 s from the start of a beam until the servers know where it is.
+    for _ in 0..if again { 6 } else { 4 } {
+        let mut unknown = false;
+        // Each question goes out on its own, as from an endpoint, so that nothing ties together for whom we ask. Only the
+        // names of the servers are shared.
+        let web = async {
+            let tls = CaTlsConfig::default().client_config(default_provider()).ok()?;
+            let client = PkarrRelayClient::new(N0_DNS_PKARR_RELAY_PROD.parse().ok()?, tls, names.clone());
+            let answer = client.resolve(id).await.ok()?;
+            EndpointInfo::from_pkarr_signed_packet(&answer).ok().filter(|f| f.data.has_addrs())
+        };
+        // Name servers may remember an old answer, and some say no to every name of this kind. So they come second, and their
+        // no ends nothing while the other question is still open.
+        let name = async {
+            sleep(Duration::from_secs(1)).await;
+            let _turn = TURNS.acquire().await;
+            let found = DnsResolver::new().lookup_endpoint_by_id(&id, N0_DNS_ENDPOINT_ORIGIN_PROD).await;
+            unknown = matches!(found, Err(LookupError::LookupFailed { source: DnsError::NxDomain { .. }, .. }));
+            // A beam that has just opened may be known already, but not yet where it is.
+            found.ok().filter(|f| f.data.has_addrs())
+        };
+        tokio::select! {
+            Some(found) = web => return Some(found),
+            Some(found) = name => return Some(found),
+            else => {}
+        }
+        // Otherwise the answer may have got lost.
+        if unknown && !again {
+            return None;
         }
     }
     None
@@ -863,6 +930,22 @@ mod tests {
         };
         timeout(Duration::from_secs(5), gone).await.expect("both notice the end");
         assert!(!ben.post.say(ASK, &8u32.to_be_bytes()));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "asks the public servers"]
+    async fn a_friend_who_starts_at_the_same_time_is_found() {
+        let net = Net::through("", false);
+        let (names, way_in) = (DnsResolver::new(), SecretKey::generate());
+        let id = way_in.public();
+        assert!(timeout(LISTEN, find(&names, id, false)).await.expect("a no takes a moment").is_none());
+        let opens = async {
+            sleep(Duration::from_millis(500)).await;
+            net::endpoint(&net, way_in).await.unwrap()
+        };
+        let (found, theirs) = tokio::join!(timeout(LISTEN, find(&names, id, true)), opens);
+        assert!(found.unwrap().unwrap().data.has_addrs());
+        theirs.close().await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
