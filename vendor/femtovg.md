@@ -1,6 +1,7 @@
 # femtovg, with a softer edge and a quicker blur
 
 `vendor/femtovg` is femtovg 0.28.0 from crates.io without its examples and tests, and with `femtovg.patch` on top. `Cargo.toml` puts it in the place of the original. Slint draws the app with it.
+It builds each of its shader programs when something is first drawn with it. The original builds all of its 27 as soon as there is a window, and most of them are never used. The changes for that are in `src/renderer/opengl.rs`.
 
 The patch changes two things.
 

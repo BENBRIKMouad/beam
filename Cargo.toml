@@ -86,8 +86,10 @@ features = [
 ]
 
 # iroh with one small opening, see vendor/iroh.md, and femtovg with a softer edge, see vendor/femtovg.md.
+# gio-sys keeps Windows from loading GIO, see vendor/gio-sys.md.
 [patch.crates-io]
 femtovg = { path = "vendor/femtovg" }
+gio-sys = { path = "vendor/gio-sys" }
 iroh = { path = "vendor/iroh" }
 
 [profile.release]
