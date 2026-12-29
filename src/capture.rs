@@ -80,9 +80,13 @@ pub fn windows() -> Vec<Target> {
             let mut cloaked = 0u32;
             _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
             let tool = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0;
+            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || cloaked != 0 || tool {
+                return true.into();
+            }
+            // Last, because each window of our own answers this on its own thread, and that can take a while.
             let mut title = [0u16; 256];
             let length = GetWindowTextW(hwnd, &mut title) as usize;
-            if IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() && cloaked == 0 && !tool && length > 0 {
+            if length > 0 {
                 let name = String::from_utf16_lossy(&title[..length]);
                 (*(list.0 as *mut Vec<Target>)).push(Target::window(name, hwnd.0 as isize));
             }
