@@ -122,6 +122,11 @@ pub async fn endpoint(net: &Net, identity: SecretKey) -> Result<Endpoint> {
 
 /// `port` only counts for private ones. Viewers send next to nothing, so the default speed suits them.
 pub async fn endpoint_at(net: &Net, identity: SecretKey, port: u16) -> Result<Endpoint> {
+    endpoint_with(net, identity, port, None).await
+}
+
+/// With `names`, it looks up names together with others, so that each name is asked for once and not by all of them.
+pub async fn endpoint_with(net: &Net, identity: SecretKey, port: u16, names: Option<DnsResolver>) -> Result<Endpoint> {
     // iroh asks Windows about its networks through COM. If that starts and stops on several threads at once, all of them
     // can hang for good.
     crate::capture::com();
@@ -156,6 +161,10 @@ pub async fn endpoint_at(net: &Net, identity: SecretKey, port: u16) -> Result<En
         Net::Loopback(address) => {
             Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled).clear_ip_transports().bind_addr(*address)?
         }
+    };
+    let builder = match names.filter(|_| matches!(net, Net::Internet { .. })) {
+        Some(names) => builder.dns_resolver(names),
+        None => builder,
     };
     let builder =
         builder.secret_key(identity).alpns(vec![ALPN.to_vec()]).transport_config(transport(Flow::new(1_000_000), false));
