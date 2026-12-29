@@ -814,9 +814,13 @@ impl DirectAddrUpdateState {
         let inner_token = token.child_token();
         task::spawn(
             async move {
+                // Added for beam: the first relay is used before the report is complete.
+                let early = |report| {
+                    sock.net_report.set((Some(report), why)).ok();
+                };
                 let fut = token.run_until_cancelled(time::timeout(
                     NET_REPORT_TIMEOUT,
-                    net_reporter.get_report(if_state, why.is_major(), inner_token),
+                    net_reporter.get_report(if_state, why.is_major(), inner_token, early),
                 ));
 
                 match fut.await {

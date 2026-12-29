@@ -131,6 +131,9 @@ impl Default for NetReportConfig {
 
 const FULL_REPORT_INTERVAL: Duration = Duration::from_secs(5 * 60);
 const ENOUGH_ENDPOINTS: usize = 3;
+/// Added for beam: how long after the first answer a nearer relay may still answer before the first choice. A name
+/// lookup that got lost is asked again after 200 ms.
+const FIRST_CHOICE_GRACE: Duration = Duration::from_millis(250);
 
 /// Client to run net_reports.
 #[derive(Debug)]
@@ -293,11 +296,15 @@ impl Client {
     /// Generates a [`Report`].
     ///
     /// Look at [`Options`] for the different configuration options.
+    ///
+    /// Added for beam: `early` gets what is known so far while no relay has been chosen yet. The report goes on
+    /// after that as without it, and may choose another relay.
     pub(crate) async fn get_report(
         &mut self,
         if_state: IfStateDetails,
         is_major: bool,
         shutdown_token: CancellationToken,
+        early: impl Fn(Report),
     ) -> Report {
         let now = Instant::now();
 
@@ -358,12 +365,13 @@ impl Client {
                 enough_relays,
                 do_full,
                 shutdown_token.child_token(),
+                &early,
             )
             .await;
 
         #[cfg(not(wasm_browser))]
-        for r in reports {
-            report.update(&r);
+        for r in &reports {
+            report.update(r);
         }
 
         if self.have_enough_reports(&if_state, do_full, num_relays, &report) {
@@ -372,6 +380,10 @@ impl Client {
             // shuts down the probes
             drop(actor);
         } else {
+            #[cfg(not(wasm_browser))]
+            if let Some(first) = self.first_choice(&reports) {
+                early(first);
+            }
             #[cfg(not(wasm_browser))]
             let mut qad_v4_stream = self.qad_conns.watch_v4();
             #[cfg(wasm_browser)]
@@ -439,6 +451,22 @@ impl Client {
         report
     }
 
+    /// Added for beam: a report of these answers with the nearest relay in it. None if a relay was chosen before.
+    #[cfg(not(wasm_browser))]
+    fn first_choice(&self, answers: &[ProbeReport]) -> Option<Report> {
+        let mut before = self.reports.prev.values();
+        if before.any(|r| r.preferred_relay.is_some()) {
+            return None;
+        }
+        let mut report = Report::default();
+        for answer in answers {
+            report.update(answer);
+        }
+        let nearest = report.relay_latency.iter().min_by_key(|(.., d)| *d);
+        report.preferred_relay = Some(nearest?.1.clone());
+        Some(report)
+    }
+
     #[cfg(not(wasm_browser))]
     async fn spawn_qad_probes(
         &mut self,
@@ -446,6 +474,7 @@ impl Client {
         enough_relays: usize,
         do_full: bool,
         shutdown_token: CancellationToken,
+        early: &impl Fn(Report),
     ) -> Vec<ProbeReport> {
         use tracing::{Instrument, info_span};
 
@@ -546,6 +575,8 @@ impl Client {
         // completed.
         let mut ipv4_pending = !v4_buf.is_empty();
         let mut ipv6_pending = !v6_buf.is_empty();
+        let mut choose_at: Option<Instant> = None;
+        let mut chosen = false;
 
         while !v4_buf.is_empty() || !v6_buf.is_empty() {
             // We early-abort the tasks once we have at least `enough_relays` reports,
@@ -557,6 +588,9 @@ impl Client {
                 cancel_v6.cancel();
                 break;
             }
+            if choose_at.is_none() && !reports.is_empty() {
+                choose_at = Some(Instant::now() + FIRST_CHOICE_GRACE);
+            }
 
             tokio::select! {
                 biased;
@@ -564,6 +598,14 @@ impl Client {
                 _ = shutdown_token.cancelled() => {
                     trace!("qad report cancelled");
                     break;
+                }
+
+                // Relays that never answer would hold everything up until their timeout.
+                _ = time::sleep_until(choose_at.unwrap_or_else(Instant::now)), if choose_at.is_some() && !chosen => {
+                    chosen = true;
+                    if let Some(first) = self.first_choice(&reports) {
+                        early(first);
+                    }
                 }
 
                 val = v4_buf.join_next(), if !v4_buf.is_empty() => {
@@ -1142,7 +1184,7 @@ mod tests {
             let cancel = CancellationToken::new();
             println!("--round {i}");
             let r = client
-                .get_report(if_state.clone(), false, cancel.child_token())
+                .get_report(if_state.clone(), false, cancel.child_token(), |_| ())
                 .await;
 
             assert!(r.has_udp(), "want UDP");
@@ -1165,6 +1207,65 @@ mod tests {
         ep.wait_idle().await;
         server.shutdown().await?;
 
+        Ok(())
+    }
+
+    /// Added for beam.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn first_choice_does_not_wait_for_silent_relays() -> Result<()> {
+        let (server, relay) = test_utils::relay().await;
+        let silent = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).anyerr()?;
+        let port = silent.local_addr().anyerr()?.port();
+        let quic = Some(iroh_relay::RelayQuicConfig::new(port));
+        let other = RelayConfig::new(format!("https://127.0.0.1:{port}").parse().unwrap(), quic);
+        let answering = relay.url.clone();
+        let relay_map = RelayMap::from_iter([relay, other]);
+
+        let ep = noq::Endpoint::client(SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 0)).anyerr()?;
+        let quic = QuicConfig {
+            ep: ep.clone(),
+            client_config: iroh_relay::tls::make_dangerous_client_config(),
+            ipv4: true,
+            ipv6: false,
+        };
+        let tls_config = CaTlsConfig::insecure_skip_verify()
+            .client_config(default_provider())
+            .expect("infallible");
+        let opts = Options::new(tls_config).quic_config(Some(quic));
+        let mut client = Client::new(DnsResolver::new(), relay_map, opts, Default::default());
+        let if_state = IfStateDetails {
+            have_v4: true,
+            have_v6: false,
+        };
+
+        let begun = Instant::now();
+        let early = std::sync::Mutex::new(Vec::new());
+        let cancel = CancellationToken::new();
+        let tell = |report| early.lock().unwrap().push((begun.elapsed(), report));
+        let full = client
+            .get_report(if_state.clone(), true, cancel.child_token(), tell)
+            .await;
+        // The report still waits for the other one, and says the same.
+        assert!(begun.elapsed() >= PROBES_TIMEOUT, "{:?}", begun.elapsed());
+        assert_eq!(full.preferred_relay.as_ref(), Some(&answering));
+        {
+            let early = early.lock().unwrap();
+            let (after, first) = early.first().expect("a first choice");
+            assert!(*after < Duration::from_secs(2), "{after:?}");
+            assert_eq!(first.preferred_relay, Some(answering));
+            assert_eq!(first.global_v4, full.global_v4);
+        }
+
+        // Once there is a relay, only complete reports count.
+        early.lock().unwrap().clear();
+        client
+            .get_report(if_state, true, cancel.child_token(), tell)
+            .await;
+        assert!(early.lock().unwrap().is_empty());
+
+        drop(client);
+        ep.wait_idle().await;
+        server.shutdown().await?;
         Ok(())
     }
 
