@@ -308,6 +308,8 @@ pub struct Shared {
     wishes: Arc<(Mutex<Vec<Wish>>, Notify)>,
     /// Bytes of video that wait to be decoded.
     pub waiting: Arc<AtomicUsize>,
+    /// The window is minimised, and that this is new.
+    hidden: Arc<(AtomicBool, Notify)>,
     /// What we have said about a pause of the host, and how often.
     rest: Arc<Mutex<(Rest, Count)>>,
     /// Who hears what happens.
@@ -358,6 +360,7 @@ impl Shared {
             buttons: Default::default(),
             wishes: Default::default(),
             waiting: Default::default(),
+            hidden: Default::default(),
             rest: Arc::new(Mutex::new((Rest::None, Count::new()))),
             tell,
         }
@@ -366,6 +369,13 @@ impl Shared {
     pub fn choose(&self, pick: Option<usize>) {
         *self.pick.0.lock().unwrap() = pick;
         self.pick.1.notify_one();
+    }
+
+    /// Tells the host whether pictures are of any use. An older one takes no notice, and sends them all.
+    pub fn hide(&self, hidden: bool) {
+        if self.hidden.0.swap(hidden, Relaxed) != hidden {
+            self.hidden.1.notify_one();
+        }
     }
 
     /// Asks the host to play one of its sounds, or to end it if it is ours.
@@ -424,6 +434,9 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
     let mouth = Mouth::new(say, talk::SMALL_PART, || 1_000_000);
     if shared.full {
         mouth.say(talk::FULL, &[]);
+    }
+    if shared.hidden.0.load(Relaxed) {
+        mouth.say(talk::HIDDEN, &[1]);
     }
     // This host does not know yet what we chose, and we do not know what there is now.
     shared.offered(Offer::default());
@@ -491,6 +504,7 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
                 listens = attend(&mut ear, &mut gif, &mut chosen, &mut told, shared).is_ok();
             }
             _ = shared.want_key.notified() => mouth.say(WANT_KEY, &[]),
+            _ = shared.hidden.1.notified() => mouth.say(talk::HIDDEN, &[shared.hidden.0.load(Relaxed) as u8]),
             _ = shared.pick.1.notified() => {
                 let wanted = *shared.pick.0.lock().unwrap();
                 if std::mem::replace(&mut chosen, wanted) != wanted {
@@ -604,6 +618,10 @@ pub struct Playout {
     history: VecDeque<(i64, i64)>,
     /// Smallest of those over a longer time: the trip without any waiting.
     base: VecDeque<(i64, i64)>,
+    /// The same for sound, how it was when the last picture came, and how much longer it takes since then.
+    sound: VecDeque<(i64, i64)>,
+    before: Option<i64>,
+    drift: i64,
     delay: i64,
     /// Longer still, because sound takes longer than the picture.
     pub hold: i64,
@@ -621,7 +639,18 @@ impl Playout {
     const MOST: i64 = 250_000;
 
     pub fn new() -> Self {
-        Self { history: VecDeque::new(), base: VecDeque::new(), delay: 0, hold: 0, counted: 0, began: 0, most: Self::MOST }
+        Self {
+            history: VecDeque::new(),
+            base: VecDeque::new(),
+            sound: VecDeque::new(),
+            before: None,
+            drift: 0,
+            delay: 0,
+            hold: 0,
+            counted: 0,
+            began: 0,
+            most: Self::MOST,
+        }
     }
 
     /// Forgets old trouble, after a jump or a new connection.
@@ -644,14 +673,8 @@ impl Playout {
         while self.history.front().is_some_and(|(at, _)| now - at > Self::REMEMBER) {
             self.history.pop_front();
         }
-        // Keeps only values that can still become the minimum.
-        while self.base.back().is_some_and(|(_, t)| *t >= trip) {
-            self.base.pop_back();
-        }
-        self.base.push_back((now, trip));
-        while self.base.front().is_some_and(|(at, _)| now - at > Self::BASE) {
-            self.base.pop_front();
-        }
+        Self::note(&mut self.base, now, trip);
+        self.drift = 0;
 
         if self.counted == 0 {
             self.began = now;
@@ -672,13 +695,36 @@ impl Playout {
         self.delay = need.max(self.delay - 1000 - (self.delay - need) / 10);
     }
 
+    /// Notes a piece of sound. A minimised window gets no pictures for hours, and the clocks of two PCs drift apart by a
+    /// few milliseconds each minute. Only sound shows that then, and would run dry if nobody followed.
+    pub fn heard(&mut self, made: i64, now: i64) {
+        Self::note(&mut self.sound, now, now - made);
+        let trip = self.sound[0].1;
+        if self.base.back().is_none_or(|(at, _)| now - at < 1_000_000) {
+            self.before = Some(trip);
+        } else {
+            self.drift = trip - *self.before.get_or_insert(trip);
+        }
+    }
+
+    /// Keeps only values that can still become the minimum.
+    fn note(trips: &mut VecDeque<(i64, i64)>, now: i64, trip: i64) {
+        while trips.back().is_some_and(|(_, t)| *t >= trip) {
+            trips.pop_back();
+        }
+        trips.push_back((now, trip));
+        while trips.front().is_some_and(|(at, _)| now - at > Self::BASE) {
+            trips.pop_front();
+        }
+    }
+
     pub fn delay(&self) -> i64 {
         self.delay
     }
 
     /// The quickest trip lately, if known.
     pub fn base(&self) -> Option<i64> {
-        self.base.front().map(|(_, trip)| *trip)
+        self.base.front().map(|(_, trip)| trip + self.drift)
     }
 
     /// When something made at `made` by the host's clock should be shown, by ours.
@@ -798,6 +844,27 @@ mod tests {
         assert_eq!(numbers(order.add(packet(11, 10, true))), (vec![11], true));
         assert_eq!(numbers(order.add(packet(10, 8, false))), (vec![], false), "too late to matter");
         assert_eq!(numbers(order.add(packet(12, 11, false))), (vec![12], false));
+    }
+
+    #[test]
+    fn sound_shows_how_clocks_drift_while_no_pictures_come() {
+        for drift in [-100, 100] {
+            let mut playout = Playout::new();
+            // Two hours. Our clock is off by so many microseconds each second.
+            for made in (0..7200 * 100).map(|n| n * 10_000) {
+                let now = made + 5_000_000 + made / 1_000_000 * drift;
+                playout.heard(made, now + 12_000 + made / 10_000 % 7 * 1000);
+                if made < 30_000_000 {
+                    playout.ready(made, now + 20_000);
+                }
+            }
+            let off = playout.base().unwrap() - (5_020_000 + 7200 * drift);
+            assert!(off.abs() < 3000, "{off} us off");
+            // Pictures know better.
+            playout.restart();
+            playout.ready(0, 1000);
+            assert_eq!(playout.base(), Some(1000));
+        }
     }
 
     #[test]

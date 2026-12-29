@@ -33,6 +33,8 @@ pub const PLAY: u8 = 7;
 pub const GIFT: u8 = 8;
 /// From a viewer: they can put pictures with full colours together. See `Packet::full`.
 pub const FULL: u8 = 9;
+/// From a viewer: whether their window is minimised, 1 or 0. Then only the sound is of use.
+pub const HIDDEN: u8 = 10;
 /// How many bytes a sound of their own has at most.
 pub const HEAVIEST_GIFT: usize = clip::HEAVIEST + 2 * 0xff + 2;
 /// How many letters the name of a shared thing may have.

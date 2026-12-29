@@ -467,6 +467,7 @@ pub fn play(
             };
             let Some(packet) = read(&data) else { continue };
             if packet.number & OF_CLIP == 0 {
+                playout.lock().unwrap().heard(packet.made, micros(now()));
                 main.hear(packet, |data| decoder.decode(0, data));
             } else if clips.cut.load(Relaxed).wrapping_sub(packet.number) >= CLIP_PIECES {
                 board.hear(packet, |data| decoder.decode(1, data));
