@@ -64,6 +64,8 @@ pub struct Gif {
     due: Instant,
     /// Has only one picture, or one is enough.
     still: bool,
+    /// We have seen a second frame, so there is something to loop.
+    animated: bool,
 }
 
 fn read(bytes: &Arc<[u8]>) -> Result<Reader, Unfit> {
@@ -89,11 +91,10 @@ impl Gif {
         }
         let rgba = vec![0; size.0 as usize * size.1 as usize * 4];
         let after = (DisposalMethod::Any, [0; 4]);
-        let mut gif = Self { bytes, reader, size, rgba, after, before: Vec::new(), due: Instant::now(), still: false };
+        let mut gif = Self { bytes, reader, size, rgba, after, before: Vec::new(), due: Instant::now(), still, animated: false };
         if !gif.draw() {
             return Err(Unfit::NotOne);
         }
-        gif.still = still;
         Ok(gif)
     }
 
@@ -107,7 +108,12 @@ impl Gif {
             self.due = now;
         }
         if self.draw() {
+            self.animated = true;
             return true;
+        }
+        if !self.animated {
+            self.still = true;
+            return false;
         }
         let Ok(again) = read(&self.bytes) else { return false };
         self.reader = again;
@@ -194,9 +200,15 @@ mod tests {
         let mut gif = Gif::new(made((2, 2), &[([255, 0, 0], 10), ([0, 255, 0], 20)]), true).unwrap();
         assert_eq!(gif.due(), None);
         assert!(!gif.step(Instant::now() + Duration::from_secs(9)));
-        // With a single picture there is nothing to do either.
+    }
+
+    #[test]
+    fn a_single_picture_stops_after_the_first_delay() {
         let mut gif = Gif::new(made((2, 2), &[([255, 0, 0], 10)]), false).unwrap();
-        gif.step(Instant::now() + Duration::from_secs(9));
+        let due = gif.due().unwrap();
+        assert!(!gif.step(due));
+        assert_eq!(gif.due(), None);
+        assert!(!gif.step(due + Duration::from_secs(9)));
         assert_eq!(gif.rgba[..4], [255, 0, 0, 255]);
     }
 
@@ -211,7 +223,13 @@ mod tests {
         let whole = made((40, 40), &[([255, 0, 0], 10), ([0, 255, 0], 20)]);
         for n in 0..whole.len() {
             if let Ok(mut gif) = Gif::new(whole[..n].into(), false) {
-                (0..5).for_each(|_| _ = gif.due().is_some_and(|due| gif.step(due)));
+                if gif.step(gif.due().unwrap()) {
+                    assert_eq!(gif.rgba[..4], [0, 255, 0, 255]);
+                    assert!(gif.step(gif.due().unwrap()));
+                } else {
+                    assert_eq!(gif.due(), None);
+                }
+                assert_eq!(gif.rgba[..4], [255, 0, 0, 255]);
                 assert_eq!(gif.rgba.len(), 40 * 40 * 4);
             }
         }
