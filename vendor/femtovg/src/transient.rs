@@ -112,6 +112,10 @@ pub(crate) struct TransientPool {
     /// Backend-estimated allocation charged for `images`.
     bytes: usize,
     budget: usize,
+    /// Changed for beam: the images of the last frame, for the next one that wants the same sizes. To make them again
+    /// for each frame took most of its time where there is a blur. They are not in `images` or `bytes`, but are the first
+    /// to go when both together would pass `budget`.
+    spare: FreeImages,
 }
 
 impl TransientPool {
@@ -122,6 +126,7 @@ impl TransientPool {
             recorded: HashSet::new(),
             bytes: 0,
             budget,
+            spare: FreeImages::default(),
         }
     }
 
@@ -181,7 +186,16 @@ impl TransientPool {
         if self.bytes.saturating_add(bytes).saturating_add(headroom) > self.budget {
             return Err(ErrorKind::TransientImageBudgetExceeded);
         }
-        let id = images.alloc(renderer, info)?;
+        let id = match self.spare.take_exact(info) {
+            Some(id) => id,
+            None => {
+                let kept: usize = self.spare.ids.iter().map(|&id| image_cost(images, renderer, id)).sum();
+                if self.bytes.saturating_add(bytes).saturating_add(kept) > self.budget {
+                    self.drop_spare(images, renderer);
+                }
+                images.alloc(renderer, info)?
+            }
+        };
         self.bytes = self.bytes.saturating_add(bytes);
         self.images.push(id);
         Ok(id)
@@ -214,8 +228,15 @@ impl TransientPool {
         }
     }
 
+    fn drop_spare<T: Renderer>(&mut self, images: &mut ImageStore<T::Image>, renderer: &mut T) {
+        for id in std::mem::take(&mut self.spare).ids {
+            images.remove(renderer, id);
+        }
+    }
+
     /// Deletes every transient except those in `held` (the images of layers
-    /// still open across the flush), which stay live and in use.
+    /// still open across the flush), which stay live and in use. Those of this frame wait in `spare` for the next one,
+    /// and are deleted after it if it had no use for them.
     pub(crate) fn release_all<T: Renderer>(
         &mut self,
         images: &mut ImageStore<T::Image>,
@@ -223,6 +244,7 @@ impl TransientPool {
         held: &[ImageId],
     ) {
         self.free.clear();
+        self.drop_spare(images, renderer);
         let held: HashSet<ImageId> = held.iter().copied().collect();
         let mut kept = Vec::new();
         for id in std::mem::take(&mut self.images) {
@@ -231,7 +253,9 @@ impl TransientPool {
             } else {
                 self.bytes = self.bytes.saturating_sub(image_cost(images, renderer, id));
                 self.recorded.remove(&id);
-                images.remove(renderer, id);
+                if let Some(info) = images.info(id) {
+                    self.spare.insert(info, id);
+                }
             }
         }
         self.images = kept;
