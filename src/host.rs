@@ -91,6 +91,8 @@ pub struct Orders {
     pub bitrate: AtomicU64,
     /// Someone is watching. Nothing is encoded otherwise.
     pub watched: AtomicBool,
+    /// But everyone has minimised it, and only needs the sound.
+    pub unseen: AtomicBool,
     /// Someone cannot continue without a keyframe.
     pub key: AtomicBool,
     /// Then viewers get a black picture and no sound.
@@ -124,6 +126,7 @@ impl Orders {
             engine: Engine::chosen(),
             bitrate: format.bitrate.into(),
             watched: watched.into(),
+            unseen: false.into(),
             key: false.into(),
             pausing,
             stopped: false.into(),
@@ -230,7 +233,7 @@ pub fn run(
     };
     let mut ladder = begin(full, aim);
     let mut format = full;
-    let (mut stepped, mut idle, mut resting) = (false, true, false);
+    let (mut stepped, mut idle, mut unseen, mut resting) = (false, true, false, false);
     let mut av1 = orders.av1.load(Relaxed);
     // This encoder could not do pictures with full colours of this size.
     let mut refused = None;
@@ -265,13 +268,19 @@ pub fn run(
     // How far behind we would be if we never waited for the source, in pictures.
     let mut late = 0.0f64;
     while number < frames && !orders.stopped.load(Relaxed) {
-        if !orders.watched.load(Acquire) {
-            idle = true;
+        let watched = orders.watched.load(Acquire);
+        if !watched || orders.unseen.load(Relaxed) {
+            // Whoever only looks away for a while still has the same link.
+            (idle, unseen) = (idle || !watched, true);
             // Still look now and then, to notice if the source is gone.
             if let Some(picture) = source.next(gpu, number)? {
                 aside.pass(gpu, orders, &shown(picture, orders.pausing.is_paused()));
             }
-            std::thread::sleep(Duration::from_millis(50));
+            let until = Instant::now() + Duration::from_millis(50);
+            // Nobody should have to wait who opens the window again.
+            while Instant::now() < until && (!watched || orders.unseen.load(Relaxed)) {
+                std::thread::sleep(Duration::from_millis(if watched { 5 } else { 50 }));
+            }
             number = (start.elapsed().as_secs_f64() * full.fps as f64) as u32;
             continue;
         }
@@ -283,7 +292,10 @@ pub fn run(
             ladder.begin(orders.bitrate.load(Relaxed));
             stepped |= ladder.reduced() || ladder.format() != format;
             excess = 0.0;
+        } else if unseen {
+            ladder.go_on(Instant::now());
         }
+        unseen = false;
         stepped |= ladder.calm(orders.calm.load(Relaxed));
         let wish = *orders.aim.lock().unwrap();
         if wish != aim {

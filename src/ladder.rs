@@ -115,6 +115,12 @@ impl Ladder {
         };
     }
 
+    /// There were no pictures for a while, which says nothing about those from here on.
+    pub fn go_on(&mut self, now: Instant) {
+        (self.since, self.judged, self.verdict) = (now, now, now);
+        (self.encoded, self.coarse, self.skipped, self.bad, self.room) = (0, 0.0, 0, None, None);
+    }
+
     /// The picture that is shared has another size now.
     pub fn resize(&mut self, full: Format) {
         self.full = full;
@@ -353,6 +359,22 @@ mod tests {
                 assert!(changes <= 2, "{care}: {changes} changes at {mbps} Mbps");
             }
         }
+    }
+
+    #[test]
+    fn a_coarse_keyframe_after_a_break_changes_nothing() {
+        let start = Instant::now();
+        let after = |go_on: bool| {
+            let (mut ladder, minute) = (Ladder::new(FULL, start), start + Duration::from_secs(60));
+            for n in 0..4 {
+                ladder.encoded(start + LOOK * n, 20.0, n == 0, 5_000_000);
+            }
+            if go_on {
+                ladder.go_on(minute);
+            }
+            ladder.encoded(minute, 50.0, true, 5_000_000)
+        };
+        assert_eq!((after(false), after(true)), (true, false));
     }
 
     #[test]

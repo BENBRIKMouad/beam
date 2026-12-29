@@ -8,6 +8,8 @@
 - **A friend gets in sooner right after you start.** In networks where some of the public relay servers do not answer, a new share could only be found after about three seconds, although the code was
   there. Now it takes about half a second.
 - **beam does much less while your paired friends are offline.** With 20 of them, it takes about a quarter of the processor time it took before, and finds a friend who is online sooner.
+- **A minimized video costs next to nothing.** Whoever minimizes the window of a share gets only the sound, until they open it again. If nobody else watches, the PC that shares encodes nothing either. Both of you
+  need this version.
 
 ## 0.4.0
 
