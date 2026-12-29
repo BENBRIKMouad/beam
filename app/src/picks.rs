@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// A window or a monitor that can be shared.
@@ -57,49 +56,26 @@ const CLOSE: Duration = Duration::from_millis(60);
 /// For how long to leave something alone that shows nothing.
 const TIRED: Duration = Duration::from_secs(5);
 
-/// How old a list may get.
-const OLD: Duration = Duration::from_secs(1);
+/// The tools for the first look. They take longer than the window, so they are made beside it.
+pub type Early = std::thread::JoinHandle<Option<Tools>>;
 
-type Programs = HashMap<u32, Arc<Program>>;
-
-/// What the first look begins with. It takes longer than the window, so it is made beside it.
-pub struct Early {
-    list: JoinHandle<(Vec<Found>, Programs, Instant)>,
-    tools: JoinHandle<Option<Tools>>,
+pub fn begin() -> Early {
+    std::thread::spawn(|| Tools::new().ok())
 }
 
-impl Early {
-    pub fn begin() -> Self {
-        let list = std::thread::spawn(|| {
-            let mut programs = Programs::new();
-            (list(&[], &mut programs), programs, Instant::now())
-        });
-        Self { list, tools: std::thread::spawn(|| Tools::new().ok()) }
-    }
-}
-
-pub fn look(early: Option<Early>, tell: impl Fn(Seen) + Send + 'static) -> Looker {
+pub fn look(mut early: Option<Early>, tell: impl Fn(Seen) + Send + 'static) -> Looker {
     let over = Arc::new(AtomicBool::new(false));
     let eye = Eye::default();
     let looker = Looker { over: over.clone(), eye: eye.clone() };
     std::thread::spawn(move || {
         let (mut all, mut listed) = (Vec::<Found>::new(), None::<Instant>);
-        let (mut early, mut tools) = early.map(|e| (e.list, e.tools)).unzip();
-        let mut programs = Programs::new();
+        let mut programs = HashMap::new();
         let mut looks = HashMap::<isize, u64>::new();
         let mut tired = HashMap::<isize, Instant>::new();
         let (mut previews, mut next, mut before) = (None::<Previews>, 0, None::<Instant>);
         while !over.load(Relaxed) {
-            if listed.is_none_or(|t| t.elapsed() > OLD) {
-                // If the window came late, some of it may be gone by now.
-                let early = early.take().and_then(|t| t.join().ok()).filter(|(.., made)| made.elapsed() < OLD);
-                let now = match early {
-                    Some((now, known, _)) => {
-                        programs = known;
-                        now
-                    }
-                    None => list(&all, &mut programs),
-                };
+            if listed.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
+                let now = list(&all, &mut programs);
                 let same =
                     |a: &Found, b: &Found| (a.target.id(), &a.target.name, a.size) == (b.target.id(), &b.target.name, b.size);
                 if listed.is_none() || now.len() != all.len() || !now.iter().zip(&all).all(|(a, b)| same(a, b)) {
@@ -108,7 +84,7 @@ pub fn look(early: Option<Early>, tell: impl Fn(Seen) + Send + 'static) -> Looke
                 (all, listed) = (now, Some(Instant::now()));
             }
             if previews.is_none() {
-                let made = tools.take().and_then(|t| t.join().ok()).flatten();
+                let made = early.take().and_then(|t| t.join().ok()).flatten();
                 previews = made.or_else(|| Tools::new().ok()).map(Previews::new);
             }
             let close = eye.lock().unwrap().and_then(|(id, size)| Some((all.iter().find(|f| f.target.id() == id)?, size)));
@@ -160,7 +136,7 @@ pub fn look(early: Option<Early>, tell: impl Fn(Seen) + Send + 'static) -> Looke
 }
 
 /// Everything but our own windows. New ones come last, so that nothing moves away under the mouse.
-fn list(before: &[Found], programs: &mut Programs) -> Vec<Found> {
+fn list(before: &[Found], programs: &mut HashMap<u32, Arc<Program>>) -> Vec<Found> {
     let mut now = Vec::new();
     for target in capture::windows().into_iter().chain(capture::monitors()) {
         let process = target.program();
@@ -366,24 +342,6 @@ mod tests {
         // It is unplugged.
         picks.update(Vec::new());
         assert!(picks.chosen().is_none() && picks.place().is_none());
-    }
-
-    #[test]
-    fn an_early_list_counts_only_while_it_is_new() {
-        let first = |list: JoinHandle<_>| {
-            let (tell, told) = std::sync::mpsc::channel();
-            // Without tools, as if the graphics card had failed.
-            let early = Early { list, tools: std::thread::spawn(|| None) };
-            let _looker = look(Some(early), move |seen| _ = tell.send(seen));
-            match told.recv_timeout(Duration::from_secs(20)) {
-                Ok(Seen::All(all)) => all.iter().any(|f| f.target.name == "Made up"),
-                _ => panic!("it begins with a list"),
-            }
-        };
-        let made = |ago| std::thread::spawn(move || (found(&["Made up"]), Programs::new(), Instant::now() - ago));
-        assert!(first(made(Duration::ZERO)));
-        assert!(!first(made(OLD)));
-        assert!(!first(std::thread::spawn(|| std::panic::resume_unwind(Box::new("it failed")))));
     }
 
     #[test]

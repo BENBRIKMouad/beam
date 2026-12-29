@@ -340,7 +340,7 @@ pub fn run(motion: Motion, light: Option<bool>, aside: bool, updated: Option<boo
     settings.engine.choose();
     let first = settings.updates.is_none() && !aside && updated.is_none();
     // Only if the home page comes right away. Otherwise it would lie around until somebody goes there.
-    let early = (!aside && !first && updated.is_none()).then(Early::begin);
+    let early = (!aside && !first && updated.is_none()).then(picks::begin);
     let app = App::open(settings, motion, light, aside)?;
     app.early.set(early);
     if first {
