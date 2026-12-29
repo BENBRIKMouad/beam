@@ -76,7 +76,7 @@ Windows 11, a graphics card from the last eight years or so, and the same versio
 
 ---
 
-[MIT licence](LICENSE), with parts under [their own](licences/NOTICE.txt). Built with [Slint](https://slint.dev), [iroh](https://www.iroh.computer) and [FFmpeg](https://ffmpeg.org), in [T3 Code](https://t3.codes).
+[MIT licence](LICENSE), with parts under [their own](licences/NOTICE.txt). Built with [Slint](https://slint.dev), [iroh](https://www.iroh.computer), [FFmpeg](https://ffmpeg.org) and [GStreamer](https://gstreamer.freedesktop.org), in [T3 Code](https://t3.codes).
 
 <!-- Slint's royalty-free licence asks for this badge on a public page. Keep it visible. -->
 [<img src="https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png" alt="Made with Slint" height="48">](https://slint.dev)

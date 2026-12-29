@@ -14,14 +14,40 @@ FFmpeg
 
   That build contains more libraries, each under its own licence. Those that beam makes use of,
   with their texts at the end:
-  Opus         BSD 3-clause   https://opus-codec.org/license/
   oneVPL       MIT            https://github.com/intel/libvpl
   AMF headers  MIT            https://github.com/GPUOpen-LibrariesAndSDKs/AMF
   NVENC headers MIT           https://github.com/FFmpeg/nv-codec-headers
-  Those that come along unused include dav1d, libaom, SVT-AV1, rav1e, libvpx, libwebp, libjxl, OpenJPEG, OpenH264,
+  Those that come along unused include Opus, dav1d, libaom, SVT-AV1, rav1e, libvpx, libwebp, libjxl, OpenJPEG, OpenH264,
   VVenC, Kvazaar, LAME, Vorbis, Theora, TwoLAME, OpenCORE AMR, libvmaf, libplacebo, libass, FreeType, FriBidi,
   HarfBuzz, Fontconfig, librsvg, libxml2, zlib, xz, GMP, Snappy, soxr, SRT, RIST, libssh, ZeroMQ, curl, Chromaprint,
   OpenMPT, Game Music Emu and Little CMS.
+
+GStreamer
+  This software uses libraries from the GStreamer project under the LGPL, version 2 or later: the files that begin with
+  gst, and beamnvidia.dll and beamamd.dll. They are separate files, so you can replace them with your own build.
+  Licence      in LICENSES-GStreamer.txt, like those of the libraries below
+  Version      1.28.9. The files that begin with gst are unmodified and from the official build at
+               https://gstreamer.freedesktop.org/download/
+  Changed      beamnvidia.dll and beamamd.dll are GStreamer's nvcodec and amfcodec plugins with small changes for beam.
+               The changes and the script that builds them are in vendor/gstreamer in the source of beam.
+  Copies       of all these files, their source and those changes:
+               https://github.com/BENBRIKMouad/beam/releases/tag/gstreamer-1.28.9-beam-1
+
+  These come along with it:
+  GLib         LGPL 2.1 or later   https://gitlab.gnome.org/GNOME/glib   gio, glib, gmodule and gobject
+  proxy-libintl LGPL 2 or later    https://github.com/frida/proxy-libintl   intl-8.dll
+  Opus         BSD 3-clause        https://opus-codec.org/license/
+  Orc          BSD                 https://gitlab.freedesktop.org/gstreamer/orc
+  PCRE2        BSD                 https://github.com/PCRE2Project/pcre2
+  zlib         zlib                https://zlib.net
+  libffi       MIT                 https://github.com/libffi/libffi
+  oneVPL       MIT                 https://github.com/intel/libvpl   built into gstqsv.dll
+  AMF headers  MIT                 https://github.com/GPUOpen-LibrariesAndSDKs/AMF
+  NVENC headers MIT                https://github.com/FFmpeg/nv-codec-headers
+
+Visual C++ runtime
+  msvcp140.dll, vcruntime140.dll and vcruntime140_1.dll are Microsoft's, and may be passed on under the terms of
+  Visual Studio.
 
 Slint
   The window of beam-app.exe is made with Slint (https://slint.dev), used under the Slint Royalty-free License 2.0.

@@ -9,6 +9,7 @@ sound::tests::our_own_sounds_stay_out_of_a_shared_monitor
 sound::tests::our_own_sounds_stay_out_of_what_has_started_us
 tests::a_different_shape_gets_black_bars
 tests::a_gpu_without_video_gets_a_plain_answer
+tests::a_keyframe_that_nobody_asked_for_builds_on_nothing
 tests::a_late_viewer_can_start_at_a_forced_keyframe
 tests::a_picture_of_its_own_size_is_not_touched
 tests::a_viewer_follows_a_new_size_and_a_new_codec
@@ -19,4 +20,5 @@ tests::hdr_desktops_look_the_way_they_do_without_hdr
 tests::keyframes_stay_small_when_bits_are_scarce
 tests::nothing_shows_during_a_pause
 tests::small_coloured_letters_keep_their_colours
+tests::the_engines_take_turns_in_one_process
 viewer::tests::a_pause_shows_the_gif_and_what_it_is_for

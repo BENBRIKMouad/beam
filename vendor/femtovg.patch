@@ -1,0 +1,13 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -608,7 +608,9 @@
+         let resized = width != self.width || height != self.height || dpi != self.device_px_ratio;
+         self.width = width;
+         self.height = height;
+-        self.fringe_width = 1.0 / dpi;
++        // Changed for beam: the size is in pixels of the screen, so the soft edge is one of them wide at every scale of
++        // Windows.
++        self.fringe_width = 1.0;
+         self.tess_tol = TESS_TOL / dpi;
+         self.dist_tol = DIST_TOL / dpi;
+         self.device_px_ratio = dpi;

@@ -16,6 +16,7 @@ bytes = "1.12.2"
 clap = { version = "4", features = ["derive"] }
 ffmpeg-sys-next = { version = "=9.1.1", default-features = false, features = ["avcodec"] }
 gif = { version = "0.14.2", default-features = false, features = ["std"] }
+gstreamer = "0.25"
 hkdf = "0.13.0"
 hmac = "0.13.0"
 iroh = "1.7"
@@ -84,8 +85,9 @@ features = [
     "Win32_UI_WindowsAndMessaging",
 ]
 
-# iroh with one small opening, see vendor/iroh.md.
+# iroh with one small opening, see vendor/iroh.md, and femtovg with a softer edge, see vendor/femtovg.md.
 [patch.crates-io]
+femtovg = { path = "vendor/femtovg" }
 iroh = { path = "vendor/iroh" }
 
 [profile.release]

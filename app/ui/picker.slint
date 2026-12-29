@@ -1,16 +1,32 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
+import { Wish } from "wish.slint";
 import { Both, Badge } from "two.slint";
-import { Cover, Words, Silent, Small, Title, Button, IconButton, Kind, Field, Press, Along } from "widgets.slint";
+import { Room, Panel, Sheet } from "room.slint";
+import { Asking, Streaming, Next, Before } from "choices.slint";
+import { Hello } from "hello.slint";
+import { Source, Shrunk, Frost, Tabs, Setting, Warm, Quiet } from "glass.slint";
+import { Cover, Words, Silent, Small, Title, Button, IconButton, Field, Press, Along } from "widgets.slint";
 
-export struct Source { id: string, name: string, program: string, size: string, picture: image, icon: image, monitor: bool, taken: int }
+// The icon of the program, or one for a window or a monitor.
+component Sign inherits Rectangle {
+    in property <Source> source;
+    width: 18px;
+    height: 18px;
+    if root.source.icon.width > 0: Image { source: root.source.icon; width: 16px; height: 16px; accessible-role: none; }
+    if root.source.icon.width == 0: Icon { shape: root.source.monitor ? Icons.monitor : Icons.window; ink: Theme.text; size: 18px; }
+}
 
 component Card inherits Press {
     in property <Source> source;
     in property <bool> chosen;
     // The first or the second of two things.
     in property <int> number;
+    in property <bool> main;
+    // What a click does, for the mouse.
+    in property <string> cue;
     in property <duration> after;
+    property <bool> on: chosen || number > 0;
     property <float> there: 0;
     init => { there = 1; }
     animate there { duration: Theme.travel; delay: root.after; easing: ease-out; }
@@ -20,6 +36,22 @@ component Card inherits Press {
     accessible-role: radio-button;
     accessible-checkable: true;
     accessible-checked: chosen;
+    // The light around the one that is chosen. A shadow of the picture itself would be cut off with its corners.
+    if root.on: Rectangle {
+        y: 0;
+        height: root.width * 9 / 16;
+        border-radius: Theme.round;
+        background: Theme.raised;
+        drop-shadow-blur: 26px;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: Theme.halo-far;
+        Rectangle {
+            border-radius: Theme.round;
+            background: Theme.raised;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: Theme.halo-near;
+        }
+    }
     VerticalLayout {
         spacing: 8px;
         Rectangle {
@@ -41,11 +73,23 @@ component Card inherits Press {
                 transform-scale-x: near * 100%;
                 transform-scale-y: near * 100%;
             }
-            Rectangle {
+            if root.on: Rectangle {
                 border-radius: Theme.round;
-                border-width: root.chosen || root.number > 0 ? 3px : root.hover ? 1px : 0px;
-                border-color: Theme.text;
-                animate border-width { duration: Theme.quick; easing: ease-out; }
+                border-width: 3px;
+                border-color: Theme.halo-line;
+                background: @linear-gradient(168deg, Theme.gloss 0%, Theme.gloss.with-alpha(0) 22%);
+                Rectangle {
+                    border-radius: Theme.round;
+                    border-width: 2px;
+                    border-color: Theme.halo;
+                    inner-shadow-blur: 16px;
+                    inner-shadow-color: Theme.ice.with-alpha(0.25);
+                }
+            }
+            if !root.on: Rectangle {
+                border-radius: Theme.round;
+                border-width: root.hover ? 1.5px : 1px;
+                border-color: root.hover ? Theme.text.with-alpha(0.7) : Theme.glass-edge;
             }
             if root.number > 0 || root.source.taken > 0: Badge {
                 x: parent.width - 34px;
@@ -60,52 +104,153 @@ component Card inherits Press {
                 width: 24px;
                 height: 24px;
                 border-radius: 12px;
-                background: Theme.text;
+                border-width: 1px;
+                border-color: Theme.ice;
+                background: Theme.mark;
                 property <float> size: 0;
                 init => { size = 1; }
                 animate size { duration: Theme.quick; easing: ease-out; }
                 transform-scale-x: size * 100%;
                 transform-scale-y: self.transform-scale-x;
-                Icon { shape: Icons.check; ink: Theme.ground; size: 16px; }
+                Icon { shape: Icons.check; ink: Theme.on-cue; size: 16px; }
+            }
+            if root.hover && root.cue != "": Rectangle {
+                x: 10px;
+                y: parent.height - 38px;
+                width: does.preferred-width + 20px;
+                height: 28px;
+                border-radius: 8px;
+                background: Theme.cue;
+                does := Silent { text: root.cue; color: Theme.on-cue; font-size: 13px; font-weight: 600; accessible-role: none; }
             }
         }
         VerticalLayout {
             spacing: 1px;
-            Silent { text: root.source.name; font-size: Theme.small; font-weight: 600; overflow: elide; accessible-role: none; }
             HorizontalLayout {
-                spacing: 6px;
-                if root.source.icon.width > 0: VerticalLayout {
+                spacing: 8px;
+                VerticalLayout { alignment: center; Sign { source: root.source; } }
+                Silent { text: root.source.name; font-size: Theme.small; font-weight: 600; overflow: elide; horizontal-stretch: 1; accessible-role: none; }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Silent { font-size: Theme.small; color: Theme.quiet; text: root.source.monitor ? root.source.size : root.source.program; overflow: elide; horizontal-stretch: root.main ? 0 : 1; accessible-role: none; }
+                if root.main: VerticalLayout {
                     alignment: center;
-                    Image { source: root.source.icon; width: 16px; height: 16px; accessible-role: none; }
+                    Rectangle {
+                        width: first.preferred-width + 12px;
+                        height: 18px;
+                        border-radius: 5px;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        first := Silent { text: @tr("Primary"); font-size: 12px; font-weight: 600; color: Theme.quiet; accessible-role: none; }
+                    }
                 }
-                Silent { font-size: Theme.small; color: Theme.quiet; text: root.source.monitor ? root.source.size : root.source.program; overflow: elide; horizontal-stretch: 1; accessible-role: none; }
+                if root.main: Rectangle { horizontal-stretch: 1; }
             }
         }
     }
     Cover { there: root.there; }
 }
 
-// All windows and monitors beside each other. Before a share, one click takes one of them and leads back to the room.
-// During a share it waits for the button below, because viewers would see it at once.
+// A soft light from a corner.
+export component Haze inherits Rectangle {
+    in property <color> light;
+    height: self.width;
+    background: @radial-gradient(circle, root.light 0%, root.light.with-alpha(0) 70%);
+}
+
+// Everything there is to share: windows, and in a list of their own whole monitors. One click chooses, and the bar at the
+// bottom shares it. During a share it is for something else, or something more, in the same share.
 export component Picker inherits Rectangle {
     in property <[Source]> windows;
     in property <[Source]> monitors;
+    // How many windows are open, also those that a search leaves out.
+    in property <int> open-windows;
     // Over all of them, windows first.
     in-out property <int> chosen: 0;
     // Something else during a share, for the same people and with the same code.
     in property <bool> instead;
+    // It is the first page. There is nothing to go back to, and what is put into it is its first row.
+    in property <bool> home;
+    property <bool> front: home && !Both.adding;
     in-out property <string> search;
     callback searched(string);
     // Whether a key makes a letter or a digit.
     pure callback types(string) -> bool;
     callback back;
+    callback share;
+    callback share-near;
     callback go;
-    property <int> count: windows.length + monitors.length;
-    property <bool> any: chosen >= 0 && chosen < count;
-    property <string> what: chosen >= windows.length ? monitors[chosen - windows.length].name : windows[chosen].name;
-    property <int> across: max(3, floor((root.width - 64px + 16px) / 256px));
-    property <length> card: (list.width - 16px * (across - 1)) / across;
-    property <length> pitch: card * 9 / 16 + 62px;
+
+    // How it is shared, and with whom. The room has the same.
+    in-out property <bool> friends-only;
+    in property <string> only;
+    in-out property <bool> only-them;
+    in property <bool> only-asked;
+    in-out property <int> people;
+    in-out property <bool> ask;
+    in-out property <bool> sure;
+    in property <int> friend-count;
+    in property <bool> crew;
+    in property <bool> apart;
+    callback go-apart;
+    in-out property <bool> sound;
+    in-out property <int> quality;
+    in-out property <bool> tune;
+    in property <string> tune-size;
+    in property <int> tune-fps;
+    in property <int> tune-longest;
+    in property <int> rate;
+    in property <bool> remembers;
+    in property <Before> past;
+    callback as-usual;
+    callback step-tune(int, int);
+    in property <int> own;
+    in property <string> own-size;
+    callback aim(int, int);
+
+    // The list that is shown: windows or monitors.
+    in-out property <int> tab;
+    // A click only chooses, and the bar below has everything else.
+    property <bool> begins: !Both.adding && !instead;
+    property <bool> any: Both.first.name != "" || valid;
+    property <bool> valid: chosen >= 0 && chosen < windows.length + monitors.length;
+    property <bool> monitor: chosen >= windows.length;
+    property <Source> it: monitor ? monitors[chosen - windows.length] : windows[chosen];
+    property <bool> two: Both.next.name != "";
+
+    property <bool> narrow: root.width < 1000px;
+    property <length> edge: narrow ? 20px : 32px;
+    // The bar takes two rows as soon as one would leave too little for the name of what is chosen.
+    property <length> need: 1000px;
+    property <bool> stacked: root.width < need;
+    property <length> foot: instead ? 96px : stacked && begins ? 137px : 77px;
+    property <[Source]> here: tab == 0 ? windows : monitors;
+    // Where the numbers of this list begin.
+    property <int> from: tab == 0 ? 0 : windows.length;
+    property <int> across: max(3, floor((root.width - 2 * edge + 16px) / 256px));
+    property <length> card: (root.width - 2 * edge - 16px * (across - 1)) / across;
+    property <length> pitch: card * 9 / 16 + 66px;
+
+    // Which one has the keyboard, and where an arrow led.
+    property <int> at: -1;
+    property <int> to: -1;
+    // Where Tab gets to.
+    property <int> stop: chosen >= from && chosen < from + here.length ? chosen - from : free(0) ? 0 : free(1) ? 1 : 2;
+    // The last click was on this one. Two clicks share it only if both were on it, and not on what was there before.
+    property <string> clicked;
+
+    pure function free(i: int) -> bool { i >= 0 && i < here.length && here[i].taken == 0 }
+
+    function move(by: int) {
+        if root.free(root.at + by) { root.to = root.at + by; } else if root.free(root.at + 2 * by) { root.to = root.at + 2 * by; }
+    }
+
+    function show(tab: int) {
+        root.tab = tab;
+        root.clicked = "";
+        list.content-y = 0px;
+    }
 
     function take(i: int) {
         if Both.adding {
@@ -115,7 +260,6 @@ export component Picker inherits Rectangle {
             }
         } else if i != Both.second {
             root.chosen = i;
-            if !root.instead { root.back(); }
         }
     }
 
@@ -124,120 +268,422 @@ export component Picker inherits Rectangle {
         root.back();
     }
 
+    function look-for(text: string) {
+        if root.tab != 0 { root.show(0); }
+        root.clicked = "";
+        list.content-y = 0px;
+        root.search = text;
+        root.searched(text);
+    }
+
+    init => {
+        if root.monitor && root.valid && root.search == "" { root.tab = 1; }
+    }
+
+    clip: true;
+    Haze { x: parent.width * 0.08 - self.width / 2; y: -0.05 * parent.height - self.height / 2; width: parent.width * 1.1; light: Theme.haze-near; }
+    Haze { x: parent.width - self.width / 2; y: parent.height * 1.05 - self.height / 2; width: parent.width * 1.1; light: Theme.haze-far; }
+
     // Typing searches, wherever the keyboard is.
     keys := FocusScope {
         focus-on-tab-navigation: false;
         focus-on-click: false;
-        init => { if root.search != "" { find.go-on(); } else { self.focus(); } }
+        init => { if root.search != "" { find.go-on(); } else if Room.panel == Panel.none { self.focus(); } }
+        property <Panel> open: Room.panel;
+        changed open => {
+            root.clicked = "";
+            if self.open == Panel.none { self.focus(); }
+            if self.open != Panel.who { root.sure = false; }
+        }
         key-pressed(event) => {
+            // A code can be pasted without looking for the field first.
+            if root.front && event.modifiers.control && !event.modifiers.alt && (event.text == "v" || event.text == "V") {
+                Room.paste = true;
+                return accept;
+            }
             if event.text == Key.Escape {
-                root.leave();
+                if root.search != "" {
+                    root.look-for("");
+                    self.focus();
+                } else {
+                    root.leave();
+                }
+                return accept;
+            }
+            if event.text == Key.DownArrow || event.text == Key.UpArrow || event.text == Key.LeftArrow || event.text == Key.RightArrow {
+                if root.here.length > 0 { root.to = root.stop; }
                 return accept;
             }
             if event.modifiers.control || event.modifiers.alt || event.modifiers.meta || !root.types(event.text) {
                 return reject;
             }
-            root.search += event.text;
-            root.searched(root.search);
+            root.look-for(root.search + event.text);
             find.go-on();
             accept
         }
-        VerticalLayout {
-            padding: 32px;
-            padding-top: 20px;
-            padding-bottom: 0px;
-            spacing: 18px;
+
+        FocusScope {
+            x: root.edge;
+            y: 16px;
+            width: root.width - 2 * root.edge;
+            height: 48px;
+            visible: root.front;
+            // What hangs below this row is drawn over the list. A plain 1 would also make it the last for Tab, because
+            // Slint then sorts the elements themselves.
+            z: root.front ? 1 : 0;
+            focus-on-tab-navigation: false;
+            focus-on-click: false;
+            // Escape only gives the keyboard back to the page, and leaves the search as it is.
+            key-pressed(event) => {
+                if event.text != Key.Escape { return reject; }
+                keys.focus();
+                accept
+            }
+            @children
+        }
+        if !root.front: IconButton { x: root.edge; y: 20px; icon: Icons.back; name: @tr("Go back"); clicked => { root.leave(); } }
+        if !root.front: Title {
+            x: root.edge + 48px;
+            y: 20px;
+            width: root.width - self.x - root.edge - 276px;
+            height: 40px;
+            text: Both.adding || (root.instead && Both.more) ? @tr("And what else?") : root.instead ? @tr("Share what instead?") : @tr("Share what?");
+            overflow: elide;
+        }
+        find := Field {
+            x: root.width - root.edge - self.width;
+            y: root.front ? 75px : 20px;
+            width: root.front && root.narrow ? 200px : 260px;
+            visible: root.tab == 0;
+            background: Theme.well;
+            border-color: self.focused ? Theme.ice : Theme.well-edge;
+            icon: Icons.search;
+            name: @tr("Search");
+            placeholder: @tr("Search");
+            clears: root.tab == 0 ? @tr("Clear the search") : "";
+            text <=> root.search;
+            edited => { root.look-for(self.text); }
+            // On to what was found.
+            accepted => { if root.here.length > 0 { root.to = root.stop; } }
+        }
+
+        tabs := Tabs {
+            x: root.edge;
+            y: 74px;
+            all: [{ name: @tr("Applications"), count: root.open-windows }, { name: @tr("Entire screen"), count: root.monitors.length }];
+            on: root.tab;
+            pick(tab) => { root.show(tab); }
+        }
+        Small {
+            x: root.edge + tabs.width + 16px;
+            y: 74px;
+            width: (root.front && root.tab == 0 ? find.x - 16px : root.width - root.edge) - self.x;
+            height: 42px;
+            text: root.tab == 0 ? @tr("Minimized windows cannot be shared.") : @tr("This also shows notifications and other pop-ups.");
+            wrap: word-wrap;
+            overflow: elide;
+        }
+
+        // It goes on below the bar, so that the glass has something to show, and to both edges, so that no light is cut off.
+        list := Flickable {
+            y: 116px;
+            height: root.height - self.y;
+            content-width: self.width;
+            content-height: max(self.height, 16px + ceil(root.here.length / root.across) * root.pitch + root.foot);
+            interactive: self.content-height > self.height;
+            init => { self.content-y = 0px; }
+            FocusScope {
+                focus-on-tab-navigation: false;
+                focus-on-click: false;
+                // Enter on the one that is chosen shares it. Held down, it does not go on from choosing to sharing.
+                capture-key-pressed(event) => {
+                    if event.text != Key.Return { return reject; }
+                    if event.repeat { return accept; }
+                    if root.begins && root.at >= 0 && root.at + root.from == root.chosen {
+                        root.share();
+                        return accept;
+                    }
+                    reject
+                }
+                key-pressed(event) => {
+                    if event.text == Key.RightArrow { root.move(1); return accept; }
+                    if event.text == Key.LeftArrow { root.move(-1); return accept; }
+                    if event.text == Key.UpArrow { root.move(-root.across); return accept; }
+                    if event.text == Key.DownArrow {
+                        // The last row may be shorter.
+                        if root.at + root.across >= root.here.length && floor(root.at / root.across) < floor((root.here.length - 1) / root.across) && root.free(root.here.length - 1) {
+                            root.to = root.here.length - 1;
+                        } else {
+                            root.move(root.across);
+                        }
+                        return accept;
+                    }
+                    reject
+                }
+                for source[i] in root.here: Card {
+                    property <int> place: root.from + i;
+                    property <bool> called: root.to == i;
+                    changed called => {
+                        if self.called {
+                            self.focus();
+                            root.to = -1;
+                        }
+                    }
+                    x: root.edge + mod(i, root.across) * (root.card + 16px);
+                    y: 16px + floor(i / root.across) * root.pitch;
+                    width: root.card;
+                    height: root.pitch - 18px;
+                    source: source;
+                    main: source.monitor && i == 0;
+                    after: min(i, 8) * Theme.step;
+                    stop: root.stop == i;
+                    chosen: root.chosen == self.place;
+                    number: Both.second == self.place ? 2 : (root.two || Both.adding) && root.chosen == self.place ? 1 : 0;
+                    cue: self.number > 0 || source.taken > 0 ? "" : !self.chosen || !root.begins ? (self.chosen ? "" : @tr("Select")) : @tr("Double-click to share");
+                    property <bool> again;
+                    clicked => {
+                        self.again = root.clicked == source.id;
+                        root.clicked = source.id;
+                        root.take(self.place);
+                    }
+                    double-clicked => { if self.again && root.begins && root.chosen == self.place { root.share(); } }
+                    reached => {
+                        root.at = i;
+                        list.content-y = Theme.seen(list.content-y, list.height - root.foot, self.y, self.height);
+                    }
+                }
+            }
+        }
+        if root.here.length == 0: VerticalLayout {
+            y: list.y;
+            height: root.height - self.y - root.foot;
+            alignment: center;
+            spacing: 6px;
+            HorizontalLayout { alignment: center; Icon { shape: root.search == "" ? Icons.window : Icons.search; ink: Theme.quiet; size: 28px; } }
             HorizontalLayout {
-                height: 40px;
-                spacing: 8px;
-                IconButton { icon: Icons.back; name: @tr("Go back"); clicked => { root.leave(); } }
-                Title { text: Both.adding || (root.instead && Both.more) ? @tr("And what else?") : root.instead ? @tr("Share what instead?") : @tr("Share what?"); horizontal-stretch: 1; overflow: elide; }
-                find := Field {
-                    width: 220px;
-                    icon: Icons.search;
-                    name: @tr("Search");
-                    placeholder: @tr("Search");
-                    text <=> root.search;
-                    edited => { root.searched(self.text); }
-                    accepted => { if root.any && !Both.adding && !root.instead { root.back(); } }
-                }
+                alignment: center;
+                Words { width: min(self.preferred-width, root.width - 80px); horizontal-alignment: center; font-weight: 600; overflow: elide; text: root.search == "" ? @tr("No window is open") : @tr("Nothing is called “{}”", root.search); accessible-live-region: AccessibleLiveness.polite; }
             }
-            if Both.adding: Small { text: @tr("Nobody sees it until you swap."); accessible-live-region: AccessibleLiveness.polite; }
-            list := Flickable {
-                vertical-stretch: 1;
-                content-height: body.preferred-height + 16px;
-                body := VerticalLayout {
-                    alignment: start;
-                    spacing: 12px;
-                    Words { text: @tr("Windows"); font-weight: 600; height: 20px; }
-                    if root.windows.length == 0: Small { height: 32px; text: root.search == "" ? @tr("No window is open. Minimized ones cannot be shared.") : @tr("Nothing is called that."); }
-                    Rectangle {
-                        height: ceil(root.windows.length / root.across) * root.pitch;
-                        for source[i] in root.windows: Card {
-                            x: mod(i, root.across) * (root.card + 16px);
-                            y: floor(i / root.across) * root.pitch;
-                            width: root.card;
-                            height: root.pitch - 16px;
-                            source: source;
-                            after: min(i, 8) * Theme.step;
-                            chosen: root.chosen == i;
-                            number: Both.second == i ? 2 : (Both.next.name != "" || Both.adding) && root.chosen == i ? 1 : 0;
-                            clicked => { root.take(i); }
-                            reached => { list.content-y = Theme.seen(list.content-y, list.height, self.absolute-position.y - body.absolute-position.y, self.height); }
-                        }
-                    }
-                    VerticalLayout {
-                        spacing: 2px;
-                        Words { text: @tr("Whole monitor"); font-weight: 600; }
-                        Small { text: @tr("Sharing a monitor captures everything visible on it, including notifications and other pop-ups."); }
-                    }
-                    Rectangle {
-                        height: ceil(root.monitors.length / root.across) * root.pitch;
-                        for source[i] in root.monitors: Card {
-                            x: mod(i, root.across) * (root.card + 16px);
-                            y: floor(i / root.across) * root.pitch;
-                            width: root.card;
-                            height: root.pitch - 16px;
-                            source: source;
-                            after: min(root.windows.length + i, 8) * Theme.step;
-                            property <int> place: root.windows.length + i;
-                            chosen: root.chosen == self.place;
-                            number: Both.second == self.place ? 2 : (Both.next.name != "" || Both.adding) && root.chosen == self.place ? 1 : 0;
-                            clicked => { root.take(self.place); }
-                            reached => { list.content-y = Theme.seen(list.content-y, list.height, self.absolute-position.y - body.absolute-position.y, self.height); }
-                        }
-                    }
-                }
-            }
-            if root.instead: HorizontalLayout {
-                padding-bottom: 20px;
-                spacing: 20px;
-                VerticalLayout {
-                    alignment: center;
-                    horizontal-stretch: 1;
-                    Words {
-                        text: (!Both.more ? @tr("Those who watch stay, and the code stays the same. They see the new picture at once.")
-                            : Both.choose ? @tr("Those who watch stay, and the code stays the same. They keep seeing {}, and can choose the new one.", Both.name)
-                            : @tr("Those who watch stay, and the code stays the same. They keep seeing {}, and do not learn that there is something else until you swap.", Both.name))
-                            + (!Both.more && Both.there ? " " + @tr("{} stays ready.", Both.other.name) : "");
-                        wrap: word-wrap;
-                        color: Theme.quiet;
-                        font-size: Theme.small;
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Button { min-width: 200px; text: Both.more ? @tr("Add this") : @tr("Share this instead"); about: root.what; enabled: root.any; kind: Kind.main; large: true; clicked => { root.go(); } }
+            if root.search != "": Small { horizontal-alignment: center; text: @tr("Try the name of the program, or part of the title."); wrap: word-wrap; }
+            Rectangle { height: 4px; }
+            HorizontalLayout {
+                alignment: center;
+                Button {
+                    text: root.search == "" ? @tr("Share the entire screen") : @tr("Clear the search");
+                    said: root.search == "" ? self.text : @tr("Show all windows again");
+                    clicked => { if root.search == "" { root.show(1); } else { root.look-for(""); keys.focus(); } }
                 }
             }
         }
         Along {
             x: parent.width - 16px;
-            y: 84px;
-            height: list.height;
+            y: list.y + 12px;
+            height: list.height - root.foot - 16px;
             at <=> list.content-y;
             seen: list.height;
             all: list.content-height;
         }
+
+        bar := Rectangle {
+            y: root.height - root.foot;
+            height: root.foot;
+            // Nothing below it gets the click.
+            TouchArea { }
+            Frost { }
+            Rectangle { background: Theme.bar; }
+            Rectangle { y: 0; height: 1px; background: Theme.bar-edge; }
+
+            if root.begins: Rectangle {
+                property <length> line: root.stacked ? 72px : root.foot;
+                what := HorizontalLayout {
+                    x: root.edge;
+                    y: 0;
+                    width: (root.stacked ? acts.x : sets.x) - self.x - 14px;
+                    height: parent.line;
+                    spacing: 12px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 80px;
+                            height: 45px;
+                            border-radius: 7px;
+                            border-width: 1px;
+                            border-color: Theme.well-edge;
+                            background: Theme.well;
+                            clip: true;
+                            if !root.any: Icon { shape: Icons.window; ink: Theme.quiet; }
+                            if root.any: Image { width: 100%; height: 100%; image-fit: cover; source: Shrunk.little(root.two ? Both.first.picture : root.it.picture); accessible-role: none; }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            if root.any && !root.two: VerticalLayout { alignment: center; Sign { source: root.it; } }
+                            Words {
+                                horizontal-stretch: 1;
+                                font-size: Theme.small;
+                                font-weight: 600;
+                                overflow: elide;
+                                text: root.two ? Both.first.name + ", " + Both.next.name : root.any ? root.it.name : @tr("Nothing selected yet");
+                                accessible-live-region: AccessibleLiveness.polite;
+                            }
+                        }
+                        if !root.any || root.two || root.monitor || root.it.program != "": Small {
+                            font-size: 13px;
+                            overflow: elide;
+                            text: root.two ? @tr("Friends see the first one") : !root.any ? @tr("Pick a window or a screen.") : root.monitor ? @tr("Entire screen") : root.it.program;
+                        }
+                    }
+                }
+                if root.stacked: Rectangle { x: root.edge; y: 72px; width: root.width - 2 * root.edge; height: 1px; background: Theme.well-edge; }
+                sets := HorizontalLayout {
+                    x: root.stacked ? root.edge - 12px : acts.x - self.width - 14px;
+                    y: root.stacked ? 79px : 12px;
+                    width: root.stacked ? root.width - 2 * root.edge + 24px : self.preferred-width;
+                    height: 52px;
+                    alignment: root.stacked ? space-between : start;
+                    spacing: 2px;
+                    who := Setting {
+                        icon: Icons.people;
+                        most: root.stacked ? 260px : 200px;
+                        name: @tr("Who can watch");
+                        open: Room.panel == Panel.who;
+                        title: Next.whom(root.friends-only, root.only-them, root.only, root.crew);
+                        line: Next.entry(root.friends-only, root.crew, root.ask);
+                        // Without the names of friends, which are cut off.
+                        titles: [Next.whom(true, false, "", root.crew), root.crew ? (Hello.usable ? "" : Next.whom(false, false, "", true)) : Next.whom(false, false, "", false)];
+                        lines: [Next.entry(true, root.crew, root.ask), Next.entry(false, root.crew, root.ask), Next.entry(false, false, true), Next.entry(false, false, false)];
+                        about: self.title + ", " + self.line;
+                        accessible-expandable: true;
+                        accessible-expanded: self.open;
+                        clicked => { Room.open(Panel.who); }
+                    }
+                    Setting {
+                        icon: root.sound ? Icons.speaker : Icons.muted;
+                        name: @tr("Share audio");
+                        turns: true;
+                        on: root.sound;
+                        title: Next.sound(root.sound);
+                        line: !root.sound ? @tr("Not shared") : root.monitor && !root.two ? @tr("Sound of this PC") : @tr("Only this app");
+                        titles: [Next.sound(true), Next.sound(false)];
+                        lines: [@tr("Not shared"), @tr("Sound of this PC"), @tr("Only this app")];
+                        more: Next.heard(root.sound, root.two, root.monitor);
+                        accessible-role: checkbox;
+                        accessible-checkable: true;
+                        accessible-checked: root.sound;
+                        clicked => { root.sound = !root.sound; }
+                    }
+                    manner := Setting {
+                        icon: Icons.settings;
+                        name: @tr("Stream quality");
+                        open: Room.panel == Panel.manner;
+                        title: Next.quality(root.quality, root.tune);
+                        line: @tr("{}, {} fps", Next.side(root.tune-longest), root.tune-fps);
+                        titles: [Next.quality(0, false), Next.quality(1, false), Next.quality(2, false), Next.quality(3, false), Next.quality(0, true)];
+                        // The longest ones. A size without a name of its own is longer than "1440p".
+                        lines: [@tr("{}, {} fps", Next.side(0), 120), @tr("{}, {} fps", Next.side(3440), 120)];
+                        about: self.title + ", " + self.line;
+                        accessible-expandable: true;
+                        accessible-expanded: self.open;
+                        clicked => { Room.open(Panel.manner); }
+                    }
+                }
+                acts := HorizontalLayout {
+                    x: root.width - self.width - 20px;
+                    y: (parent.line - self.height) / 2;
+                    width: self.preferred-width;
+                    height: 44px;
+                    spacing: 8px;
+                    if !root.front: Quiet { name: @tr("Cancel"); clicked => { root.leave(); } }
+                    if root.front && !root.two: VerticalLayout { alignment: center; IconButton { icon: Icons.plus; name: @tr("Add a second window or monitor"); enabled: root.any; clicked => { Both.begin(true); } } }
+                    if root.front && root.two: VerticalLayout { alignment: center; IconButton { icon: Icons.swap; name: @tr("Show the second source first"); clicked => { Both.turn(); } } }
+                    if root.front && root.two: VerticalLayout { alignment: center; IconButton { icon: Icons.cross; name: @tr("Remove the second source from this share"); clicked => { Both.add(-1); } } }
+                    Warm { name: @tr("Start sharing"); about: root.two ? Both.first.name + ", " + Both.next.name : root.it.name; enabled: root.any; clicked => { root.share(); } }
+                }
+                property <length> who-middle: sets.x + who.x + who.width / 2;
+                property <length> manner-middle: sets.x + manner.x + manner.width / 2;
+                changed who-middle => { root.who-middle = self.who-middle; }
+                changed manner-middle => { root.manner-middle = self.manner-middle; }
+                property <length> need: root.edge + 180px + sets.preferred-width + acts.preferred-width + 48px;
+                changed need => { root.need = self.need; }
+                init => { root.need = self.need; root.who-middle = self.who-middle; root.manner-middle = self.manner-middle; }
+            }
+            if !root.begins: HorizontalLayout {
+                padding-left: root.edge;
+                padding-right: 20px;
+                spacing: 20px;
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Small {
+                        text: !root.instead ? @tr("Nobody sees it until you swap.")
+                            : (!Both.more ? @tr("Those who watch stay, and the code stays the same. They see the new picture at once.")
+                            : Both.choose ? @tr("Those who watch stay, and the code stays the same. They keep seeing {}, and can choose the new one.", Both.name)
+                            : @tr("Those who watch stay, and the code stays the same. They keep seeing {}, and do not learn that there is something else until you swap.", Both.name))
+                            + (!Both.more && Both.there ? " " + @tr("{} stays ready.", Both.other.name) : "");
+                        wrap: word-wrap;
+                        accessible-live-region: AccessibleLiveness.polite;
+                    }
+                }
+                VerticalLayout { alignment: center; Quiet { name: @tr("Cancel"); clicked => { root.leave(); } } }
+                if root.instead: VerticalLayout {
+                    alignment: center;
+                    Warm { name: Both.more ? @tr("Add this") : @tr("Share this instead"); about: root.it.name; enabled: root.valid; clicked => { root.go(); } }
+                }
+            }
+        }
+
+        if Room.panel == Panel.who && root.begins: Asking {
+            z: 2;
+            width: 100%;
+            height: 100%;
+            glass: true;
+            middle: root.who-middle;
+            low: root.height - root.foot - 10px;
+            friends-only <=> root.friends-only;
+            only: root.only;
+            only-them <=> root.only-them;
+            only-asked: root.only-asked;
+            people <=> root.people;
+            ask <=> root.ask;
+            sure <=> root.sure;
+            friend-count: root.friend-count;
+            crew: root.crew;
+            apart: root.apart;
+            what: root.two ? Both.first.name + ", " + Both.next.name : root.it.name;
+            go-apart => { root.go-apart(); }
+            share-near => { root.share-near(); }
+            go => { root.go(); }
+        }
+        if Room.panel == Panel.manner && root.begins: sheet := Sheet {
+            z: 2;
+            glass: true;
+            wide: 372px;
+            middle: root.manner-middle;
+            low: root.height - root.foot - 10px;
+            high: streaming.preferred-height;
+            streaming := Streaming {
+                width: 372px;
+                quality <=> root.quality;
+                tune <=> root.tune;
+                longest: root.tune-longest;
+                own: root.any ? root.own : 0;
+                own-size: root.own-size;
+                tune-size: root.tune-size;
+                tune-fps: root.tune-fps;
+                rate: root.rate;
+                remembers: root.remembers;
+                past: root.past;
+                step(which, by) => { root.step-tune(which, by); }
+                as-usual => { root.as-usual(); }
+                aim(fps, longest) => { root.aim(fps, longest); }
+                reached(y, height) => { sheet.show(y, height); }
+            }
+        }
     }
+    property <length> who-middle;
+    property <length> manner-middle;
 }

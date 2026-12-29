@@ -83,9 +83,15 @@ export global Wish {
     in property <bool> silent;
     in-out property <bool> tray: true;
     in-out property <bool> start;
+    // What encodes and decodes: FFmpeg or GStreamer.
+    in-out property <int> engine;
     // As Windows, and then one of these.
     in-out property <int> language;
     in property <[string]> languages: ["English"];
+    // The old home page, with one window at a time.
+    in-out property <bool> slides;
+    // A small bar stays on top when the window is closed during a share.
+    in-out property <bool> bar;
     // The router may be asked to open a port.
     in-out property <bool> ports: true;
     // The address of a relay, as it is typed and as it is used.

@@ -49,6 +49,7 @@ jobs:
       - if: matrix.what != 'tests'
         run: cargo fmt --all --check
       - run: .\get-ffmpeg.ps1
+      - run: .\get-gstreamer.ps1
       # Cargo goes by the time of a file, and a checkout gives every file a new one. The folder vendor seldom changes, and
       # what is in it is part of the name of the cache. So with an old time, Cargo takes it from the cache.
       - run: Get-ChildItem vendor -Recurse -File | ForEach-Object { $_.LastWriteTimeUtc = '2020-01-01' }

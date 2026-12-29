@@ -11,5 +11,5 @@ while the direct path works in one direction only. iroh keeps this to itself.
 2. Take the `[[example]]`, `[[test]]`, `[[bench]]` and `dev-dependencies` parts out of its `Cargo.toml`.
 3. Run `git apply --ignore-whitespace --directory=vendor/iroh vendor/iroh.patch`.
 
-Once iroh offers the same by itself, delete this folder and the `[patch.crates-io]` part of `Cargo.toml`.
+Once iroh offers the same by itself, delete this folder and its line in the `[patch.crates-io]` part of `Cargo.toml`.
 `check-libraries.ps1` looks for known security holes in this copy too.

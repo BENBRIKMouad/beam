@@ -1,7 +1,7 @@
 # Benchmarks
 
 Measured on an RTX 4080 SUPER (driver 621.01), Ryzen 7 7800X3D, 3440×1440 144 Hz monitor, Windows 11 build 26300,
-FFmpeg n9.1-55-g7b14643730. Reproduce with `beam bench`.
+with FFmpeg n9.1-55-g7b14643730 up to version 0.4.0, and with GStreamer 1.28.9 in the last chapter. Reproduce with `beam bench`.
 
 ## Phase 1: synthetic source to window, one process (2026-12-22)
 
@@ -488,3 +488,62 @@ The desktop shares, the laptop watches, over the plain internet, two routers.
 The port was open in the router's own list during the test, and gone from it afterwards, both times.
 
 Not measured: Intel graphics, full colour on a real program for longer than a short test, and other routers.
+
+## GStreamer instead of FFmpeg (2026-12-27)
+
+Version 0.4.0 with FFmpeg against the same version with GStreamer 1.28.9. No picture was wrong in any run. In four runs in which 0.4.0 shared
+from the laptop, one number was too coarse to read in one of its two places.
+
+### How clear, and how fast the encoder is
+
+A page of code at 3440x1440 on the desktop, one run each. dB while it scrolls / while it stands still, more is better.
+
+| | FFmpeg | GStreamer as it comes | GStreamer with our change |
+|---|---|---|---|
+| Full colour, 12 Mbps | 50.93 / 53.26 | | 51.20 / 53.28 |
+| Full colour, 5 Mbps | 46.03 / 51.70 | | 46.16 / 51.59 |
+| Full colour, encode, p50 | 7.4 ms | 16.1 to 17.3 ms | 7.5 to 8.2 ms |
+| Usual colours, encode, p50 | 1.5 ms | | 1.6 to 1.7 ms |
+
+The change lets two encoders in the graphics card share one picture. See [vendor/gstreamer.md](vendor/gstreamer.md).
+
+### On the desktop alone, 3440x1440 at 120 fps
+
+| | Pictures per second, FFmpeg / GStreamer | Longest freeze | Keyframes |
+|---|---|---|---|
+| `clean` | 118.6 / 117.8 | 47 / 29 ms | 3 / 2 |
+| `lossy` | 117.3 / 117.5 | 57 / 56 ms | |
+| `wifi` | 115.8 / 114.0 | 138 / 173 ms | |
+| `squeeze` | 59.2 / 60.3 | 541 / 568 ms | 12 / 7 |
+| `outage`, 3 runs each | 76.8 / 77.5 | back 0.1 s after 2 s, and 0.3 to 1.3 s after 8 s, with both | 7 / 5 |
+| `--capture` | 119.8 / 119.8 | | |
+| `--capture --load 8` | 114.8 / 115.8 different ones | | |
+
+One run each unless it says otherwise, so small differences mean nothing. **`outage` needs `--seconds 32`.** With 20, the pictures end while the line is still cut, and the test
+waits for an end that never comes, with either version.
+
+### On the AMD laptop alone, two runs each
+
+| | Pictures per second, FFmpeg / GStreamer | Encode, p50 |
+|---|---|---|
+| 1920x1080 at 60 fps | 59.3 / 59.6 | 6.8 / 6.7 ms |
+| 2560x1440 at 60 fps | 59.3 / 59.4 | 9.7 / 10.7 ms |
+| 1920x1080 at 120 fps, on a screen with 60 | 58.7 / 59.3 | 6.2 / 8.0 ms |
+
+### Between the two PCs, 10 starts each
+
+2560x1440 at 60 fps, "Automatic", over the internet. The averages:
+
+| | Desktop shares, FFmpeg / GStreamer | Laptop shares, FFmpeg / GStreamer |
+|---|---|---|
+| Shown in the first second | 30.6 / **50.6** | 49.4 / 50.2 |
+| Longest freeze | 211 / **110 ms** | 150 / 147 ms |
+| Keyframes | 6 / 5 | 5 / 5 |
+
+- With two pictures at once from the desktop (1920x1080, 8 runs each), about 20 against **45** in the first second, and 300 against **125 ms** for the longest freeze.
+- Before those, one of the first two such runs with GStreamer gave one of the pictures a low rate and 10 fps for about six seconds. It did not happen again. Cause unknown.
+- 0.4.0 and the new version showed each other's pictures in both directions, also with full colour.
+- The first try waited about 10 ms longer for each picture from the laptop. After a change of the bitrate, AMD's encoder starts over with a large keyframe, and it has to say that it builds on
+  nothing. Otherwise the viewer takes it for a bad connection. There is a test for that now.
+
+Not measured: Intel graphics, and AV1 from an AMD card.

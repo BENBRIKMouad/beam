@@ -1,105 +1,16 @@
-//! Encoding and decoding through FFmpeg, video on D3D11 textures. All FFmpeg calls live here.
-use crate::audio::{RATE, Sample};
+//! Encodes and decodes pictures with FFmpeg.
+use super::{Coding, Decoded, Format, Packet, Style};
 use crate::care::Care;
 use crate::event::Failure;
 use crate::gpu::Gpu;
-use crate::sound::PIECE;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use bytes::Bytes;
 use ffmpeg_sys_next::*;
 use std::ffi::{CStr, CString, c_int};
 use std::ptr::null_mut;
 use std::time::{Duration, Instant};
-use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_DECODER_PROFILE_AV1_VLD_PROFILE0,
-    D3D11_DECODER_PROFILE_HEVC_VLD_MAIN, D3D11_VIDEO_DECODER_DESC, ID3D11Texture2D, ID3D11VideoDevice,
-};
-use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12;
+use windows::Win32::Graphics::Direct3D11::{D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, ID3D11Texture2D};
 use windows::core::Interface;
-
-/// How the video is compressed.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Coding {
-    Hevc,
-    Av1,
-}
-
-impl std::fmt::Display for Coding {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str(if *self == Coding::Hevc { "HEVC" } else { "AV1" })
-    }
-}
-
-/// One encoded frame.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Packet {
-    pub number: u32,
-    /// The frame this one builds on, which must be decoded first unless this is a `key` frame.
-    pub after: u32,
-    pub key: bool,
-    pub coding: Coding,
-    /// The host made a pause, so the picture is black.
-    pub paused: bool,
-    /// Nobody is at the PC that shares, which may fall asleep at any moment.
-    pub away: bool,
-    /// The colours have the full size too. What does not fit into a usual picture is in a second one below it, so
-    /// `size` is twice as high.
-    pub full: bool,
-    pub size: (u32, u32),
-    /// When the picture was picked up for encoding, by the host's clock in microseconds.
-    pub made: i64,
-    /// When all of it had arrived, by the viewer's clock in microseconds.
-    pub arrived: i64,
-    pub data: Bytes,
-}
-
-impl Packet {
-    /// The size of the picture that people see.
-    pub fn shown(&self) -> (u32, u32) {
-        (self.size.0, if self.full { self.size.1 / 2 } else { self.size.1 })
-    }
-}
-
-/// How to encode.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Style {
-    pub care: Care,
-    /// The link has no room for all pictures.
-    pub frugal: bool,
-    /// Share the bits out for so many pictures a second. All of them if None.
-    pub each: Option<u32>,
-    /// See `Packet::full`.
-    pub full: bool,
-}
-
-/// The highest picture that every graphics card can decode, whatever its maker.
-pub const HIGHEST: u32 = 4320;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Format {
-    pub width: u32,
-    pub height: u32,
-    pub fps: u32,
-    pub bitrate: u64,
-}
-
-impl Format {
-    /// About 0.06 bits per pixel, which suits fast HEVC presets on screen content. Small windows
-    /// need more, because theirs is mostly text.
-    pub fn default_bitrate(width: u32, height: u32, fps: u32) -> u64 {
-        (width as u64 * height as u64 * fps as u64 * 6 / 100).max(8_000_000)
-    }
-
-    /// How many seconds of its bitrate one picture may take. Usually those of a frame and a half, so that a keyframe does
-    /// not flood the link. The scarcer the bits, the more: a picture that comes a bit later is better than one of a few
-    /// coarse blocks. `care` says how much later.
-    pub fn most_at_once(&self, care: Care) -> f64 {
-        let policy = care.policy();
-        let usual = Self::default_bitrate(self.width, self.height, self.fps);
-        let scarce = 1.0 - (self.bitrate as f64 / usual as f64).min(1.0);
-        (1.5 / self.fps as f64).max(scarce * policy.scarce).max(policy.always)
-    }
-}
 
 fn check(code: c_int, what: &str) -> Result<c_int> {
     if code >= 0 {
@@ -108,20 +19,6 @@ fn check(code: c_int, what: &str) -> Result<c_int> {
     let mut text = [0i8; 128];
     unsafe { av_strerror(code, text.as_mut_ptr(), text.len()) };
     Err(anyhow!("{what}: {}", unsafe { CStr::from_ptr(text.as_ptr()) }.to_string_lossy()))
-}
-
-/// A decoded picture, wherever it was decoded.
-pub trait Decoded: Send {
-    fn texture(&self) -> ID3D11Texture2D;
-    fn slice(&self) -> u32;
-    fn number(&self) -> u32;
-    fn size(&self) -> (u32, u32);
-    /// Whether the colours have the full size too. See `Packet::full`.
-    fn full(&self) -> bool {
-        false
-    }
-    /// The same for all pictures that share textures.
-    fn pool(&self) -> usize;
 }
 
 impl Decoded for Frame {
@@ -333,16 +230,6 @@ pub struct Encoder {
 }
 
 impl Encoder {
-    pub fn new(gpu: &Gpu, format: Format, coding: Coding) -> Result<Self> {
-        Self::with(gpu, format, coding, Style { care: Care::Motion, ..Default::default() }, &[])
-    }
-
-    /// With AV1 if `av1` and this GPU can, and HEVC otherwise.
-    pub fn best(gpu: &Gpu, format: Format, av1: bool, style: Style) -> Result<Self> {
-        let first = if av1 { Self::with(gpu, format, Coding::Av1, style, &[]).ok() } else { None };
-        first.map_or_else(|| Self::with(gpu, format, Coding::Hevc, style, &[]), Ok)
-    }
-
     /// `changes` override the usual options.
     pub fn with(gpu: &Gpu, format: Format, coding: Coding, style: Style, changes: &[(&str, &str)]) -> Result<Self> {
         let (maker, name) = gpu.maker()?;
@@ -533,17 +420,6 @@ fn for_intel(pool: &Shared) -> Result<*mut AVBufferRef> {
     }
 }
 
-/// Whether the GPU itself can decode this.
-pub fn can_decode(gpu: &Gpu, coding: Coding, (width, height): (u32, u32)) -> bool {
-    let kind = match coding {
-        Coding::Hevc => D3D11_DECODER_PROFILE_HEVC_VLD_MAIN,
-        Coding::Av1 => D3D11_DECODER_PROFILE_AV1_VLD_PROFILE0,
-    };
-    let what = D3D11_VIDEO_DECODER_DESC { Guid: kind, SampleWidth: width, SampleHeight: height, OutputFormat: DXGI_FORMAT_NV12 };
-    let Ok(video) = gpu.device.cast::<ID3D11VideoDevice>() else { return false };
-    unsafe { video.GetVideoDecoderConfigCount(&what).is_ok_and(|n| n > 0) }
-}
-
 /// Starts over whenever the video changes its size or coding, because FFmpeg's AV1 decoder cannot
 /// change size by itself.
 pub struct Decoder {
@@ -623,86 +499,6 @@ unsafe extern "C" fn pick_d3d11(ctx: *mut AVCodecContext, mut offered: *const AV
         av_buffer_unref(&mut (*ctx).hw_frames_ctx);
         (*ctx).hw_frames_ctx = pool;
         AVPixelFormat::AV_PIX_FMT_D3D11
-    }
-}
-
-/// Opus, in pieces of 10 ms.
-pub struct SoundEncoder {
-    codec: Codec,
-}
-
-impl SoundEncoder {
-    pub fn new(bitrate: u32) -> Result<Self> {
-        unsafe {
-            let found = avcodec_find_encoder_by_name(c"libopus".as_ptr());
-            ensure!(!found.is_null(), "this FFmpeg build has no Opus encoder");
-            let codec = Codec::new(found)?;
-            let c = &mut *codec.ctx;
-            c.sample_rate = RATE as c_int;
-            c.sample_fmt = AVSampleFormat::AV_SAMPLE_FMT_FLT;
-            c.bit_rate = bitrate as i64;
-            av_channel_layout_default(&mut c.ch_layout, 2);
-            check(av_opt_set(c.priv_data, c"frame_duration".as_ptr(), c"10".as_ptr(), 0), "Opus")?;
-            check(av_opt_set(c.priv_data, c"application".as_ptr(), c"lowdelay".as_ptr(), 0), "Opus")?;
-            check(avcodec_open2(codec.ctx, found, null_mut()), "Opus encoder")?;
-            ensure!(c.frame_size as usize == PIECE, "Opus wants another piece size");
-            Ok(Self { codec })
-        }
-    }
-
-    pub fn encode(&mut self, samples: &[Sample]) -> Result<Bytes> {
-        ensure!(samples.len() == PIECE, "a piece of sound has the wrong length");
-        let frame = Frame::empty()?;
-        let (ctx, packet) = (self.codec.ctx, self.codec.packet);
-        unsafe {
-            let f = &mut *frame.0;
-            f.format = AVSampleFormat::AV_SAMPLE_FMT_FLT as c_int;
-            f.sample_rate = RATE as c_int;
-            f.nb_samples = PIECE as c_int;
-            av_channel_layout_default(&mut f.ch_layout, 2);
-            check(av_frame_get_buffer(frame.0, 0), "sound")?;
-            std::ptr::copy_nonoverlapping(samples.as_ptr(), f.data[0] as *mut Sample, PIECE);
-            check(avcodec_send_frame(ctx, frame.0), "encode sound")?;
-            check(avcodec_receive_packet(ctx, packet), "encode sound")?;
-            let out = Bytes::copy_from_slice(std::slice::from_raw_parts((*packet).data, (*packet).size as usize));
-            av_packet_unref(packet);
-            Ok(out)
-        }
-    }
-}
-
-pub struct SoundDecoder {
-    codec: Codec,
-}
-
-impl SoundDecoder {
-    pub fn new() -> Result<Self> {
-        unsafe {
-            let found = avcodec_find_decoder_by_name(c"libopus".as_ptr());
-            ensure!(!found.is_null(), "this FFmpeg build has no Opus decoder");
-            let codec = Codec::new(found)?;
-            let c = &mut *codec.ctx;
-            c.sample_rate = RATE as c_int;
-            c.request_sample_fmt = AVSampleFormat::AV_SAMPLE_FMT_FLT;
-            av_channel_layout_default(&mut c.ch_layout, 2);
-            check(avcodec_open2(codec.ctx, found, null_mut()), "Opus decoder")?;
-            Ok(Self { codec })
-        }
-    }
-
-    pub fn decode(&mut self, data: &[u8]) -> Result<Vec<Sample>> {
-        let frame = Frame::empty()?;
-        unsafe {
-            fill(self.codec.packet, data)?;
-            let sent = avcodec_send_packet(self.codec.ctx, self.codec.packet);
-            av_packet_unref(self.codec.packet);
-            check(sent, "decode sound")?;
-            check(avcodec_receive_frame(self.codec.ctx, frame.0), "decode sound")?;
-            let f = &*frame.0;
-            let expected = f.format == AVSampleFormat::AV_SAMPLE_FMT_FLT as c_int && f.ch_layout.nb_channels == 2;
-            ensure!(expected && f.nb_samples as usize == PIECE, "unexpected sound format");
-            Ok(std::slice::from_raw_parts(f.data[0] as *const Sample, PIECE).to_vec())
-        }
     }
 }
 

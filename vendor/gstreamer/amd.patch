@@ -1,0 +1,155 @@
+diff --git a/sys/amfcodec/gstamfencoder.cpp b/sys/amfcodec/gstamfencoder.cpp
+index a3dbdd7..31e4217 100644
+--- a/sys/amfcodec/gstamfencoder.cpp
++++ b/sys/amfcodec/gstamfencoder.cpp
+@@ -1287,8 +1287,16 @@ gst_amf_encoder_handle_frame (GstVideoEncoder * encoder,
+   gst_video_codec_frame_unref (frame);
+ 
+   ret = gst_amf_encoder_submit_input (self, frame, surface.GetPtr ());
+-  if (ret == GST_FLOW_OK)
+-    ret = gst_amf_encoder_try_output (self, FALSE);
++  if (ret == GST_FLOW_OK) {
++    /* Hand over this picture now, and not only when the next one comes */
++    gint64 until = g_get_monotonic_time () + 500 * 1000;
++    do {
++      ret = gst_amf_encoder_try_output (self, FALSE);
++      if (ret != GST_AMF_ENCODER_FLOW_TRY_AGAIN || priv->timestamp_queue.empty ())
++        break;
++      g_usleep (200);
++    } while (g_get_monotonic_time () < until);
++  }
+   if (ret == GST_AMF_ENCODER_FLOW_TRY_AGAIN)
+     ret = GST_FLOW_OK;
+ 
+diff --git a/sys/amfcodec/gstamfh265enc.cpp b/sys/amfcodec/gstamfh265enc.cpp
+index 9750ada..7472678 100644
+--- a/sys/amfcodec/gstamfh265enc.cpp
++++ b/sys/amfcodec/gstamfh265enc.cpp
+@@ -276,6 +276,11 @@ enum
+   PROP_QP_P,
+   PROP_REF_FRAMES,
+   PROP_AUD,
++  PROP_VBAQ,
++  PROP_ENFORCE_HRD,
++  PROP_VBV_BUFFER_SIZE,
++  PROP_STATISTICS,
++  PROP_LAST_QP,
+   PROP_SMART_ACCESS,
+   PROP_PRE_ENCODE,
+   PROP_PRE_ANALYSIS,
+@@ -331,6 +336,11 @@ typedef struct _GstAmfH265Enc
+   guint bitrate;
+   guint max_bitrate;
+   guint gop_size;
++  gint vbaq;
++  gint enforce_hrd;
++  guint vbv;
++  gboolean statistics;
++  gint last_qp;
+   gint min_qp_i;
+   gint max_qp_i;
+   gint min_qp_p;
+@@ -459,6 +469,26 @@ gst_amf_h265_enc_class_init (GstAmfH265EncClass * klass, gpointer data)
+       g_param_spec_boolean ("aud", "AUD",
+           "Use AU (Access Unit) delimiter", DEFAULT_AUD, param_flags));
+ 
++  g_object_class_install_property (object_class, PROP_VBAQ,
++      g_param_spec_int ("vbaq", "VBAQ",
++          "Adaptive quantization by variance (-1: USAGE default)",
++          -1, 1, -1, param_flags));
++  g_object_class_install_property (object_class, PROP_ENFORCE_HRD,
++      g_param_spec_int ("enforce-hrd", "Enforce HRD",
++          "Never go beyond the buffer size (-1: USAGE default)",
++          -1, 1, -1, param_flags));
++  g_object_class_install_property (object_class, PROP_VBV_BUFFER_SIZE,
++      g_param_spec_uint ("vbv-buffer-size", "VBV Buffer Size",
++          "Buffer size in kbits (0: USAGE default), used from the next change "
++          "of the bitrate on", 0, G_MAXINT / 1000, 0, param_flags));
++  g_object_class_install_property (object_class, PROP_STATISTICS,
++      g_param_spec_boolean ("statistics", "Statistics",
++          "Tell the average QP of each picture", FALSE, param_flags));
++  g_object_class_install_property (object_class, PROP_LAST_QP,
++      g_param_spec_int ("last-qp", "Last QP",
++          "Average QP of the last picture (-1: unknown)", -1, 255, -1,
++          (GParamFlags) (G_PARAM_READABLE | G_PARAM_STATIC_STRINGS)));
++
+   if (cdata->dev_caps.pre_encode_supported) {
+     /**
+      * GstAmfH265Enc:pre-encode:
+@@ -779,6 +809,9 @@ gst_amf_h265_enc_init (GstAmfH265Enc * self)
+   self->preset = DEFAULT_PRESET;
+   self->bitrate = DEFAULT_BITRATE;
+   self->max_bitrate = DEFAULT_MAX_BITRATE;
++  self->vbaq = -1;
++  self->enforce_hrd = -1;
++  self->last_qp = -1;
+   self->gop_size = (guint) dev_caps->default_gop_size;
+   self->min_qp_i = DEFAULT_MIN_MAX_QP;
+   self->max_qp_i = DEFAULT_MIN_MAX_QP;
+@@ -894,6 +927,18 @@ gst_amf_h265_enc_set_property (GObject * object, guint prop_id,
+     case PROP_GOP_SIZE:
+       update_uint (self, &self->gop_size, value);
+       break;
++    case PROP_VBAQ:
++      self->vbaq = g_value_get_int (value);
++      break;
++    case PROP_ENFORCE_HRD:
++      self->enforce_hrd = g_value_get_int (value);
++      break;
++    case PROP_VBV_BUFFER_SIZE:
++      self->vbv = g_value_get_uint (value);
++      break;
++    case PROP_STATISTICS:
++      self->statistics = g_value_get_boolean (value);
++      break;
+     case PROP_MIN_QP_I:
+       update_int (self, &self->min_qp_i, value);
+       break;
+@@ -1006,6 +1051,9 @@ gst_amf_h265_enc_get_property (GObject * object, guint prop_id,
+     case PROP_GOP_SIZE:
+       g_value_set_uint (value, self->gop_size);
+       break;
++    case PROP_LAST_QP:
++      g_value_set_int (value, g_atomic_int_get (&self->last_qp));
++      break;
+     case PROP_MIN_QP_I:
+       g_value_set_int (value, self->min_qp_i);
+       break;
+@@ -1469,6 +1517,14 @@ gst_amf_h265_enc_set_format (GstAmfEncoder * encoder,
+     goto error;
+   }
+ 
++  if (self->vbaq >= 0)
++    comp->SetProperty (AMF_VIDEO_ENCODER_HEVC_ENABLE_VBAQ, (amf_bool) (self->vbaq != 0));
++  if (self->enforce_hrd >= 0)
++    comp->SetProperty (AMF_VIDEO_ENCODER_HEVC_ENFORCE_HRD, (amf_bool) (self->enforce_hrd != 0));
++  if (self->vbv > 0)
++    comp->SetProperty (AMF_VIDEO_ENCODER_HEVC_VBV_BUFFER_SIZE, (amf_int64) self->vbv * 1000);
++  comp->SetProperty (AMF_VIDEO_ENCODER_HEVC_LOWLATENCY_MODE, (amf_bool) true);
++
+   result = comp->Init (surface_format, info->width, info->height);
+   if (result != AMF_OK) {
+     GST_ERROR_OBJECT (self, "Failed to init component, result %"
+@@ -1618,6 +1674,8 @@ gst_amf_h265_enc_set_surface_prop (GstAmfEncoder * encoder,
+     }
+   }
+ 
++  if (self->statistics)
++    surf->SetProperty (AMF_VIDEO_ENCODER_HEVC_STATISTICS_FEEDBACK, (amf_bool) true);
+   result = surf->SetProperty (AMF_VIDEO_ENCODER_HEVC_INSERT_AUD, &insert_aud);
+   if (result != AMF_OK) {
+     GST_WARNING_OBJECT (encoder, "Failed to set AUD, result %"
+@@ -1649,6 +1707,13 @@ gst_amf_h265_enc_create_output_buffer (GstAmfEncoder * encoder,
+ 
+   buf = gst_buffer_new_memdup (data_ptr, data_size);
+ 
++  if (self->statistics) {
++    amf_int64 qp = -1;
++    if (amf_buf->GetProperty (AMF_VIDEO_ENCODER_HEVC_STATISTIC_AVERAGE_QP, &qp) != AMF_OK)
++      qp = -1;
++    g_atomic_int_set (&self->last_qp, (gint) qp);
++  }
++
+   result = amf_buf->GetProperty (AMF_VIDEO_ENCODER_HEVC_OUTPUT_DATA_TYPE,
+       &output_type);
+   if (result == AMF_OK &&

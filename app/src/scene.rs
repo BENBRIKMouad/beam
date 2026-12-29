@@ -1,13 +1,13 @@
 //! Draws the room on the graphics card, below everything that Slint draws: the wall with the glow of the screen, the
-//! floor that mirrors it, the light on people, and the windows beside each other. What is where comes from stage.rs.
+//! floor that mirrors it, the beams of light on it, and the windows beside each other. What is where comes from stage.rs.
 use crate::light::Blur;
 use anyhow::{Context as _, Result, anyhow, ensure};
 use glow::HasContext;
 use std::collections::HashMap;
 use std::ffi::CStr;
 
-/// So many people can be lit at once.
-pub const PEOPLE: usize = 16;
+/// So many beams of light there can be at once.
+const BEAMS: usize = 16;
 /// So many screens can give light at once: the one that leaves, the one that comes, and one more.
 const LIGHTS: usize = 3;
 
@@ -23,16 +23,13 @@ pub struct Room {
     pub floor: [f32; 3],
     pub dark: bool,
     pub glow: f32,
-    /// What the floor shows of the screen even if nobody is there, and how strong the light on people is.
+    /// What the floor shows of the screen, and how strong the beams are.
     pub mirror: f32,
     pub light: f32,
-    /// How much of a glow the faces there have. None where nobody stands.
-    pub halo: f32,
-    /// How far down people stand, where their faces are, and half of how wide their light is.
+    /// How far down the beams end, and half of how wide each is there.
     pub reach: f32,
-    pub faces: f32,
     pub half: f32,
-    /// Where each of them stands, and how much light reaches them.
+    /// Where each of them ends, and how bright it is.
     pub rays: Vec<(f32, f32)>,
     /// How much the light has turned to amber.
     pub amber: f32,
@@ -116,7 +113,7 @@ void main() {
 const ROOM: &str = "
 in vec2 at;
 out vec4 color;
-uniform float scale, base, dark, glow, mirror, light, halo, reach, faces, half_ray, amber, bend, round_by;
+uniform float scale, base, dark, glow, mirror, light, reach, half_ray, amber, bend, round_by;
 uniform vec3 wall, ground;
 uniform vec2 rays[16];
 uniform int count;
@@ -248,8 +245,8 @@ vec3 shine(vec3 room, vec4 ends, vec4 screen, Floor f, float share, float part, 
             // Brightest where it leaves the screen.
             float strong = (0.62 + 0.38 * exp(-down / (22.0 * scale))) * (1.0 - 0.30 * lead);
             ray = max(ray, rays[i].y * inside * fade * strong);
-            // It gathers around their feet.
-            vec2 feet = (at - vec2(rays[i].x, mix(base + reach, faces + 30.0 * scale, halo))) / vec2(half_ray * 1.75, mix(12.0, 17.0, halo) * scale);
+            // It gathers where it ends.
+            vec2 feet = (at - vec2(rays[i].x, base + reach)) / vec2(half_ray * 1.75, 12.0 * scale);
             ring = max(ring, rays[i].y * exp(-dot(feet, feet) * 1.5));
         }
         vec3 beam = min(mix(back, pool, 0.40) * 1.15 + 0.05 * dark, 1.0);
@@ -257,12 +254,6 @@ vec3 shine(vec3 room, vec4 ends, vec4 screen, Floor f, float share, float part, 
         vec3 middle_color = warm(rich(texture(blur, clamp(vec2(u, 0.52), 0.0, 1.0)).rgb, 1.35, 1.0));
         room = lit(room, mix(middle_color, vec3(1.0), 0.25), part * light * 0.42 * ring);
         room = mix(behind, room, f.begins);
-    }
-    // Faces in the light have a glow of their own.
-    for (int i = 0; i < count; i++) {
-        float away = max(length(at - vec2(rays[i].x, faces - 5.0 * scale)) - 27.0 * scale, 0.0);
-        vec3 skin = mix(vec3(1.0, 0.85, 0.75), soft_color(blur, vec2((float(i) + 0.5) / float(count), 0.8)), 0.45);
-        room = lit(room, warm(skin), part * halo * dark * light * rays[i].y * 0.62 * exp(-away / (11.0 * scale)));
     }
     return room;
 }
@@ -374,9 +365,9 @@ impl Scene {
             CORNERS,
             ROOM,
             &[
-                "size", "scale", "base", "dark", "glow", "mirror", "light", "halo", "reach", "faces", "half_ray", "amber",
-                "bend", "round_by", "wall", "ground", "rays", "count", "edges", "screens", "blur0", "blur1", "blur2", "picture0",
-                "picture1", "picture2",
+                "size", "scale", "base", "dark", "glow", "mirror", "light", "reach", "half_ray", "amber", "bend", "round_by",
+                "wall", "ground", "rays", "count", "edges", "screens", "blur0", "blur1", "blur2", "picture0", "picture1",
+                "picture2",
             ],
         )
         .context("the room")?;
@@ -488,9 +479,7 @@ impl Scene {
                 ("glow", room.glow),
                 ("mirror", room.mirror),
                 ("light", room.light),
-                ("halo", room.halo),
                 ("reach", room.reach.max(1.0)),
-                ("faces", room.faces),
                 ("half_ray", room.half),
                 ("amber", room.amber),
                 ("bend", crate::light::BEND),
@@ -500,10 +489,10 @@ impl Scene {
             }
             gl.uniform_3_f32(p.at("wall"), room.wall[0], room.wall[1], room.wall[2]);
             gl.uniform_3_f32(p.at("ground"), room.floor[0], room.floor[1], room.floor[2]);
-            let mut rays = [0.0; PEOPLE * 2];
-            room.rays.iter().take(PEOPLE).enumerate().for_each(|(n, r)| (rays[n * 2], rays[n * 2 + 1]) = *r);
+            let mut rays = [0.0; BEAMS * 2];
+            room.rays.iter().take(BEAMS).enumerate().for_each(|(n, r)| (rays[n * 2], rays[n * 2 + 1]) = *r);
             gl.uniform_2_f32_slice(p.at("rays"), &rays);
-            gl.uniform_1_i32(p.at("count"), room.rays.len().min(PEOPLE) as i32);
+            gl.uniform_1_i32(p.at("count"), room.rays.len().min(BEAMS) as i32);
             gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
 
             let p = &self.card;

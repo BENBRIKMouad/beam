@@ -705,9 +705,9 @@ component Memory inherits Card {
             }
             VerticalLayout {
                 spacing: 10px;
-                Part { text: @tr("Picture quality"); }
+                Part { text: @tr("Stream quality"); }
                 Choices {
-                    name: @tr("Picture quality");
+                    name: @tr("Stream quality");
                     least: 128px;
                     all: [@tr("Automatic"), @tr("Save upload"), @tr("Best motion"), @tr("Sharpest text")];
                     chosen: Wish.usual-quality;
@@ -1060,6 +1060,14 @@ export component Settings inherits Rectangle {
                                     wanted: root.wanted == self.entry.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
+                                if root.has(Index.slides): OnOff {
+                                    name: Index.slides.name;
+                                    about: Index.slides.about;
+                                    on <=> Wish.slides;
+                                    changed on => { Wish.chosen(); }
+                                    wanted: root.wanted == Index.slides.n;
+                                    reached => { root.show(self.y, self.height); }
+                                }
                                 if root.has(Index.start): OnOff {
                                     name: Index.start.name;
                                     about: Index.start.about;
@@ -1076,6 +1084,18 @@ export component Settings inherits Rectangle {
                                     chosen: Wish.tray ? 0 : 1;
                                     picked(i) => {
                                         Wish.tray = i == 0;
+                                        Wish.chosen();
+                                    }
+                                    wanted: root.wanted == self.entry.n;
+                                    reached => { root.show(self.y, self.height); }
+                                }
+                                if root.has(Index.engine): OneOf {
+                                    entry: Index.engine;
+                                    least: 150px;
+                                    all: ["FFmpeg", "GStreamer"];
+                                    chosen: Wish.engine;
+                                    picked(i) => {
+                                        Wish.engine = i;
                                         Wish.chosen();
                                     }
                                     wanted: root.wanted == self.entry.n;
@@ -1168,6 +1188,14 @@ export component Settings inherits Rectangle {
                                     on <=> Wish.visible;
                                     changed on => { Wish.chosen(); }
                                     wanted: root.wanted == Index.visible.n;
+                                    reached => { root.show(self.y, self.height); }
+                                }
+                                if root.has(Index.bar): OnOff {
+                                    name: Index.bar.name;
+                                    about: Index.bar.about;
+                                    on <=> Wish.bar;
+                                    changed on => { Wish.chosen(); }
+                                    wanted: root.wanted == Index.bar.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
 

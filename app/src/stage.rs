@@ -1,8 +1,8 @@
-//! Moves everything in the room: which windows stand beside each other, how bright the light is, and who gets it.
+//! Moves everything in the room of the first page: which windows stand beside each other, and how bright the light is.
 //! What it looks like is up to scene.rs, which draws it below everything that Slint draws.
 use crate::light::{Blur, pale, vivid};
-use crate::scene::{Card, Eye, PEOPLE, Room as Drawn, Scene};
-use crate::{Both, Is, MainWindow, Page, Room, Shape, Theme};
+use crate::scene::{Card, Eye, Room as Drawn, Scene};
+use crate::{Both, MainWindow, Page, Room, Shape, Theme};
 use slint::{Color, ComponentHandle, GraphicsAPI, Image, Model, RenderingState, Rgba8Pixel, SharedPixelBuffer};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -10,8 +10,6 @@ use std::time::{Duration, Instant};
 
 /// So many windows can be seen on each side of the chosen one.
 const BESIDE: i32 = 2;
-/// How long it takes until the light has reached somebody.
-const COMES: f32 = 0.6;
 /// The first page has a screen of its own, which is only light.
 const HELLO: &str = "hello";
 
@@ -89,16 +87,7 @@ struct Painter {
     glow: Glide,
     mirror: Glide,
     light: Glide,
-    /// 1 on the wall of a share, where nothing hangs beside the screen.
-    alone: Glide,
-    /// A short flash, when something new is shown.
-    flash: Glide,
     eye: [Glide; 2],
-    rays: Vec<(f32, f32)>,
-    was_live: bool,
-    was_shown: i32,
-    /// What was chosen before the share began. It stays where it is then.
-    names: [String; 2],
     past: Option<Instant>,
     begun: bool,
 }
@@ -108,18 +97,11 @@ pub fn connect(window: &MainWindow) {
     let painter = Rc::new(RefCell::new(Painter::default()));
     let room = window.global::<Room>();
     room.set_hello(hello());
-    let act = {
-        let (weak, painter) = (window.as_weak(), painter.clone());
-        move |shape: Option<Shape>| {
-            if shape.is_some() {
-                painter.borrow_mut().shape = shape;
-            }
-            weak.upgrade().inspect(|w| w.window().request_redraw());
-        }
-    };
-    let look = act.clone();
-    room.on_look(move || look(None));
-    room.on_shape(move |shape| act(Some(shape)));
+    let (weak, shaped) = (window.as_weak(), painter.clone());
+    room.on_shape(move |shape| {
+        shaped.borrow_mut().shape = Some(shape);
+        weak.upgrade().inspect(|w| w.window().request_redraw());
+    });
     let weak = window.as_weak();
     let drawing = window.window().set_rendering_notifier(move |state, api| {
         let Some(window) = weak.upgrade() else { return };
@@ -168,28 +150,13 @@ struct Wanted {
 
 impl Painter {
     /// What should hang there now, and which place is in the middle.
-    fn wanted(&mut self, window: &MainWindow, shape: &Shape) -> (Vec<Wanted>, i32) {
+    fn wanted(&self, window: &MainWindow) -> (Vec<Wanted>, i32) {
         let page = window.get_page();
         let room = window.global::<Room>();
         if page == Page::Welcome {
             return (vec![Wanted { key: HELLO.into(), picture: room.get_hello(), place: 0 }], 0);
         }
-        let both = window.global::<Both>();
-        if page == Page::Sharing {
-            let shown = both.get_shown().clamp(1, 2) - 1;
-            for (name, own) in self.names.iter_mut().zip(["first", "second"]) {
-                if name.is_empty() {
-                    *name = own.into();
-                }
-            }
-            let mut all = vec![Wanted { key: self.names[shown as usize].clone(), picture: shape.picture.clone(), place: shown }];
-            if both.get_there() {
-                let other = 1 - shown;
-                all.push(Wanted { key: self.names[other as usize].clone(), picture: both.get_other().picture, place: other });
-            }
-            return (all, shown);
-        }
-        if page != Page::Home {
+        if page != Page::Home || !window.global::<crate::Wish>().get_slides() {
             return (Vec::new(), self.at.to as i32);
         }
         let (windows, monitors) = (window.get_windows(), window.get_monitors());
@@ -198,9 +165,8 @@ impl Painter {
             let row = |n: i32| usize::try_from(n).ok();
             if n < count { windows.row_data(row(n)?) } else { monitors.row_data(row(n - count)?) }
         };
-        let (chosen, second) = (window.get_chosen(), both.get_second());
+        let (chosen, second) = (window.get_chosen(), window.global::<Both>().get_second());
         let mut all = Vec::new();
-        self.names = Default::default();
         for place in chosen - BESIDE..=chosen + BESIDE {
             // The second of two things is right beside the first one, wherever it is in the list.
             let from = match place - chosen {
@@ -212,11 +178,6 @@ impl Painter {
             let Some(found) = (chosen >= 0).then(|| source(from)).flatten() else { continue };
             let sharp = place == chosen && room.get_sharp_id() == found.id && room.get_sharp().size().width > 0;
             let picture = if sharp { room.get_sharp() } else { found.picture };
-            if place == chosen {
-                self.names[0] = found.id.to_string();
-            } else if from == second {
-                self.names[1] = found.id.to_string();
-            }
             all.push(Wanted { key: found.id.to_string(), picture, place });
         }
         if all.is_empty() {
@@ -235,8 +196,7 @@ impl Painter {
         let chosen = wanted.iter().find(|w| w.place == middle);
         if let Some(old) = chosen.and_then(|c| self.hung.iter().find(|h| h.key == c.key && h.there.to > 0.0)) {
             let by = middle as f32 - old.place;
-            // During a share, the two swap their places, and that can be seen.
-            if by != 0.0 && !self.was_live {
+            if by != 0.0 {
                 self.at.now += by;
                 self.hung.iter_mut().for_each(|h| h.place += by);
             }
@@ -306,46 +266,35 @@ impl Painter {
     fn draw(&mut self, window: &MainWindow) -> bool {
         let Some(shape) = self.shape.clone() else { return false };
         let (room, theme) = (window.global::<Room>(), window.global::<Theme>());
-        let (dark, paused, still, live) = (theme.get_dark(), theme.get_paused(), theme.get_still(), shape.live);
+        let (dark, still) = (theme.get_dark(), theme.get_still());
         let scale = window.window().scale_factor();
         let size = window.window().size();
         let past = self.past.map_or(0.0, |t| t.elapsed().as_secs_f32().min(0.05));
         self.past = Some(Instant::now());
 
-        let shown = window.global::<Both>().get_shown();
-        if (live && !self.was_live) || (live && shown != self.was_shown) {
-            self.flash.now = if still || !self.begun { 0.0 } else { 1.0 };
-        }
-        let (wanted, middle) = self.wanted(window, &shape);
+        let (wanted, middle) = self.wanted(window);
         let waits = self.hang(wanted, middle, still || !self.begun);
-        (self.was_live, self.was_shown) = (live, shown);
 
         // The light goes on in the first moment, and then follows what is on the screen.
         self.glow.to = match () {
             _ if !shape.on => 0.10,
-            _ if paused => 0.20,
-            _ if live => 0.66,
             _ if shape.bright => 0.40,
             _ => 0.34,
         } * if dark { 1.0 } else { 0.62 };
         self.mirror.to = match () {
             _ if !shape.on => 0.0,
-            _ if paused => 0.34,
-            _ if live => 0.62,
             _ if shape.bright => 0.30,
             _ => 0.55,
         } * if dark { 1.0 } else { 0.7 };
         self.light.to = match () {
             _ if !shape.on => 0.0,
-            _ if paused => 0.50,
             // There are words on it.
             _ if shape.bright => 0.34,
             _ if dark => 0.95,
             _ => 0.75,
         };
-        self.alone.to = live as u8 as f32;
         // Whoever looks from the left sees a little more of what is on the right.
-        let eye = if live || !shape.on { (0.0, 0.0) } else { (shape.mouse_x - 0.5, shape.mouse_y - 0.5) };
+        let eye = if shape.on { (shape.mouse_x - 0.5, shape.mouse_y - 0.5) } else { (0.0, 0.0) };
         (self.eye[0].to, self.eye[1].to) = eye;
         for hung in &mut self.hung {
             hung.near.to = (hung.place - self.at.to == shape.near as f32 && shape.near != 0) as u8 as f32;
@@ -353,28 +302,25 @@ impl Painter {
         let begins = !self.begun;
         self.begun = true;
         if begins {
-            self.names = Default::default();
             [&mut self.glow, &mut self.mirror].into_iter().for_each(|g| g.now = 0.0);
             self.light.jump();
-            self.alone.jump();
         }
-        let mut moves = self.flash.step(past, 0.55) | waits;
+        let mut moves = waits;
         // Quick enough that nobody has to wait for it.
         moves |= self.at.step(past, 1.2);
         for hung in &mut self.hung {
             moves |= hung.there.step(past, 0.8);
             moves |= hung.near.step(past, 1.6);
         }
-        for (glide, quick) in [(&mut self.glow, 0.5), (&mut self.mirror, 0.6), (&mut self.light, 0.8), (&mut self.alone, 0.62)] {
+        for (glide, quick) in [(&mut self.glow, 0.5), (&mut self.mirror, 0.6), (&mut self.light, 0.8)] {
             moves |= glide.step(past, quick);
         }
         for glide in &mut self.eye {
             moves |= glide.step(past, 0.7);
         }
         moves |= self.shine(dark, past, still);
-        moves |= self.reach(window, live, past, still);
         if still {
-            let all = [&mut self.at, &mut self.glow, &mut self.mirror, &mut self.light, &mut self.alone, &mut self.flash];
+            let all = [&mut self.at, &mut self.glow, &mut self.mirror, &mut self.light];
             all.into_iter().chain(&mut self.eye).for_each(Glide::jump);
             self.hung.iter_mut().for_each(|h| (h.there.jump(), h.near.jump()).1);
             moves = false;
@@ -404,9 +350,7 @@ impl Painter {
             };
             let (wide, high) = fit(hung.shape);
             let there = hung.there.now.clamp(0.0, 1.0);
-            // During a share, only the second thing is beside the screen, and waits in the dark.
-            let apart = 1.0 + 0.12 * self.alone.now;
-            let x = way * between(0.0, 0.72, 1.10) * side * apart;
+            let x = way * between(0.0, 0.72, 1.10) * side;
             let y = base - high / 2.0
                 + between(0.0, box_high * 0.06 - (box_high - high) / 2.0, box_high * 0.06 - (box_high - high) / 2.0);
             let dim = if dark { between(1.0, 0.62, 0.40) } else { between(1.0, 0.95, 0.90) };
@@ -416,8 +360,8 @@ impl Painter {
             let gives = part * (2.0 - part) * there;
             sum += gives;
             let zoom = between(1.0, 0.62, 0.46) * (0.90 + 0.10 * there) * (1.0 + 0.04 * near);
-            let line = if live || shape.bright { 2.0 } else { 1.2 };
-            let edge = between(if live || shape.bright { 1.0 } else { 0.30 }, 0.20, 0.12);
+            let line = if shape.bright { 2.0 } else { 1.2 };
+            let edge = between(if shape.bright { 1.0 } else { 0.30 }, 0.20, 0.12);
             let color = if far < 0.5 { mix(rim, [0.96, 0.65, 0.14], amber) } else { rim };
             let on = if shape.on { 1.0 } else { 0.0 };
             cards.push((
@@ -428,7 +372,7 @@ impl Painter {
                     size: (wide, high),
                     zoom,
                     turn: -way * between(0.0, 34.0, 38.0_f32).to_radians(),
-                    bright: (dim * (1.0 + 0.45 * near * far.min(1.0)) + self.flash.now * 0.35 * (1.0 - far).max(0.0)).min(1.4),
+                    bright: (dim * (1.0 + 0.45 * near * far.min(1.0))).min(1.4),
                     there: there * (3.0 - far).clamp(0.0, 1.0) * on,
                     haze: 1.0 - between(1.0, 0.86, 0.45),
                     line: line * scale,
@@ -447,13 +391,14 @@ impl Painter {
             let light = self.last.clone();
             cards.push((0.0, Card { middle, size, zoom: 1.0, gives: 1.0 - sum, light, ..Card::default() }));
         }
-        room.set_sharp_wide(fit(self.hung.iter().find(|h| h.place == self.at.to).map_or(16.0 / 9.0, |h| h.shape)).0 as i32);
-        // On the first page nobody is there yet, and three beams of light wait for them.
-        let (first, pitch, half, rays) = if shape.bright {
-            (width / 2.0 - side * 0.62, side * 0.62, side * 0.20, vec![self.light.now / 0.34; 3])
-        } else {
-            (shape.first * scale, shape.pitch * scale, 46.0 * scale, self.rays.iter().map(|r| r.0).collect())
-        };
+        // The page of a share says by itself how wide its picture is. It can be there before `shape` knows of it.
+        if shape.on && window.get_page() != Page::Sharing {
+            let middle = self.hung.iter().find(|h| h.place == self.at.to);
+            room.set_sharp_wide(fit(middle.map_or(16.0 / 9.0, |h| h.shape)).0 as i32);
+        }
+        // On the first page that anybody sees nobody is there yet, and three beams of light wait for them.
+        let beams = if shape.bright { 3 } else { 0 };
+        let (first, pitch) = (width / 2.0 - side * 0.62, side * 0.62);
         let drawn = Drawn {
             size: (width, height),
             scale,
@@ -461,14 +406,12 @@ impl Painter {
             wall,
             floor: rgb(theme.get_floor()),
             dark,
-            glow: self.glow.now * (1.0 + 0.6 * self.flash.now),
-            mirror: self.mirror.now * (1.0 + 0.5 * self.flash.now),
+            glow: self.glow.now,
+            mirror: self.mirror.now,
             light: self.light.now,
-            halo: !shape.bright as u8 as f32,
             reach: (if shape.bright { height / scale - 110.0 } else { shape.people + 40.0 }) * scale - base,
-            faces: (shape.people + 30.0) * scale,
-            half,
-            rays: rays.into_iter().enumerate().map(|(n, light)| (first + n as f32 * pitch, light)).collect(),
+            half: side * 0.20,
+            rays: (0..beams).map(|n| (first + n as f32 * pitch, self.light.now / 0.34)).collect(),
             amber,
         };
         let eye = Eye { at: (width * (0.5 + self.eye[0].now * 0.14), height * (0.5 + self.eye[1].now * 0.10)), far: side * 2.05 };
@@ -490,29 +433,6 @@ impl Painter {
             if hung.place == self.at.to && hung.there.to > 0.0 {
                 self.last.clone_from(hung.light.as_ref().expect("just set"));
             }
-        }
-        moves
-    }
-
-    /// How much light is on each of them.
-    fn reach(&mut self, window: &MainWindow, live: bool, past: f32, still: bool) -> bool {
-        let wanted: Vec<f32> = if live {
-            let light = |v: crate::Viewer| match () {
-                _ if v.leaving || v.is != Is::Watching => 0.0,
-                _ if v.mark <= 1 => 0.42,
-                _ => 1.0,
-            };
-            window.get_viewers().iter().take(PEOPLE).map(light).collect()
-        } else {
-            Vec::new()
-        };
-        self.rays.resize(wanted.len(), (0.0, 0.0));
-        let mut moves = false;
-        for (ray, wanted) in self.rays.iter_mut().zip(wanted) {
-            ray.1 = wanted;
-            let step = if still { 1.0 } else { past / COMES };
-            ray.0 += (ray.1 - ray.0).clamp(-step, step);
-            moves |= ray.0 != ray.1;
         }
         moves
     }

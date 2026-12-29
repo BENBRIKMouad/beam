@@ -721,7 +721,6 @@ pub mod tests {
     /// The decoder is written in C, and fed by whoever shares.
     #[test]
     fn damaged_sound_does_no_harm() {
-        crate::codec::quiet();
         let (mut encoder, mut decoder) = (SoundEncoder::new(128_000).unwrap(), SoundDecoder::new().unwrap());
         for round in 0..20_000 {
             let tone: Vec<Sample> = (0..PIECE).map(|n| [((n * (round % 50 + 1)) as f32 / 40.0).sin() * 0.5; 2]).collect();

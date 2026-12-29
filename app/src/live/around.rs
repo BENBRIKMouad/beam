@@ -79,12 +79,12 @@ impl App {
         native::handle(self.window.window()).inspect(|h| native::set_visible(*h, false));
     }
 
-    /// Somebody closed the window. While something is shared, it must not look as if that were over.
+    /// Somebody closed the window. A share goes on, with the small bar if that is wanted.
     pub(super) fn close(&self) {
         if !self.settings.borrow().tray || self.tray.borrow().is_none() {
             return self.quit();
         }
-        if self.share.borrow().is_some() {
+        if self.share.borrow().is_some() && self.settings.borrow().bar {
             return self.shrink();
         }
         self.hide_window();
@@ -111,9 +111,18 @@ impl App {
         _ = slint::quit_event_loop();
     }
 
-    /// Leaves only a small bar of a share. It stays on top, for example beside a game.
+    /// The bar takes the place of a window that was minimized too, so that one of the two is always there.
+    pub(super) fn keep_bar(&self) {
+        let minimized = || native::handle(self.window.window()).is_some_and(native::is_minimized);
+        if self.settings.borrow().bar && !self.away.get() && minimized() {
+            self.shrink();
+        }
+    }
+
+    /// Leaves only a small bar of a share. It stays on top, for example beside a game. No viewer ever sees it, whatever
+    /// they may see of our other windows.
     pub(super) fn shrink(&self) {
-        if self.share.borrow().is_none() {
+        if self.share.borrow().is_none() || self.bar.borrow().is_some() {
             return;
         }
         crate::quiet_window();
@@ -138,7 +147,7 @@ impl App {
             let Some(handle) = native::made(bar.window()).await else { return };
             // It may be over again by now.
             let Some(app) = APP.with_borrow(Weak::upgrade).filter(|a| a.bar.borrow().is_some()) else { return };
-            native::hide_from_capture(handle, app.covers());
+            native::hide_from_capture(handle, true);
             native::move_to(handle, native::corner(bar.get_across(), 48.0, true));
             if bar.show().is_ok() {
                 native::never_activate(handle);
