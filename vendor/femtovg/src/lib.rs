@@ -441,6 +441,8 @@ pub struct Canvas<T: Renderer> {
     // Layer backing stores, filter scratches and shadow coverage, reused
     // within the frame and deleted at the flush; see `transient.rs`.
     transients: TransientPool,
+    // The last flush had nothing but clears, see `only_clears`.
+    cleared: bool,
     filter_work: u64,
     filter_work_budget: u64,
     // Open layers from begin_layer(), innermost last.
@@ -540,6 +542,7 @@ where
             dist_tol: DIST_TOL,
             gradients: GradientStore::new(),
             transients: TransientPool::new(transient::DEFAULT_BUDGET),
+            cleared: false,
             filter_work: 0,
             filter_work_budget: DEFAULT_FILTER_WORK_BUDGET,
             layers: Vec::new(),
@@ -585,6 +588,7 @@ where
             dist_tol: DIST_TOL,
             gradients: GradientStore::new(),
             transients: TransientPool::new(transient::DEFAULT_BUDGET),
+            cleared: false,
             filter_work: 0,
             filter_work_budget: DEFAULT_FILTER_WORK_BUDGET,
             layers: Vec::new(),
@@ -718,6 +722,7 @@ where
     ///
     /// Call this at the end of each frame.
     pub fn flush_to_output(&mut self, output: impl Into<T::RenderOutput>) -> T::CommandBuffer {
+        let only_clears = self.only_clears();
         self.upload_fill_masks();
         let command_buffer = self.renderer.render(
             output,
@@ -733,15 +738,25 @@ where
             self.images.remove(&mut self.renderer, image);
         }
         self.release_pending_images();
-        self.gradients
-            .release_old_gradients(&mut self.images, &mut self.renderer);
-        self.release_transient_images();
+        if !only_clears {
+            self.gradients
+                .release_old_gradients(&mut self.images, &mut self.renderer);
+            self.release_transient_images();
+        }
         self.filter_work = self.layers.iter().map(|layer| layer.reserved_filter_work).sum();
         if let Some(atlas) = self.ephemeral_glyph_atlas.take() {
             atlas.clear(self);
         }
         self.reissue_render_target_after_flush();
         command_buffer
+    }
+
+    /// Changed for beam: Slint flushes once more before each frame, when there is only a clear. That is no frame of its
+    /// own, so what the last one used stays for the next one. A second one in a row is a frame that shows nothing.
+    fn only_clears(&mut self) -> bool {
+        let clears = |cmd: &Command| matches!(cmd.cmd_type, CommandType::ClearRect { .. } | CommandType::SetRenderTarget(_));
+        self.cleared = !self.cleared && !self.commands.is_empty() && self.commands.iter().all(clears);
+        self.cleared
     }
 
     /// Returns a screenshot of the current canvas.
