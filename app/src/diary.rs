@@ -29,7 +29,8 @@ impl Diary {
     pub fn note(&mut self, look: &Look) {
         self.lines += 1;
         if let Some(file) = self.file.as_mut().filter(|_| self.lines <= MOST) {
-            _ = writeln!(file, "{:8.1} s  {look}", self.began.elapsed().as_secs_f64());
+            let line = format!("{:8.1} s  {look}\n", self.began.elapsed().as_secs_f64());
+            _ = file.write_all(line.as_bytes());
         }
     }
 }
