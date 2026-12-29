@@ -2,7 +2,7 @@
 use crate::manner::Thing;
 use crate::native::{self, Program};
 use beam::capture::{self, Target};
-use beam::peek::{Previews, SMALL, Small};
+use beam::peek::{Previews, SMALL, Small, Tools};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -56,7 +56,14 @@ const CLOSE: Duration = Duration::from_millis(60);
 /// For how long to leave something alone that shows nothing.
 const TIRED: Duration = Duration::from_secs(5);
 
-pub fn look(tell: impl Fn(Seen) + Send + 'static) -> Looker {
+/// The tools for the first look. They take longer than the window, so they are made beside it.
+pub type Early = std::thread::JoinHandle<Option<Tools>>;
+
+pub fn begin() -> Early {
+    std::thread::spawn(|| Tools::new().ok())
+}
+
+pub fn look(mut early: Option<Early>, tell: impl Fn(Seen) + Send + 'static) -> Looker {
     let over = Arc::new(AtomicBool::new(false));
     let eye = Eye::default();
     let looker = Looker { over: over.clone(), eye: eye.clone() };
@@ -77,7 +84,8 @@ pub fn look(tell: impl Fn(Seen) + Send + 'static) -> Looker {
                 (all, listed) = (now, Some(Instant::now()));
             }
             if previews.is_none() {
-                previews = Previews::new().ok();
+                let made = early.take().and_then(|t| t.join().ok()).flatten();
+                previews = made.or_else(|| Tools::new().ok()).map(Previews::new);
             }
             let close = eye.lock().unwrap().and_then(|(id, size)| Some((all.iter().find(|f| f.target.id() == id)?, size)));
             if let Some(previews) = previews.as_mut() {

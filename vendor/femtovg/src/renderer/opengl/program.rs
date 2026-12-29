@@ -13,7 +13,7 @@ pub struct Shader {
 
 impl Shader {
     pub fn new(context: &Rc<glow::Context>, src: &str, kind: u32) -> Result<Self, ErrorKind> {
-        let id = unsafe { context.create_shader(kind).unwrap() };
+        let id = unsafe { context.create_shader(kind) }.map_err(ErrorKind::GeneralError)?;
 
         // Compile
         unsafe {
@@ -65,7 +65,7 @@ impl Program {
     pub fn new(context: &Rc<glow::Context>, shaders: &[Shader], attrib_locations: &[&str]) -> Result<Self, ErrorKind> {
         let program = Self {
             context: context.clone(),
-            id: unsafe { context.create_program().unwrap() },
+            id: unsafe { context.create_program() }.map_err(ErrorKind::GeneralError)?,
         };
 
         // Attach stages

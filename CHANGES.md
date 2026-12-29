@@ -4,6 +4,9 @@
 
 - **A choice of video engine**, in the settings under General: FFmpeg as before, or GStreamer. Friends can use a different one, and this version and 0.4.0 can share with each other. When a PC
   with an NVIDIA card shares, GStreamer starts more smoothly, because beam can use more of the connection without sending a large extra picture for it. On the command line it is `--engine`.
+- **beam starts lighter.** It no longer lists all your installed programs each time, which kept the processor busy for about a second, also when beam starts with Windows.
+- **A friend gets in sooner right after you start.** In networks where some of the public relay servers do not answer, a new share could only be found after about three seconds, although the code was
+  there. Now it takes about half a second.
 - **beam does much less while your paired friends are offline.** With 20 of them, it takes about a quarter of the processor time it took before, and finds a friend who is online sooner.
 
 ## 0.4.0
