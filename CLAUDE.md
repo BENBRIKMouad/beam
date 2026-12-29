@@ -8,10 +8,16 @@ Every time you add, change or remove a feature, compare [GUIDE.md](GUIDE.md) wit
    numbers from the code.
 3. Say in your answer what you changed in the guide, or that it is still right.
 
+# Version numbers
+
+A new release adds 1 to the last number of the version in `app/Cargo.toml`, unless the user names another version. The last
+number goes up to 26 at most: after 0.4.26 comes 0.5.0.
+
 # Heavy work
 
-- Run one heavy job at a time on a PC, counting all threads and agents: a build, all the tests, the stripes test, or an
-  FFmpeg or VMAF job. The desktop went down twice while five or six FFmpeg and VMAF jobs ran at once.
+- Heavy jobs may run side by side on a PC: builds, all the tests, FFmpeg and VMAF jobs. Only a test whose numbers count, such
+  as the stripes test or an exact timing, runs alone. If the PC goes down under such load again, as it did twice on 26
+  December 2026, go back to one heavy job at a time, counting all threads and agents, and tell the user.
 - Start a command that takes more than about a minute in the background, and go on with something that is not heavy.
 - To try a change in the real app, build with `cargo quick -p beam-app`. From the second build on it takes about 6 seconds
   after an edit in the app or the engine, and 20 after one in a window. `cargo build --release` takes 11, 25 and 70.
