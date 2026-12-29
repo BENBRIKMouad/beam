@@ -277,6 +277,9 @@ impl OpenGl {
     /// intersects for free), then one quad clears the clip bit wherever no
     /// winding arrived and a second clears the winding bits.
     fn clip_fill(&mut self, images: &ImageStore<GlTexture>, cmd: &Command, stencil_paint: &Params) {
+        if !self.can_draw(stencil_paint) {
+            return;
+        }
         self.set_uniforms(images, stencil_paint, None, GlyphTexture::None);
         unsafe {
             self.context.enable(glow::STENCIL_TEST);
@@ -330,6 +333,9 @@ impl OpenGl {
 
     /// Resets the stencil clip to "everything visible" (0x80 everywhere).
     fn clip_reset(&mut self, images: &ImageStore<GlTexture>, cmd: &Command, stencil_paint: &Params, visible: bool) {
+        if !self.can_draw(stencil_paint) {
+            return;
+        }
         self.set_uniforms(images, stencil_paint, None, GlyphTexture::None);
         unsafe {
             self.context.enable(glow::STENCIL_TEST);
@@ -367,6 +373,9 @@ impl OpenGl {
     }
 
     fn convex_fill(&mut self, images: &ImageStore<GlTexture>, cmd: &Command, fans: Option<u32>, gpu_paint: &Params) {
+        if !self.can_draw(gpu_paint) {
+            return;
+        }
         self.begin_clip_guard(cmd.clip_active);
         self.set_uniforms(images, gpu_paint, cmd.image, cmd.glyph_texture);
         let mut first = fans;
@@ -396,6 +405,9 @@ impl OpenGl {
         stencil_paint: &Params,
         fill_paint: &Params,
     ) {
+        if !self.can_draw(stencil_paint) || !self.can_draw(fill_paint) {
+            return;
+        }
         let clip = cmd.clip_active;
         unsafe {
             self.context.enable(glow::STENCIL_TEST);
@@ -492,6 +504,9 @@ impl OpenGl {
     }
 
     fn stroke(&mut self, images: &ImageStore<GlTexture>, cmd: &Command, paint: &Params) {
+        if !self.can_draw(paint) {
+            return;
+        }
         self.begin_clip_guard(cmd.clip_active);
         self.set_uniforms(images, paint, cmd.image, cmd.glyph_texture);
 
@@ -509,6 +524,9 @@ impl OpenGl {
     }
 
     fn stencil_stroke(&mut self, images: &ImageStore<GlTexture>, cmd: &Command, paint1: &Params, paint2: &Params) {
+        if !self.can_draw(paint1) || !self.can_draw(paint2) {
+            return;
+        }
         unsafe {
             self.context.enable(glow::STENCIL_TEST);
 
@@ -586,6 +604,9 @@ impl OpenGl {
     }
 
     fn triangles(&mut self, images: &ImageStore<GlTexture>, cmd: &Command, paint: &Params) {
+        if !self.can_draw(paint) {
+            return;
+        }
         self.begin_clip_guard(cmd.clip_active);
         self.set_uniforms(images, paint, cmd.image, cmd.glyph_texture);
 
@@ -1042,6 +1063,9 @@ impl OpenGl {
         // Every OpenGL target holds its rows bottom-up.
         let flip_y = Transform2D([1.0, 0.0, 0.0, -1.0, 0.0, size[1]]);
         let params = Params::blur_axis(size, sigma, [1.0, 0.0], &(sample_transform * flip_y));
+        if !self.can_draw(&params) {
+            return false;
+        }
 
         let original_render_target = self.current_render_target;
         self.set_target(images, RenderTarget::Image(target_image));
@@ -1171,14 +1195,18 @@ impl OpenGl {
             .is_some()
     }
 
+    /// Added for beam: whether there is a program for `params`, if need be the one without the clip. A draw without any is
+    /// left out, because the program of the draw before would paint something else.
+    fn can_draw(&mut self, params: &Params) -> bool {
+        let clips = (params.clip.is_some(), params.clip_mask.is_some());
+        self.has_program(params, clips) || self.has_program(params, (false, false))
+    }
+
     fn select_main_program(&mut self, params: &Params) {
         let program_index = params.shader_type.to_u8();
         let mut clips = (params.clip.is_some(), params.clip_mask.is_some());
         if !self.has_program(params, clips) {
             clips = (false, false);
-            if !self.has_program(params, clips) {
-                return;
-            }
         }
         if program_index != self.current_program
             || params.uses_glyph_texture() != self.current_program_needs_glyph_texture
