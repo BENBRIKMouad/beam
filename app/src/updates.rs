@@ -11,7 +11,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, process::CommandExt};
 use std::path::Path;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::ptr::{null, null_mut};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -38,6 +38,8 @@ const RELEASES: &str = "https://github.com/BENBRIKMouad/beam/releases";
 const WORK: &str = ".beam-update";
 const APP: &str = "beam-app.exe";
 const COMMAND: &str = "beam.exe";
+/// How long a program may take for its first start before the update goes on without that. It is about 3 seconds.
+const FIRST_START: Duration = Duration::from_secs(15);
 /// A folder is used by one of these at a time.
 static TURN: Mutex<()> = Mutex::new(());
 
@@ -80,7 +82,7 @@ pub fn get(release: &Release, stop: &AtomicBool, tell: impl FnMut(u32)) -> Resul
     result
 }
 
-fn get_into(folder: &Path, release: &Release, from: &str, stop: &AtomicBool, mut tell: impl FnMut(u32)) -> Result<(), Broke> {
+fn get_into(folder: &Path, release: &Release, from: &str, stop: &AtomicBool, tell: impl FnMut(u32)) -> Result<(), Broke> {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     clear(folder).map_err(broken)?;
     // Somebody may use it in a terminal. It could not be replaced then.
@@ -91,8 +93,39 @@ fn get_into(folder: &Path, release: &Release, from: &str, stop: &AtomicBool, mut
     let work = folder.join(WORK);
     fs::create_dir(&work).map_err(broken)?;
 
-    let zip = work.join("new.zip");
-    let mut file = File::create(&zip).map_err(broken)?;
+    // What is there now, for the way back. The copy that does the rest runs from there, too. It is ready before the
+    // download is, and has had its first start by then.
+    let here = files_in(folder, "").map_err(broken)?;
+    let keep = |wanted: &dyn Fn(&String) -> bool| {
+        here.iter().filter(|n| wanted(n)).try_for_each(|n| copy(&folder.join(n), &work.join("old").join(n))).map_err(broken)
+    };
+    let runs = |name: &String| name == APP || is_library(name);
+    let over = AtomicBool::new(false);
+    let names = std::thread::scope(|beside| {
+        let old = beside.spawn(|| {
+            keep(&runs)?;
+            start_once(&work.join("old").join(APP), &[stop, &over], FIRST_START)
+        });
+        let names = download(&work, release, from, stop, tell).and_then(|()| unpack(&work));
+        over.store(names.is_err(), Relaxed);
+        let old = old.join().unwrap_or(Err(Broke::Other));
+        names.and_then(|names| old.map(|()| names))
+    })?;
+    if ![APP, COMMAND].iter().all(|need| names.iter().any(|n| n == need)) {
+        return Err(Broke::Wrong);
+    }
+    for name in &names {
+        // Only what is really on the disk may take the place of something that works.
+        OpenOptions::new().write(true).open(work.join("new").join(name)).and_then(|f| f.sync_all()).map_err(broken)?;
+    }
+    _ = fs::remove_file(work.join("new.zip"));
+
+    keep(&|name| names.contains(name) && !runs(name))?;
+    start_once(&work.join("new").join(APP), &[stop], FIRST_START)
+}
+
+fn download(work: &Path, release: &Release, from: &str, stop: &AtomicBool, mut tell: impl FnMut(u32)) -> Result<(), Broke> {
+    let mut file = File::create(work.join("new.zip")).map_err(broken)?;
     let (mut sum, mut before) = (Sum::default(), 0);
     fetch(from, release.size, stop, &mut |piece| {
         file.write_all(piece).map_err(broken)?;
@@ -107,28 +140,33 @@ fn get_into(folder: &Path, release: &Release, from: &str, stop: &AtomicBool, mut
     if sum.size < release.size {
         return Err(Broke::Offline);
     }
-    if !sum.is(release) {
-        return Err(Broke::Wrong);
-    }
-    drop(file);
+    if sum.is(release) { Ok(()) } else { Err(Broke::Wrong) }
+}
 
-    let names = unpack(&work)?;
-    if ![APP, COMMAND].iter().all(|need| names.iter().any(|n| n == need)) {
-        return Err(Broke::Wrong);
+/// Starts a program out of sight, only to say its version. Windows takes seconds for the first start of a file that it
+/// has not seen, but not for later ones, also after the file was moved. So nobody waits for that without a window. It is
+/// only for speed: a program that fails or takes too long changes nothing here.
+fn start_once(program: &Path, stops: &[&AtomicBool], patience: Duration) -> Result<(), Broke> {
+    // Every version knows this one. It opens nothing and reads no settings.
+    let mut start = Command::new(program);
+    start.arg("--version").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW);
+    if let Ok(mut child) = start.spawn() {
+        see_off(&mut child, stops, patience);
     }
-    for name in &names {
-        // Only what is really on the disk may take the place of something that works.
-        OpenOptions::new().write(true).open(work.join("new").join(name)).and_then(|f| f.sync_all()).map_err(broken)?;
-    }
-    _ = fs::remove_file(zip);
+    if stops.iter().any(|stop| stop.load(Relaxed)) { Err(Broke::Stopped) } else { Ok(()) }
+}
 
-    // What is there now, for the way back. The copy that does the rest runs from there, too.
-    let mut keep = files_in(folder, "").map_err(broken)?;
-    keep.retain(|name| names.contains(name) || is_library(name));
-    for name in &keep {
-        copy(&folder.join(name), &work.join("old").join(name)).map_err(broken)?;
+/// Waits for the end of a program, or ends it. One that still runs could not be replaced or deleted.
+fn see_off(child: &mut Child, stops: &[&AtomicBool], patience: Duration) {
+    let begun = Instant::now();
+    while matches!(child.try_wait(), Ok(None)) {
+        if begun.elapsed() >= patience || stops.iter().any(|stop| stop.load(Relaxed)) {
+            _ = child.kill();
+            _ = child.wait();
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
-    Ok(())
 }
 
 fn is_library(name: &str) -> bool {
@@ -466,6 +504,9 @@ mod tests {
         try_it(&place, &new, new.clone(), usize::MAX).unwrap();
         assert!(place.is_as_before(), "nothing changes before everything is there");
         let work = place.0.join(WORK);
+        let mut kept = files_in(&work.join("old"), "").unwrap();
+        kept.sort();
+        assert_eq!(kept, ["README.md", "avutil-61.dll", APP, COMMAND, "z-1.dll"], "all that this beam needs, and no more");
         put(&work, &place.0, SOON).unwrap();
         for name in NEW {
             assert_eq!(place.read(name), format!("new {name}"));
@@ -580,6 +621,24 @@ mod tests {
         fs::write(&sign, "").unwrap();
         assert!(comes_up(run("ping -n 2 127.0.0.1 >nul"), &sign, Duration::from_secs(9)));
         fs::remove_file(sign).unwrap();
+    }
+
+    #[test]
+    fn a_first_start_never_holds_up_an_update() {
+        let run = |what: &str| Command::new("cmd").args(["/c", what]).creation_flags(CREATE_NO_WINDOW).spawn().unwrap();
+        let (go_on, stop) = (AtomicBool::new(false), AtomicBool::new(true));
+        let long = Duration::from_secs(60);
+        let mut good = run("exit 0");
+        see_off(&mut good, &[&go_on], long);
+        assert!(good.try_wait().unwrap().unwrap().success(), "nobody ends one that works");
+        for (stop, patience) in [(&go_on, SOON), (&stop, long)] {
+            let (mut hangs, begun) = (run("ping -n 9 127.0.0.1 >nul"), Instant::now());
+            see_off(&mut hangs, &[&go_on, stop], patience);
+            assert!(hangs.try_wait().unwrap().is_some_and(|end| !end.success()) && begun.elapsed() < Duration::from_secs(6));
+        }
+        let none = Path::new("no such program");
+        assert_eq!(start_once(none, &[&go_on], long), Ok(()));
+        assert_eq!(start_once(none, &[&go_on, &stop], long), Err(Broke::Stopped), "whoever clicks on Cancel is heard to the end");
     }
 
     #[test]
