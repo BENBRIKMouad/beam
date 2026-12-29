@@ -8,7 +8,7 @@ use crate::jam::Hearing;
 use crate::manner::{Drafts, Manner, Past, Thing, past};
 use crate::motion::{self, Light, Motion};
 use crate::overlay::Overlay;
-use crate::picks::{self, Found, Looker, Picks, Seen};
+use crate::picks::{self, Early, Found, Looker, Picks, Seen};
 use crate::settings::{self, LANGUAGES, Settings, UPLOADS, VOICES};
 use crate::state::{self, Line, Sharing, Todo, Watching};
 use crate::tray::Tray;
@@ -186,6 +186,8 @@ struct App {
     light: Light,
     picks: RefCell<Picks>,
     looker: RefCell<Option<Looker>>,
+    /// Until the first look around takes it.
+    early: Cell<Option<Early>>,
     chooses: Cell<Choosing>,
     /// What is chosen there, for each of them.
     drafts: RefCell<Drafts>,
@@ -337,7 +339,10 @@ pub fn run(motion: Motion, light: Option<bool>, aside: bool, updated: Option<boo
     let settings = Settings::load();
     settings.engine.choose();
     let first = settings.updates.is_none() && !aside && updated.is_none();
+    // Only if the home page comes right away. Otherwise it would lie around until somebody goes there.
+    let early = (!aside && !first && updated.is_none()).then(Early::begin);
     let app = App::open(settings, motion, light, aside)?;
+    app.early.set(early);
     if first {
         app.welcome();
     }
@@ -384,6 +389,7 @@ impl App {
             light: Rc::new(light.or(settings.light).into()),
             picks: Default::default(),
             looker: Default::default(),
+            early: Default::default(),
             chooses: Choosing::Nothing.into(),
             drafts: Default::default(),
             settings: settings.into(),
@@ -541,7 +547,7 @@ impl App {
         let begins = choosing != before && choosing != Choosing::Nothing;
         // Looking around costs something, so it ends with the choosing.
         let looker = begins.then(|| {
-            picks::look(|seen| {
+            picks::look(self.early.take(), |seen| {
                 later(|app| match seen {
                     Seen::All(all) => {
                         // First whatever was clicked a moment ago.
