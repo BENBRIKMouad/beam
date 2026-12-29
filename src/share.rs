@@ -1211,6 +1211,7 @@ impl Room {
                     }
                 }
                 _ = tick.tick() => {
+                    flow.knock(connection);
                     let Some(now) = Route::of(connection) else { continue };
                     if now.id != route.id {
                         let other = now.relayed != route.relayed;

@@ -157,6 +157,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 - Two ways out: [Tailscale](https://tailscale.com) on both PCs, which beam finds by itself once one of you shares their PC with the other, or your own iroh relay, which you enter as **Custom relay URL** in the settings under Connection. **Save relay URL** confirms that it is saved.
 - A direct connection sometimes works in one direction only for a few seconds, most often when Tailscale changes its route. As long as pictures still reach the watcher, their beam then answers through the
   relay, and the picture pauses for about half a second instead of five or more. Private mode uses no relay, so the pause stays longer there.
+- When the network is gone for less than about five seconds, the picture usually goes on within half a second after it is back.
 - Watchers whose connection drops return by themselves within a minute. If the other PC was locked or went to sleep before, they wait for up to an hour.
 
 ### Private mode
