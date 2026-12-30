@@ -4,7 +4,7 @@ use anyhow::Result;
 use iroh::PublicKey;
 use std::net::IpAddr;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -44,12 +44,36 @@ struct List {
     /// By network identity, which nobody can fake. A PC keeps the same one for the same code.
     welcome: HashSet<PublicKey>,
     refused: HashSet<PublicKey>,
+    /// Which paired friend it is. They have other identities on other days, and with the code.
+    friends: HashMap<PublicKey, PublicKey>,
     question: Option<Open>,
     /// Questions so far. An answer names the one it is for.
     asked: u64,
     /// Until when no new question comes up, and how many in a row nobody answered.
     quiet: Option<Instant>,
     unanswered: u32,
+}
+
+impl List {
+    fn person(&self, id: PublicKey) -> PublicKey {
+        *self.friends.get(&id).unwrap_or(&id)
+    }
+
+    /// Who was let in. A friend is one person, however they came.
+    fn people(&self) -> HashSet<PublicKey> {
+        self.welcome.iter().map(|id| self.person(*id)).collect()
+    }
+
+    /// Whether there is no room for somebody new.
+    fn is_used(&self, id: PublicKey, most: usize) -> bool {
+        let people = self.people();
+        people.len() >= most && !people.contains(&self.person(id))
+    }
+
+    /// How many were refused who are no friends. Only those say that the code is in the wrong hands.
+    fn strangers_refused(&self) -> usize {
+        self.refused.iter().filter(|&id| !self.friends.contains_key(id)).count()
+    }
 }
 
 /// A question on the screen.
@@ -87,6 +111,11 @@ impl Guests {
         Self { most_refused: usize::MAX, ..Self::ask(usize::MAX) }
     }
 
+    /// Lets in only so many.
+    pub fn up_to(self, most: usize) -> Self {
+        Self { most, ..self }
+    }
+
     pub fn ask_first(most: usize, patience: Duration) -> Self {
         let (places, turn) = (Semaphore::new(PLACES), Semaphore::new(1));
         let (open, list) = (false.into(), Default::default());
@@ -109,6 +138,17 @@ impl Guests {
         }
     }
 
+    /// This is that paired friend. When a code was refused too often, it is not over for them.
+    pub fn befriend(&self, id: PublicKey, friend: PublicKey) {
+        self.list.lock().unwrap().friends.insert(id, friend);
+    }
+
+    /// Lets in a friend who came without a code and about whom we do not ask, if there is room.
+    pub fn take_in(&self, id: PublicKey) -> Answer {
+        let mut list = self.list.lock().unwrap();
+        if list.is_used(id, self.most) { Answer::Used } else { self.let_in(&mut list, id) }
+    }
+
     /// What is already decided about someone.
     pub fn known(&self, id: PublicKey) -> Option<Answer> {
         self.settled(&mut self.list.lock().unwrap(), id)
@@ -120,13 +160,14 @@ impl Guests {
     }
 
     fn settled(&self, list: &mut List, id: PublicKey) -> Option<Answer> {
+        let friend = list.friends.contains_key(&id);
         if list.welcome.contains(&id) {
             Some(Answer::Yes)
-        } else if list.welcome.len() >= self.most {
+        } else if list.is_used(id, self.most) {
             Some(Answer::Used)
         } else if self.is_open() {
             Some(self.let_in(list, id))
-        } else if list.refused.contains(&id) || list.refused.len() >= self.most_refused {
+        } else if list.refused.contains(&id) || !friend && list.strangers_refused() >= self.most_refused {
             Some(Answer::No)
         } else {
             None
@@ -204,15 +245,16 @@ impl Guests {
             return self.let_in(&mut list, id);
         }
         list.refused.insert(id);
-        if list.refused.len() == self.most_refused {
+        if !list.friends.contains_key(&id) && list.strangers_refused() == self.most_refused {
             (self.tell)(Event::Shut { refused: self.most_refused });
         }
         Answer::No
     }
 
     fn let_in(&self, list: &mut List, id: PublicKey) -> Answer {
+        let before = list.people().len();
         list.welcome.insert(id);
-        if list.welcome.len() == self.most {
+        if before < self.most && list.people().len() == self.most {
             (self.tell)(Event::Complete { people: self.most });
         }
         Answer::Yes
@@ -285,6 +327,41 @@ mod tests {
     /// Answers whatever is on the screen.
     fn say(guests: &Guests, yes: bool) -> Result<(), NoAnswer> {
         guests.answer(guests.question().map_or(0, |q| q.id), yes)
+    }
+
+    #[test]
+    fn a_friend_counts_once_however_they_come() {
+        let new = || SecretKey::generate().public();
+        let guests = Guests::ask(2);
+        let (anna, ben) = (new(), new());
+        let hers = [new(), new(), new()];
+        hers.iter().for_each(|id| guests.befriend(*id, anna));
+        // Today, with the code, and tomorrow.
+        for id in hers {
+            assert_eq!(guests.take_in(id), Answer::Yes);
+        }
+        assert_eq!((guests.note(new(), true), guests.known(new())), (Answer::Yes, Some(Answer::Used)));
+        // Friends count too, and whoever is in may come back.
+        let his = new();
+        guests.befriend(his, ben);
+        assert_eq!((guests.known(his), guests.take_in(his)), (Some(Answer::Used), Answer::Used));
+        let again = new();
+        guests.befriend(again, anna);
+        assert_eq!((guests.known(again), guests.take_in(again)), (None, Answer::Yes));
+    }
+
+    #[test]
+    fn friends_still_get_in_when_a_code_was_refused_too_often() {
+        let new = || SecretKey::generate().public();
+        let guests = Guests::ask(9);
+        let friends = [new(), new()];
+        friends.iter().for_each(|f| guests.befriend(*f, *f));
+        guests.note(friends[0], false);
+        (1..MOST_REFUSED).for_each(|_| _ = guests.note(new(), false));
+        assert_eq!(guests.known(new()), None);
+        guests.note(new(), false);
+        assert_eq!((guests.known(new()), guests.known(friends[1])), (Some(Answer::No), None));
+        assert_eq!(guests.known(friends[0]), Some(Answer::No));
     }
 
     fn ask(guests: &Arc<Guests>, id: PublicKey) -> tokio::task::JoinHandle<Answer> {

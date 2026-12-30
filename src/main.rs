@@ -358,9 +358,9 @@ fn network(relay: Option<RelayUrl>, private: Option<Option<String>>, watching: b
 fn share(net: Net, options: Options, log: bool) -> Result<()> {
     let name = options.target.name.clone();
     let whole_monitor = options.target.program().is_none();
-    let asks = !matches!(options.who, Who::Code { ask: false, .. });
+    let asks = !matches!(options.who, Who::Code { ask: false, .. } | Who::Both { ask: false, .. });
     let first = match &options.who {
-        Who::Paired(friends) => friends.iter().filter(|f| f.ask).map(|f| f.name.clone()).collect(),
+        Who::Paired(friends) | Who::Both { friends, .. } => friends.iter().filter(|f| f.ask).map(|f| f.name.clone()).collect(),
         Who::Code { .. } => Vec::new(),
     };
     let tell: Tell = Arc::new(move |event| match event {
@@ -572,7 +572,7 @@ fn say(event: Event) {
             println!("    You said no {refused} times, so nobody new gets in any more. For a new code, share again.");
         }
         Event::Complete { people } => {
-            println!("  That was everyone you expected ({people}). The code lets nobody new in now.");
+            println!("  That was everyone you expected ({people}). Nobody new gets in now.");
         }
         Event::Joined { viewer, route, format, most } => arrived(format!("+ {viewer} joined"), route, format, most),
         Event::Moved { viewer, route, format, most } => arrived(format!("~ {viewer} is now"), route, format, most),

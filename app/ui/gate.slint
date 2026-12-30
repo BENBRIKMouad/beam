@@ -6,7 +6,8 @@ import { Words, Small, Button, Kind } from "widgets.slint";
 // version still get in.
 export enum Doorway { open, half-shut, shut, public }
 // An address that belongs to the code in private mode, and how it is reached.
-export struct Way { name: string, address: string, door: Doorway }
+// Some are only for one friend, who needs no code.
+export struct Way { name: string, address: string, door: Doorway, theirs: bool }
 
 // Whether Windows was asked to let them in, and what came of it.
 export enum Asked { no, now, done, refused, failed }
@@ -72,7 +73,7 @@ export component Ways inherits VerticalLayout {
             alignment: center;
             Button {
                 text: root.copied == i ? @tr("Copied") : @tr("Copy");
-                said: root.with-code ? @tr("Copy the code and the address, {}", way.name) : @tr("Copy the address, {}", way.name);
+                said: root.with-code && !way.theirs ? @tr("Copy the code and the address, {}", way.name) : @tr("Copy the address, {}", way.name);
                 icon: root.copied == i ? Icons.check : Icons.copy;
                 clicked => { root.copy(i); }
                 reached => { root.reached(self.absolute-position.y, self.height); }

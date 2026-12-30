@@ -119,8 +119,8 @@ msgstr "Vous serez associés dès que ton ami aura lui aussi comparé le nombre 
 msgid "You are paired with {}"
 msgstr "Tu es associé à {}"
 
-msgid "That was needed only once. To let them watch, share with My paired friends. To watch them, click their name on the first page. Neither takes a code."
-msgstr "Ce n'était nécessaire qu'une fois. Pour lui montrer ton écran, partage avec « Mes amis associés ». Pour regarder le sien, clique sur son nom sur la première page. Aucun code n'est nécessaire."
+msgid "That was needed only once. To let them watch, share with your paired friends. To watch them, click their name on the first page. Neither takes a code."
+msgstr "Ce n'était nécessaire qu'une fois. Pour lui montrer ton écran, partage avec tes amis associés. Pour regarder le sien, clique sur son nom sur la première page. Aucun code n'est nécessaire."
 
 msgid "They can watch from your next share on, not the one that runs now."
 msgstr "Il pourra regarder à partir de ton prochain partage, pas de celui en cours."
@@ -251,9 +251,6 @@ msgstr "Ceux qui regardent restent, et le code ne change pas. Ils voient la nouv
 msgid "Who can watch"
 msgstr "Qui peut regarder"
 
-msgid "My paired friends"
-msgstr "Mes amis associés"
-
 msgid "They join without a code."
 msgstr "Ils entrent sans code."
 
@@ -263,8 +260,8 @@ msgstr "Ceux que tu laisses entrer, avec un code."
 msgid "Anyone who has the code."
 msgstr "Quiconque a le code."
 
-msgid "Anyone I let in, with a code"
-msgstr "Ceux que j'accepte, avec un code"
+msgid "Anyone I let in"
+msgstr "Ceux que je laisse entrer"
 
 msgid "Anyone who has the code"
 msgstr "Quiconque a le code"
@@ -386,8 +383,8 @@ msgstr "Inclut les fenêtres de beam, sauf la barre flottante en direct, dans la
 msgid "Tell my friends when I share"
 msgstr "Prévenir mes amis quand je partage"
 
-msgid "Applies to shares set to My paired friends, and only friends who enabled sharing alerts. They are told that you are sharing, not what you are showing. Applies to new shares."
-msgstr "Concerne les partages réglés sur « Mes amis associés », et seulement les amis qui ont activé les alertes de partage. Ils apprennent que tu partages, pas ce que tu montres. S'applique aux nouveaux partages."
+msgid "Applies to shares that paired friends can join without a code, and only friends who enabled sharing alerts. They are told that you are sharing, not what you are showing. Applies to new shares."
+msgstr "Concerne les partages que les amis associés rejoignent sans code, et seulement les amis qui ont activé les alertes de partage. Ils apprennent que tu partages, pas ce que tu montres. S'applique aux nouveaux partages."
 
 msgid "Tell me when a friend shares"
 msgstr "Me prévenir quand un ami partage"
@@ -584,8 +581,8 @@ msgstr "Vous avez des versions différentes de beam"
 msgid "This share code is not valid"
 msgstr "Ce code de partage n'est pas valide"
 
-msgid "This share code has reached its admission limit"
-msgstr "Ce code de partage a atteint sa limite d'entrées"
+msgid "This share has reached its admission limit"
+msgstr "Ce partage a atteint sa limite d'entrées"
 
 msgid "You cannot join this share"
 msgstr "Tu ne peux pas rejoindre ce partage"
@@ -689,8 +686,8 @@ msgstr "Les deux ne se comprennent pas. Prenez tous les deux la version la plus 
 msgid "Ask your friend for the code they see now."
 msgstr "Demande à ton ami le code qu'il voit maintenant."
 
-msgid "The share has admitted the maximum number of people. Ask the person sharing to start a new share and send you its code."
-msgstr "Le partage a admis le nombre maximal de personnes. Demande à la personne qui partage de lancer un nouveau partage et de t'envoyer son code."
+msgid "It has admitted the maximum number of people. Ask the person sharing to start a new share."
+msgstr "Il a admis le nombre maximal de personnes. Demande à la personne qui partage de lancer un nouveau partage."
 
 msgid "This happens after a refusal, a removal or too many refused requests. If it was a mistake, ask the person sharing to start a new share."
 msgstr "Cela arrive après un refus, un retrait ou trop de demandes refusées. Si c'était une erreur, demande à la personne qui partage de lancer un nouveau partage."
@@ -785,8 +782,8 @@ msgstr "Quelqu'un voulait regarder, mais est parti avant ta réponse."
 msgid "This code reached its refusal limit. Start a new share to create a new code."
 msgstr "Ce code a atteint sa limite de refus. Lance un nouveau partage pour créer un nouveau code."
 
-msgid "This share has reached its admission limit. The code cannot admit anyone else."
-msgstr "Ce partage a atteint sa limite d'entrées. Le code n'admet plus personne."
+msgid "This share has reached its admission limit. Nobody new can join."
+msgstr "Ce partage a atteint sa limite d'entrées. Personne d'autre ne peut entrer."
 
 msgid "The sound has stopped. beam is trying to get it back."
 msgstr "Le son s'est arrêté. beam essaie de le rétablir."
@@ -1343,9 +1340,6 @@ msgstr "Regarde, {}"
 msgid "Who can join?"
 msgstr "Qui peut rejoindre ?"
 
-msgid "Whoever has the invite gets in, without a question."
-msgstr "Quiconque a l'invitation entre, sans question."
-
 msgid "Anyone with this invite can watch immediately, without your approval."
 msgstr "Quiconque a cette invitation peut regarder immédiatement, sans ton accord."
 
@@ -1355,17 +1349,8 @@ msgstr "Windows bloque peut-être tes amis"
 msgid "Without Private mode, only for this share. Public servers help your friends to find this PC, and learn its address."
 msgstr "Sans mode privé, seulement pour ce partage. Des serveurs publics aident tes amis à trouver ce PC, et apprennent son adresse."
 
-msgid "You still say yes to each of them."
-msgstr "Tu dis quand même oui à chacun."
-
-msgid "Paired friends can join without a share code. In Private mode, each friend also needs a network address of their own, which you send them."
-msgstr "Les amis associés peuvent entrer sans code de partage. En mode privé, chaque ami a aussi besoin de sa propre adresse réseau, que tu lui envoies."
-
 msgid "automatic quality"
 msgstr "qualité automatique"
-
-msgid "Until each friend has connected once, beam sends a small network message to:"
-msgstr "Tant que chaque ami ne s'est pas connecté une fois, beam envoie un petit message réseau à :"
 
 msgid "best motion"
 msgstr "meilleur mouvement"
@@ -1402,9 +1387,6 @@ msgstr "{} entre sans question."
 
 msgid "beam asks you before they get in, as the settings say."
 msgstr "beam te demande avant qu'ils entrent, comme le disent les réglages."
-
-msgid "You still say yes to each, except paired friends you let in without a question."
-msgstr "Tu dis toujours oui à chacun, sauf aux amis associés que tu laisses entrer sans question."
 
 msgid "You are not asked about paired friends you allow to join without approval."
 msgstr "beam ne te demande rien pour les amis associés que tu laisses entrer sans approbation."
@@ -2510,8 +2492,8 @@ msgstr "Retirer le spectateur"
 msgid "Remove {}"
 msgstr "Retirer {}"
 
-msgid "{} cannot be reached. They have to be sharing right now, with My paired friends. If they are: one of you may have Private mode on or a wrong date, or they have another version of beam or have forgotten you."
-msgstr "Impossible de joindre {}. Il faut que le partage soit en cours, avec « Mes amis associés ». Si c'est le cas : l'un de vous a peut-être activé le mode privé ou a une mauvaise date, ou son beam est d'une autre version ou t'a oublié."
+msgid "{} cannot be reached. They have to be sharing right now, with their paired friends. If they are: one of you may have Private mode on or a wrong date, or they have another version of beam or have forgotten you."
+msgstr "Impossible de joindre {}. Il faut que le partage soit en cours, avec ses amis associés. Si c'est le cas : l'un de vous a peut-être activé le mode privé ou a une mauvaise date, ou son beam est d'une autre version ou t'a oublié."
 
 msgid "The friend was forgotten on this PC. Pair again, and it works as before."
 msgstr "Cet ami a été oublié sur ce PC. Associez-vous de nouveau, et tout marchera comme avant."
@@ -2524,9 +2506,6 @@ msgstr "{} tourne à moins de fps parce que ce PC ne peut pas encoder les deux s
 
 msgid "Stop showing {}"
 msgstr "Ne plus montrer {}"
-
-msgid "Custom limits"
-msgstr "Limites perso"
 
 msgid "Source size, up to 120 fps. On slow connections, frame rate drops before picture size."
 msgstr "Taille de la source, jusqu'à 120 fps. Si la connexion est lente, les fps baissent avant la taille d'image."
@@ -2630,8 +2609,8 @@ msgstr "Définit le débit maximal pour un spectateur. La limite d'envoi totale 
 msgid "When off, anyone with the share code can join without approval. The code can be forwarded."
 msgstr "Si c'est désactivé, quiconque a le code de partage peut entrer sans accord. Le code peut être transféré."
 
-msgid "This limit counts everyone admitted to the share, even if they later leave. A viewer who switches PCs can count again. Once the limit is reached, this share code cannot admit anyone else."
-msgstr "Cette limite compte toutes les personnes admises au partage, même si elles partent ensuite. Un spectateur qui change de PC peut compter à nouveau. Une fois la limite atteinte, ce code de partage n'admet plus personne."
+msgid "This limit counts everyone admitted to the share, paired friends too, even if they later leave. A viewer who switches PCs can count again. Once the limit is reached, nobody new can join."
+msgstr "Cette limite compte toutes les personnes admises au partage, tes amis associés aussi, même si elles partent ensuite. Un spectateur qui change de PC peut compter à nouveau. Une fois la limite atteinte, personne d'autre ne peut entrer."
 
 msgid "Allow one fewer person to join"
 msgstr "Autoriser une personne de moins"
@@ -2875,3 +2854,33 @@ msgstr "Cela désactive aussi le mode réseau privé."
 
 msgid "Reset to defaults"
 msgstr "Rétablir les valeurs par défaut"
+
+msgid "Custom"
+msgstr "Personnalisée"
+
+msgid "Only my paired friends"
+msgstr "Seulement mes amis associés"
+
+msgid "Only paired friends"
+msgstr "Seulement les amis associés"
+
+msgid "Friends and a code"
+msgstr "Amis et un code"
+
+msgid "When off, your paired friends join this share without approval."
+msgstr "Si cette option est désactivée, tes amis associés rejoignent ce partage sans ton accord."
+
+msgid "Friends join without a code. Everyone else needs one."
+msgstr "Les amis entrent sans code. Les autres en ont besoin."
+
+msgid "Friends join without a code. Each needs an address of their own. Everyone else needs the code."
+msgstr "Les amis entrent sans code, mais chacun a besoin de sa propre adresse. Les autres ont besoin du code."
+
+msgid "From Tailscale"
+msgstr "Depuis Tailscale"
+
+msgid "beam does not know yet which of these people in your Tailscale are your paired friends. Until each friend has connected once, it sends their PCs a small network message, so that your firewall lets them in."
+msgstr "beam ne sait pas encore lesquelles de ces personnes de ton Tailscale sont tes amis associés. Tant que chaque ami ne s'est pas connecté une fois, il envoie à leurs PC un petit message réseau pour que ton pare-feu les laisse entrer."
+
+msgid "beam found these people and PCs in your Tailscale. It sends them a small network message, so that your firewall lets them in. Nobody else from your Tailscale can join with the code."
+msgstr "beam a trouvé ces personnes et ces PC dans ton Tailscale. Il leur envoie un petit message réseau pour que ton pare-feu les laisse entrer. Personne d'autre de ton Tailscale ne peut entrer avec le code."

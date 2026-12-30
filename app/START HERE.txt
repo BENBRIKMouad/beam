@@ -27,7 +27,7 @@ PAIR (once for each friend, then neither of you needs a code again)
   2. One clicks "Make a code" and sends it, privately. The other pastes it and clicks "Pair".
   3. Both compare the number, best by voice, and click "It is the same" if it is.
   4. Both type a name for the other one.
-  To watch: click your friend, then "Watch". They have to be sharing with "My paired friends" at that moment.
+  To watch: click your friend, then "Watch". They have to be sharing with their paired friends at that moment.
 
   To hear of it by yourself: Settings > "Notify me when a friend shares" on your PC, "Notify friends that I'm
   sharing" on theirs.

@@ -29,17 +29,20 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
   except paired friends whom you let in without a question.
 - Until you say yes, nobody gets picture, sound or details. Let your friend read out the number on their screen. If it matches yours, nobody
   sits in between.
-- After a minute without an answer they are turned away, and can try again. A no is final, and after five of them nobody new gets in.
+- After a minute without an answer they are turned away, and can try again. A no is final, and after five of them nobody new gets in with the code. Paired friends still can by clicking your name, and those you refuse do not count.
 - Whoever was let in can come back without a question until you stop sharing.
 - That also counts if you let everybody in without a question. The one you removed still has the code, and another PC with it has to be let in by you.
-- The code admits nobody new once **Maximum people allowed to join** is reached. That counts everyone who was let in, also those who have left. A friend who changes to another PC counts as someone new.
+- Nobody new gets in once **Maximum people allowed to join** is reached. That counts everyone who was let in, also those who have left. Paired friends count too, once each, however they come. Anyone else who changes to another PC counts as someone new. It starts at 4, or at the number of your paired friends if you have more, and goes up to 16.
 - Whoever watches with a code reads at the start: if your friend has not approved you yet, this may not be their PC, so close the video and contact them.
 
 ### Paired friends
 
 - In the app, both click **Pair a friend**. In the terminal, run `beam --pair` and send your friend the command it shows. Compare the
   number, and give each other a name.
-- A share for **My paired friends** needs no code, and nobody else can join it. Choose it with the button in the bar at the bottom that says **With a code** at first.
+- The button in the bar at the bottom that says **With a code** at first decides who can watch. Once you have a paired friend, it says **Friends and a code**, and has two choices:
+  - **Only my paired friends** need no code, and nobody else can join.
+  - **Anyone I let in** is for both, and is chosen at first: your paired friends click your name, and everyone else needs the code. If **Notify friends that I'm sharing** is on, they hear of these shares too.
+- Below them are **Ask me before each viewer joins**, **Maximum people allowed to join** and **Friends can play sounds**, for both choices. With **Only my paired friends**, switching off the first one lets all of them into this share without a question.
 - Your friends are on the left of the home page. Whoever shares is green, with **Sharing now**, and one click watches them. If you watch them already, it brings their video to the front. A click on another friend opens a small window with **Watch**,
   **Ask to share** and **Friend settings**, which leads to their page.
 - **Approval for paired friends**, in the settings under Privacy & security, has three choices. **Always ask me** is chosen at first: the app asks you about every friend, every time.
@@ -77,9 +80,9 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 ### Sound and quality that come back
 
 - beam keeps the sound and quality you last shared each program with, by the name of the program. It never keeps what a window was called, or who may join.
-- The qualities are **Automatic**, **Save upload**, **Best motion** and **Sharpest text**, and below them you can set a **Target resolution**, a **Target frame rate** and a **Maximum bitrate per viewer** of your own.
+- The qualities are **Automatic**, **Save upload**, **Best motion**, **Sharpest text** and **Custom**. **Custom** is for a **Target resolution**, a **Target frame rate** and a **Maximum bitrate per viewer** of your own. It starts with the numbers of the quality before it, and beam chooses it by itself as soon as you change one of them.
 - **Target resolution** has **Source**, **1440p**, **1080p** and **720p**, which are 2560, 1920 and 1280 pixels on the longest side. **Target frame rate** has 30, 60, 90 and 120 fps. Only
-  sizes that are smaller than your picture are there. Below that it says how large your picture is, and what friends get at most. A choice there replaces the limits of the quality above it.
+  sizes that are smaller than your picture are there. Below that it says how large your picture is, and what friends get at most. With **Custom**, beam still adapts to a slow connection like the quality that you had before.
 - **Automatic** puts a clear picture first, and fps after it. **Best motion** and **Save upload** put motion first, for games.
 - **Sharpest text** puts sharp letters above everything else. A picture goes out only once the one before it is nearly through, so there are up to 60 fps while you type, and often only about 10 while a whole page
   or a video moves. It can be up to about a second behind. Small coloured letters keep their exact colours if everyone who watches has this version, on pictures up to 2160 pixels high.
@@ -171,12 +174,14 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
   here, and nothing else. Phones and servers get none. It stops while as many are watching as may join. Your friend needs version 0.3 or newer.
 - In the app, the button that says who can watch, in the bar at the bottom, decides it: all friends in your Tailscale, or only those you choose. Nobody else gets that packet, and nobody else from your
   Tailscale gets in, not even with an invite that was passed on. Friends whose PC is off cannot be chosen. With **All friends**, they can come once it is on.
+  Untick somebody there, and the choice is for the others.
+  The names there come from Tailscale, and **Your other PCs** are those of your own account.
   Phones, servers and PCs that beam does not know do not get in either. The page of the share then shows by name who is watching, who wants to, and who is not here yet.
 - Right after you start, beam first has to hear from Tailscale who your friends are. Whoever is quicker waits a few seconds longer.
 - Everyone needs the invite and your yes, except paired friends you let in without a question. The app names the others by the PC they come from, as Tailscale
   says. That is only a label, so compare the number.
 - Paired friends join with the same invite as everyone else. They can also come without a code: pick
-  **My paired friends** there. Then each of them needs an address of their own, and only they get the packet. The first time, beam may not know yet
+  **Only my paired friends** there, or **Anyone I let in** if others may come with the invite. Then each paired friend needs an address of their own, and with **Only my paired friends** only they get the packet. The first time, beam may not know yet
   who they are in Tailscale, and takes your choice instead.
 - The command always takes all friends.
 - If the firewall is still in the way, the app opens **Invite**, says so beside the address and offers **Let friends connect**. Windows asks you once. Its own tool `netsh` then

@@ -99,6 +99,8 @@ pub enum Who {
     Code { code: String, ask: bool, recognise: bool },
     /// These friends, and nobody else.
     Paired(Vec<Friend>),
+    /// These friends without a code, and everyone else who has it, like with `Code`.
+    Both { friends: Vec<Friend>, code: String, ask: bool },
 }
 
 /// The nearest size that every encoder takes.
@@ -473,7 +475,7 @@ impl Share {
             hello,
         } = options;
         let mut alone = None;
-        if let Who::Paired(friends) = &who {
+        if let Who::Paired(friends) | Who::Both { friends, .. } = &who {
             ensure!(!friends.is_empty(), Failure::NoFriends);
             alone = Some(Alone::new("paired share").ok_or(Failure::AlreadyShared)?);
         }
@@ -484,15 +486,17 @@ impl Share {
         Encoder::new(Engine::chosen(), &gpu, format, Coding::Hevc)?;
 
         let runtime = Runtime::new()?;
-        let most = people.unwrap_or(match &who {
-            Who::Code { .. } => 4,
-            Who::Paired(friends) => friends.len(),
-        });
+        let most = match &who {
+            Who::Code { .. } | Who::Both { .. } => people.unwrap_or(4),
+            Who::Paired(friends) => people.map_or(friends.len(), |most| most.min(friends.len())),
+        };
         let own_relay = matches!(net, Net::Internet { relay: Some(_), .. });
         let guests = match who {
-            Who::Code { ask: true, .. } => Guests::ask(most),
-            Who::Code { ask: false, .. } => Guests::anyone(most),
-            Who::Paired(_) => Guests::friends(),
+            Who::Code { ask: true, .. } | Who::Both { ask: true, .. } => Guests::ask(most),
+            Who::Code { ask: false, .. } | Who::Both { ask: false, .. } => Guests::anyone(most),
+            // When all of them are in, there is nothing to say.
+            Who::Paired(ref friends) if most == friends.len() => Guests::friends(),
+            Who::Paired(_) => Guests::friends().up_to(most),
         };
         let room = Room::new(format, most, own_relay, guests.telling(tell));
         room.orders.iter().for_each(|o| *o.aim.lock().unwrap() = limits.aim);
@@ -515,57 +519,62 @@ impl Share {
         };
         expects.as_ref().inspect(|friend| room.expect(friend.known(true).host.public()));
         let mut ringing = None;
-        match who {
-            Who::Code { code, recognise, .. } => {
-                if recognise {
-                    let book = Book::open()?;
-                    // Without the list they are asked about, like everybody else.
-                    room.recognise(&book.friends().unwrap_or_default());
+        let (friends, code) = match who {
+            Who::Code { code, recognise, .. } => (Vec::new(), Some((code, recognise))),
+            Who::Paired(friends) => (friends, None),
+            Who::Both { friends, code, .. } => (friends, Some((code, true))),
+        };
+        // Each friend has a way in of their own. So one who was removed does not even learn that we share.
+        let mut entries = Vec::new();
+        for friend in friends {
+            entries.push(runtime.block_on(Way::open(&net, &room, friend, friends::today()))?);
+        }
+        let faces = matches!(code, Some((_, true)));
+        if let Some((code, _)) = code {
+            if faces {
+                let book = Book::open()?;
+                // Without the list they are asked about, like everybody else.
+                room.recognise(&book.friends().unwrap_or_default());
+                // Otherwise the one that looks after their ways in does it.
+                if entries.is_empty() {
                     runtime.spawn(watch_faces(book, room.clone()));
                 }
-                let endpoint = runtime.block_on(share::open(&net, &room, Entry::code(Secrets::derive(&code))))?;
-                opened(&endpoint);
-                let (everybody, inside) = (room.clone(), room.clone());
-                let way = nudge::Way {
-                    endpoint: endpoint.clone(),
-                    hello,
-                    full: Box::new(move || everybody.is_full()),
-                    others: Box::new(move |pcs| inside.keep_out(pcs)),
-                };
-                runtime.spawn(nudge::keep_on(net.clone(), vec![way]));
-                room.tell(Event::Invitation(Invitation::Code { code, places: places(&net, &endpoint) }));
             }
-            Who::Paired(friends) => {
-                // Each friend has a way in of their own. So one who was removed does not even learn that we share.
-                let mut entries = Vec::new();
-                for friend in friends {
-                    if expects.as_ref().is_some_and(|e| e.secret == friend.secret) {
-                        room.expect(Entry::friend(&friend, friends::today()).guest().context("a friend is known")?.0);
-                    }
-                    entries.push(runtime.block_on(Way::open(&net, &room, friend, friends::today()))?);
+            let endpoint = runtime.block_on(share::open(&net, &room, Entry::code(Secrets::derive(&code))))?;
+            opened(&endpoint);
+            let (everybody, inside) = (room.clone(), room.clone());
+            let way = nudge::Way {
+                endpoint: endpoint.clone(),
+                hello: hello.clone(),
+                full: Box::new(move || everybody.is_full()),
+                others: Box::new(move |pcs| inside.keep_out(pcs)),
+            };
+            runtime.spawn(nudge::keep_on(net.clone(), vec![way]));
+            room.tell(Event::Invitation(Invitation::Code { code, places: places(&net, &endpoint) }));
+        } else {
+            opened(entries[0].newest());
+        }
+        if !entries.is_empty() {
+            let known: Vec<_> = entries.iter().map(|w| (w.friend.clone(), w.guest.0)).collect();
+            let first = entries[0].newest().clone();
+            let owners = Book::open()?.owners().unwrap_or_default();
+            let nudges = {
+                let room = room.clone();
+                move |way: &Way| {
+                    let hello = owners.get(&way.friend.tag()).map_or(hello.clone(), |id| Hello::Only(vec![id.clone()]));
+                    let (room, id) = (room.clone(), way.guest.0);
+                    let full = Box::new(move || room.has(id) || room.is_removed(id));
+                    nudge::Way { endpoint: way.newest().clone(), hello, full, others: Box::new(|_| ()) }
                 }
-                let known: Vec<_> = entries.iter().map(|w| (w.friend.clone(), w.guest.0)).collect();
-                let first = entries[0].newest().clone();
-                opened(&first);
-                let owners = Book::open()?.owners().unwrap_or_default();
-                let nudges = {
-                    let room = room.clone();
-                    move |way: &Way| {
-                        let hello = owners.get(&way.friend.tag()).map_or(hello.clone(), |id| Hello::Only(vec![id.clone()]));
-                        let (room, id) = (room.clone(), way.guest.0);
-                        let full = Box::new(move || room.has(id) || room.is_removed(id));
-                        nudge::Way { endpoint: way.newest().clone(), hello, full, others: Box::new(|_| ()) }
-                    }
-                };
-                runtime.spawn(nudge::keep_on(net.clone(), entries.iter().map(&nudges).collect()));
-                room.tell(invited(&net, &entries));
-                runtime.spawn(watch_book(net.clone(), Book::open()?, room.clone(), entries, nudges, friends::today));
-                // In private mode there is no way to find anybody.
-                if tell_friends && matches!(net, Net::Internet { .. }) {
-                    let (called, room) = (known.iter().map(|(f, _)| f.clone()).collect(), room.clone());
-                    let left = move |f: &Friend| known.iter().any(|(k, id)| k.secret == f.secret && room.is_removed(*id));
-                    ringing = Some(Ringing::begin(&runtime, &net, first, called, left));
-                }
+            };
+            runtime.spawn(nudge::keep_on(net.clone(), entries.iter().map(&nudges).collect()));
+            room.tell(invited(&net, &entries));
+            runtime.spawn(watch_book(net.clone(), Book::open()?, room.clone(), entries, faces, nudges, friends::today));
+            // In private mode there is no way to find anybody.
+            if tell_friends && matches!(net, Net::Internet { .. }) {
+                let (called, room) = (known.iter().map(|(f, _)| f.clone()).collect(), room.clone());
+                let left = move |f: &Friend| known.iter().any(|(k, id)| k.secret == f.secret && room.is_removed(*id));
+                ringing = Some(Ringing::begin(&runtime, &net, first, called, left));
             }
         }
         let control = Control(Arc::new(Steering {
@@ -811,18 +820,21 @@ pub fn remember(book: Book, friend: Friend, ip: IpAddr) -> oneshot::Receiver<()>
 const LOOK: Duration = Duration::from_secs(1);
 
 /// Throws out friends who are removed while we share, and asks about others from now on. Each day it opens the way in under
-/// which friends look for us then. `nudges` is for private shares.
+/// which friends look for us then. With `faces` they are recognised if they come with the code, too. `nudges` is for private
+/// shares.
 async fn watch_book(
     net: Net,
     book: Book,
     room: Arc<Room>,
     mut entries: Vec<Way>,
+    faces: bool,
     nudges: impl Fn(&Way) -> nudge::Way,
     today: impl Fn() -> u64,
 ) {
     let mut met = HashSet::new();
     let mut first = true;
-    while !entries.is_empty() {
+    let mut before = Vec::new();
+    while faces || !entries.is_empty() {
         // The first look is at once, because somebody may have been forgotten since the list was read for this share.
         if !std::mem::take(&mut first) {
             _ = tokio::time::timeout(LOOK, room.look.notified()).await;
@@ -840,6 +852,11 @@ async fn watch_book(
             for door in way.doors {
                 door.endpoint.close().await;
             }
+        }
+        // Only now, because whoever is out already is not told of twice.
+        if faces && now != before {
+            room.recognise(&now);
+            before = now.clone();
         }
         for way in &entries {
             if let Some(now) = now.iter().find(|n| n.secret == way.friend.secret) {
@@ -1391,7 +1408,7 @@ mod tests {
         let (at_anna, at_ben) = (door(&anna, at(0)), door(&ben, at(1)));
         let watching = runtime.block_on(at_anna.join()).unwrap();
         let staying = runtime.block_on(at_ben.join()).unwrap();
-        runtime.spawn(watch_book(net.clone(), scratch.book(), room.clone(), entries, no_nudges, friends::today));
+        runtime.spawn(watch_book(net.clone(), scratch.book(), room.clone(), entries, false, no_nudges, friends::today));
         // After its first look, so that the next one would come much later by itself.
         std::thread::sleep(Duration::from_millis(100));
 
@@ -1408,6 +1425,41 @@ mod tests {
         until("the other change", || asked.load(Relaxed));
         assert!(staying.connection.close_reason().is_none());
         assert_eq!(room.watchers().len(), 1);
+    }
+
+    /// Where friends come with the code as well as without it, both end together, and it is told once.
+    #[test]
+    fn a_forgotten_friend_loses_the_way_in_and_the_name_at_the_code() {
+        let (scratch, anna) = (Scratch::new(), friend("anna"));
+        scratch.book().add(anna.clone()).unwrap();
+        let (tell, events) = heard_by();
+        let guests = Guests::ask(1).telling(tell);
+        let (runtime, room) = (Runtime::new().unwrap(), Room::new(format((1280, 720), 60, None), 2, false, guests));
+        let net = Net::Loopback((Ipv4Addr::LOCALHOST, 0).into());
+        room.recognise(std::slice::from_ref(&anna));
+        let way = runtime.block_on(Way::open(&net, &room, anna.clone(), friends::today())).unwrap();
+        let host = runtime.block_on(share::open(&net, &room, Entry::code(Secrets::derive(CODE)))).unwrap();
+        let theirs = Friend { first: !anna.first, ..anna.clone() };
+        // She came with the code.
+        let secrets = Secrets::derive(CODE);
+        let door = Door::new(net.clone(), at(&host), secrets, false, SecretKey::generate());
+        let door = runtime.block_on(door).unwrap().paired(Some([theirs.known(false)].into()));
+        let watching = runtime.block_on(door.join()).unwrap();
+        assert_eq!(room.watchers()[0].viewer.friend.as_deref(), Some("anna"));
+        runtime.spawn(watch_book(net.clone(), scratch.book(), room.clone(), vec![way], true, no_nudges, friends::today));
+        std::thread::sleep(Duration::from_millis(100));
+        scratch.book().forget("anna").unwrap();
+        room.look.notify_one();
+        runtime.block_on(watching.connection.closed());
+        assert_eq!(net::Bye::from(&watching.connection), Some(net::Bye::Refused));
+        std::thread::sleep(LOOK + Duration::from_millis(300));
+        let told = events.try_iter().filter(|e| matches!(e, Event::Removed { .. })).count();
+        assert_eq!(told, 1);
+        // Friends who are paired later are recognised, also when no way in is left.
+        scratch.book().add(friend("ben")).unwrap();
+        room.look.notify_one();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(room.recognises("ben") && !room.recognises("anna"));
     }
 
     fn at(endpoint: &Endpoint) -> EndpointAddr {
@@ -1438,7 +1490,9 @@ mod tests {
         let watching = runtime.block_on(yesterday.join()).unwrap();
         let day = Arc::new(std::sync::atomic::AtomicU64::new(begun));
         let clock = day.clone();
-        runtime.spawn(watch_book(net.clone(), scratch.book(), room.clone(), vec![way], no_nudges, move || clock.load(Relaxed)));
+        runtime.spawn(watch_book(net.clone(), scratch.book(), room.clone(), vec![way], false, no_nudges, move || {
+            clock.load(Relaxed)
+        }));
 
         day.store(begun + 3, Relaxed);
         room.look.notify_one();

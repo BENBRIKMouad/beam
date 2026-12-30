@@ -18,7 +18,7 @@ use beam::codec::Engine;
 use beam::engine::{self, Control, Host, Led, Options, Remote, Share, Signs, Watch, Who};
 use beam::event::{Act, Event, Place, Tell};
 use beam::firewall::Door;
-use beam::friends::{Asks, Book};
+use beam::friends::{Asks, Book, Friend as Known};
 use beam::gifs::Gif;
 use beam::line::Line as Phone;
 use beam::net::Net;
@@ -285,10 +285,22 @@ const PEOPLE: i32 = 4;
 /// Of what nobody has chosen yet.
 const SIZE: (u32, u32) = (1920, 1080);
 
+/// How many can get in at most, and who. Paired friends need no code, also when it is for everyone.
+fn admitted(friends: Vec<Known>, friends_only: bool, code: &str, ask: bool, most: usize) -> (usize, Who) {
+    let code = code.to_string();
+    if friends_only {
+        (most.min(friends.len()), Who::Paired(friends))
+    } else if friends.is_empty() {
+        (most, Who::Code { code, ask, recognise: true })
+    } else {
+        (most, Who::Both { friends, code, ask })
+    }
+}
+
 struct Shared {
     id: u64,
     state: Sharing,
-    /// Empty if it is for the paired friends.
+    /// Empty if it is only for the paired friends.
     code: String,
     manner: Manner,
     /// The newest pictures of the things in both places.
@@ -301,6 +313,8 @@ struct Shared {
     thread: JoinHandle<()>,
     /// The friend who asked for it.
     asker: Option<String>,
+    /// It is only for friends, and nobody is asked about, whatever the settings say.
+    unasked: bool,
     /// For whom it is, if there is one invite for all of them.
     whom: Option<Whom>,
     /// Pauses while nobody is at this PC.
@@ -846,26 +860,29 @@ impl App {
             let manner = self.drafts.borrow_mut().now().map_or_else(Manner::default, |m| *m);
             let (limits, format) = manner.plan(found.size);
             self.settings.change(|s| s.note(&self.picks.borrow().thing(), manner));
-            let only = self.only.borrow().clone().filter(|_| w.get_friends_only());
+            let friends_only = w.get_friends_only();
+            let only_them = w.get_only_them() && friends_only;
+            let only = self.only.borrow().clone();
             let is_only = |name: &str| only.as_ref().is_some_and(|(one, _)| one == name);
             let asker = only.clone().filter(|(_, asked)| *asked).map(|(name, _)| name);
             let mut expects = None;
-            let (code, people, who) = if w.get_friends_only() {
-                match Book::open().and_then(|b| b.friends()) {
-                    Ok(mut friends) => {
-                        expects = friends.iter().find(|f| asker.as_ref() == Some(&f.name)).cloned();
-                        if w.get_only_them() {
-                            friends.retain(|f| is_only(&f.name));
-                        }
-                        (String::new(), friends.len(), Who::Paired(friends))
+            let code = if friends_only { String::new() } else { beam::code::generate() };
+            let ask = w.get_ask();
+            let (people, who) = match Book::open().and_then(|b| b.friends()) {
+                Ok(mut friends) => {
+                    expects = friends.iter().find(|f| asker.as_ref() == Some(&f.name)).cloned();
+                    if only_them {
+                        friends.retain(|f| is_only(&f.name));
                     }
-                    Err(error) => return self.complain(state::trouble(&error, false), true),
+                    admitted(friends, friends_only, &code, ask, expected)
                 }
-            } else {
-                let code = beam::code::generate();
-                (code.clone(), expected, Who::Code { code, ask: w.get_ask(), recognise: true })
+                Err(error) if friends_only => return self.complain(state::trouble(&error, false), true),
+                // Without the list, everybody can still come with the code.
+                Err(_) => admitted(Vec::new(), false, &code, ask, expected),
             };
-            w.set_unasked(matches!(who, Who::Code { ask: false, .. }));
+            w.set_friends_too(matches!(who, Who::Both { .. }));
+            w.set_unasked(!friends_only && !ask);
+            let unasked = friends_only && !ask;
             let settings = self.settings.borrow().clone();
             let friends_play = w.global::<Board>().get_friends_play();
             let part = self.part(&found, &manner, None);
@@ -883,7 +900,7 @@ impl App {
                 sound: manner.sound,
                 people: Some(people),
                 who,
-                asks: settings.privacy.join_approval,
+                asks: if unasked { Asks::Nobody } else { settings.privacy.join_approval },
                 without_key: "Go on in the beam window",
                 pause_key: settings.shortcuts.pause,
                 when_away: settings.sharing.pause_when_locked,
@@ -892,7 +909,7 @@ impl App {
                 leave_out: settings.leave_out(),
                 upload: settings.most(),
                 // Whoever asked hears of it anyway, and there is nobody else.
-                tell_friends: settings.friends.send_share_alerts && !(asker.is_some() && w.get_only_them()),
+                tell_friends: settings.friends.send_share_alerts && !(asker.is_some() && only_them),
                 hello: whom.clone(),
                 expects,
             };
@@ -900,6 +917,7 @@ impl App {
             self.share(options, Sharing::new(part, second.map(|s| s.0), people), code, whom, manner);
             if let Some(share) = self.share.borrow_mut().as_mut() {
                 share.asker = asker;
+                share.unasked = unasked;
                 share.pictures[1] = pictures;
             }
         }
@@ -984,8 +1002,23 @@ impl App {
         let choose = self.settings.borrow().sharing.viewers_choose_source;
         self.window.global::<Both>().set_choose(choose);
         let (pictures, large, asker) = Default::default();
-        let shared =
-            Shared { id, state, code, manner, pictures, large, choose, running, thread, asker, whom, minds, yes: None, playful };
+        let shared = Shared {
+            id,
+            state,
+            code,
+            manner,
+            pictures,
+            large,
+            choose,
+            running,
+            thread,
+            asker,
+            unasked: false,
+            whom,
+            minds,
+            yes: None,
+            playful,
+        };
         self.share.replace(Some(shared));
         self.set_shortcuts();
         self.start_clock();
@@ -1024,6 +1057,7 @@ impl App {
             // What was changed before that reached nobody.
             Event::Invitation(_) => later(App::deal),
             Event::AsksNow => self.window.set_unasked(false),
+            Event::Complete { .. } => self.window.set_friends_too(false),
             _ => {}
         }
         if matches!(event, Event::Returned(..)) {
@@ -1055,11 +1089,12 @@ impl App {
         Timer::single_shot(Duration::from_secs(3), || later(|app| app.window.set_copied(false)));
     }
 
-    /// The code along with one of the addresses. Friends need only the address.
+    /// The code along with one of the addresses. Friends need only theirs.
     fn copy_way(&self, row: usize) {
         let text = self.share.borrow().as_ref().and_then(|s| {
             let address = s.state.places.get(row)?.1.address;
-            Some(if s.code.is_empty() { address.to_string() } else { code::with_address(&s.code, address) })
+            let theirs = s.code.is_empty() || !s.state.places[row].0.is_empty();
+            Some(if theirs { address.to_string() } else { code::with_address(&s.code, address) })
         });
         if text.is_some_and(|t| engine::copy(&t).is_ok()) {
             self.window.set_copied_way(row as i32);
@@ -1611,12 +1646,13 @@ impl App {
     /// Tells the share about them. It may not have been open yet the last time.
     fn steer(&self) {
         let settings = &self.settings.borrow();
+        let unasked = self.share.borrow().as_ref().is_some_and(|share| share.unasked);
         self.control(|c| {
             c.upload(settings.most());
             c.leave_out(settings.leave_out());
             c.set_pause_key(settings.shortcuts.pause);
             c.set_swap_key(settings.shortcuts.swap);
-            c.ask_about(settings.privacy.join_approval);
+            c.ask_about(if unasked { Asks::Nobody } else { settings.privacy.join_approval });
         });
         if let Some(share) = self.share.borrow().as_ref() {
             share.running.control.get().inspect(|c| {
@@ -1909,12 +1945,29 @@ mod tests {
             running: Default::default(),
             thread: std::thread::spawn(|| ()),
             asker: None,
+            unasked: false,
             whom: None,
             minds: true,
             yes: None,
             playful: sounds::Playful::new(friends_play),
         }));
         id
+    }
+
+    #[test]
+    fn everyone_includes_the_paired_friends() {
+        let own = Own::new();
+        own.befriend(&["Anna", "Ben"]);
+        let friends = || Book::open().unwrap().friends().unwrap();
+        let (most, who) = admitted(friends(), false, "a-b", true, 4);
+        assert!(most == 4 && matches!(who, Who::Both { friends, code, ask: true } if friends.len() == 2 && code == "a-b"));
+        // Nobody waits for more friends than there are, and fewer can be allowed.
+        for (wanted, most) in [(4, 2), (1, 1)] {
+            let (people, who) = admitted(friends(), true, "", true, wanted);
+            assert!(people == most && matches!(who, Who::Paired(friends) if friends.len() == 2));
+        }
+        let (most, who) = admitted(Vec::new(), false, "a-b", false, 3);
+        assert!(most == 3 && matches!(who, Who::Code { ask: false, recognise: true, .. }));
     }
 
     #[test]

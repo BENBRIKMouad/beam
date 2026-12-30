@@ -501,10 +501,10 @@ export component Picker inherits Rectangle {
                         most: root.stacked ? 260px : 200px;
                         name: @tr("Who can watch");
                         open: Room.panel == Panel.who;
-                        title: Next.whom(root.friends-only, root.only-them, root.only, root.crew);
+                        title: Next.whom(root.friends-only, root.friend-count > 0, root.only-them, root.only, root.crew);
                         line: Next.entry(root.friends-only, root.crew, root.ask);
                         // Without the names of friends, which are cut off.
-                        titles: [Next.whom(true, false, "", root.crew), root.crew ? (Hello.usable ? "" : Next.whom(false, false, "", true)) : Next.whom(false, false, "", false)];
+                        titles: [Next.whom(true, false, false, "", root.crew), root.crew && Hello.usable ? "" : Next.whom(false, root.friend-count > 0, false, "", root.crew)];
                         lines: [Next.entry(true, root.crew, root.ask), Next.entry(false, root.crew, root.ask), Next.entry(false, false, true), Next.entry(false, false, false)];
                         about: self.title + ", " + self.line;
                         accessible-expandable: true;

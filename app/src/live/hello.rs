@@ -119,10 +119,15 @@ pub fn show_people(window: &MainWindow, crew: &Crew) {
     hello.set_names(ModelRc::new(VecModel::from_iter(names)));
 }
 
-/// What a click on somebody makes of the choice.
-fn turned(whom: &Whom, id: &str) -> Whom {
+/// All who can be chosen now.
+fn all(people: &[Person]) -> Vec<String> {
+    people.iter().filter(|p| is_on(p)).map(|p| p.id.clone()).collect()
+}
+
+/// What a click on somebody makes of the choice. If it was for everyone, it is for all the others then.
+fn turned(whom: &Whom, id: &str, people: &[Person]) -> Whom {
     let mut ids = match whom {
-        Whom::Everyone => Vec::new(),
+        Whom::Everyone => all(people),
         Whom::Only(ids) => ids.clone(),
     };
     if ids.iter().any(|i| i == id) {
@@ -150,18 +155,28 @@ impl super::Row for Someone {
 impl App {
     pub(super) fn connect_people(&self) {
         let hello = self.window.global::<Hello>();
-        hello.on_turn(|id| later(move |app| app.say_hello_to(turned(&app.whom(), &id))));
+        hello.on_turn(|id| {
+            later(move |app| {
+                let whom = turned(&app.whom(), &id, &app.people.borrow());
+                app.say_hello_to(whom);
+            })
+        });
         hello.on_choose(|some| {
             later(move |app| {
-                app.say_hello_to(match app.whom() {
-                    // Whoever was chosen a moment ago still is.
-                    Whom::Everyone if some => Whom::Only(app.dropped.take()),
+                let hello = app.window.global::<Hello>();
+                let whom = match app.whom() {
+                    // Whoever was chosen a moment ago still is. Otherwise a short list stays as it looks.
+                    Whom::Everyone if some => Whom::Only(match app.dropped.take() {
+                        ids if ids.is_empty() && !hello.get_is_long() => all(&app.people.borrow()),
+                        ids => ids,
+                    }),
                     Whom::Only(ids) if !some => {
                         app.dropped.replace(ids);
                         Whom::Everyone
                     }
                     same => same,
-                });
+                };
+                app.say_hello_to(whom);
             })
         });
         hello.on_searched(|| later(App::show_people));
@@ -206,7 +221,7 @@ impl App {
             let (name, asked) = only.unwrap_or_default();
             self.window.set_only(name.into());
             self.window.set_only_asked(asked);
-            self.window.set_people(PEOPLE);
+            self.window.set_people(self.usual_people());
         }
         if !next && page != Page::Pair {
             return;
@@ -236,10 +251,15 @@ impl App {
         });
     }
 
+    /// Friends count too, so that none of them is left out until somebody says otherwise.
+    fn usual_people(&self) -> i32 {
+        PEOPLE.max(self.friends.borrow().len().min(16) as i32)
+    }
+
     /// This one share goes without private mode, as they chose.
     pub(super) fn go_apart(&self) {
         self.window.set_apart(true);
-        self.window.set_people(PEOPLE);
+        self.window.set_people(self.usual_people());
         self.window.set_friends_only(false);
     }
 
@@ -281,10 +301,10 @@ impl App {
         hello.set_unknown(if people.is_empty() { 0 } else { unknown().unwrap_or(0) as i32 });
         let search = hello.get_search();
         show_people(&self.window, &Crew { crowd: hello.get_crowd(), people: &people, whom: &whom, search: &search });
-        // As many are expected as are chosen, until somebody says otherwise.
+        // As many are expected as are chosen or paired, until somebody says otherwise.
         let count = if whom == Whom::Everyone { people.len() } else { hello.get_chosen() as usize };
         if self.is_crew() && count > 0 && self.counted.replace(count) != count {
-            self.window.set_people(count.min(16) as i32);
+            self.window.set_people(count.max(self.friends.borrow().len()).min(16) as i32);
         }
     }
 
@@ -388,10 +408,12 @@ mod tests {
 
     #[test]
     fn a_click_changes_only_that_one() {
-        assert_eq!(turned(&only(&["2"]), "1"), only(&["2", "1"]));
-        assert_eq!(turned(&only(&["2", "1"]), "2"), only(&["1"]));
-        assert_eq!(turned(&only(&["2"]), "2"), only(&[]));
-        assert_eq!(turned(&Whom::Everyone, "2"), only(&["2"]));
+        let people = [person("1", "Sam", true), person("2", "Tom", true), person("3", "Mika", false), person("4", "Lena", true)];
+        assert_eq!(turned(&only(&["2"]), "1", &people), only(&["2", "1"]));
+        assert_eq!(turned(&only(&["2", "1"]), "2", &people), only(&["1"]));
+        assert_eq!(turned(&only(&["2"]), "2", &people), only(&[]));
+        // Everyone was ticked, except Mika, whose PC is off.
+        assert_eq!(turned(&Whom::Everyone, "2", &people), only(&["1", "4"]));
     }
 
     #[test]

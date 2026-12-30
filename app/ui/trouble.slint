@@ -38,7 +38,7 @@ export global Say {
         if t == Trouble.they-are-newer { return @tr("You have to update beam"); }
         if t == Trouble.other-version { return @tr("You have different versions of beam"); }
         if t == Trouble.wrong-code { return @tr("This share code is not valid"); }
-        if t == Trouble.used { return @tr("This share code has reached its admission limit"); }
+        if t == Trouble.used { return @tr("This share has reached its admission limit"); }
         if t == Trouble.refused { return @tr("You cannot join this share"); }
         if t == Trouble.unanswered { return @tr("Your friend did not answer"); }
         if t == Trouble.busy { return @tr("Others are waiting already"); }
@@ -78,7 +78,7 @@ export global Say {
         if t == Trouble.they-are-newer { return @tr("Your beam is older than theirs, and the two do not understand each other. The update takes a minute."); }
         if t == Trouble.other-version { return @tr("The two do not understand each other. Both of you should get the newest one."); }
         if t == Trouble.wrong-code { return @tr("Ask your friend for the code they see now."); }
-        if t == Trouble.used { return @tr("The share has admitted the maximum number of people. Ask the person sharing to start a new share and send you its code."); }
+        if t == Trouble.used { return @tr("It has admitted the maximum number of people. Ask the person sharing to start a new share."); }
         if t == Trouble.refused { return @tr("This happens after a refusal, a removal or too many refused requests. If it was a mistake, ask the person sharing to start a new share."); }
         if t == Trouble.unanswered { return @tr("They were asked, but nobody clicked. Tell them that you are here, then try again."); }
         if t == Trouble.busy { return @tr("Your friend is being asked about several others. Try again in a minute."); }
@@ -102,7 +102,7 @@ export global Say {
         if t == Trouble.monitor-gone { return @tr("It was unplugged or switched off, so the share has ended."); }
         if t == Trouble.cannot-share { return @tr("The graphics card ({}) cannot encode video. You can still watch your friends.", detail); }
         if t == Trouble.already-shared { return @tr("Another beam does that, perhaps in a terminal. Stop it first, or share with a code instead."); }
-        if t == Trouble.not-sharing { return @tr("{} cannot be reached. They have to be sharing right now, with My paired friends. If they are: one of you may have Private mode on or a wrong date, or they have another version of beam or have forgotten you.", detail); }
+        if t == Trouble.not-sharing { return @tr("{} cannot be reached. They have to be sharing right now, with their paired friends. If they are: one of you may have Private mode on or a wrong date, or they have another version of beam or have forgotten you.", detail); }
         if t == Trouble.not-paired { return @tr("The friend was forgotten on this PC. Pair again, and it works as before."); }
         if t == Trouble.nobody-came { return @tr("The code was good for ten minutes. Make a new one when both of you have beam open."); }
         if t == Trouble.pair-late { return @tr("Nobody is paired. Start again with a new code, and compare the number at the same time."); }
@@ -141,7 +141,7 @@ export global Say {
         if n == Notice.missed { return @tr("Someone wanted to watch, but you did not answer. They can try again."); }
         if n == Notice.gave-up { return @tr("Someone wanted to watch, but left before you answered."); }
         if n == Notice.shut { return @tr("This code reached its refusal limit. Start a new share to create a new code."); }
-        if n == Notice.complete { return @tr("This share has reached its admission limit. The code cannot admit anyone else."); }
+        if n == Notice.complete { return @tr("This share has reached its admission limit. Nobody new can join."); }
         if n == Notice.no-sound { return @tr("The sound has stopped. beam is trying to get it back."); }
         if n == Notice.not-switched { return @tr("That could not be shared, so viewers still see the same as before."); }
         if n == Notice.slow-route { return @tr("Someone could only join by a detour, so the picture is small and slow. Tailscale on both PCs fixes that."); }

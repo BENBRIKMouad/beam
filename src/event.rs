@@ -542,7 +542,7 @@ impl Display for Bye {
             Self::Ended => "The share has ended.",
             Self::Refused => "The host did not let you in.",
             Self::Unanswered => "The host did not answer in time. Tell them you are here, then try again.",
-            Self::Used => "This code has been used up: everyone the host expected has joined. Ask them for a new one.",
+            Self::Used => "This share has let in as many people as the host wanted. Ask them to start a new one.",
             Self::Busy => "Several others are waiting for the host's answer already. Try again in a minute.",
             Self::Again => "You joined this share again, so the connection here has ended.",
             Self::NoRoute => {

@@ -51,7 +51,8 @@ pub struct Sharing {
     pub shut: bool,
     pub paused: bool,
     pub question: Option<Question>,
-    /// Only in private mode. One of these addresses has to go with the code, or is for the friend with this name.
+    /// Only in private mode. One of these addresses has to go with the code, or is for the friend with this name. Those for
+    /// the code come first.
     pub places: Vec<(String, Place)>,
     /// What stays true.
     fact: Notice,
@@ -88,15 +89,24 @@ impl Sharing {
         }
     }
 
+    /// Nobody new gets in with the code, so nobody needs where to go with it. Friends still do, unless all are in.
+    fn shut_for(&mut self, why: Notice) {
+        (self.shut, self.fact) = (true, why);
+        self.places.retain(|(friend, _)| why == Notice::Shut && !friend.is_empty());
+    }
+
     pub fn hear(&mut self, event: Event) -> Todo {
         match event {
             Event::Invitation(Invitation::Code { places, .. }) => {
                 self.open = true;
-                self.places = places.into_iter().flatten().map(|p| (String::new(), p)).collect();
+                // What friends need stands below it.
+                self.places.retain(|(friend, _)| !friend.is_empty());
+                self.places.splice(..0, places.into_iter().flatten().map(|p| (String::new(), p)));
             }
             Event::Invitation(Invitation::Friends(all)) => {
                 self.open = true;
-                self.places = all.into_iter().flat_map(|(name, own)| own.into_iter().map(move |p| (name.clone(), p))).collect();
+                self.places.retain(|(friend, _)| friend.is_empty());
+                self.places.extend(all.into_iter().flat_map(|(name, own)| own.into_iter().map(move |p| (name.clone(), p))));
             }
             // It comes a while after the start, and by then something else may matter more.
             Event::NoRelay if self.shut => {}
@@ -110,8 +120,8 @@ impl Sharing {
                 self.news(if why == Unasked::Late { Notice::Missed } else { Notice::GaveUp });
                 return Todo::StopAsking;
             }
-            Event::Shut { .. } => (self.shut, self.fact) = (true, Notice::Shut),
-            Event::Complete { .. } => (self.shut, self.fact) = (true, Notice::Complete),
+            Event::Shut { .. } => self.shut_for(Notice::Shut),
+            Event::Complete { .. } => self.shut_for(Notice::Complete),
             Event::Joined { format, most, .. } | Event::Moved { format, most, .. } => {
                 self.news = None;
                 if most < format.bitrate {
@@ -449,6 +459,25 @@ mod tests {
         assert!(share.open);
         assert_eq!(ports, [("anna", 1), ("ben", 2), ("ben", 3)]);
         assert_eq!(trouble(&Failure::FriendUnreachable("anna".into()).into(), false), (Trouble::NotSharing, "anna".into()));
+    }
+
+    #[test]
+    fn friends_keep_their_addresses_beside_the_code() {
+        let mut share = sharing(2);
+        let place = |port| Place { address: ([100, 101, 102, 103], port).into(), tailscale: true, network: "x".into() };
+        let friends = |port| Event::Invitation(Invitation::Friends(vec![("anna".into(), vec![place(port)])]));
+        let ports = |share: &Sharing| share.places.iter().map(|(_, p)| p.address.port()).collect::<Vec<_>>();
+        share.hear(friends(2));
+        share.hear(Event::Invitation(Invitation::Code { code: "a-b".into(), places: Some(vec![place(1)]) }));
+        assert_eq!(ports(&share), [1, 2]);
+        // The next day hers is another one, and that of the code stays.
+        share.hear(friends(3));
+        assert_eq!(ports(&share), [1, 3]);
+        // Nobody needs that of a code that was refused too often, and none at all once everyone is in.
+        share.hear(Event::Shut { refused: 5 });
+        assert_eq!(ports(&share), [3]);
+        share.hear(Event::Complete { people: 2 });
+        assert!(share.places.is_empty());
     }
 
     #[test]

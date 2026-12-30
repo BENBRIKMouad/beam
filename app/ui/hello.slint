@@ -1,8 +1,7 @@
 import { Theme } from "theme.slint";
-import { Wish } from "wish.slint";
 import { Icon, Icons } from "icons.slint";
 import { Doorway, Asked, Gate } from "gate.slint";
-import { Words, Small, Button, Kind, Field, Row, Either, Face, Along } from "widgets.slint";
+import { Words, Small, Button, Kind, Field, Row, Either, Face, Info } from "widgets.slint";
 
 export struct Someone {
     id: string,
@@ -52,6 +51,8 @@ export global Hello {
     callback invite;
 
     out property <bool> usable: crowd == Crowd.looking || crowd == Crowd.some || crowd == Crowd.all-away;
+    // Too many to have them all on show from the start.
+    out property <bool> is-long: count > 6;
     out property <bool> ready: everyone || chosen > 0;
     pure public function together() -> string {
         if root.count == 1 { return root.faces[0].mine ? root.faces[0].name : root.names[0]; }
@@ -112,13 +113,12 @@ component Middle inherits VerticalLayout {
     spacing: 4px;
     @children
     Words { text: root.title; font-weight: 600; wrap: word-wrap; horizontal-alignment: center; accessible-live-region: AccessibleLiveness.polite; }
-    Small { text: root.about; wrap: word-wrap; horizontal-alignment: center; }
+    if root.about != "": Small { text: root.about; wrap: word-wrap; horizontal-alignment: center; }
 }
 
 component Faces inherits HorizontalLayout {
     in property <bool> grey;
     alignment: center;
-    padding-bottom: 10px;
     property <int> shown: Hello.faces.length + (Hello.count > 3 ? 1 : 0);
     Rectangle {
         width: root.shown * 44px + 12px;
@@ -169,18 +169,25 @@ component Blocked inherits Rectangle {
 export component Crew inherits VerticalLayout {
     // Only for those who are paired. The others count only for those who are not known yet.
     in property <bool> paired;
-    // Nobody is asked about.
-    in property <bool> unasked;
+    callback reached(length, length);
     callback apart;
     callback near;
     callback clicked;
     property <bool> choice: Hello.usable && (!paired || Hello.unknown > 0);
     spacing: 14px;
-    Words { text: @tr("Who can join?"); font-weight: 600; }
-    if root.paired && Hello.usable: Small {
-        text: @tr("Paired friends can join without a share code. In Private mode, each friend also needs a network address of their own, which you send them.")
-            + (root.choice ? " " + @tr("Until each friend has connected once, beam sends a small network message to:") : "");
-        wrap: word-wrap;
+    HorizontalLayout {
+        spacing: 4px;
+        Words { text: @tr("Who can join?"); font-weight: 600; horizontal-stretch: 1; }
+        if root.choice: Small { text: @tr("From Tailscale"); }
+        if root.choice: VerticalLayout {
+            alignment: center;
+            Info {
+                title: @tr("From Tailscale");
+                more: root.paired ? @tr("beam does not know yet which of these people in your Tailscale are your paired friends. Until each friend has connected once, it sends their PCs a small network message, so that your firewall lets them in.")
+                    : @tr("beam found these people and PCs in your Tailscale. It sends them a small network message, so that your firewall lets them in. Nobody else from your Tailscale can join with the code.");
+                reached => { root.reached(self.absolute-position.y, self.height); }
+            }
+        }
     }
     if root.choice: Either {
         left: @tr("All friends");
@@ -189,52 +196,21 @@ export component Crew inherits VerticalLayout {
         pick(second) => { Hello.choose(second); }
         clicked => { root.clicked(); }
     }
-    property <bool> blocked: Hello.door == Doorway.shut || Hello.door == Doorway.public;
-    if root.choice && Hello.everyone && root.blocked: Blocked { }
-    if root.choice && Hello.everyone: Middle {
-        vertical-stretch: 1;
-        title: Hello.crowd == Crowd.looking ? "" : Hello.crowd == Crowd.all-away ? @tr("Nobody is on right now") : Hello.together();
-        about: Hello.crowd == Crowd.looking ? "" : Hello.crowd == Crowd.all-away ? @tr("Start anyway. Your friends can join once their PC is on.")
-            : root.paired ? "" : root.unasked ? @tr("Whoever has the invite gets in, without a question.") : Wish.free ? @tr("You still say yes to each, except paired friends you let in without a question.")
-            : @tr("You still say yes to each of them.");
-        // There is not enough room for both in a small window.
-        if Hello.count > 0 && !root.blocked: Faces { grey: Hello.crowd == Crowd.all-away; }
+    if root.choice && (Hello.door == Doorway.shut || Hello.door == Doorway.public): Blocked { }
+    // Whom that is. How they get in stands below. A short list is the same for both, so that nothing moves in between.
+    if root.choice && Hello.everyone && Hello.is-long: Middle {
+        padding-bottom: 6px;
+        title: Hello.together();
+        Faces { grey: Hello.crowd == Crowd.all-away; }
     }
-    if root.choice && !Hello.everyone: VerticalLayout {
-        vertical-stretch: 1;
-        if Hello.count > 6: Find { }
-        Rectangle {
-            vertical-stretch: 1;
-            min-height: 100px;
-            list := Flickable {
-                x: -4px;
-                width: parent.width + 8px;
-                content-height: lines.preferred-height;
-                lines := VerticalLayout {
-                    alignment: start;
-                    if root.blocked: VerticalLayout {
-                        padding: 4px;
-                        Blocked { }
-                    }
-                    Lines {
-                        // Room for the ring around a line.
-                        padding: 4px;
-                        reached(y, height) => { list.content-y = Theme.seen(list.content-y, list.height, y - lines.absolute-position.y, height); }
-                    }
-                }
-            }
-            Along {
-                // In the empty space beside it.
-                x: parent.width + 6px;
-                height: parent.height;
-                at <=> list.content-y;
-                seen: list.height;
-                all: list.content-height;
-            }
-        }
-        if root.unasked && !root.paired: Small { text: @tr("Whoever has the invite gets in, without a question."); wrap: word-wrap; }
+    if root.choice && (!Hello.everyone || !Hello.is-long): VerticalLayout {
+        if Hello.is-long: Find { }
+        // All of them, because the sheet around it scrolls already.
+        if Hello.count > 0: Lines { reached(y, height) => { root.reached(y, height); } }
+        // Until they are found, there is room for two.
+        if Hello.count == 0: Rectangle { height: 88px; }
     }
-    if !root.choice && Hello.usable: Rectangle { vertical-stretch: 1; }
+    if root.choice && Hello.everyone && Hello.crowd == Crowd.all-away: Small { text: @tr("Start anyway. Your friends can join once their PC is on."); wrap: word-wrap; }
     if !Hello.usable: Middle {
         vertical-stretch: 1;
         title: Hello.crowd == Crowd.nobody ? @tr("No friends here yet") : Hello.crowd == Crowd.off ? @tr("Tailscale is not connected") : @tr("Tailscale is not installed on this PC");
@@ -272,7 +248,7 @@ export component Hearers inherits VerticalLayout {
             reached(y, height) => { root.reached(y, height); }
         }
     }
-    if !Hello.everyone && Hello.count > 6: Find { }
+    if !Hello.everyone && Hello.is-long: Find { }
     if !Hello.everyone: Lines { reached(y, height) => { root.reached(y, height); } }
     Small {
         text: Hello.ready ? @tr("They can tell that beam is open here. To pair, they still need the code.")

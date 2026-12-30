@@ -13,7 +13,7 @@ export enum Before { plain, last, new, usual }
 // What can be said about the next share in a few words, on the buttons beside Share.
 export global Next {
     pure public function quality(n: int, tune: bool) -> string {
-        tune ? @tr("Custom limits") : n == 0 ? @tr("Automatic") : n == 1 ? @tr("Save upload") : n == 2 ? @tr("Best motion") : @tr("Sharpest text")
+        tune ? @tr("Custom") : n == 0 ? @tr("Automatic") : n == 1 ? @tr("Save upload") : n == 2 ? @tr("Best motion") : @tr("Sharpest text")
     }
     pure public function about(n: int) -> string {
         n == 0 ? @tr("Source size, up to 120 fps. On slow connections, frame rate drops before picture size.") : n == 1 ? @tr("Up to 1920 px on the longest side and 60 fps. Uses about half the usual bitrate.") : n == 2 ? @tr("Up to 2560 px on the longest side and 120 fps, for games.") : @tr("Source size, up to 60 fps. Can use the most upload of the four presets.")
@@ -32,9 +32,9 @@ export global Next {
             : monitor ? @tr("When sharing a monitor, beam captures system audio except from {}.", Wish.voices[Wish.voice]) : @tr("When sharing a window, beam captures audio only from that app.")
     }
     // Who can watch, and how they get in.
-    pure public function whom(friends-only: bool, only-them: bool, only: string, crew: bool) -> string {
-        friends-only ? (only-them ? @tr("Only {}", only) : @tr("My paired friends"))
-            : !crew ? @tr("With a code")
+    pure public function whom(friends-only: bool, friends-too: bool, only-them: bool, only: string, crew: bool) -> string {
+        friends-only ? (only-them ? @tr("Only {}", only) : @tr("Only paired friends"))
+            : !crew ? (friends-too ? @tr("Friends and a code") : @tr("With a code"))
             : !Hello.usable ? @tr("Who can join?")
             : Hello.everyone ? @tr("All friends")
             : !Hello.ready ? @tr("Choose a friend")
@@ -149,6 +149,16 @@ export component Streaming inherits VerticalLayout {
             reached => { root.reached(self.absolute-position.y, self.height); }
         }
     }
+    // On as soon as one of the numbers below is changed. Until then it starts with those of the preset.
+    HorizontalLayout {
+        padding-bottom: 8px;
+        Preset {
+            name: Next.quality(0, true);
+            on: root.tune;
+            clicked => { root.tune = true; }
+            reached => { root.reached(self.absolute-position.y, self.height); }
+        }
+    }
     // Always as high as three lines, so that nothing below moves away under the mouse.
     Small {
         min-height: 58px;
@@ -188,6 +198,7 @@ export component Streaming inherits VerticalLayout {
 
 // Who can watch the next share.
 export component Whom inherits VerticalLayout {
+    // Otherwise it is for everyone, and only those who are no paired friends need the code.
     in-out property <bool> friends-only;
     // A paired friend who asked or was clicked, and whether it is only for them.
     in property <string> only;
@@ -207,9 +218,8 @@ export component Whom inherits VerticalLayout {
     padding: 16px;
     spacing: 14px;
     if root.crew: Crew {
-        height: Hello.usable ? 316px : self.min-height;
         paired: root.friends-only;
-        unasked: !root.ask;
+        reached(y, height) => { root.reached(y, height); }
         apart => { root.go-apart(); }
         clicked => { root.clicked(); }
         near => { root.share-near(); }
@@ -230,7 +240,7 @@ export component Whom inherits VerticalLayout {
             reached => { root.reached(self.absolute-position.y, self.height); }
         }
         if root.friend-count > 0: Choice {
-            name: @tr("My paired friends");
+            name: @tr("Only my paired friends");
             note: root.crew ? @tr("They join without a code. Each needs an address of their own.") : @tr("They join without a code.");
             on: root.friends-only && !root.only-them;
             clicked => { root.friends-only = true; root.only-them = false; }
@@ -238,29 +248,39 @@ export component Whom inherits VerticalLayout {
         }
         if root.friend-count == 0: Small { text: root.ask ? @tr("Anyone you let in, with a code.") : @tr("Anyone who has the code."); wrap: word-wrap; }
         if root.friend-count > 0: Choice {
-            name: root.ask ? @tr("Anyone I let in, with a code") : @tr("Anyone who has the code");
+            name: root.ask ? @tr("Anyone I let in") : @tr("Anyone who has the code");
+            note: root.crew ? @tr("Friends join without a code. Each needs an address of their own. Everyone else needs the code.") : @tr("Friends join without a code. Everyone else needs one.");
             on: !root.friends-only;
             clicked => { root.friends-only = false; }
             reached => { root.reached(self.absolute-position.y, self.height); }
         }
-        if !root.friends-only: HorizontalLayout {
-            padding-left: root.friend-count > 0 ? 26px : 0px;
-            spacing: 4px;
-            VerticalLayout { alignment: center; Small { text: @tr("Ask me before each viewer joins"); wrap: word-wrap; } }
-            VerticalLayout { alignment: center; Info { title: @tr("Ask me before each viewer joins"); more: @tr("When off, anyone with the share code can join without approval. The code can be forwarded."); reached => { root.reached(self.absolute-position.y, self.height); } } }
-            Rectangle { horizontal-stretch: 1; }
-            Switch { name: @tr("Ask me before each viewer joins"); on <=> root.ask; reached => { root.reached(self.absolute-position.y, self.height); } }
+    }
+    if !root.crew || Hello.usable: Rule { }
+    // The same for both, so that nothing moves when the choice changes.
+    if !root.crew || Hello.usable: VerticalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 4px;
+                VerticalLayout { alignment: center; Words { text: @tr("Ask me before each viewer joins"); font-size: Theme.small; wrap: word-wrap; } }
+                VerticalLayout { alignment: center; Info { title: @tr("Ask me before each viewer joins"); more: root.friends-only ? @tr("When off, your paired friends join this share without approval.") : @tr("When off, anyone with the share code can join without approval. The code can be forwarded."); reached => { root.reached(self.absolute-position.y, self.height); } } }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout { alignment: center; Switch { name: @tr("Ask me before each viewer joins"); on <=> root.ask; reached => { root.reached(self.absolute-position.y, self.height); } } }
+            }
+            if root.ask && Wish.free: Small { text: @tr("You are not asked about paired friends you allow to join without approval."); wrap: word-wrap; }
         }
-        if !root.friends-only && root.ask && Wish.free: VerticalLayout {
-            padding-left: root.friend-count > 0 ? 26px : 0px;
-            Small { text: @tr("You are not asked about paired friends you allow to join without approval."); wrap: word-wrap; }
-        }
-        if !root.friends-only: HorizontalLayout {
-            padding-left: root.friend-count > 0 ? 26px : 0px;
-            height: 44px;
+        HorizontalLayout {
             spacing: 4px;
-            VerticalLayout { alignment: center; Small { text: @tr("Maximum people allowed to join"); wrap: word-wrap; } }
-            VerticalLayout { alignment: center; Info { title: @tr("Maximum people allowed to join"); more: @tr("This limit counts everyone admitted to the share, even if they later leave. A viewer who switches PCs can count again. Once the limit is reached, this share code cannot admit anyone else."); reached => { root.reached(self.absolute-position.y, self.height); } } }
+            VerticalLayout { alignment: center; Words { text: @tr("Maximum people allowed to join"); font-size: Theme.small; wrap: word-wrap; } }
+            VerticalLayout {
+                alignment: center;
+                Info {
+                    title: @tr("Maximum people allowed to join");
+                    more: @tr("This limit counts everyone admitted to the share, paired friends too, even if they later leave. A viewer who switches PCs can count again. Once the limit is reached, nobody new can join.");
+                    reached => { root.reached(self.absolute-position.y, self.height); }
+                }
+            }
             Rectangle { horizontal-stretch: 1; }
             VerticalLayout {
                 alignment: center;
@@ -271,17 +291,16 @@ export component Whom inherits VerticalLayout {
                 }
             }
         }
-    }
-    if Wish.board-access > 0 && (!root.crew || Hello.usable): Rule { }
-    if Wish.board-access > 0 && (!root.crew || Hello.usable): HorizontalLayout {
-        spacing: 12px;
-        VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: 2px;
-            Words { text: @tr("Friends can play sounds"); font-size: Theme.small; font-weight: 600; }
-            Small { text: @tr("Only paired friends can use the soundboard in this share."); wrap: word-wrap; }
+        if Wish.board-access > 0: HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Words { text: @tr("Friends can play sounds"); font-size: Theme.small; }
+                Small { text: @tr("Only paired friends can use the soundboard in this share."); wrap: word-wrap; }
+            }
+            VerticalLayout { alignment: center; Switch { name: @tr("Friends can play sounds"); on <=> Board.friends-play; reached => { root.reached(self.absolute-position.y, self.height); } } }
         }
-        VerticalLayout { alignment: center; Switch { name: @tr("Friends can play sounds"); on <=> Board.friends-play; reached => { root.reached(self.absolute-position.y, self.height); } } }
     }
 }
 
