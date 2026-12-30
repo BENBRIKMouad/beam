@@ -1016,6 +1016,17 @@ impl App {
             later(App::look_for_people);
         }
         match &event {
+            Event::Paused(true) if !share.state.paused => {
+                // There may be no GIF to cover this if the window is hidden until after the pause.
+                if !self.window.global::<Theme>().get_paused() {
+                    self.window.set_preview(Image::default());
+                }
+                // A swap or a quick resume must not bring back either old picture.
+                share.pictures = Default::default();
+                if let Some(control) = share.running.control.get() {
+                    control.clear_previews();
+                }
+            }
             Event::Played(heard) => {
                 let heard = heard.clone();
                 later(move |app| app.heard_sound(Some(heard)));
@@ -1698,29 +1709,50 @@ impl App {
     fn glance(&self, small: bool) {
         let w = &self.window;
         let visible = w.get_page() == Page::Sharing && !w.window().is_minimized() && !self.away.get();
-        let front = native::in_front();
+        let sharp = (visible && native::in_front()).then(|| self.sharp_size());
         let mut news = None;
         if let Some(share) = self.share.borrow_mut().as_mut()
             && let Some(control) = share.running.control.get()
         {
-            let shown = share.state.shown;
-            let room = |place| match () {
-                _ if !visible => None,
-                _ if front && place == shown => Some(self.sharp_size()),
-                _ if front || small => Some(SMALL),
-                _ => None,
-            };
-            let small = control.peek([room(0), room(1)]).map(|s| s.filter(|_| visible).map(|s| picture(s.size, &s.rgba)));
-            let other = std::mem::replace(&mut share.large, shown) != shown;
-            news = small[shown].clone();
-            small.into_iter().enumerate().for_each(|(place, s)| _ = s.map(|s| share.pictures[place] = s));
-            if other {
-                news = Some(share.pictures[shown].clone());
-            }
+            let copies = control.peek(share.rooms(visible, sharp, small));
+            news = share.preview(visible, copies);
         }
         if let Some(news) = news.filter(|_| !w.global::<Theme>().get_paused()) {
             w.set_preview(news);
         }
+    }
+}
+
+impl Shared {
+    fn needs_picture(&self, place: usize) -> bool {
+        self.state.parts[place].is_some() && !(self.state.paused && place == self.state.shown)
+    }
+
+    /// The GIF takes the place of the large picture. The other one is still on the page.
+    fn rooms(&self, visible: bool, sharp: Option<(u32, u32)>, small: bool) -> [Option<(u32, u32)>; 2] {
+        [0, 1].map(|place| {
+            if !visible || !self.needs_picture(place) {
+                None
+            } else if place == self.state.shown && sharp.is_some() {
+                sharp
+            } else {
+                (sharp.is_some() || small).then_some(SMALL)
+            }
+        })
+    }
+
+    fn preview(&mut self, visible: bool, copies: [Option<Small>; 2]) -> Option<Image> {
+        let shown = self.state.shown;
+        let mut changed = std::mem::replace(&mut self.large, shown) != shown;
+        for (place, copy) in copies.into_iter().enumerate() {
+            let Some(copy) = copy else { continue };
+            if !visible || !self.needs_picture(place) {
+                continue;
+            }
+            self.pictures[place] = picture(copy.size, &copy.rgba);
+            changed |= place == shown;
+        }
+        (changed && !self.state.paused).then(|| self.pictures[shown].clone())
     }
 }
 
@@ -1955,6 +1987,64 @@ mod tests {
         assert!(!app.glances.running());
         app.tick();
         assert!(!app.clock.running());
+    }
+
+    #[test]
+    fn a_pause_stops_the_large_preview_even_before_the_page_catches_up() {
+        let (app, _own) = app();
+        let id = share(&app, false);
+        let sharp = Some((1280, 1280));
+        let frame = || Some(Small { size: (1, 1), rgba: vec![255; 4] });
+        {
+            let mut sharing = app.share.borrow_mut();
+            let s = sharing.as_mut().unwrap();
+            assert_eq!(s.rooms(true, sharp, false), [sharp, None]);
+            assert_eq!(s.rooms(true, None, true), [Some(SMALL), None]);
+            assert_eq!(s.rooms(false, sharp, true), [None; 2]);
+            app.window.set_preview(s.preview(true, [frame(), None]).unwrap());
+        }
+
+        app.share_told(id, Event::Paused(true));
+        assert_eq!(app.window.get_preview().size().width, 0);
+        {
+            let mut sharing = app.share.borrow_mut();
+            let s = sharing.as_mut().unwrap();
+            assert_eq!(s.rooms(true, sharp, false), [None; 2]);
+            assert_eq!(s.rooms(true, None, true), [None; 2]);
+            assert_eq!(s.pictures[0].size().width, 0);
+            assert!(s.preview(true, [frame(), None]).is_none());
+            assert_eq!(s.pictures[0].size().width, 0);
+        }
+        app.share_told(id, Event::Paused(false));
+        let mut sharing = app.share.borrow_mut();
+        let s = sharing.as_mut().unwrap();
+        assert_eq!(s.rooms(true, sharp, false), [sharp, None]);
+        // The very first fresh copy can be shown, even on a slow PC.
+        assert!(s.preview(true, [frame(), None]).is_some());
+    }
+
+    #[test]
+    fn only_the_waiting_picture_needs_copies_during_a_pause() {
+        let (app, _own) = app();
+        let id = share(&app, false);
+        app.share_told(id, Event::Paused(true));
+        let mut sharing = app.share.borrow_mut();
+        let s = sharing.as_mut().unwrap();
+        let sharp = Some((960, 960));
+        s.state.put(1, Part { title: "Notes".into(), name: "Notes".into(), id: 2, monitor: false, most: 1_000_000 });
+        assert_eq!(s.rooms(true, sharp, false), [None, Some(SMALL)]);
+        assert_eq!(s.rooms(true, None, false), [None; 2]);
+        assert_eq!(s.rooms(true, None, true), [None, Some(SMALL)]);
+        let frames = || [0, 1].map(|_| Some(Small { size: (1, 1), rgba: vec![0; 4] }));
+        assert!(s.preview(true, frames()).is_none());
+        assert_eq!(s.pictures.each_ref().map(|p| p.size().width), [0, 1]);
+        s.state.hear(Event::Swapped { to: "Notes".into() });
+        assert_eq!(s.rooms(true, sharp, false), [Some(SMALL), None]);
+        assert!(s.preview(true, frames()).is_none());
+        s.state.parts[0] = None;
+        assert_eq!(s.rooms(true, sharp, true), [None; 2]);
+        s.state.hear(Event::Paused(false));
+        assert_eq!(s.rooms(true, sharp, false), [None, sharp]);
     }
 
     #[test]

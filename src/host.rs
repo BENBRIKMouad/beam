@@ -116,6 +116,8 @@ pub struct Orders {
     /// Someone here wants to see what viewers get: how wide and how high at most, in 16 bits each. 0 is not at all.
     pub peek: AtomicU32,
     pub seen: Mutex<Option<Small>>,
+    /// Until the next capture starts, even a copy that finishes now is old.
+    pub clear_peek: AtomicBool,
     /// What the stream looks like now. The bitrate in it is the highest one worth sending.
     pub format: Mutex<Format>,
 }
@@ -139,6 +141,7 @@ impl Orders {
             missed: 0.into(),
             peek: 0.into(),
             seen: None.into(),
+            clear_peek: false.into(),
             format: format.into(),
         }
     }
@@ -153,6 +156,21 @@ impl Orders {
     pub fn sound(&self) -> Option<sound::Quality> {
         (self.watched.load(Relaxed) && !self.pausing.is_paused()).then(|| sound::Quality::suits(self.bitrate.load(Relaxed)))
     }
+
+    pub fn clear_previews(&self) {
+        let mut seen = self.seen.lock().unwrap();
+        self.peek.store(0, Relaxed);
+        self.clear_peek.store(true, Relaxed);
+        *seen = None;
+    }
+
+    fn preview(&self, copy: Small) {
+        // Check under the same lock as clear_previews, in case the pause began during the readback.
+        let mut seen = self.seen.lock().unwrap();
+        if !self.clear_peek.load(Relaxed) {
+            *seen = Some(copy);
+        }
+    }
 }
 
 /// Makes the small copies on the way. Whatever goes wrong with them must not disturb the share.
@@ -163,6 +181,14 @@ struct Aside {
 }
 
 impl Aside {
+    fn before_capture(&mut self, orders: &Orders) {
+        if orders.clear_peek.load(Relaxed) {
+            // Drop the copy on the GPU even if the app has already asked for pictures again.
+            *self = Self::default();
+            orders.clear_peek.store(false, Relaxed);
+        }
+    }
+
     fn pass(&mut self, gpu: &Gpu, orders: &Orders, picture: &Picture) {
         let peek = orders.peek.load(Relaxed);
         if peek == 0 {
@@ -175,7 +201,7 @@ impl Aside {
         }
         let Some(peeker) = &mut self.peeker else { return };
         if let Ok(Some(small)) = peeker.fetch(gpu, false) {
-            *orders.seen.lock().unwrap() = Some(small);
+            orders.preview(small);
         }
         // A large one is for somebody who looks at it right now. A small one is for later.
         let room = (peek >> 16, peek & 0xffff);
@@ -268,6 +294,7 @@ pub fn run(
     // How far behind we would be if we never waited for the source, in pictures.
     let mut late = 0.0f64;
     while number < frames && !orders.stopped.load(Relaxed) {
+        aside.before_capture(orders);
         let watched = orders.watched.load(Acquire);
         if !watched || orders.unseen.load(Relaxed) {
             // Whoever only looks away for a while still has the same link.
@@ -455,6 +482,40 @@ mod tests {
     }
 
     const TICK: Duration = Duration::from_millis(50);
+
+    #[test]
+    fn clearing_previews_rejects_a_copy_that_finishes_late() {
+        let format = Format { width: 640, height: 360, fps: 20, bitrate: 2_000_000 };
+        let orders = Orders::new(format, true, Arc::default());
+        let copy = || Small { size: (1, 1), rgba: vec![255; 4] };
+        orders.preview(copy());
+        assert!(orders.seen.lock().unwrap().is_some());
+        orders.clear_previews();
+        assert!(orders.seen.lock().unwrap().is_none());
+        // The host had already fetched this one, but hadn't yet taken the lock to publish it.
+        orders.preview(copy());
+        assert!(orders.seen.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn resuming_before_the_next_capture_replaces_the_pending_gpu_copy() {
+        let gpu = Gpu::new().unwrap();
+        let format = Format { width: 640, height: 360, fps: 20, bitrate: 2_000_000 };
+        let orders = Orders::new(format, true, Arc::default());
+        let picture = Synthetic::new(&gpu, 640, 360).unwrap().next(&gpu, 0).unwrap().unwrap();
+        let mut aside = Aside::default();
+        orders.peek.store(640 << 16 | 360, Relaxed);
+        aside.pass(&gpu, &orders, &picture);
+        assert!(aside.peeker.is_some());
+        orders.clear_previews();
+        orders.peek.store(320 << 16 | 180, Relaxed);
+        aside.before_capture(&orders);
+        aside.pass(&gpu, &orders, &picture);
+        assert!(orders.seen.lock().unwrap().is_none());
+        let fresh = aside.peeker.as_mut().unwrap().fetch(&gpu, true).unwrap().unwrap();
+        orders.preview(fresh);
+        assert_eq!(orders.seen.lock().unwrap().take().unwrap().size, (320, 180));
+    }
 
     /// Whether this PC counts as too slow if each picture takes this long.
     fn is_slow(gpu: &Gpu, source: &mut impl Source, work: Duration) -> bool {
