@@ -8,6 +8,13 @@ const LITTLE: (usize, usize) = (160, 90);
 pub fn little(size: (u32, u32), rgba: &[u8]) -> ((u32, u32), Vec<u8>) {
     let (width, height) = (size.0 as usize, size.1 as usize);
     let by = (width / LITTLE.0).min(height / LITTLE.1).max(1);
+    if by == 1 {
+        return (size, rgba[..width * height * 4].to_vec());
+    }
+    smaller(width, height, by, rgba)
+}
+
+fn smaller(width: usize, height: usize, by: usize, rgba: &[u8]) -> ((u32, u32), Vec<u8>) {
     let (wide, high) = (width / by, height / by);
     let mut all = Vec::with_capacity(wide * high * 4);
     for (x, y) in (0..high).flat_map(|y| (0..wide).map(move |x| (x, y))) {
@@ -26,6 +33,13 @@ pub fn little(size: (u32, u32), rgba: &[u8]) -> ((u32, u32), Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unscaled_picture_ignores_trailing_bytes() {
+        let rgba = [10, 20, 30, 40, 50, 60, 70, 80, 90];
+        assert_eq!(little((2, 1), &rgba), ((2, 1), vec![10, 20, 30, 40, 50, 60, 70, 80]));
+        assert_eq!(little((0, 1), &rgba), ((0, 1), vec![]));
+    }
 
     #[test]
     fn a_little_picture_mixes_what_it_leaves_out() {
