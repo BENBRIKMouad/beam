@@ -22,11 +22,11 @@ use iroh::endpoint::{
 };
 use iroh::tls::{CaTlsConfig, default_provider};
 use iroh::{Endpoint, EndpointAddr, PublicKey, SecretKey, TransportAddr};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
 use tokio::sync::{Notify, Semaphore, oneshot, watch};
 use tokio::task::{AbortHandle, JoinSet};
@@ -39,6 +39,8 @@ const LOOK: Duration = Duration::from_secs(20);
 const AGAIN: [u64; 5] = [5, 20, 60, 120, 300];
 /// Links to one friend at once. Two are usual, and when a network comes and goes, dead ones stay for half a minute.
 const MOST_LINKS: usize = 4;
+/// How long a question to share waits for an answer. If the link to them breaks before that, it is asked again on the next.
+const COUNTS: Duration = Duration::from_secs(15 * 60);
 /// So many words and calls from one friend in ten seconds. A beam says a few things when it connects, and then one for
 /// each click.
 const MOST_SAID: usize = 100;
@@ -123,6 +125,12 @@ struct All {
     posts: Mutex<Vec<Arc<Post>>>,
     /// By the names of friends.
     allows: Mutex<HashMap<String, u8>>,
+    /// For whom we share because they asked, by their secrets. Each new link begins with that, because the last word about
+    /// it may have been lost with an old one.
+    comes: Mutex<HashSet<[u8; 32]>>,
+    /// Our last question to each friend, by their secrets, until they answer. A dead link looks alive for half a minute, and
+    /// what is said over it is lost. They leave out a number that they have heard already.
+    asks: Mutex<HashMap<[u8; 32], (u32, Instant)>>,
     tell: Tell,
     /// Friends may tell that they share.
     hear: bool,
@@ -143,6 +151,8 @@ struct Post {
     /// There can be two for a while, because both sides call.
     links: Mutex<Vec<Link>>,
     changed: Notify,
+    /// They share because we asked, as the newest link says.
+    comes: Mutex<bool>,
     count: AtomicU64,
     /// What they say, over every link.
     said: Mutex<Count>,
@@ -178,6 +188,8 @@ impl Line {
             look: Notify::new(),
             posts: Default::default(),
             allows: Default::default(),
+            comes: Default::default(),
+            asks: Default::default(),
             tell: Arc::new(tell),
             hear,
             trial: Default::default(),
@@ -200,13 +212,13 @@ impl Line {
         }
     }
 
-    /// False if they are not there.
+    /// False if they are not there. That we share because they asked, or not any more, they hear once they are back.
     pub fn say(&self, friend: &str, what: Say) -> bool {
         let posts = self.all.posts.lock().unwrap();
         posts.iter().find(|p| p.friend.name == friend).is_some_and(|post| match what {
-            Say::Ask(id) => post.say(ASK, &id.to_be_bytes()),
+            Say::Ask(id) => self.all.ask(post, id),
             Say::NotNow(seconds) => post.say(NOT_NOW, &seconds.to_be_bytes()),
-            Say::Come(on) => post.say(COME, &[on as u8]),
+            Say::Come(on) => self.all.come(post, on),
         })
     }
 
@@ -265,6 +277,29 @@ impl All {
         self.allows.lock().unwrap().get(name).copied().unwrap_or(0)
     }
 
+    fn come(&self, post: &Post, on: bool) -> bool {
+        {
+            let mut comes = self.comes.lock().unwrap();
+            if on { _ = comes.insert(post.friend.secret) } else { _ = comes.remove(&post.friend.secret) }
+        }
+        post.say(COME, &[on as u8])
+    }
+
+    fn ask(&self, post: &Post, id: u32) -> bool {
+        // First, so that a link that comes up now asks as well.
+        self.asks.lock().unwrap().insert(post.friend.secret, (id, Instant::now()));
+        let said = post.say(ASK, &id.to_be_bytes());
+        if !said {
+            self.is_answered(post);
+        }
+        said
+    }
+
+    /// Our question to them needs no answer any more.
+    fn is_answered(&self, post: &Post) {
+        self.asks.lock().unwrap().remove(&post.friend.secret);
+    }
+
     /// Makes room for a test. None if there is one already.
     fn begin(self: &Arc<Self>, post: &Arc<Post>, answer: Option<oneshot::Sender<Answer>>) -> Option<Turn> {
         let mut trial = self.trial.lock().unwrap();
@@ -306,7 +341,8 @@ impl Drop for Turn {
 impl Post {
     fn new(friend: Friend) -> Arc<Self> {
         let said = Mutex::new(Count::new());
-        Arc::new(Self { friend, links: Default::default(), changed: Notify::new(), count: 0.into(), said })
+        let (links, changed, comes) = Default::default();
+        Arc::new(Self { friend, links, changed, comes, count: 0.into(), said })
     }
 
     /// Something came from them. False if it is far more than a beam says.
@@ -487,15 +523,22 @@ async fn hold(post: Arc<Post>, all: Arc<All>, connection: Connection, mouth: Mou
                 before > 0 && links.is_empty()
             };
             if gone {
+                *self.0.comes.lock().unwrap() = false;
                 self.1.tell(&self.0, Word::Here(false));
                 self.0.changed.notify_one();
             }
         }
     }
     let id = post.count.fetch_add(1, Relaxed);
-    mouth.say(ALLOWS, &[all.allowed(&post.friend.name)]);
     let first = {
         let mut links = post.links.lock().unwrap();
+        // With the lock held, so that a change goes over this link as well, or is in here already.
+        mouth.say(ALLOWS, &[all.allowed(&post.friend.name)]);
+        mouth.say(COME, &[all.comes.lock().unwrap().contains(&post.friend.secret) as u8]);
+        let asks = all.asks.lock().unwrap().get(&post.friend.secret).copied();
+        if let Some((id, _)) = asks.filter(|(_, since)| since.elapsed() < COUNTS) {
+            mouth.say(ASK, &id.to_be_bytes());
+        }
         if links.len() >= MOST_LINKS {
             links.remove(0).connection.close(0u32.into(), b"");
         }
@@ -517,9 +560,18 @@ async fn hold(post: Arc<Post>, all: Arc<All>, connection: Connection, mouth: Mou
                 Err(_) => return,
             };
             let Some(word) = word(kind, &said) else { continue };
+            if matches!(word, Word::Come(true) | Word::NotNow(_)) {
+                all.is_answered(&post);
+            }
             // This one comes with every change of their settings, mostly without being new.
             if let Word::Allows(now) = word
                 && allows.replace(now) == Some(now)
+            {
+                continue;
+            }
+            // So does this one with every link.
+            if let Word::Come(now) = word
+                && std::mem::replace(&mut *post.comes.lock().unwrap(), now) == now
             {
                 continue;
             }
@@ -863,7 +915,8 @@ mod tests {
             move |_, word| heard.lock().unwrap().push(word)
         });
         let allows = Mutex::new([(friend.name.clone(), allows)].into());
-        let all = Arc::new(All { look: Notify::new(), posts: Default::default(), allows, tell, hear, trial: Default::default() });
+        let (look, posts, comes, asks, trial) = Default::default();
+        let all = Arc::new(All { look, posts, allows, comes, asks, tell, hear, trial });
         let post = Post::new(friend.clone());
         all.posts.lock().unwrap().push(post.clone());
         let serving = serve(loopback(), endpoint.clone(), secrets.into(), post.clone(), watch::channel(false).0, all.clone());
@@ -1039,6 +1092,78 @@ mod tests {
             timeout(Duration::from_secs(3), connection.closed()).await.expect("they are hung up on again");
         }
         assert_eq!(sam.heard.lock().unwrap().len(), heard);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_share_that_ended_with_a_crash_is_over_once_they_are_back() {
+        let ben = friend("ben");
+        let sam = side(&ben, false, MAY_ASK).await;
+        // Nobody closes this one, as when the program is killed. For half a minute it looks alive.
+        let (_ours, _connection, mut say, _hear) = strange_call(&sam, &other(&ben), ALPN).await;
+        say.write_all(&[COME, 0, 0, 1, 1]).await.unwrap();
+        sam.until(&[Word::Here(true), Word::Come(true)]).await;
+        // Their beam starts again, and shares nothing.
+        let again = side(&other(&ben), false, 0).await;
+        let _call = again.calls(&sam).await;
+        let over = async {
+            while !sam.heard.lock().unwrap().contains(&Word::Come(false)) {
+                sleep(Duration::from_millis(10)).await;
+            }
+        };
+        assert!(timeout(Duration::from_secs(3), over).await.is_ok(), "{:?}", sam.heard.lock().unwrap());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn whoever_comes_back_hears_how_it_is_now() {
+        let ben = friend("ben");
+        let (sam, ben) = (side(&ben, false, 0).await, side(&other(&ben), false, 0).await);
+        // Nobody is there to hear it.
+        assert!(!ben.all.come(&ben.post, true));
+        let _call = ben.calls(&sam).await;
+        let begun = [Word::Here(true), Word::Allows(0), Word::Come(true)];
+        sam.until(&begun).await;
+        // A second link says the same, which is no news. The end is, and only once.
+        let _second = sam.calls(&ben).await;
+        sleep(Duration::from_millis(200)).await;
+        ben.all.come(&ben.post, false);
+        sleep(Duration::from_millis(200)).await;
+        let news = sam.heard.lock().unwrap().iter().filter(|w| matches!(w, Word::Come(_))).cloned().collect::<Vec<_>>();
+        assert_eq!(news, [Word::Come(true), Word::Come(false)]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_question_that_got_lost_is_asked_once_more() {
+        let ben = friend("ben");
+        let ours = side(&other(&ben), false, 0).await;
+        let asks =
+            |side: &Side| side.heard.lock().unwrap().iter().filter(|w| matches!(w, Word::Ask(_))).cloned().collect::<Vec<_>>();
+        // Nobody is there, so nobody is asked later either.
+        assert!(!ours.all.ask(&ours.post, 6));
+        // Their beam has crashed, which nobody knows for half a minute. So the question goes nowhere.
+        let _dead = strange_call(&ours, &ben, ALPN).await;
+        ours.until(&[Word::Here(true)]).await;
+        assert!(ours.all.ask(&ours.post, 7));
+        let after = side(&ben, false, MAY_ASK).await;
+        let _call = ours.calls(&after).await;
+        after.until(&[Word::Here(true), Word::Allows(0), Word::Ask(7)]).await;
+        // Once they have answered, it is over.
+        after.post.say(NOT_NOW, &900u32.to_be_bytes());
+        let answered = async {
+            while ours.heard.lock().unwrap().last() != Some(&Word::NotNow(900)) {
+                sleep(Duration::from_millis(10)).await;
+            }
+        };
+        timeout(Duration::from_secs(5), answered).await.unwrap();
+        let _again = ours.calls(&after).await;
+        sleep(Duration::from_millis(300)).await;
+        assert_eq!(asks(&after), [Word::Ask(7)]);
+        // So it is after a while without an answer.
+        assert!(ours.all.ask(&ours.post, 8));
+        ours.all.asks.lock().unwrap().values_mut().for_each(|a| a.1 -= COUNTS);
+        let last = side(&ben, false, MAY_ASK).await;
+        let _last = ours.calls(&last).await;
+        sleep(Duration::from_millis(300)).await;
+        assert_eq!(asks(&last), []);
     }
 
     #[tokio::test(flavor = "multi_thread")]

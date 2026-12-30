@@ -50,7 +50,15 @@ impl App {
 
     /// Whatever was forgotten the last time is gone for good now.
     pub(super) fn open_memory(&self) {
-        let known = self.settings.borrow().kept.all().iter().map(|(thing, manner)| (thing.clone(), *manner, false)).collect();
+        let known = self
+            .settings
+            .borrow()
+            .remembered
+            .programs
+            .all()
+            .iter()
+            .map(|(thing, manner)| (thing.clone(), *manner, false))
+            .collect();
         self.known.replace(known);
         self.window.global::<Wish>().set_all_gone(false);
         show_known(&self.window, &self.known.borrow());
@@ -82,8 +90,8 @@ impl App {
 
     fn keep_known(&self) {
         let known = self.known.borrow();
-        self.settings.borrow_mut().kept = known.iter().filter(|(_, _, gone)| !gone).map(|(t, m, _)| (t.clone(), *m)).collect();
-        _ = self.settings.borrow().save();
+        let left = known.iter().filter(|(_, _, gone)| !gone).map(|(thing, manner, _)| (thing.clone(), *manner));
+        self.settings.change(|s| s.remembered.programs = left.collect());
         show_known(&self.window, &known);
     }
 }

@@ -70,7 +70,10 @@ impl App {
         let say = self.window.global::<Say>();
         let trouble = friends.as_ref().err().map(|e| say.invoke_unreadable(state::plain(&format!("{e:#}")).into()));
         self.pals().set_unreadable(trouble.unwrap_or_default());
-        self.friends.replace(friends.unwrap_or_default().into_iter().map(|f| (f.name.clone(), f.tag())).collect());
+        // While the list cannot be read, those we knew are still friends, and what they say still counts.
+        if let Ok(friends) = friends {
+            self.friends.replace(friends.into_iter().map(|f| (f.name.clone(), f.tag())).collect());
+        }
         let some = !self.friends.borrow().is_empty();
         // The page of a share still has to know whom that one is for.
         if self.share.borrow().is_none() {
@@ -87,7 +90,7 @@ impl App {
 
     /// Whether the pages have to say that some friends get in without a question.
     pub(super) fn show_free(&self) {
-        let join = self.settings.borrow().join;
+        let join = self.settings.borrow().privacy.join_approval;
         let free = |f: &beam::friends::Friend| join == Asks::Nobody || join == Asks::Each && !f.ask;
         let free = Book::open().and_then(|b| b.friends()).is_ok_and(|all| all.iter().any(free));
         self.window.global::<Wish>().set_free(free);
@@ -286,7 +289,9 @@ impl App {
         pals.set_address_ready(false);
         self.open_connection(name);
         pals.set_ask(Book::open().and_then(|b| b.find(name)).is_ok_and(|f| f.ask));
-        pals.set_may_ask(Self::tag(name).is_none_or(|tag| !self.settings.borrow().not_from.contains(&tag)));
+        pals.set_may_ask(
+            Self::tag(name).is_none_or(|tag| !self.settings.borrow().remembered.share_requests_blocked.contains(&tag)),
+        );
     }
 
     /// What stands for a friend in the settings.
@@ -325,15 +330,14 @@ impl App {
     fn may_ask_changed(&self) {
         let pals = self.pals();
         let Some(tag) = Self::tag(&pals.get_friend()) else { return };
-        {
-            let not_from = &mut self.settings.borrow_mut().not_from;
-            if pals.get_may_ask() { _ = not_from.remove(&tag) } else { _ = not_from.insert(tag) }
-        }
-        _ = self.settings.borrow().save();
+        self.settings.change(|s| {
+            let blocked = &mut s.remembered.share_requests_blocked;
+            if pals.get_may_ask() { blocked.remove(&tag) } else { blocked.insert(tag) }
+        });
         self.allow();
     }
 
-    /// The engine throws them out of a share that runs. What they show us ends here.
+    /// The engine throws them out of a share that runs, at once. What they show us ends here.
     fn forget(&self) {
         let pals = self.pals();
         let name = pals.get_friend();
@@ -342,19 +346,17 @@ impl App {
             pals.set_forgetting(false);
             return pals.set_name_note(self.name_trouble(&error));
         }
+        self.control(Control::look_at_friends);
         if self.watch.borrow().as_ref().is_some_and(|w| w.tag.is_some() && w.tag == tag) {
             self.stop_watching();
         }
         if let Some(tag) = tag {
-            {
-                let settings = &mut self.settings.borrow_mut();
-                settings.volumes.remove(&tag);
-                settings.not_from.remove(&tag);
-            }
-            _ = self.settings.borrow().save();
+            self.settings.change(|s| {
+                s.remembered.friend_volumes.remove(&tag);
+                s.remembered.share_requests_blocked.remove(&tag);
+            });
             self.forget_sounds(&tag);
         }
-        self.sharing.borrow_mut().remove(name.as_str());
         self.list_friends();
         self.window.set_page(Page::Home);
     }

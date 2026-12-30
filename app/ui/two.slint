@@ -1,6 +1,5 @@
 import { Theme } from "theme.slint";
-import { Icon, Icons } from "icons.slint";
-import { Say } from "trouble.slint";
+import { Icons } from "icons.slint";
 import { Words, Small, Silent, IconButton, Press, Tip } from "widgets.slint";
 
 // One of two things that can be shared. The name is the one that friends may see.
@@ -66,17 +65,6 @@ component Named inherits HorizontalLayout {
     spacing: 8px;
     VerticalLayout { alignment: center; Badge { number: root.number; loud: root.loud; } }
     Words { width: min(self.preferred-width, root.most); text: root.name; font-weight: 600; overflow: elide; }
-}
-
-// Both of them, below the screen, before they are shared.
-export component Couple inherits HorizontalLayout {
-    in property <length> most;
-    alignment: center;
-    spacing: 8px;
-    Named { name: Both.first.name; number: 1; most: root.most; loud: true; }
-    IconButton { icon: Icons.swap; name: @tr("Show the second source first"); clicked => { Both.turn(); } }
-    Named { name: Both.next.name; number: 2; most: root.most; }
-    IconButton { icon: Icons.cross; name: @tr("Remove the second source from this share"); clicked => { Both.add(-1); } }
 }
 
 // The one that friends see now, and the one that waits.

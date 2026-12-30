@@ -10,18 +10,19 @@ export enum Broke { none, offline, wrong, folder, full, in-use, back, stopped, o
 // What is remembered about a program, and whether that was forgotten just now.
 export struct Remembered { name: string, about: string, gone: bool }
 
-// What is set. Whoever shows something of it finds it here.
+// What is set. Whoever shows something of it finds it here. What it is at first stands only in settings.rs.
 export global Wish {
     in-out property <bool> visible;
     in-out property <bool> private;
     // Which of these, in Mbps. 0 is no limit.
     in-out property <int> upload;
-    in property <[int]> uploads: [0, 3, 5, 10, 20, 40, 80];
+    in property <[int]> uploads;
+    in property <[string]> limits;
     // Sound and quality for whatever has no choice of its own.
-    in-out property <bool> usual-sound: true;
+    in-out property <bool> usual-sound;
     in-out property <int> usual-quality;
     // Programs come back with their last choice.
-    in-out property <bool> remember: true;
+    in-out property <bool> remember;
     in property <[Remembered]> known;
     // All of them were forgotten just now.
     in property <bool> all-gone;
@@ -30,14 +31,13 @@ export global Wish {
     callback forget-all;
     callback undo-forgetting;
     // Pauses while nobody is at this PC.
-    in-out property <bool> away: true;
+    in-out property <bool> away;
     // Friends may choose which of two things to see.
     in-out property <bool> choose;
-    // The soundboard, whether paired friends may play it, and whether we hear that of a friend.
-    in-out property <bool> board: true;
-    in-out property <bool> friends-play: true;
-    in-out property <bool> hear-board: true;
-    in-out property <float> board-volume: 0.6;
+    // Who can use the soundboard: nobody, only we, or paired friends too. And whether we hear that of a friend.
+    in-out property <int> board-access;
+    in-out property <bool> hear-board;
+    in-out property <float> board-volume;
     // What viewers see then: a GIF of one's own or the one from beam, as it plays, and what was wrong with a file.
     in property <bool> own-gif;
     in property <image> gif;
@@ -46,7 +46,7 @@ export global Wish {
     callback use-gif(bool);
     // Which of these.
     in-out property <int> voice;
-    in property <[string]> voices: ["Discord"];
+    in property <[string]> voices;
     // All of them and all languages in one, for the search.
     in property <string> all-voices;
     in property <string> all-languages;
@@ -56,8 +56,8 @@ export global Wish {
     // As Windows, dark or light.
     in-out property <int> theme;
     // The keys for each of these, empty if there are none, and for which new ones are waited for.
-    in property <string> pause: "Ctrl+Alt+P";
-    in property <string> swap: "Ctrl+Alt+S";
+    in property <string> pause;
+    in property <string> swap;
     in property <string> open;
     in property <string> mute;
     in property <Keys> listening;
@@ -75,25 +75,22 @@ export global Wish {
     in-out property <bool> hear;
     // Friends can ask to see this screen, and we can ask them.
     in-out property <bool> asks;
-    // How questions come: as a pop-up in the corner of the screen, with a sound, and also over full-screen games.
-    in-out property <bool> corner: true;
+    // When questions pop up in the corner of the screen: always, not during full-screen games, or never. And with a sound.
+    in-out property <int> popups;
     in-out property <bool> corner-sound;
-    in-out property <bool> corner-games: true;
     // Windows lets nothing pop up on this PC.
     in property <bool> silent;
-    in-out property <bool> tray: true;
+    in-out property <bool> tray;
     in-out property <bool> start;
     // What encodes and decodes: FFmpeg or GStreamer.
     in-out property <int> engine;
     // As Windows, and then one of these.
     in-out property <int> language;
-    in property <[string]> languages: ["English"];
-    // The old home page, with one window at a time.
-    in-out property <bool> slides;
+    in property <[string]> languages;
     // A small bar stays on top when the window is closed during a share.
     in-out property <bool> bar;
     // The router may be asked to open a port.
-    in-out property <bool> ports: true;
+    in-out property <bool> ports;
     // The address of a relay, as it is typed and as it is used.
     in-out property <string> relay;
     in property <string> relay-used;
@@ -110,6 +107,10 @@ export global Wish {
     in property <bool> outside;
     callback look-outside;
     callback chosen;
+    // Everything as at first. It was done just now, and can be undone.
+    in property <bool> was-reset;
+    callback reset;
+    callback undo-reset;
     // Waits for new keys, or not any more.
     callback listen(Keys);
     callback without(Keys);

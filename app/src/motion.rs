@@ -115,8 +115,7 @@ where
     }
     let seen = Rc::new(RefCell::new(Seen::default()));
     let (noting, weak) = (seen.clone(), window.as_weak());
-    let mut room_moves = false;
-    crate::stage::note(Box::new(move |state, moves| {
+    let noted = window.window().set_rendering_notifier(move |state, _| {
         let mut seen = noting.borrow_mut();
         match state {
             RenderingState::BeforeRendering => {
@@ -126,17 +125,16 @@ where
                 }
                 seen.started = Some(now);
                 seen.drawn += 1;
-                room_moves = moves;
             }
             RenderingState::AfterRendering => {
                 let started = seen.started;
                 seen.work.extend(started.map(|s| s.elapsed().as_secs_f64() * 1000.0));
-                seen.before =
-                    started.filter(|_| room_moves || weak.upgrade().is_some_and(|w| w.window().has_active_animations()));
+                seen.before = started.filter(|_| weak.upgrade().is_some_and(|w| w.window().has_active_animations()));
             }
             _ => {}
         }
-    }));
+    });
+    noted.map_err(|e| anyhow::anyhow!("nothing says when a picture is drawn: {e}"))?;
     window.show()?;
     Motion::Always.tell(window);
     window.global::<Theme>().set_still(false);

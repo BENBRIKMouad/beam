@@ -104,69 +104,26 @@ impl Tools {
     }
 }
 
-/// Looks at one window or monitor after the other, and all the time at one of them.
+/// Looks at one window or monitor after the other.
 pub struct Previews {
     gpu: Gpu,
     peeker: Peeker,
-    close: Option<Close>,
-}
-
-/// What somebody looks at closely.
-struct Close {
-    target: Target,
-    capture: Capture,
-    peeker: Peeker,
-    last: Vec<u8>,
 }
 
 impl Previews {
     pub fn new(Tools { gpu, peeker }: Tools) -> Self {
-        Self { gpu, peeker, close: None }
+        Self { gpu, peeker }
     }
 
     /// Takes a few hundredths of a second. Afterwards, nothing goes on capturing.
     pub fn of(&mut self, target: &Target) -> Result<Small> {
         let small = self.look(target);
-        if self.close.is_some() {
-            return small;
-        }
         // Otherwise the graphics card keeps what each capture used for as long as we go on looking.
         unsafe {
             self.gpu.ctx.ClearState();
             self.gpu.ctx.Flush();
         }
         small
-    }
-
-    /// A copy that fits into `room`, if `target` looks different from the last time. Its capture goes on until
-    /// something else is looked at, or nothing.
-    pub fn close_up(&mut self, target: Option<&Target>, room: (u32, u32)) -> Result<Option<Small>> {
-        let Some(target) = target else {
-            self.close = None;
-            return Ok(None);
-        };
-        if self.close.as_ref().is_none_or(|c| c.target.id() != target.id()) {
-            self.close = None;
-            let (capture, peeker) = (Capture::once(&self.gpu, target)?, Peeker::new(&self.gpu)?);
-            self.close = Some(Close { target: target.clone(), capture, peeker, last: Vec::new() });
-        }
-        let close = self.close.as_mut().context("just made")?;
-        let looked = (|| {
-            let Some(picture) = close.capture.next(&self.gpu, 0)? else { return Ok(None) };
-            close.peeker.take(&self.gpu, &picture, room)?;
-            close.peeker.fetch(&self.gpu, true)
-        })();
-        match looked {
-            Ok(Some(small)) if small.rgba != close.last => {
-                close.last.clone_from(&small.rgba);
-                Ok(Some(small))
-            }
-            Ok(_) => Ok(None),
-            Err(e) => {
-                self.close = None;
-                Err(e)
-            }
-        }
     }
 
     fn look(&mut self, target: &Target) -> Result<Small> {

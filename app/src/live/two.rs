@@ -38,7 +38,7 @@ impl App {
             _ => [None; 2],
         };
         self.picks.borrow_mut().take(taken);
-        both.set_choose(share.as_ref().map_or(self.settings.borrow().choose, |s| s.choose));
+        both.set_choose(share.as_ref().map_or(self.settings.borrow().sharing.viewers_choose_source, |s| s.choose));
     }
 
     /// Both choices, with their pictures.

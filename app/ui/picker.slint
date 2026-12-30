@@ -1,6 +1,5 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { Wish } from "wish.slint";
 import { Both, Badge } from "two.slint";
 import { Room, Panel, Sheet } from "room.slint";
 import { Asking, Streaming, Next, Before } from "choices.slint";
@@ -126,9 +125,6 @@ export component Picker inherits Rectangle {
     in-out property <int> chosen: 0;
     // Something else during a share, for the same people and with the same code.
     in property <bool> instead;
-    // It is the first page. There is nothing to go back to, and what is put into it is its first row.
-    in property <bool> home;
-    property <bool> front: home && !Both.adding;
     in-out property <string> search;
     callback searched(string);
     // Whether a key makes a letter or a digit.
@@ -138,7 +134,7 @@ export component Picker inherits Rectangle {
     callback share-near;
     callback go;
 
-    // How it is shared, and with whom. The room has the same.
+    // How it is shared, and with whom.
     in-out property <bool> friends-only;
     in property <string> only;
     in-out property <bool> only-them;
@@ -160,14 +156,15 @@ export component Picker inherits Rectangle {
     in property <bool> remembers;
     in property <Before> past;
     callback as-usual;
-    callback step-tune(int, int);
+    callback step-tune(int);
     in property <int> own;
     in property <string> own-size;
     callback aim(int, int);
 
     // The list that is shown: windows or monitors.
     in-out property <int> tab;
-    // A click only chooses, and the bar below has everything else.
+    // It is the first page, where the next share begins. There is nothing to go back to, and what is put into it is its
+    // first row. A click only chooses, and the bar below has everything else.
     property <bool> begins: !Both.adding && !instead;
     property <bool> any: Both.first.name != "" || valid;
     property <bool> valid: chosen >= 0 && chosen < windows.length + monitors.length;
@@ -178,10 +175,10 @@ export component Picker inherits Rectangle {
     property <bool> narrow: root.width < 1000px;
     property <length> edge: narrow ? 16px : 24px;
     // People are at its left, on the first page.
-    property <length> side: front ? Theme.side(root.width) : 0px;
+    property <length> side: begins ? Theme.side(root.width) : 0px;
     property <length> room: root.width - root.side - 2 * root.edge;
     // Where the two lists begin, below their tabs.
-    property <length> tops: front ? 0px : 52px;
+    property <length> tops: begins ? 0px : 52px;
     // The bar takes two rows as soon as one would leave too little for the name of what is chosen.
     property <length> need: 1000px;
     property <bool> stacked: root.width < need;
@@ -258,7 +255,7 @@ export component Picker inherits Rectangle {
         }
         key-pressed(event) => {
             // A code can be pasted without looking for the field first.
-            if root.front && event.modifiers.control && !event.modifiers.alt && (event.text == "v" || event.text == "V") {
+            if root.begins && event.modifiers.control && !event.modifiers.alt && (event.text == "v" || event.text == "V") {
                 Room.paste = true;
                 return accept;
             }
@@ -288,7 +285,7 @@ export component Picker inherits Rectangle {
             y: 0;
             width: Theme.side(root.width);
             height: root.height - root.foot;
-            visible: root.front;
+            visible: root.begins;
             focus-on-tab-navigation: false;
             focus-on-click: false;
             // Escape only gives the keyboard back to the page, and leaves the search as it is.
@@ -299,13 +296,13 @@ export component Picker inherits Rectangle {
             }
             @children
         }
-        if !root.front: IconButton { x: root.edge - 6px; y: 12px; icon: Icons.back; name: @tr("Go back"); clicked => { root.leave(); } }
-        if !root.front: Title {
+        if !root.begins: IconButton { x: root.edge - 6px; y: 12px; icon: Icons.back; name: @tr("Go back"); clicked => { root.leave(); } }
+        if !root.begins: Title {
             x: root.edge + 36px;
             y: 8px;
             width: root.width - self.x - root.edge;
             height: 40px;
-            text: Both.adding || (root.instead && Both.more) ? @tr("And what else?") : root.instead ? @tr("Share what instead?") : @tr("Share what?");
+            text: Both.adding || (root.instead && Both.more) ? @tr("And what else?") : @tr("Share what instead?");
             overflow: elide;
         }
         find := Field {
@@ -550,10 +547,9 @@ export component Picker inherits Rectangle {
                     width: self.preferred-width;
                     height: 40px;
                     spacing: 8px;
-                    if !root.front: Button { large: true; kind: Kind.bare; text: @tr("Cancel"); clicked => { root.leave(); } }
-                    if root.front && !root.two: VerticalLayout { alignment: center; IconButton { icon: Icons.plus; name: @tr("Add a second window or monitor"); enabled: root.any; clicked => { Both.begin(true); } } }
-                    if root.front && root.two: VerticalLayout { alignment: center; IconButton { icon: Icons.swap; name: @tr("Show the second source first"); clicked => { Both.turn(); } } }
-                    if root.front && root.two: VerticalLayout { alignment: center; IconButton { icon: Icons.cross; name: @tr("Remove the second source from this share"); clicked => { Both.add(-1); } } }
+                    if !root.two: VerticalLayout { alignment: center; IconButton { icon: Icons.plus; name: @tr("Add a second window or monitor"); enabled: root.any; clicked => { Both.begin(true); } } }
+                    if root.two: VerticalLayout { alignment: center; IconButton { icon: Icons.swap; name: @tr("Show the second source first"); clicked => { Both.turn(); } } }
+                    if root.two: VerticalLayout { alignment: center; IconButton { icon: Icons.cross; name: @tr("Remove the second source from this share"); clicked => { Both.add(-1); } } }
                     Button { large: true; kind: Kind.live; text: @tr("Start sharing"); about: root.two ? Both.first.name + ", " + Both.next.name : root.it.name; enabled: root.any; clicked => { root.share(); } }
                 }
                 property <length> who-middle: sets.x + who.x + who.width / 2;
@@ -628,7 +624,7 @@ export component Picker inherits Rectangle {
                 rate: root.rate;
                 remembers: root.remembers;
                 past: root.past;
-                step(which, by) => { root.step-tune(which, by); }
+                step(by) => { root.step-tune(by); }
                 as-usual => { root.as-usual(); }
                 aim(fps, longest) => { root.aim(fps, longest); }
                 reached(y, height) => { sheet.show(y, height); }

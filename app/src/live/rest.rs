@@ -11,9 +11,9 @@ fn kept() -> Option<std::path::PathBuf> {
 impl App {
     /// Without the file, it is the one from beam again.
     pub(super) fn load_gif(&self) {
-        let wanted = self.settings.borrow().gif;
+        let wanted = self.settings.borrow().sharing.use_own_pause_gif;
         let gif = kept().filter(|_| wanted).and_then(|file| gifs::load(&file).ok());
-        self.settings.borrow_mut().gif = gif.is_some();
+        self.settings.adjust(|s| s.sharing.use_own_pause_gif = gif.is_some());
         self.window.global::<Wish>().set_own_gif(gif.is_some());
         self.gif.replace(gif);
     }
@@ -31,7 +31,8 @@ impl App {
         let (wish, say) = (self.window.global::<Wish>(), self.window.global::<Say>());
         let note = match result {
             Ok(()) => {
-                self.settings.borrow_mut().gif = true;
+                self.keep_reset();
+                self.settings.adjust(|s| s.sharing.use_own_pause_gif = true);
                 self.other_gif();
                 "".into()
             }
@@ -50,15 +51,16 @@ impl App {
         if own && !kept().is_some_and(|file| gifs::load(&file).is_ok()) {
             return self.choose_gif();
         }
-        self.settings.borrow_mut().gif = own;
+        self.keep_reset();
+        self.settings.adjust(|s| s.sharing.use_own_pause_gif = own);
         self.window.global::<Wish>().set_gif_note("".into());
         self.other_gif();
     }
 
     /// Viewers get it at once, and see it from the next pause on.
-    fn other_gif(&self) {
+    pub(super) fn other_gif(&self) {
         self.load_gif();
-        _ = self.settings.borrow().save();
+        self.settings.save();
         self.control(|c| c.show_in_pause(self.gif.borrow().clone()));
         self.playing.take();
         self.play(false);

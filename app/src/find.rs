@@ -142,6 +142,8 @@ mod tests {
             ("update", "Check for updates"),
             ("codec", "Video engine"),
             ("gstreamer", "Video engine"),
+            ("reset", "Reset settings"),
+            ("connection", "Custom relay URL"),
             // What something was called before.
             ("corner", "In-app pop-ups"),
             ("remember", "Default audio and stream quality"),

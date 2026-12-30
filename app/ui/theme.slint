@@ -33,11 +33,6 @@ export global Theme {
     out property <color> edge: by-night ? #ffffff1f : #0000001f;
     out property <color> shade: by-night ? #00000080 : #1b1c1e38;
 
-    // The room of the slideshow: its wall, its floor, and the line around its screen.
-    out property <color> wall: (by-night ? #111214 : #eceef1).mix(by-night ? #0b0a07 : #f7f0e0, cool);
-    out property <color> floor: (by-night ? #1b1c1e : #fbfbfc).mix(by-night ? #15120b : #fffaf0, cool);
-    out property <color> rim: by-night ? #ffffff : #17171a;
-
     out property <color> text: by-night ? #f1f1f3 : #1b1c1e;
     out property <color> quiet: (by-night ? #a8abb2 : #595b62).mix(by-night ? #d0bf9b : #6b5417, cool);
     // Around whatever has the keyboard, and nowhere else.

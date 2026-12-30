@@ -615,7 +615,6 @@ dependencies = [
  "beam",
  "beam-ui",
  "clap",
- "glow",
  "i-slint-backend-testing",
  "i-slint-core",
  "png",

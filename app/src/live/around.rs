@@ -7,6 +7,9 @@ use slint::winit_030::WinitWindowAccessor;
 
 /// Between two things that pop up about the same friend, whose connection may come and go.
 const PATIENCE: Duration = Duration::from_secs(5 * 60);
+/// A share whose connection broke is back within this time, or it is a new one. That is what the engine needs if its first
+/// try fails.
+const BREAK: Duration = Duration::from_secs(90);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Chooses what the app speaks. None is as Windows, and what beam does not know is English.
@@ -19,7 +22,7 @@ impl App {
     pub(super) fn begin_around(&self) {
         self.tray.replace(Tray::new(self.shown(), |pick| later(move |app| app.picked(pick))));
         // It may lie somewhere else by now.
-        if self.settings.borrow().start {
+        if self.settings.borrow().general.start_with_windows {
             native::start_with_windows(true);
         }
         self.hang_line();
@@ -59,7 +62,7 @@ impl App {
             self.window.window().set_minimized(false);
             native::to_front(handle);
         }
-        // The room looks around again.
+        // The first page looks around again.
         if self.window.get_page() == Page::Home && self.chooses.get() == Choosing::Nothing {
             self.went(Page::Home);
         }
@@ -74,22 +77,22 @@ impl App {
             self.stop_watching();
         }
         self.window.set_page(if self.share.borrow().is_some() { Page::Sharing } else { Page::Home });
-        // Nor does the room look at anything.
+        // Nor does the first page look at anything.
         self.went(self.window.get_page());
         native::handle(self.window.window()).inspect(|h| native::set_visible(*h, false));
     }
 
     /// Somebody closed the window. A share goes on, with the small bar if that is wanted.
     pub(super) fn close(&self) {
-        if !self.settings.borrow().tray || self.tray.borrow().is_none() {
+        if !self.settings.borrow().general.keep_running_on_close || self.tray.borrow().is_none() {
             return self.quit();
         }
-        if self.share.borrow().is_some() && self.settings.borrow().bar {
+        if self.share.borrow().is_some() && self.settings.borrow().sharing.floating_bar {
             return self.shrink();
         }
         self.hide_window();
-        if !std::mem::replace(&mut self.settings.borrow_mut().explained, true) {
-            _ = self.settings.borrow().save();
+        if !self.settings.borrow().state.tray_hint_shown {
+            self.settings.change(|s| s.state.tray_hint_shown = true);
             let say = self.window.global::<Say>();
             if native::notifies() {
                 self.pop_up(say.invoke_still_here(), say.invoke_still_here_more(), None);
@@ -107,6 +110,8 @@ impl App {
         self.line.take();
         self.corner.take();
         self.shortcuts.take();
+        // Volumes may have changed since the last time.
+        self.settings.save();
         _ = self.window.hide();
         _ = slint::quit_event_loop();
     }
@@ -114,7 +119,7 @@ impl App {
     /// The bar takes the place of a window that was minimized too, so that one of the two is always there.
     pub(super) fn keep_bar(&self) {
         let minimized = || native::handle(self.window.window()).is_some_and(native::is_minimized);
-        if self.settings.borrow().bar && !self.away.get() && minimized() {
+        if self.settings.borrow().sharing.floating_bar && !self.away.get() && minimized() {
             self.shrink();
         }
     }
@@ -195,7 +200,7 @@ impl App {
         drop(share);
         if let Some(bar) = self.bar.take() {
             _ = bar.hide();
-            if !self.settings.borrow().tray || self.tray.borrow().is_none() {
+            if !self.settings.borrow().general.keep_running_on_close || self.tray.borrow().is_none() {
                 self.show_window();
             }
         }
@@ -249,7 +254,7 @@ impl App {
             }
             Pick::Quit => self.quit(),
             Pick::Note => {
-                // The room asks everybody anew, so this is found out before.
+                // The first page asks everybody anew, so this is found out before.
                 let friend = self.note.take().filter(|n| self.is_sharing(n));
                 self.show_window();
                 if let Some(name) = friend {
@@ -271,7 +276,12 @@ impl App {
     pub(super) fn hang_line(&self) {
         let wanted = {
             let settings = &self.settings.borrow();
-            (settings.private, settings.ports, settings.relay.clone(), settings.hear && !settings.private)
+            (
+                settings.privacy.private_network,
+                settings.privacy.open_router_port,
+                settings.advanced.relay_url.clone(),
+                settings.friends.receive_share_alerts && !settings.privacy.private_network,
+            )
         };
         if self.line.borrow().as_ref().is_some_and(|(is, _)| *is == wanted) {
             return;
@@ -279,6 +289,8 @@ impl App {
         // It says goodbye, which may take a moment.
         self.line.take().map(|old| std::thread::spawn(move || drop(old)));
         self.lose_test();
+        let id = self.next();
+        self.hung.set(id);
         let (private, hear) = (wanted.0, wanted.3);
         let net = if private {
             let networks: Vec<_> = beam::private::networks().into_iter().filter(|n| n.tailscale).collect();
@@ -288,7 +300,7 @@ impl App {
         };
         // Tests stay on this PC.
         if let Some(net) = net.filter(|_| !cfg!(test)) {
-            let tell = |name, word| later(move |app| app.heard(name, word));
+            let tell = move |name, word| later(move |app| app.heard(id, name, word));
             let line = Book::open().and_then(|book| Phone::open(net, book, hear, tell));
             self.line.replace(line.ok().map(|line| (wanted, line)));
         }
@@ -305,11 +317,18 @@ impl App {
         self.noted.borrow().get(name).is_some_and(|t| t.elapsed() < PATIENCE)
     }
 
+    /// They do not share any more, or only the connection broke, for example because its address changes every day. If they
+    /// are back in a moment, that is no news.
+    pub(super) fn breaks_off(&self, name: &str) {
+        let Some(then) = Instant::now().checked_sub(PATIENCE - BREAK) else { return };
+        self.noted.borrow_mut().entry(name.into()).and_modify(|t| *t = then.max(*t)).or_insert(then);
+    }
+
     pub(super) fn friend_shares(&self, name: String, shares: bool) {
         if shares {
             self.sharing.borrow_mut().insert(name.clone());
-        } else {
-            self.sharing.borrow_mut().remove(&name);
+        } else if self.sharing.borrow_mut().remove(&name) {
+            self.breaks_off(&name);
         }
         self.show_cards();
         let watched = self.watch.borrow().as_ref().is_some_and(|w| w.friend.as_ref() == Some(&name));
@@ -332,7 +351,7 @@ impl App {
         let wish = self.window.global::<Wish>();
         let (open, mute) = {
             let settings = &self.settings.borrow();
-            (settings.open_key, settings.mute_key)
+            (settings.shortcuts.open_beam, settings.shortcuts.mute_watched)
         };
         let (sounds, keys): (Vec<u32>, Vec<_>) = self.sound_keys().into_iter().unzip();
         if wish.get_listening() != Keys::None || (open.or(mute).is_none() && keys.is_empty()) {
@@ -384,10 +403,10 @@ impl App {
         let all = {
             let settings = &self.settings.borrow();
             [
-                (Keys::Pause, Some(settings.pause)),
-                (Keys::Swap, Some(settings.swap)),
-                (Keys::Open, settings.open_key),
-                (Keys::Mute, settings.mute_key),
+                (Keys::Pause, Some(settings.shortcuts.pause)),
+                (Keys::Swap, Some(settings.shortcuts.swap)),
+                (Keys::Open, settings.shortcuts.open_beam),
+                (Keys::Mute, settings.shortcuts.mute_watched),
             ]
         };
         let note = |text| {
@@ -423,17 +442,14 @@ impl App {
         if which == Keys::Sound {
             return self.set_sound_key(self.window.global::<Wish>().get_listening_to(), key);
         }
-        {
-            let settings = &mut self.settings.borrow_mut();
-            match which {
-                Keys::Pause => settings.pause = key.unwrap_or(settings.pause),
-                Keys::Swap => settings.swap = key.unwrap_or(settings.swap),
-                Keys::Open => settings.open_key = key,
-                Keys::Mute => settings.mute_key = key,
-                Keys::Sound | Keys::None => {}
-            }
-        }
-        _ = self.settings.borrow().save();
+        self.keep_reset();
+        self.settings.change(|Settings { shortcuts, .. }| match which {
+            Keys::Pause => shortcuts.pause = key.unwrap_or(shortcuts.pause),
+            Keys::Swap => shortcuts.swap = key.unwrap_or(shortcuts.swap),
+            Keys::Open => shortcuts.open_beam = key,
+            Keys::Mute => shortcuts.mute_watched = key,
+            Keys::Sound | Keys::None => {}
+        });
         self.window.global::<Wish>().set_keys_note("".into());
         show_settings(&self.window, &self.settings.borrow());
         self.steer();
@@ -446,6 +462,12 @@ mod tests {
     use super::super::tests::{app, catch_up};
     use super::*;
     use beam::line::Word;
+
+    impl App {
+        pub(in crate::live) fn picked_for_test(&self, pick: Pick) {
+            self.picked(pick);
+        }
+    }
 
     #[test]
     fn a_click_on_the_answer_of_a_friend_watches_them() {

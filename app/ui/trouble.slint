@@ -234,6 +234,7 @@ export global Say {
     pure public function keys-answer(keys: string) -> string { @tr("beam uses {} to answer who may watch. Try others.", keys) }
     pure public function keys-few() -> string { @tr("Hold two of Ctrl, Alt and Shift, and then press a letter, a digit or an F key.") }
     pure public function keys-blocked(keys: string) -> string { @tr("Another program uses {} already, so this does not work right now.", keys) }
+    pure public function limit(mbps: int) -> string { mbps == 0 ? @tr("No limit") : @tr("{} Mbps", mbps) }
     pure public function as-windows() -> string { @tr("As Windows") }
     pure public function keys-own(keys: string) -> string { @tr("beam uses {} for something else already. Try others.", keys) }
     pure public function for-pairing() -> string { @tr("This pairs you, so that you need no codes afterwards.") }

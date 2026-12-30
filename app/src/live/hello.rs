@@ -173,12 +173,11 @@ impl App {
     }
 
     pub(super) fn whom(&self) -> Whom {
-        self.settings.borrow().hello.clone()
+        self.settings.borrow().friends.private_share_audience.clone()
     }
 
     fn say_hello_to(&self, whom: Whom) {
-        self.settings.borrow_mut().hello = whom;
-        _ = self.settings.borrow().save();
+        self.settings.change(|s| s.friends.private_share_audience = whom);
         self.show_people();
     }
 
