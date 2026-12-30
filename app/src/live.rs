@@ -763,7 +763,7 @@ impl App {
         if self.looker.borrow().is_none() {
             return;
         }
-        let (size, thing, second) = {
+        let (size, room, thing, second) = {
             let mut picks = self.picks.borrow_mut();
             // What is on the page belongs to what was chosen until now.
             if let Some(draft) = self.drafts.borrow_mut().now() {
@@ -774,7 +774,7 @@ impl App {
             if let Ok(place) = usize::try_from(w.get_chosen()) {
                 picks.choose(place);
             }
-            (picks.chosen().map_or(SIZE, |f| f.size), picks.thing(), picks.second().map(|f| f.size))
+            (picks.chosen().map_or(SIZE, |f| f.size), picks.most().unwrap_or(SIZE), picks.thing(), picks.second().map(|f| f.size))
         };
         let settings = self.settings.borrow();
         let last = settings.last(&thing);
@@ -791,11 +791,12 @@ impl App {
             }
         };
         let (limits, format) = manner.plan(size);
-        let own = size.0.max(size.1);
+        // What friends get at most, and which limits there are to choose from.
+        let (most_size, own) = (limits.suit(room, format.fps), room.0.max(room.1));
         w.set_own(own as i32);
         w.set_own_size(format!("{} x {}", size.0, size.1).into());
         w.set_tune_longest(limits.longest.filter(|longest| *longest < own).unwrap_or(0) as i32);
-        w.set_tune_size(format!("{} x {}", format.width, format.height).into());
+        w.set_tune_size(format!("{} x {}", most_size.width, most_size.height).into());
         w.set_tune_fps(format.fps as i32);
         // Of two things, only one goes to each viewer.
         let most = second.map_or(0, |size| manner.plan(size).1.bitrate).max(format.bitrate);

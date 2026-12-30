@@ -182,6 +182,13 @@ impl Picks {
         self.all.iter().filter(|f| !f.target.is_window() || self.fits(f))
     }
 
+    /// How large what is chosen can get. A window can fill the largest monitor later, however small it is now.
+    pub fn most(&self) -> Option<(u32, u32)> {
+        let chosen = self.chosen()?;
+        let monitors = self.all.iter().filter(|f| chosen.target.is_window() && !f.target.is_window());
+        monitors.map(|f| f.size).chain([chosen.size]).max_by_key(|size| (size.0.max(size.1), size.0.min(size.1)))
+    }
+
     /// How many windows there are, whatever is searched for.
     pub fn windows(&self) -> usize {
         self.all.iter().filter(|f| f.target.is_window()).count()
@@ -309,6 +316,25 @@ mod tests {
         // It is unplugged.
         picks.update(Vec::new());
         assert!(picks.chosen().is_none() && picks.place().is_none());
+    }
+
+    #[test]
+    fn a_window_can_get_as_large_as_the_largest_monitor() {
+        let window = |size| Found { target: Target::window("Notes".into(), 1), size, program: Default::default() };
+        let monitor = |size| Found { size, ..found(&["Monitor"]).remove(0) };
+        let most = |all: Vec<Found>, place| {
+            let mut picks = Picks::default();
+            picks.update(all);
+            picks.choose(place);
+            picks.most()
+        };
+        let all = |size| vec![window(size), monitor((1920, 1080)), monitor((3440, 1440)), monitor((1080, 1920))];
+        assert_eq!(most(all((400, 300)), 0), Some((3440, 1440)));
+        // It reaches over more than one of them.
+        assert_eq!(most(all((5000, 1000)), 0), Some((5000, 1000)));
+        // A monitor stays as large as it is.
+        assert_eq!(most(all((400, 300)), 1), Some((1920, 1080)));
+        assert_eq!(most(vec![window((400, 300))], 0), Some((400, 300)));
     }
 
     #[test]
