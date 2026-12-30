@@ -821,6 +821,7 @@ async fn watch_book(
     today: impl Fn() -> u64,
 ) {
     let mut met = HashSet::new();
+    let mut changes = book.changes();
     let mut first = true;
     while !entries.is_empty() {
         // The first look is at once, because somebody may have been forgotten since the list was read for this share.
@@ -833,17 +834,19 @@ async fn watch_book(
                 _ = remember(book.clone(), way.friend.clone(), ip);
             }
         }
-        let Ok(now) = book.friends() else { continue };
-        for way in entries.extract_if(.., |w| !now.iter().any(|n| n.secret == w.friend.secret)) {
-            room.tell(Event::Removed { name: way.friend.name });
-            room.remove(way.guest.0);
-            for door in way.doors {
-                door.endpoint.close().await;
+        let Ok(changed) = changes() else { continue };
+        if let Some(now) = changed {
+            for way in entries.extract_if(.., |w| !now.iter().any(|n| n.secret == w.friend.secret)) {
+                room.tell(Event::Removed { name: way.friend.name });
+                room.remove(way.guest.0);
+                for door in way.doors {
+                    door.endpoint.close().await;
+                }
             }
-        }
-        for way in &entries {
-            if let Some(now) = now.iter().find(|n| n.secret == way.friend.secret) {
-                way.guest.1.store(now.ask, Relaxed);
+            for way in &entries {
+                if let Some(now) = now.iter().find(|n| n.secret == way.friend.secret) {
+                    way.guest.1.store(now.ask, Relaxed);
+                }
             }
         }
         let (day, mut moved) = (today(), false);
@@ -862,14 +865,11 @@ async fn watch_book(
 
 /// The same for a share with a code, where friends are recognised.
 async fn watch_faces(book: Book, room: Arc<Room>) {
-    let mut before = Vec::new();
+    let mut changes = book.changes();
     loop {
         _ = tokio::time::timeout(LOOK, room.look.notified()).await;
-        if let Ok(now) = book.friends()
-            && now != before
-        {
+        if let Ok(Some(now)) = changes() {
             room.recognise(&now);
-            before = now;
         }
     }
 }

@@ -95,8 +95,27 @@ impl Book {
     }
 
     pub fn friends(&self) -> Result<Vec<Friend>> {
-        let Some(data) = self.read("friends")? else { return Ok(Vec::new()) };
-        let text = String::from_utf8(data).ok();
+        self.friends_from(self.encrypted("friends")?.as_deref())
+    }
+
+    /// Reads the file on every call. Returns the first list (empty if missing), then only changes.
+    /// Remember only the encrypted bytes and only after the whole list was read successfully.
+    pub(crate) fn changes(&self) -> impl FnMut() -> Result<Option<Vec<Friend>>> {
+        let mut previous = None;
+        move || {
+            let data = self.encrypted("friends")?;
+            if previous.as_ref() == Some(&data) {
+                return Ok(None);
+            }
+            let friends = self.friends_from(data.as_deref())?;
+            previous = Some(data);
+            Ok(Some(friends))
+        }
+    }
+
+    fn friends_from(&self, data: Option<&[u8]>) -> Result<Vec<Friend>> {
+        let Some(data) = data else { return Ok(Vec::new()) };
+        let text = String::from_utf8(self.decrypt("friends", data)?).ok();
         let read = |line: &str| {
             let mut parts = line.splitn(4, ' ');
             let first = parts.next()? == "1";
@@ -227,14 +246,21 @@ impl Book {
     }
 
     fn read(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        self.encrypted(name)?.map(|data| self.decrypt(name, &data)).transpose()
+    }
+
+    fn encrypted(&self, name: &str) -> Result<Option<Vec<u8>>> {
         let path = self.folder.join(name);
-        let data = match fs::read(&path) {
-            Ok(data) => data,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
-        };
-        let open = crypt(&data, false);
-        Ok(Some(open.with_context(|| format!("{} was made by another user or PC, or is damaged", path.display()))?))
+        match fs::read(&path) {
+            Ok(data) => Ok(Some(data)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
+        }
+    }
+
+    fn decrypt(&self, name: &str, data: &[u8]) -> Result<Vec<u8>> {
+        crypt(data, false)
+            .with_context(|| format!("{} was made by another user or PC, or is damaged", self.folder.join(name).display()))
     }
 
     /// The old file stays until the new one is complete.
@@ -307,6 +333,61 @@ pub mod tests {
 
     pub fn friend(name: &str) -> Friend {
         Friend { name: name.into(), secret: rand::random(), first: true, ask: false }
+    }
+
+    #[test]
+    fn each_watcher_sees_the_first_list_and_every_change_even_at_the_same_size() {
+        let scratch = Scratch::new();
+        let book = scratch.book();
+        let path = scratch.0.join("friends");
+        let mut poll = book.changes();
+        assert_eq!(poll().unwrap(), Some(vec![]));
+        assert_eq!(poll().unwrap(), None);
+
+        let anna = friend("Anna");
+        book.add(anna.clone()).unwrap();
+        let first = fs::read(&path).unwrap();
+        assert_eq!(poll().unwrap(), Some(vec![anna.clone()]));
+        assert_eq!(poll().unwrap(), None);
+        let mut other = book.changes();
+        assert_eq!(other().unwrap(), Some(vec![anna.clone()]));
+
+        book.rename("Anna", "Emma").unwrap();
+        assert_eq!(fs::read(&path).unwrap().len(), first.len());
+        assert_eq!(poll().unwrap(), Some(vec![Friend { name: "Emma".into(), ..anna.clone() }]));
+        book.ask_about("Emma", true).unwrap();
+        assert!(poll().unwrap().unwrap()[0].ask);
+        book.forget("Emma").unwrap();
+        assert_eq!(poll().unwrap(), Some(vec![]));
+        assert_eq!(poll().unwrap(), None);
+
+        fs::remove_file(&path).unwrap();
+        assert_eq!(other().unwrap(), Some(vec![]));
+        fs::write(&path, first).unwrap();
+        assert_eq!(other().unwrap(), Some(vec![anna]));
+    }
+
+    #[test]
+    fn a_watcher_retries_damaged_files_and_keeps_the_last_good_list() {
+        let scratch = Scratch::new();
+        let book = scratch.book();
+        let path = scratch.0.join("friends");
+        book.add(friend("Anna")).unwrap();
+        let good = fs::read(&path).unwrap();
+        let mut poll = book.changes();
+        assert!(poll().unwrap().is_some());
+        let mut damaged = good.clone();
+        *damaged.last_mut().unwrap() ^= 1;
+        let malformed = crypt(b"beam friends 1\nbroken\n", true).unwrap();
+        for data in [vec![], damaged, malformed] {
+            fs::write(&path, data).unwrap();
+            assert!(poll().is_err());
+            assert!(poll().is_err());
+            fs::write(&path, &good).unwrap();
+            assert_eq!(poll().unwrap(), None);
+        }
+        book.forget("Anna").unwrap();
+        assert_eq!(poll().unwrap(), Some(vec![]));
     }
 
     #[test]
