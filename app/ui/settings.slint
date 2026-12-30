@@ -848,14 +848,14 @@ export component Settings inherits Rectangle {
     callback update;
     // Whether a key makes a letter or a digit.
     pure callback types(string) -> bool;
-    property <Hits> found: Index.find(Index.all, Wish.search);
+    property <Hits> found: Index.found;
     // Where the keyboard goes from the search.
     property <int> wanted: -1;
     property <string> unheard: Wish.private ? @tr("Not while Private mode is on, because it takes public servers to find each other.") : "";
     property <[string]> limits: [@tr("No limit"), @tr("3 Mbps"), @tr("5 Mbps"), @tr("10 Mbps"), @tr("20 Mbps"), @tr("40 Mbps"), @tr("80 Mbps")];
 
     function show(y: length, height: length) { list.content-y = Theme.seen(list.content-y, list.height, y, height); }
-    pure function has(entry: Entry) -> bool { found.on ? found.shown[entry.n] : Wish.tab == entry.tab }
+    pure function has(entry: Entry) -> bool { Index.has(entry) }
     function open(tab: int) {
         Wish.search = "";
         Wish.tab = tab;

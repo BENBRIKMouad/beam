@@ -75,11 +75,8 @@ impl App {
     /// Plays while somebody can see it.
     pub(super) fn play(&self, page_changed: bool) {
         let w = &self.window;
-        let paused = w.global::<Theme>().get_paused();
-        let seen = !w.window().is_minimized() && !self.away.get();
-        let wanted = seen && (w.get_page() == Page::Settings || paused && w.get_page() == Page::Sharing);
-        if !wanted {
-            if self.playing.take().is_some() && !paused {
+        if self.away.get() || !w.get_shows_gif() {
+            if self.playing.take().is_some() && !w.global::<Theme>().get_paused() {
                 // Until there is a picture of the share again.
                 w.set_preview(Image::default());
             }
@@ -94,14 +91,24 @@ impl App {
         if starting || page_changed {
             self.show_gif();
         }
-        if !self.player.running() {
-            self.player.start(TimerMode::Repeated, Duration::from_millis(40), || later(App::go_on_playing));
+        self.time_gif();
+    }
+
+    fn time_gif(&self) {
+        if self.playing.borrow().as_ref().and_then(Gif::due).is_none() {
+            self.player.stop();
+        } else if !self.player.running() {
+            self.player.start(TimerMode::Repeated, Duration::from_millis(40), || later(|app| app.go_on_playing(Instant::now())));
         }
     }
 
-    fn go_on_playing(&self) {
-        if self.playing.borrow_mut().as_mut().is_some_and(|gif| gif.step(Instant::now())) {
+    fn go_on_playing(&self, now: Instant) {
+        let changed = self.playing.borrow_mut().as_mut().is_some_and(|gif| gif.step(now));
+        if changed {
             self.show_gif();
+        } else {
+            // Only after the first frame's delay do we know if a GIF has a second one.
+            self.time_gif();
         }
     }
 
@@ -125,13 +132,65 @@ fn take(file: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::app;
+    use super::super::tests::{app, app_with_motion, catch_up};
     use super::*;
+
+    const PIXEL: &[u8] = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+
+    #[test]
+    fn the_player_follows_the_pause_card_without_a_share() {
+        let (app, _own) = app_with_motion(Motion::Always);
+        let w = &app.window;
+        let wish = w.global::<Wish>();
+        let check = |visible| {
+            i_slint_backend_testing::mock_elapsed_time(Duration::ZERO);
+            catch_up();
+            assert_eq!(app.player.running(), visible);
+            assert_eq!(app.playing.borrow().is_some(), visible);
+        };
+        w.set_page(Page::Settings);
+        check(false);
+        wish.set_tab(1);
+        check(true);
+        assert!(wish.get_gif().size().width > 1);
+        wish.set_search("zzzzzzzz".into());
+        check(false);
+        wish.set_search("gif".into());
+        check(true);
+        w.window().set_minimized(true);
+        check(false);
+        w.window().set_minimized(false);
+        check(true);
+        wish.set_search("".into());
+        check(true);
+        wish.set_tab(2);
+        check(false);
+        wish.set_search("gif".into());
+        check(true);
+        wish.set_search("".into());
+        check(false);
+    }
+
+    #[test]
+    fn a_single_frame_stops_the_timer_even_when_motion_is_on() {
+        let (app, _own) = app_with_motion(Motion::Always);
+        let w = &app.window;
+        w.set_page(Page::Sharing);
+        w.global::<Theme>().set_paused(true);
+        app.gif.replace(Some(PIXEL.into()));
+        app.went(Page::Sharing);
+        assert!(app.player.running());
+        app.go_on_playing(Instant::now() + Duration::from_secs(1));
+        app.play(false);
+        assert!(!app.player.running());
+        assert_eq!(w.get_preview().size().width, 1);
+    }
 
     #[test]
     fn a_still_follows_us_between_sharing_and_settings() {
         let (app, _own) = app();
         let w = &app.window;
+        w.global::<Wish>().set_tab(1);
         w.global::<Theme>().set_paused(true);
         let visit = |page| {
             w.set_page(page);
@@ -142,10 +201,10 @@ mod tests {
         assert!(size.width > 1);
         visit(Page::Settings);
         assert_eq!(w.global::<Wish>().get_gif().size(), size);
+        assert!(!app.player.running());
 
         // Choose a one-pixel GIF while still paused.
-        let pixel = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
-        std::fs::write(kept().unwrap(), pixel).unwrap();
+        std::fs::write(kept().unwrap(), PIXEL).unwrap();
         app.gif_chosen(Ok(()));
         assert_eq!(w.global::<Wish>().get_gif().size().width, 1);
         visit(Page::Sharing);
