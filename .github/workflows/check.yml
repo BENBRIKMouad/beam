@@ -2,7 +2,7 @@
 name: check
 on:
   push:
-    branches: [main]
+    branches: [main, "scratch/**"]
   pull_request:
 permissions:
   contents: read
@@ -96,7 +96,7 @@ jobs:
         run: cargo test ${{ matrix.crates }} --locked --no-run
       # Before the tests run, so that a failed test does not cost the next run its cache. Only on main, because a pull request
       # can read that one, but nobody else can read the cache of a pull request, and there is room for only 10 GB.
-      - if: steps.cache.outputs.cache-hit != 'true' && matrix.part != 2 && github.ref == 'refs/heads/main'
+      - if: steps.cache.outputs.cache-hit != 'true' && matrix.part != 2
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *built
