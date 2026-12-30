@@ -384,19 +384,41 @@ impl App {
     }
 
     fn fresh_from(&self, shelf: &Shelf, board: &Board) -> (i32, SharedString) {
+        let line = |count, gift: &Theirs, friend: String| {
+            (count, board.invoke_fresh_from(count, gift.label.name.as_str().into(), friend.into()))
+        };
         let mut pending = shelf.new_ones().peekable();
+        let Some(first) = pending.next() else { return (0, "".into()) };
+        let mut from_first = 1;
+        while pending.next_if(|t| t.tag == first.tag).is_some() {
+            from_first += 1;
+        }
         if pending.peek().is_none() {
-            return (0, "".into());
+            let Some(friend) = self.friend_of(&first.tag) else { return (0, "".into()) };
+            return line(from_first, first, friend);
+        }
+
+        // Keep the first gift in shelf order, even when the friends are listed in another order.
+        let mut by_tag = HashMap::new();
+        by_tag.insert(&first.tag, (0, first, from_first));
+        for (i, gift) in pending.enumerate() {
+            by_tag.entry(&gift.tag).or_insert((i + 1, gift, 0)).2 += 1;
         }
         let friends = self.friends.borrow();
-        let mut by_tag = HashMap::with_capacity(friends.len());
+        let mut earliest = None;
+        let mut count = 0;
         for (name, tag) in friends.iter() {
-            by_tag.entry(tag).or_insert(name);
+            let Some((i, gift, n)) = by_tag.remove(tag) else { continue };
+            count += n;
+            if earliest.is_none_or(|(place, _, _)| i < place) {
+                earliest = Some((i, gift, name));
+            }
+            if by_tag.is_empty() {
+                break;
+            }
         }
-        let mut fresh = pending.filter_map(|t| Some((t, *by_tag.get(&t.tag)?)));
-        let Some((first, friend)) = fresh.next() else { return (0, "".into()) };
-        let count = 1 + fresh.count() as i32;
-        (count, board.invoke_fresh_from(count, first.label.name.as_str().into(), state::plain(friend).into()))
+        let Some((_, gift, friend)) = earliest else { return (0, "".into()) };
+        line(count, gift, state::plain(friend))
     }
 
     fn show_people_of(&self, share: &Shared, board: &Board) {
@@ -901,9 +923,11 @@ mod tests {
         shelf.mine[1].starter = Some(0);
         shelf.add(Label::new("Bell", SIGNS[0]), clip.clone(), Some("Ctrl+Alt+5".parse().unwrap())).unwrap();
         shelf.take("old", "1", Label::new("Old", SIGNS[0]), clip.clone());
-        shelf.take("paired", "2", Label::new("New", SIGNS[1]), clip);
+        shelf.take("paired", "2", Label::new("New", SIGNS[1]), clip.clone());
+        let paired = shelf.theirs[1].id;
+        shelf.take("old", "3", Label::new("Another", SIGNS[2]), clip);
         app.desk.shelf.replace(shelf);
-        app.friends.replace(vec![("  Anna\nLee ".into(), "paired".into())]);
+        app.friends.replace(vec![("  Anna\nLee ".into(), "paired".into()), ("Duplicate".into(), "paired".into())]);
         app.show_own_board();
 
         let rows = board.get_all();
@@ -921,6 +945,9 @@ mod tests {
         assert_eq!(board.get_fresh(), 1);
         assert_eq!(board.get_fresh_line(), board.invoke_fresh_from(1, "New".into(), "Anna Lee".into()));
         app.friends.borrow_mut().push(("Ben".into(), "old".into()));
+        app.show_own_board();
+        assert_eq!(board.get_fresh(), 3);
+        app.desk.shelf.borrow_mut().throw_away(paired);
         app.show_own_board();
         assert_eq!(board.get_fresh(), 2);
         app.friends.borrow_mut().clear();
