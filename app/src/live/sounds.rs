@@ -431,9 +431,14 @@ impl App {
         let lookups = (shelf.theirs.len() > 1).then(|| {
             // Keep the first paired name for each tag on the shelf, just as friend_of does.
             let mut friends: HashMap<_, Option<SharedString>> = shelf.theirs.iter().map(|t| (&t.tag, None)).collect();
+            let mut remaining = friends.len();
             for (name, tag) in self.friends.borrow().iter() {
-                if let Some(by) = friends.get_mut(tag) {
-                    by.get_or_insert_with(|| state::plain(name).into());
+                if let Some(by @ None) = friends.get_mut(tag) {
+                    *by = Some(state::plain(name).into());
+                    remaining -= 1;
+                    if remaining == 0 {
+                        break;
+                    }
                 }
             }
             (friends, shelf.other_allowed())
