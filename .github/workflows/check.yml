@@ -2,7 +2,7 @@
 name: check
 on:
   push:
-    branches: [main]
+    branches: [main, test-audit-measure2]
   pull_request:
 permissions:
   contents: read
@@ -82,7 +82,7 @@ jobs:
         run: cargo test ${{ matrix.tests }} --locked --no-run
       # Before the tests run, so that a failed test does not cost the next run its cache. Only on main: GitHub keeps 10 GB
       # for the whole repo, and what a pull request saves is of no use to any other.
-      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      - if:  steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *built
