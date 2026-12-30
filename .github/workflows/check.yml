@@ -2,7 +2,7 @@
 name: check
 on:
   push:
-    branches: [main]
+    branches: [main, test-audit-measure]
   pull_request:
 permissions:
   contents: read
@@ -83,6 +83,8 @@ jobs:
       # The PCs of GitHub have no graphics card and no sound. What needs one is left out by name, and said so.
       # publish.ps1 runs these on the maker's PC before every release.
       - name: Tests, without those that need a graphics card or sound
+        env:
+          RUST_TEST_THREADS: 8
         if: matrix.what == 'tests'
         run: |
           $left = Get-Content .github\not-on-github.txt
