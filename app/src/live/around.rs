@@ -7,6 +7,9 @@ use slint::winit_030::WinitWindowAccessor;
 
 /// Between two things that pop up about the same friend, whose connection may come and go.
 const PATIENCE: Duration = Duration::from_secs(5 * 60);
+/// A share whose connection broke is back within this time, or it is a new one. That is what the engine needs if its first
+/// try fails.
+const BREAK: Duration = Duration::from_secs(90);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Chooses what the app speaks. None is as Windows, and what beam does not know is English.
@@ -286,6 +289,8 @@ impl App {
         // It says goodbye, which may take a moment.
         self.line.take().map(|old| std::thread::spawn(move || drop(old)));
         self.lose_test();
+        let id = self.next();
+        self.hung.set(id);
         let (private, hear) = (wanted.0, wanted.3);
         let net = if private {
             let networks: Vec<_> = beam::private::networks().into_iter().filter(|n| n.tailscale).collect();
@@ -295,7 +300,7 @@ impl App {
         };
         // Tests stay on this PC.
         if let Some(net) = net.filter(|_| !cfg!(test)) {
-            let tell = |name, word| later(move |app| app.heard(name, word));
+            let tell = move |name, word| later(move |app| app.heard(id, name, word));
             let line = Book::open().and_then(|book| Phone::open(net, book, hear, tell));
             self.line.replace(line.ok().map(|line| (wanted, line)));
         }
@@ -312,11 +317,18 @@ impl App {
         self.noted.borrow().get(name).is_some_and(|t| t.elapsed() < PATIENCE)
     }
 
+    /// They do not share any more, or only the connection broke, for example because its address changes every day. If they
+    /// are back in a moment, that is no news.
+    pub(super) fn breaks_off(&self, name: &str) {
+        let Some(then) = Instant::now().checked_sub(PATIENCE - BREAK) else { return };
+        self.noted.borrow_mut().entry(name.into()).and_modify(|t| *t = then.max(*t)).or_insert(then);
+    }
+
     pub(super) fn friend_shares(&self, name: String, shares: bool) {
         if shares {
             self.sharing.borrow_mut().insert(name.clone());
-        } else {
-            self.sharing.borrow_mut().remove(&name);
+        } else if self.sharing.borrow_mut().remove(&name) {
+            self.breaks_off(&name);
         }
         self.show_cards();
         let watched = self.watch.borrow().as_ref().is_some_and(|w| w.friend.as_ref() == Some(&name));
@@ -450,6 +462,12 @@ mod tests {
     use super::super::tests::{app, catch_up};
     use super::*;
     use beam::line::Word;
+
+    impl App {
+        pub(in crate::live) fn picked_for_test(&self, pick: Pick) {
+            self.picked(pick);
+        }
+    }
 
     #[test]
     fn a_click_on_the_answer_of_a_friend_watches_them() {

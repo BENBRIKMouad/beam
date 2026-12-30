@@ -174,7 +174,7 @@ enum Choosing {
 }
 
 /// What can be tried again.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Goal {
     /// A code, or the name of a friend, and where they are in private mode.
     Code(String, Option<SocketAddr>),
@@ -244,6 +244,8 @@ struct App {
     away: Cell<bool>,
     /// The lines to paired friends, and how they are set up: private, with ports, the relay, and whether friends may tell that they share.
     line: RefCell<Option<Hung>>,
+    /// The number of the newest one.
+    hung: Cell<u64>,
     /// All paired friends, with what stands for them in the settings.
     friends: RefCell<Vec<(String, String)>>,
     // Questions, see asking.rs.
@@ -428,6 +430,7 @@ impl App {
             bar: Default::default(),
             away: aside.into(),
             line: Default::default(),
+            hung: Default::default(),
             friends: Default::default(),
             pals: Default::default(),
             wants: Default::default(),
@@ -1031,8 +1034,8 @@ impl App {
             let name = name.clone();
             later(move |app| app.took_over(name));
         }
-        if let (Event::Reachable, Some(asker)) = (&event, share.asker.clone()) {
-            later(move |app| app.shows(&asker));
+        if matches!(event, Event::Reachable) {
+            later(move |app| app.shows(id));
         }
         if share.state.hear(event) == Todo::Ask && self.settings.borrow().notifications.sound {
             native::ring();
@@ -1069,7 +1072,12 @@ impl App {
         let viewers = self.window.get_viewers();
         let Some(mut viewer) = viewers.row_data(row).filter(|v| !v.leaving && v.is == Is::Watching) else { return };
         if let Ok(id) = viewer.id.parse() {
-            self.control(|c| c.remove(id));
+            let mut friend = None;
+            if let Some(control) = self.share.borrow().as_ref().and_then(|s| s.running.control.get()) {
+                friend = control.watchers().into_iter().find(|w| w.viewer.id == id).and_then(|w| w.viewer.friend);
+                control.remove(id);
+            }
+            friend.inspect(|name| self.is_removed(name));
         }
         viewer.leaving = true;
         viewers.set_row_data(row, viewer);
@@ -1141,7 +1149,8 @@ impl App {
         if w.get_code_lines().row_count() != lines.len() {
             w.set_code_lines(ModelRc::new(VecModel::from_iter(lines.into_iter().map(SharedString::from))));
         }
-        if w.get_ways().row_count() != state.places.len() {
+        // The addresses of a share that runs for days change.
+        if !w.get_ways().iter().map(|w| w.address).eq(state.places.iter().map(|(_, p)| p.address.to_string())) {
             self.show_ways(state);
             self.look_at_doors(state.places.iter().map(|(_, place)| place));
         }
@@ -1214,6 +1223,13 @@ impl App {
             Goal::Friend(name, address) => (String::new(), Some(name), address),
             Goal::Code(code, address) => (code, None, address),
         };
+        // They are watched already. Another start would take the picture away, and they could be asked about us once more.
+        let same = self.watch.borrow().is_some() && self.last.borrow().as_ref() == Some(&goal);
+        let overlay = self.watch.borrow().as_ref().and_then(|w| w.overlay.clone());
+        if same && (overlay.is_some() || self.window.get_page() == Page::Waiting) {
+            _ = overlay.inspect(|o| o.come_forward());
+            return;
+        }
         self.stop_watching();
         if self.is_private() && address.is_none() {
             return self.window.set_page(Page::Home);
@@ -1839,6 +1855,20 @@ mod tests {
         app.window.show().unwrap();
         catch_up();
         (app, own)
+    }
+
+    #[test]
+    fn a_private_share_shows_its_new_address() {
+        let (app, _own) = app();
+        let id = share(&app, true);
+        let shown = || app.window.get_ways().iter().map(|w| w.address.to_string()).collect::<Vec<_>>();
+        for address in ["100.64.0.1:5000", "100.64.0.1:6000"] {
+            let place = beam::event::Place { address: address.parse().unwrap(), tailscale: true, network: "test".into() };
+            app.share_told(id, Event::Invitation(beam::event::Invitation::Friends(vec![("Anna".into(), vec![place])])));
+            catch_up();
+            app.show_share_here();
+            assert_eq!(shown(), [address]);
+        }
     }
 
     /// Does what was put off until later.

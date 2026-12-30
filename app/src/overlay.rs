@@ -127,6 +127,11 @@ impl Overlay {
         }
     }
 
+    /// Somebody wants to see the video, wherever it is.
+    pub fn come_forward(&self) {
+        native::bring_back(self.video);
+    }
+
     /// Our window lies over most of the small video, so it has to pass on that somebody moves it.
     pub fn grab(&self) {
         self.held.set(native::mouse_in(self.video));

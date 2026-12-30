@@ -211,6 +211,14 @@ pub fn to_front(window: isize) {
     unsafe { SetForegroundWindow(window as HWND) };
 }
 
+/// The same for a window that may be minimized.
+pub fn bring_back(window: isize) {
+    if is_minimized(window) {
+        unsafe { ShowWindow(window as HWND, SW_RESTORE) };
+    }
+    to_front(window);
+}
+
 /// Whether the mouse is over the lowest part of a window, of this height.
 pub fn mouse_over_foot(window: isize, height: f32) -> bool {
     unsafe {

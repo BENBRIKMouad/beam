@@ -1,5 +1,21 @@
 # What is new
 
+## Not released yet
+
+- **Settings are easier to find.** **Privacy & security** has who gets in without a question, whether viewers can see beam itself, the private mode and the router. **Advanced** has your own relay and the video engine.
+- **Reset to defaults**, under Advanced, sets all settings back at once, and **Undo** brings them back. Your friends, sounds and remembered programs stay.
+- **The slideshow on the home page is gone.** The home page always shows all windows and monitors.
+- **"Sharing for you" goes away when the share is over**, also if the beam of your friend crashed and started again, or if the share was stopped while it opened. Your friend needs this version for it.
+- **Forgetting a friend counts at once during a share.** It could take up to a second. If beam was just asking you about them, the question goes away, and nobody slips in at the same moment.
+- **A share for paired friends can run for days.** Friends who joined more than a day after its start could not find it.
+- **A question to share is not lost any more** when the connection to your friend breaks just then. beam asks once more when they are back, for up to 15 minutes.
+- If the list of your friends cannot be read for a moment, beam still knows who shares.
+- Whoever asked you to share and was then removed as a viewer no longer reads that you still share.
+- A click on a friend whom you already watch brings their video to the front, instead of joining again and perhaps asking them once more.
+- A question to share that arrives while you already share with that friend does not come up after the share.
+- Renaming a friend keeps their waiting question, and a new friend with an old name no longer looks as if they share.
+- You are not told once more that a friend shares when only the connection broke for a moment.
+
 ## 0.4.1
 
 - **A choice of video engine**, in the settings under General: FFmpeg as before, or GStreamer. Friends can use a different one, and this version and 0.4.0 can share with each other. When a PC

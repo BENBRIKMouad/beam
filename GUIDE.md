@@ -40,7 +40,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 - In the app, both click **Pair a friend**. In the terminal, run `beam --pair` and send your friend the command it shows. Compare the
   number, and give each other a name.
 - A share for **My paired friends** needs no code, and nobody else can join it. Choose it with the button in the bar at the bottom that says **With a code** at first.
-- Your friends are in the row at the top of the home page. Whoever shares is green, with **Sharing now**, and one click watches them. A click on another friend opens a small window with **Watch**,
+- Your friends are in the row at the top of the home page. Whoever shares is green, with **Sharing now**, and one click watches them. If you watch them already, it brings their video to the front. A click on another friend opens a small window with **Watch**,
   **Ask to share** and **Friend settings**, which leads to their page.
 - **Approval for paired friends**, in the settings under Privacy & security, has three choices. **Always ask me** is chosen at first: the app asks you about every friend, every time.
   **Decide for each friend** leaves it to the page of each friend, with **Ask me each time** or **Never ask for this friend**. **Never ask me** lets all paired friends in without a question. It counts at once, also in
@@ -50,7 +50,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
   a version before 0.3 is asked about like everyone else. In a share where the code alone is enough, they are recognised too, so forgetting the friend throws them out there as well.
 - **Forget**, on the page of a friend, ends the pairing. If you are sharing, it throws them out at once.
 - The app stays connected to paired friends whose app is open, too. The small window of a friend then shows the ping, and whether the way is direct.
-- Friends who join more than a day after you started may not find the share. Then start it again.
+- A share for paired friends can run for days, and friends still find it. In Private mode its address changes at midnight UTC, so give friends who join later the new one from the page of the share.
 
 ### Asking a friend to share
 
@@ -60,6 +60,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 - You get into that share without another question. This counts for you and for that share only.
 - You can ask three times in a row, 15 seconds apart, and at most 3 times in 15 minutes, 6 in an hour and 9 in 8 hours. A yes starts the count anew. After a
   "Not now" you wait until the 15 minutes are over.
+- If the connection to them breaks just then, your question is not lost. beam asks once more when they are back, for up to 15 minutes.
 - The question stands in the corner of the screen for 15 seconds, and waits in beam for the rest of the 15 minutes. That corner is also for friends who want to join or to test
   the connection, and those have a minute.
 - **In-app pop-ups**, in the settings under Friends, says when this window pops up: **Always**, **Not during full-screen games** or **Never**. Then it waits until you leave the game, or waits in beam. **Play a
