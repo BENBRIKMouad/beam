@@ -34,7 +34,7 @@ impl App {
             let ip = place.address.ip();
             // Friends have the same addresses, so it is enough to say it at the first.
             let door = if told.insert(ip) { doorway(doors.get(&ip), place.tailscale) } else { Doorway::Open };
-            Way { name, address: place.address.to_string().into(), door }
+            Way { name, address: place.address.to_string().into(), door, theirs: !friend.is_empty() }
         };
         ModelRc::new(VecModel::from_iter(places.map(way)))
     }

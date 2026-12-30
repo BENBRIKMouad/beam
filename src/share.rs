@@ -75,8 +75,9 @@ impl Entry {
 
     pub fn friend(friend: &Friend, day: u64) -> Self {
         let secrets = friend.secrets(true, day);
-        let known =
-            Known { name: friend.name.clone(), tag: friend.tag(), id: secrets.host.public(), ask: Arc::new(friend.ask.into()) };
+        // The same as in `recognise`, so that a friend who comes with the code as well is one guest.
+        let id = friend.known(true).host.public();
+        let known = Known { name: friend.name.clone(), tag: friend.tag(), id, ask: Arc::new(friend.ask.into()) };
         Self { secrets, friend: Some(known) }
     }
 
@@ -772,6 +773,11 @@ impl Room {
     }
 
     #[cfg(test)]
+    pub fn recognises(&self, name: &str) -> bool {
+        self.faces.lock().unwrap().iter().any(|f| f.name == name)
+    }
+
+    #[cfg(test)]
     pub fn ways_in(&self) -> Vec<Endpoint> {
         self.entries.lock().unwrap().clone()
     }
@@ -932,6 +938,9 @@ impl Room {
                 place.passed();
                 let _hang_up = Close(&connection);
                 tokio::spawn(private::guard(net.clone(), connection.clone()));
+                if let Some(friend) = &entry.friend {
+                    room.guests.befriend(connection.remote_id(), friend.id);
+                }
                 let known = match &entry.friend {
                     None => room.keeps_out(&net, &from).or_else(|| room.known(connection.remote_id())),
                     Some(friend) if room.removed.lock().unwrap().contains(&friend.id) => Some(Answer::No),
@@ -939,7 +948,7 @@ impl Room {
                     Some(friend) if room.asks_about(friend.id, friend.ask.load(Relaxed)) => {
                         room.guests.known(connection.remote_id())
                     }
-                    Some(_) => Some(Answer::Yes),
+                    Some(_) => Some(room.guests.take_in(connection.remote_id())),
                 };
                 let places = match known {
                     Some(Answer::Yes) | None if entry.friend.is_some() => &own,
@@ -1102,6 +1111,7 @@ impl Room {
             if self.is_removed(*friend) {
                 return Ok(Answer::No);
             }
+            self.guests.befriend(id, *friend);
             if !ask || self.guests.is_open() {
                 return Ok(self.guests.welcome(id, &self.others_of(*friend, id)));
             }
@@ -2743,6 +2753,38 @@ mod tests {
         // Both places are taken, whoever comes.
         let late = rig.door(CODE, false).await.join().await.err().unwrap();
         assert_eq!(late.downcast_ref(), Some(&Bye::Used));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn friends_need_no_code_while_others_come_with_it() {
+        let (anna, ben, carl) = (friend("anna"), friend("ben"), friend("carl"));
+        let rig = Rig::with(3, Guests::ask(3)).await;
+        rig.room.recognise(&[anna.clone(), ben.clone()]);
+        let (at_anna, id) = paired(&anna, &rig.room).await;
+        let (at_ben, _) = paired(&ben, &rig.room).await;
+        let session = paired_door(&anna, &at_anna).await.join().await.unwrap();
+        // With the code as well, she is still one guest.
+        let with_it = with_code(&rig, &[&anna]).await;
+        let again = timeout(Duration::from_secs(5), with_it.join()).await.expect("nobody was to be asked").unwrap();
+        session.connection.closed().await;
+        assert_eq!((Bye::from(&session.connection), rig.room.watchers().len()), (Some(Bye::Again), 1));
+        // Somebody else is asked about.
+        let door = rig.door(CODE, false).await;
+        let (guest, question) = tokio::join!(door.join(), decide(&rig.room, true));
+        assert_eq!((guest.is_ok(), question.friend), (true, None));
+        // Ben is the last one, and then it is over for everybody else, with the code or without.
+        let _ben = paired_door(&ben, &at_ben).await.join().await.unwrap();
+        assert_eq!(rig.room.watchers().len(), 3);
+        let late = rig.door(CODE, false).await.join().await.err().unwrap();
+        assert_eq!(late.downcast_ref(), Some(&Bye::Used));
+        let (at_carl, _) = paired(&carl, &rig.room).await;
+        let late = paired_door(&carl, &at_carl).await.join().await.err().unwrap();
+        assert_eq!(late.downcast_ref(), Some(&Bye::Used));
+        // Whoever is removed is removed from both ways in.
+        rig.room.remove(id);
+        again.connection.closed().await;
+        assert!(paired_door(&anna, &at_anna).await.join().await.is_err());
+        assert!(with_code(&rig, &[&anna]).await.join().await.is_err());
     }
 
     #[tokio::test(flavor = "multi_thread")]

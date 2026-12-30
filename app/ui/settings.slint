@@ -512,7 +512,7 @@ component Alerts inherits Item {
         Told { name: Index.alerts.name; about: Index.alerts.about; more: @tr("A Windows alert is sent only when the sender enables outgoing alerts and the recipient enables incoming alerts."); warning: root.unheard; }
         first := Tick {
             name: @tr("Notify friends that I'm sharing");
-            about: @tr("Applies to shares set to My paired friends, and only friends who enabled sharing alerts. They are told that you are sharing, not what you are showing. Applies to new shares.");
+            about: @tr("Applies to shares that paired friends can join without a code, and only friends who enabled sharing alerts. They are told that you are sharing, not what you are showing. Applies to new shares.");
             on: Wish.tell;
             clicked => {
                 Wish.tell = !Wish.tell;

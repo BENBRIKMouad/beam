@@ -34,6 +34,8 @@ export struct Viewer {
 component Invite inherits VerticalLayout {
     in property <bool> open;
     in property <bool> with-code;
+    // Paired friends need none, although there is one.
+    in property <bool> friends-too;
     in property <bool> code-hidden;
     in property <bool> unasked;
     in property <bool> exposed;
@@ -58,7 +60,13 @@ component Invite inherits VerticalLayout {
         Small { text: root.with-code ? @tr("{} of {} are here", root.watching, root.expected) : ""; }
     }
     if !root.open: Small { text: root.with-code ? @tr("Your code will be here in a moment.") : @tr("Your friends can join in a moment."); wrap: word-wrap; }
-    if root.open && root.with-code && root.code-hidden: Small { text: Say.notice(Notice.complete); wrap: word-wrap; }
+    if root.open && root.code-hidden: Small { text: Say.notice(root.friends-too ? Notice.shut : Notice.complete); wrap: word-wrap; }
+    if root.open && root.friends-too: Small {
+        text: root.ways.length == 0 ? @tr("Your paired friends can join now, without a code. They click your name.")
+                : @tr("In Private mode, paired friends do not need a share code. Each friend needs a network address of their own to connect. Send it to them.");
+        wrap: word-wrap;
+    }
+    if root.open && root.friends-too && root.code-hidden && root.ways.length > 0: Ways { ways: root.ways; copied: root.copied-way; copy(i) => { root.copy-way(i); } reached(y, height) => { root.reached(y, height); } }
     if root.open && root.with-code && !root.code-hidden: VerticalLayout {
         spacing: 8px;
         Small {
@@ -100,7 +108,7 @@ component Invite inherits VerticalLayout {
             }
         }
     }
-    if root.open && !root.with-code: VerticalLayout {
+    if root.open && !root.with-code && !root.code-hidden: VerticalLayout {
         spacing: 8px;
         Small {
             text: root.only != "" ? @tr("Only for {}, who can join now. Nobody else can.", root.only)
@@ -325,6 +333,8 @@ export component Sharing inherits Rectangle {
     in property <string> since;
     in property <[string]> code-lines;
     in property <bool> with-code: true;
+    // Paired friends need none, although there is one.
+    in property <bool> friends-too;
     // Everyone who was expected is in, so nobody needs the code.
     in-out property <bool> code-hidden;
     in property <int> expected: 4;
@@ -566,13 +576,19 @@ export component Sharing inherits Rectangle {
                 wrap: word-wrap;
                 accessible-live-region: AccessibleLiveness.polite;
                 text: !root.open ? (root.with-code ? @tr("Your code will be here in a moment.") : @tr("Your friends can join in a moment."))
-                    : root.with-code && root.code-hidden ? Say.notice(Notice.complete)
+                    : root.code-hidden ? Say.notice(root.friends-too ? Notice.shut : Notice.complete)
                     : !root.with-code ? (root.only != "" ? @tr("Only for {}, who can join now. Nobody else can.", root.only)
                         : root.ways.length == 0 ? @tr("Your paired friends can join now, without a code. They click your name.")
                         : @tr("In Private mode, paired friends do not need a share code. Each friend needs a network address of their own to connect. Send it to them."))
                     : root.copied || root.copied-way == 0 ? @tr("Copied")
                     : root.unasked ? (root.ways.length == 0 ? @tr("Click to copy. Anyone with this share code can watch immediately, without your approval.") : @tr("Click to copy. Anyone with this invite can watch immediately, without your approval."))
                     : root.ways.length == 0 ? @tr("Click to copy. Send this share code only to the friend who should watch.") : @tr("Click to copy the invite, which is the code with the network address. Send it only to the friends who should watch.");
+            }
+            if !root.crowd && root.open && root.friends-too: Small {
+                text: root.ways.length == 0 ? @tr("Your paired friends can join now, without a code. They click your name.")
+                    : @tr("In Private mode, paired friends do not need a share code. Each friend needs a network address of their own to connect. Send it to them.");
+                horizontal-alignment: center;
+                wrap: word-wrap;
             }
             if !root.crowd && root.code-here && root.seen: Small { text: @tr("Viewers can also see this code here, because \"Show beam while sharing a monitor\" is on in Settings."); horizontal-alignment: center; wrap: word-wrap; }
             if !root.crowd && root.code-here && !root.unasked && root.ways.length == 0 && !root.seen: Small {
@@ -681,6 +697,7 @@ export component Sharing inherits Rectangle {
                 width: 420px;
                 open: root.open;
                 with-code: root.with-code;
+                friends-too: root.friends-too;
                 code-hidden: root.code-hidden;
                 unasked: root.unasked;
                 exposed: root.exposed;

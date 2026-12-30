@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-pub const SCREENS: [&str; 198] = [
+pub const SCREENS: [&str; 201] = [
     "home",
     "home-empty",
     "home-asks",
@@ -66,6 +66,9 @@ pub const SCREENS: [&str; 198] = [
     "sharing-asked-guest",
     "sharing-only",
     "sharing-friends",
+    "sharing-both",
+    "sharing-both-invite",
+    "sharing-both-private",
     "sharing-full",
     "sharing-many",
     "sharing-two",
@@ -634,6 +637,7 @@ fn ways(window: &MainWindow, friend: &str, doors: [Doorway; 2]) -> ModelRc<Way> 
         name: if friend.is_empty() { name } else { say.invoke_way_of(friend.into(), name) },
         address: address.into(),
         door,
+        theirs: !friend.is_empty(),
     };
     list([
         way(say.invoke_tailscale(), "100.101.102.103:51234", doors[0]),
@@ -1123,6 +1127,17 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         match screen {
             "sharing" => set_viewers(&window, 2),
             "sharing-invite" => open(Panel::Invite),
+            "sharing-both" | "sharing-both-invite" | "sharing-both-private" => {
+                window.set_friends_too(true);
+                set_viewers(&window, 0);
+                if screen != "sharing-both" {
+                    open(Panel::Invite);
+                }
+                if screen == "sharing-both-private" {
+                    let all = ["", "Anna"].map(|friend| ways(&window, friend, [Doorway::Open; 2]));
+                    window.set_ways(list(all.iter().flat_map(|some| some.iter())));
+                }
+            }
             "sharing-change" => open(Panel::Change),
             "sharing-watch" => {
                 beside(3);
@@ -1874,7 +1889,8 @@ pub mod tests {
         has(&enter("friend-forget", 12), &["forget"]);
         has(&enter("picker-who", 6), &["friends only true"]);
         has(&enter("picker-monitors", 16), &["go"]);
-        has(&space("who", 6), &["friends only false", "friends play false"]);
+        has(&space("who", 12), &["friends only false", "asks false", "friends play false"]);
+        has(&space("who-code", 12), &["friends only true", "asks false", "friends play false"]);
         // The second one is on show first only with its own button, and with a click it cannot be the first.
         let two = enter("picker-two", 26);
         has(&two, &["turn", "second -1", "go"]);
@@ -1889,7 +1905,7 @@ pub mod tests {
         has(&enter("sharing-two", 26), &["swap", "pause", "stop"]);
         has(&enter("sharing-two-change", 6), &["take away", "page Picker"]);
         assert!(space("sharing-two-change", 6).iter().any(|s| s.starts_with("choose ")));
-        has(&enter("crew", 6), &["all friends", "friends only true"]);
+        has(&enter("crew", 12), &["all friends", "friends only true"]);
     }
 
     fn sounds_work(enter: Does, space: Does) {
@@ -1915,6 +1931,8 @@ pub mod tests {
 
     fn crew_and_sharing(enter: Does, space: Does) {
         has(&space("crew-choose", 8), &["turn 0", "turn 1", "turn 2", "turn 4"]);
+        // They are there for all friends, too.
+        has(&space("crew", 8), &["turn 0", "turn 4"]);
         // Mika's PC is off.
         assert!(!space("crew-choose", 20).contains(&"turn 3".into()));
         has(&space("crew-many", 6), &["turn 0"]);
@@ -1924,7 +1942,7 @@ pub mod tests {
         has(&enter("crew-shut", 6), &["open door"]);
         // Nobody is chosen there.
         assert!(!enter("crew-shut-choose", 40).contains(&"go".into()));
-        has(&space("crew-unasked", 8), &["asks true"]);
+        has(&space("crew-unasked", 14), &["asks true"]);
         has(&enter("crew-watched", 20), &["copy way 0", "copy way 1"]);
         has(&space("pair-hello", 20), &["invite"]);
         has(&space("pair-hello-some", 20), &["turn 0", "turn 4"]);
@@ -1976,7 +1994,7 @@ pub mod tests {
         // While somebody shares or watches, nothing restarts.
         assert!(!enter("update-ready", 4).contains(&"update".to_string()));
         has(&enter("welcome", 3), &["page Home"]);
-        has(&space("now-door", 8), &["asks true"]);
+        has(&space("now-door", 9), &["asks true"]);
         has(&space("now-sure", 20), &["go", "sure false, asks true"]);
         has(&enter("waiting", 3), &["page Home"]);
     }
@@ -2631,6 +2649,19 @@ pub mod tests {
         assert_eq!(said.take(), ["aim 120 1920", "aim 60 0"]);
         click_on(&window, "Save upload");
         assert_eq!((window.get_quality(), window.get_tune()), (1, false));
+        // Numbers of one's own are one of the choices, and leave open what the picture adapts by.
+        let on = |window: &MainWindow| {
+            let all = window.root_element().query_descendants().find_all().into_iter();
+            let all =
+                all.filter(|e| e.accessible_role() == Some(AccessibleRole::RadioButton) && e.accessible_checked() == Some(true));
+            let presets = ["Automatic", "Save upload", "Best motion", "Sharpest text", "Custom"];
+            let names = all.filter_map(|e| e.accessible_label()).map(|name| name.to_string());
+            names.filter(|name| presets.contains(&&name[..])).collect::<Vec<_>>()
+        };
+        assert_eq!(on(&window), ["Save upload"]);
+        click_on(&window, "Custom");
+        assert_eq!((window.get_quality(), window.get_tune(), on(&window)), (1, true, vec!["Custom".to_string()]));
+        click_on(&window, "Save upload");
         // The bitrate can be changed without limits of one's own before.
         let steps = said.clone();
         window.on_step_tune(move |by| steps.borrow_mut().push(format!("step {by}")));
@@ -2639,7 +2670,7 @@ pub mod tests {
         // From the source, the arrow goes to the next smaller one.
         let (window, said) = picker("picker-quality");
         window.set_own(1920);
-        for _ in 0..5 {
+        for _ in 0..6 {
             press(window.window(), Key::Tab);
         }
         press(window.window(), Key::RightArrow);

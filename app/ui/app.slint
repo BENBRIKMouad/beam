@@ -93,6 +93,8 @@ export component MainWindow inherits Window {
     changed tune => { root.weigh(); }
     changed sound => { root.weigh(); }
     in-out property <bool> friends-only;
+    // In the share that runs, paired friends need no code, and everyone else does.
+    in-out property <bool> friends-too;
     // This one share goes without private mode.
     in-out property <bool> apart;
     callback go-apart;
@@ -291,6 +293,7 @@ export component MainWindow inherits Window {
         since: root.since;
         code-lines: root.code-lines;
         with-code: !root.friends-only;
+        friends-too: root.friends-too;
         code-hidden <=> root.code-hidden;
         expected: root.expected;
         viewers: root.viewers;
