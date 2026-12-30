@@ -16,6 +16,23 @@ use windows::core::{Interface, w};
 
 const SMALL: Format = Format { width: 1280, height: 720, fps: 120, bitrate: 40_000_000 };
 
+/// What beam sends from this PC at that size. Where AV1 cannot be had it sends HEVC, which is no fault, see `Encoder::best`.
+/// Only NVIDIA's cards have to have it, or nobody would notice when it breaks.
+fn codings(engine: Engine, format: Format) -> Vec<Coding> {
+    let gpu = Gpu::new().unwrap();
+    let (maker, name) = gpu.maker().unwrap();
+    let av1 = Encoder::new(engine, &gpu, format, Coding::Av1);
+    if maker != 0x10de && av1.is_err() {
+        println!("{name} makes no AV1 of {}x{} with {engine:?}, so only HEVC is tested", format.width, format.height);
+        return vec![Coding::Hevc];
+    }
+    vec![Coding::Hevc, Coding::Av1]
+}
+
+fn engines_and_codings(format: Format) -> impl Iterator<Item = (Engine, Coding)> {
+    Engine::ALL.into_iter().flat_map(move |engine| codings(engine, format).into_iter().map(move |coding| (engine, coding)))
+}
+
 struct Rig {
     gpu: Gpu,
     source: Synthetic,
@@ -152,8 +169,8 @@ fn assert_patches(out: &[[u8; 4]]) {
 fn colours_survive_the_trip() {
     let (w, h) = (SMALL.width as usize, SMALL.height as usize);
     // At its own size, and scaled up from half.
-    for engine in Engine::ALL {
-        for (coding, shrink) in [(Coding::Hevc, 1), (Coding::Hevc, 2), (Coding::Av1, 1)] {
+    for (engine, coding) in engines_and_codings(SMALL) {
+        for shrink in if coding == Coding::Hevc { 1..=2 } else { 1..=1 } {
             let mut rig = Rig::new(engine, SMALL, coding, &[]);
             let (sw, sh) = (w / shrink, h / shrink);
             let pixels: Vec<[u8; 4]> = (0..sw * sh).map(|i| PATCHES[(i % sw) * 8 / sw]).collect();
@@ -252,8 +269,11 @@ fn a_viewer_follows(engine: Engine) {
             std::thread::sleep(Duration::from_millis(5));
         }
         telemetry.finish();
-        let sizes =
-            [((1280, 720), Coding::Hevc), ((1600, 902), Coding::Hevc), ((1600, 902), Coding::Av1), ((1920, 1080), Coding::Av1)];
+        let mut sizes =
+            vec![((1280, 720), Coding::Hevc), ((1600, 902), Coding::Hevc), ((1600, 902), Coding::Av1), ((1920, 1080), Coding::Av1)];
+        if !codings(engine, suit((1600, 902))).contains(&Coding::Av1) {
+            sizes = [(1280, 720), (1600, 902), (1920, 1080)].map(|size| (size, Coding::Hevc)).to_vec();
+        }
         assert_eq!(seen, sizes, "one change each, and none while dragging ({engine:?} to {theirs:?}, caged: {caged})");
         let (checked, wrong) = tally(&telemetry);
         assert!(checked > 60 && wrong == 0, "{wrong} wrong of {checked} ({engine:?} to {theirs:?}, caged: {caged})");
@@ -548,7 +568,7 @@ fn small_coloured_letters_keep_their_colours() {
     let format = Format { bitrate: 200_000_000, fps: 30, ..SMALL };
     let size = (format.width, format.height);
     let text = coloured_text(size.0 as usize, size.1 as usize);
-    for (engine, coding) in Engine::ALL.into_iter().flat_map(|engine| [(engine, Coding::Hevc), (engine, Coding::Av1)]) {
+    for (engine, coding) in engines_and_codings(format) {
         let [usual, full] = [false, true].map(|full| {
             let mut rig =
                 Rig::with(engine, format, coding, Style { care: Care::Sharp, each: Some(10), full, ..Default::default() }, &[]);
@@ -585,7 +605,7 @@ fn a_picture_of_its_own_size_is_not_touched() {
 #[test]
 fn keyframes_stay_small_when_bits_are_scarce() {
     let format = Format { width: 2294, height: 960, fps: 60, bitrate: 12_000_000 };
-    for (engine, coding) in Engine::ALL.into_iter().flat_map(|engine| [(engine, Coding::Hevc), (engine, Coding::Av1)]) {
+    for (engine, coding) in engines_and_codings(format) {
         let mut rig = Rig::with(engine, format, coding, Style { care: Care::Motion, frugal: true, ..Default::default() }, &[]);
         let usual = format.bitrate as usize / 8 / format.fps as usize;
         for number in 0..60 {
@@ -619,10 +639,7 @@ fn a_keyframe_that_nobody_asked_for_builds_on_nothing() {
 
 #[test]
 fn a_late_viewer_can_start_at_a_forced_keyframe() {
-    for engine in Engine::ALL {
-        late_start(engine, Coding::Hevc);
-        late_start(engine, Coding::Av1);
-    }
+    engines_and_codings(SMALL).for_each(|(engine, coding)| late_start(engine, coding));
 }
 
 /// Speed and quality of encoder settings. Run with `cargo test --release presets -- --ignored --nocapture`.
