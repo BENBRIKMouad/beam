@@ -371,6 +371,13 @@ impl Control {
         })
     }
 
+    /// Stops both previews and forgets copies in progress, even if the next peek follows immediately.
+    pub fn clear_previews(&self) {
+        for orders in &self.0.room.orders {
+            orders.clear_previews();
+        }
+    }
+
     /// The list of friends has changed. Whoever is not in it any more is thrown out now, and not with the next look.
     pub fn look_at_friends(&self) {
         self.0.room.look.notify_one();

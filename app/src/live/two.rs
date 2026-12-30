@@ -105,7 +105,7 @@ impl App {
                 control.switch(found.target, part.name.clone())
             };
             share.state.put(place, part);
-            share.pictures[place] = picture;
+            share.pictures[place] = if share.state.paused { Image::default() } else { picture };
         }
     }
 
