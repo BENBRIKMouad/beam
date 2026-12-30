@@ -23,9 +23,13 @@ fn list<T: Clone + 'static>(items: impl IntoIterator<Item = T>) -> ModelRc<T> {
 fn find(all: &[Entry], text: &str) -> Hits {
     let text = fold(text);
     let words: Vec<&str> = text.split_whitespace().collect();
-    let fits: Vec<Option<u8>> = all.iter().map(|entry| fit(entry, &words)).collect();
-    let best = fits.iter().flatten().min().copied().filter(|_| !words.is_empty());
-    let shown: Vec<bool> = fits.iter().map(|fit| best.is_some() && *fit == best).collect();
+    let shown: Vec<bool> = if words.is_empty() {
+        vec![false; all.len()]
+    } else {
+        let fits: Vec<Option<u8>> = all.iter().map(|entry| fit(entry, &words)).collect();
+        let best = fits.iter().flatten().min().copied();
+        fits.iter().map(|fit| best.is_some() && *fit == best).collect()
+    };
     let tabs = all.iter().map(|e| e.tab + 1).max().unwrap_or(0);
     let hits = |tab| all.iter().zip(&shown).filter(|(entry, on)| **on && entry.tab == tab).count() as i32;
     Hits {
@@ -44,10 +48,14 @@ fn fit(entry: &Entry, words: &[&str]) -> Option<u8> {
     let begins = |text: &str, word: &str| text.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(word));
     let slipped = |word: &str| {
         let most = if word.len() < 4 { 0 } else { 1 + word.len() / 8 };
+        if most == 0 {
+            return false; // An exact prefix would already have matched.
+        }
+        // Each slip can change the byte length by at most one.
+        let close = |w: &str| word.len().abs_diff(w.len()) <= most && code::slips(word, w) <= most;
         named.split(|c: char| !c.is_alphanumeric()).any(|w| {
             // Also while they are still typing it.
-            let so_far = w.get(..word.len()).unwrap_or(w);
-            code::slips(word, w).min(code::slips(word, so_far)) <= most
+            close(w) || (w.len() > word.len() && w.get(..word.len()).is_some_and(close))
         })
     };
     let one = |word: &&str| match *word {
@@ -63,8 +71,7 @@ fn fit(entry: &Entry, words: &[&str]) -> Option<u8> {
 /// The parts of a name that were typed, each with what stands before it.
 fn marks(name: &str, text: &str) -> Vec<Mark> {
     // Where each folded letter came from, because some become two.
-    let from: Vec<(usize, char)> =
-        name.char_indices().flat_map(|(at, c)| plain(c).chars().map(|c| (at, c)).collect::<Vec<_>>()).collect();
+    let from: Vec<(usize, char)> = name.char_indices().flat_map(|(at, c)| plain(c).map(move |c| (at, c))).collect();
     let mut all = Vec::new();
     for word in fold(text).split_whitespace().map(|w| w.chars().collect::<Vec<_>>()) {
         let is = |at: &usize| from[*at..].iter().map(|f| f.1).take(word.len()).eq(word.iter().copied());
@@ -80,31 +87,55 @@ fn marks(name: &str, text: &str) -> Vec<Mark> {
 
 /// Small letters without accents, as people type them in a hurry.
 fn fold(text: &str) -> String {
-    text.chars().map(plain).collect()
+    let mut folded = String::with_capacity(text.len());
+    folded.extend(text.chars().flat_map(plain));
+    folded
 }
 
-fn plain(c: char) -> String {
+fn plain(c: char) -> impl Iterator<Item = char> {
     let c = c.to_lowercase().next().unwrap_or(c);
-    match c {
-        'à'..='å' => "a",
-        'ç' => "c",
-        'è'..='ë' => "e",
-        'ì'..='ï' => "i",
-        'ñ' => "n",
-        'ò'..='ö' => "o",
-        'ù'..='ü' => "u",
-        'ß' => "ss",
-        'œ' => "oe",
-        'æ' => "ae",
-        _ => return c.to_string(),
-    }
-    .into()
+    let (first, second) = match c {
+        'à'..='å' => ('a', None),
+        'ç' => ('c', None),
+        'è'..='ë' => ('e', None),
+        'ì'..='ï' => ('i', None),
+        'ñ' => ('n', None),
+        'ò'..='ö' => ('o', None),
+        'ù'..='ü' => ('u', None),
+        'ß' => ('s', Some('s')),
+        'œ' => ('o', Some('e')),
+        'æ' => ('a', Some('e')),
+        _ => (c, None),
+    };
+    std::iter::once(first).chain(second)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use slint::ComponentHandle;
+
+    #[test]
+    fn an_empty_search_and_a_miss_keep_every_row_and_tab() {
+        let all =
+            [Entry { name: "Theme".into(), ..Default::default() }, Entry { tab: 2, name: "Pause".into(), ..Default::default() }];
+        for text in ["", " \t\u{2003}", &"q".repeat(1999)] {
+            let hits = find(&all, text);
+            assert_eq!(hits.on, !text.trim().is_empty());
+            assert_eq!((hits.count, hits.first), (0, -1));
+            assert_eq!(hits.shown.iter().collect::<Vec<_>>(), [false, false]);
+            assert_eq!(hits.tabs.iter().collect::<Vec<_>>(), [0, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn a_slip_can_match_the_whole_word_or_just_the_part_typed() {
+        let entry = Entry { name: "Theme Shortcuts abcλ".into(), ..Default::default() };
+        assert_eq!(fit(&entry, &["teme"]), Some(SLIPPED));
+        assert_eq!(fit(&entry, &["shrot"]), Some(SLIPPED));
+        assert_eq!(fit(&entry, &["abcx"]), None); // The prefix would split λ.
+        assert_eq!(fit(&entry, &["thm"]), None);
+    }
 
     /// What is found in a language, by the place of each in the list.
     fn found(text: &str, language: &str) -> Vec<String> {
@@ -195,6 +226,9 @@ mod tests {
         // The beginning of a word before the middle of another one.
         assert_eq!(one("Restart, then start", "start"), is("Restart, then ", "start"));
         assert_eq!(one("Größe", "grosse"), is("", "Größe"));
+        assert_eq!(one("Ein Maß", "s"), is("Ein Ma", "ß"));
+        assert_eq!(one("Cœur", "eu"), is("C", "œu"));
+        assert_eq!(one("Æsir", "ae"), is("", "Æ"));
         assert_eq!(one("Thème", "eme"), is("Th", "ème"));
         assert_eq!(one("Theme", "x"), []);
         assert_eq!(one("Upload limit", "lim up").len(), 2);
