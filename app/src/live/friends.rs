@@ -70,7 +70,10 @@ impl App {
         let say = self.window.global::<Say>();
         let trouble = friends.as_ref().err().map(|e| say.invoke_unreadable(state::plain(&format!("{e:#}")).into()));
         self.pals().set_unreadable(trouble.unwrap_or_default());
-        self.friends.replace(friends.unwrap_or_default().into_iter().map(|f| (f.name.clone(), f.tag())).collect());
+        // While the list cannot be read, those we knew are still friends, and what they say still counts.
+        if let Ok(friends) = friends {
+            self.friends.replace(friends.into_iter().map(|f| (f.name.clone(), f.tag())).collect());
+        }
         let some = !self.friends.borrow().is_empty();
         // The page of a share still has to know whom that one is for.
         if self.share.borrow().is_none() {
@@ -333,7 +336,7 @@ impl App {
         self.allow();
     }
 
-    /// The engine throws them out of a share that runs. What they show us ends here.
+    /// The engine throws them out of a share that runs, at once. What they show us ends here.
     fn forget(&self) {
         let pals = self.pals();
         let name = pals.get_friend();
@@ -342,6 +345,7 @@ impl App {
             pals.set_forgetting(false);
             return pals.set_name_note(self.name_trouble(&error));
         }
+        self.control(Control::look_at_friends);
         if self.watch.borrow().as_ref().is_some_and(|w| w.tag.is_some() && w.tag == tag) {
             self.stop_watching();
         }
@@ -354,7 +358,6 @@ impl App {
             _ = self.settings.borrow().save();
             self.forget_sounds(&tag);
         }
-        self.sharing.borrow_mut().remove(name.as_str());
         self.list_friends();
         self.window.set_page(Page::Home);
     }

@@ -30,7 +30,7 @@ use std::sync::atomic::{
 };
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
@@ -78,6 +78,15 @@ impl Entry {
         let known =
             Known { name: friend.name.clone(), tag: friend.tag(), id: secrets.host.public(), ask: Arc::new(friend.ask.into()) };
         Self { secrets, friend: Some(known) }
+    }
+
+    /// Another way in for a friend who has one already. To the share they are the same guest.
+    pub fn again(friend: &Friend, day: u64, guest: &(PublicKey, Arc<AtomicBool>)) -> Self {
+        let mut entry = Self::friend(friend, day);
+        if let Some(known) = &mut entry.friend {
+            (known.id, known.ask) = guest.clone();
+        }
+        entry
     }
 
     /// Someone who came in here.
@@ -139,8 +148,11 @@ pub struct Room {
     entries: Mutex<Vec<Endpoint>>,
     /// The ports that the router holds open for those. Each closes with its endpoint.
     ports: Mutex<JoinSet<()>>,
-    /// Friends who were removed during this share.
+    /// Friends who were removed during this share, and that there is a new one.
     removed: Mutex<HashSet<PublicKey>>,
+    removes: Notify,
+    /// The list of friends may be another one now.
+    pub look: Notify,
     /// The paired friends whom we recognise if they come with the code.
     faces: Mutex<Vec<Face>>,
     /// Who of those who came is one of them, by their network identity: what we know them by, their name and their tag.
@@ -228,6 +240,8 @@ impl Room {
             entries: Mutex::new(Vec::new()),
             ports: Mutex::default(),
             removed: Mutex::new(HashSet::new()),
+            removes: Notify::new(),
+            look: Notify::new(),
             faces: Mutex::new(Vec::new()),
             met: Mutex::new(HashMap::new()),
             asks: Mutex::new(Asks::Each),
@@ -695,10 +709,11 @@ impl Room {
             Face { name: f.name.clone(), tag: f.tag(), id: secrets.host.public(), ask: f.ask, secrets }
         };
         let faces: Vec<_> = friends.iter().map(face).collect();
-        let gone = |(id, ..): &(PublicKey, String, String)| !faces.iter().any(|f| f.id == *id);
-        let gone: HashMap<_, _> =
-            self.met.lock().unwrap().values().filter(|m| gone(m)).map(|(id, name, _)| (*id, name.clone())).collect();
+        let ids: HashSet<_> = faces.iter().map(|f| f.id).collect();
+        // First of all, because from here on nobody else is recognised. Whoever was in this moment is among them below.
         *self.faces.lock().unwrap() = faces;
+        let gone: HashMap<_, _> =
+            self.met.lock().unwrap().values().filter(|m| !ids.contains(&m.0)).map(|(id, name, _)| (*id, name.clone())).collect();
         for (id, name) in gone {
             if !self.is_removed(id) {
                 self.remove(id);
@@ -756,6 +771,11 @@ impl Room {
         self.guests.known(id)
     }
 
+    #[cfg(test)]
+    pub fn ways_in(&self) -> Vec<Endpoint> {
+        self.entries.lock().unwrap().clone()
+    }
+
     pub fn has(&self, guest: PublicKey) -> bool {
         self.members.lock().unwrap().iter().any(|m| m.guest == guest)
     }
@@ -769,6 +789,7 @@ impl Room {
     /// Hangs up on a friend, and never lets them in again.
     pub fn remove(&self, friend: PublicKey) {
         self.removed.lock().unwrap().insert(friend);
+        self.removes.notify_waiters();
         self.guests.ask_from_now_on();
         for member in self.members.lock().unwrap().extract_if(.., |m| m.guest == friend) {
             Bye::Refused.say(&member.connection);
@@ -776,6 +797,18 @@ impl Room {
         let theirs = self.jukebox.lock().unwrap().is_by(friend);
         if theirs {
             self.hush();
+        }
+    }
+
+    /// Ends once this friend is removed.
+    async fn until_removed(&self, friend: PublicKey) {
+        loop {
+            // Before the look, so that nothing is missed in between.
+            let removes = self.removes.notified();
+            if self.is_removed(friend) {
+                return;
+            }
+            removes.await;
         }
     }
 
@@ -1080,7 +1113,7 @@ impl Room {
             self.crowded.lock().unwrap().insert(id);
             return Ok(Answer::Busy);
         };
-        let friend = friend.map(|f| f.name.clone()).or(met.map(|(_, name, _)| name));
+        let (known, friend) = friend.map(|f| (f.id, f.name.clone())).or(met.map(|(id, name, _)| (id, name))).unzip();
         let who = async {
             // Until the way in is direct, only a relay's address is known.
             net::direct(connection, Duration::from_secs(1)).await;
@@ -1090,7 +1123,20 @@ impl Room {
             tokio::spawn(async move { say.write_all(&mine).await });
             Ok((Route::origin(connection), number))
         };
-        Ok(self.guests.decide(place, id, friend.as_deref(), who, async { _ = connection.closed().await }).await)
+        let removed = async {
+            match known {
+                Some(friend) => self.until_removed(friend).await,
+                None => std::future::pending().await,
+            }
+        };
+        let gone = async {
+            tokio::select! {
+                _ = connection.closed() => {}
+                _ = removed => {}
+            }
+        };
+        let answer = self.guests.decide(place, id, friend.as_deref(), who, gone).await;
+        Ok(if known.is_some_and(|friend| self.is_removed(friend)) { Answer::No } else { answer })
     }
 
     fn turn_away(answer: Answer, connection: &Connection) {
@@ -1545,7 +1591,10 @@ impl Line {
 pub async fn open(net: &net::Net, room: &Arc<Room>, entry: Entry) -> Result<Endpoint> {
     ensure!(room.max_viewers > 0, Failure::NobodyExpected);
     let endpoint = net::endpoint(net, entry.secrets.host.clone()).await?;
-    room.entries.lock().unwrap().push(endpoint.clone());
+    let mut entries = room.entries.lock().unwrap();
+    entries.retain(|e| !e.is_closed());
+    entries.push(endpoint.clone());
+    drop(entries);
     if matches!(net, net::Net::Internet { ports: true, .. }) {
         room.ports.lock().unwrap().spawn(router::keep_open(endpoint.clone()));
     }
@@ -2791,6 +2840,93 @@ mod tests {
         second.connection.closed().await;
         assert_eq!(Bye::from(&second.connection), Some(Bye::Refused));
         assert!(rig.room.watchers().is_empty() && rig.room.guests.question().is_none());
+    }
+
+    async fn until(what: &str, done: impl Fn() -> bool) {
+        let waiting = async {
+            while !done() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        timeout(Duration::from_secs(5), waiting).await.unwrap_or_else(|_| panic!("waited in vain: {what}"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn nobody_is_asked_about_somebody_who_was_just_forgotten() {
+        let anna = Friend { ask: true, ..friend("anna") };
+        let rig = Rig::with(4, Guests::ask(4)).await;
+        rig.room.recognise(std::slice::from_ref(&anna));
+        let door = with_code(&rig, &[&anna]).await;
+        let joining = tokio::spawn(async move { door.join().await.is_ok() });
+        until("the question", || rig.room.guests.question().is_some()).await;
+        rig.room.recognise(&[]);
+        until("the end of the question", || rig.room.guests.question().is_none()).await;
+        assert!(!timeout(Duration::from_secs(5), joining).await.unwrap().unwrap() && rig.room.watchers().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn whoever_comes_in_the_moment_they_are_forgotten_has_to_go() {
+        let anna = friend("anna");
+        let rig = Rig::with(4, Guests::ask(4)).await;
+        let connection = rig.stranger().await;
+        let theirs = [Friend { first: !anna.first, ..anna.clone() }.known(false)];
+        // Both ends of a connection prove the same. The number of blocks comes first.
+        let pairs = code::introduction(&theirs, &connection).unwrap().split_off(1);
+        let mut met = 0;
+        for turn in 0..3_000 {
+            let room = Room::new(FORMAT, 4, false, Guests::ask(4));
+            room.recognise(std::slice::from_ref(&anna));
+            let start = std::sync::Barrier::new(2);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    start.wait();
+                    // Not always at the same moment.
+                    (0..turn % 200).for_each(|_| std::hint::spin_loop());
+                    room.meet(&connection, &pairs);
+                });
+                start.wait();
+                room.recognise(&[]);
+            });
+            let known = room.met.lock().unwrap().values().next().map(|(id, ..)| *id);
+            assert!(known.is_none_or(|id| room.is_removed(id)), "turn {turn}");
+            met += known.is_some() as u32;
+        }
+        assert!(met > 0, "they never came in time");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_share_that_ends_while_somebody_joins_lets_nobody_in() {
+        let anna = friend("anna");
+        let room = Room::new(FORMAT, 2, false, Guests::friends());
+        room.ask_about(Asks::Everyone);
+        let (host, _) = paired(&anna, &room).await;
+        let door = paired_door(&anna, &host).await;
+        let joining = tokio::spawn(async move { door.join().await.is_ok() });
+        until("the question", || room.guests.question().is_some() && !room.guests.too_quick()).await;
+        let id = room.guests.question().unwrap().id;
+        // The yes and the end come at the same time.
+        _ = room.guests.answer(id, true);
+        room.end().await;
+        timeout(Duration::from_secs(5), joining).await.expect("they do not wait for ever").unwrap();
+        until("the empty room", || room.watchers().is_empty() && room.guests.question().is_none()).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn whoever_gives_up_while_they_join_takes_the_question_along() {
+        let anna = friend("anna");
+        let room = Room::new(FORMAT, 2, false, Guests::friends());
+        room.ask_about(Asks::Everyone);
+        let (host, _) = paired(&anna, &room).await;
+        let door = Arc::new(paired_door(&anna, &host).await);
+        let joining = tokio::spawn({
+            let door = door.clone();
+            async move { door.join().await.is_ok() }
+        });
+        until("the question", || room.guests.question().is_some()).await;
+        joining.abort();
+        door.close().await;
+        until("the end of the question", || room.guests.question().is_none()).await;
+        assert!(room.watchers().is_empty());
     }
 
     /// Answers the question on the screen, once it can have been read.
