@@ -70,16 +70,31 @@ jobs:
             ~\.cargo\registry\cache
             ~\.cargo\registry\index
             target
-          key: check-${{ matrix.what }}-${{ env.RUST }}-${{ hashFiles('vendor/**') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          key: check-${{ matrix.what }}-${{ env.RUST }}-${{ hashFiles('vendor/**') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}-${{ hashFiles('app/ui/**', 'app/lang/**') }}
           # After a new version number or a new library, the last cache still has nearly everything.
-          restore-keys: check-${{ matrix.what }}-${{ env.RUST }}-${{ hashFiles('vendor/**') }}-
+          restore-keys: |
+            check-${{ matrix.what }}-${{ env.RUST }}-${{ hashFiles('vendor/**') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}-
+            check-${{ matrix.what }}-${{ env.RUST }}-${{ hashFiles('vendor/**') }}-
+      # The windows take longest to build and seldom change. The cache says which ones are in it, and only those same ones
+      # get an old time, like the folder vendor. All others are newer than the cache, so Cargo builds them.
+      - name: Windows from the cache, if they are the same
+        run: |
+          $now = (git rev-parse HEAD:app/ui HEAD:app/lang) -join ' '
+          if ($LASTEXITCODE) { throw 'git does not know the windows' }
+          if ((Test-Path target\windows.txt) -and (Get-Content target\windows.txt) -eq $now) {
+            'The same as in the cache'
+            Get-Item app\ui, app\lang | ForEach-Object { Get-ChildItem $_ -Recurse; $_ } | ForEach-Object { $_.LastWriteTimeUtc = '2020-01-01' }
+          }
+          New-Item -ItemType Directory -Force target | Out-Null
+          Set-Content target\windows.txt $now
       - if: ${{ !matrix.crates }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Build the tests
         if: matrix.crates
         run: cargo test ${{ matrix.crates }} --locked --no-run
-      # Before the tests run, so that a failed test does not cost the next run its cache.
-      - if: steps.cache.outputs.cache-hit != 'true' && matrix.part != 2
+      # Before the tests run, so that a failed test does not cost the next run its cache. Only on main, because a pull request
+      # can read that one, but nobody else can read the cache of a pull request, and there is room for only 10 GB.
+      - if: steps.cache.outputs.cache-hit != 'true' && matrix.part != 2 && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *built
