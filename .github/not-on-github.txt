@@ -4,6 +4,7 @@ engine::tests::a_share_can_be_steered
 engine::tests::a_share_ends_when_its_first_thread_crashes
 engine::tests::two_things_can_be_shared_at_once
 host::tests::only_work_makes_this_pc_too_slow_and_not_waiting
+host::tests::resuming_before_the_next_capture_replaces_the_pending_gpu_copy
 sound::tests::an_excluded_program_stays_out_of_the_stream
 sound::tests::our_own_sounds_stay_out_of_a_shared_monitor
 sound::tests::our_own_sounds_stay_out_of_what_has_started_us
