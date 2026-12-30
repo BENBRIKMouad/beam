@@ -14,6 +14,13 @@ pub struct Text {
     format: IDWriteTextFormat,
     white: ID2D1SolidColorBrush,
     shade: ID2D1SolidColorBrush,
+    overlay: Option<Overlay>,
+}
+
+struct Overlay {
+    words: String,
+    layout: IDWriteTextLayout,
+    size: DWRITE_TEXT_METRICS,
 }
 
 impl Text {
@@ -32,7 +39,7 @@ impl Text {
                 w!("en-us"),
             )?;
             let brush = |r, a| context.CreateSolidColorBrush(&D2D1_COLOR_F { r, g: r, b: r, a }, None);
-            Ok(Self { white: brush(1.0, 1.0)?, shade: brush(0.0, 0.65)?, context, fonts, format })
+            Ok(Self { white: brush(1.0, 1.0)?, shade: brush(0.0, 0.65)?, context, fonts, format, overlay: None })
         }
     }
 
@@ -107,22 +114,29 @@ impl Text {
         Ok(())
     }
 
-    pub fn draw(&self, words: &str) -> Result<()> {
+    pub fn draw(&mut self, words: &str) -> Result<()> {
         if words.is_empty() {
             return Ok(());
         }
-        let words: Vec<u16> = words.encode_utf16().collect();
         unsafe {
-            let layout = self.fonts.CreateTextLayout(&words, &self.format, 1200.0, 400.0)?;
-            let mut size = DWRITE_TEXT_METRICS::default();
-            layout.GetMetrics(&mut size)?;
+            // The layout has fixed bounds in DIPs, independent of the window size and DPI.
+            let Overlay { layout, size, .. } = match &self.overlay {
+                Some(overlay) if overlay.words == words => overlay,
+                _ => {
+                    let wide: Vec<u16> = words.encode_utf16().collect();
+                    let layout = self.fonts.CreateTextLayout(&wide, &self.format, 1200.0, 400.0)?;
+                    let mut size = DWRITE_TEXT_METRICS::default();
+                    layout.GetMetrics(&mut size)?;
+                    self.overlay.insert(Overlay { words: words.into(), layout, size })
+                }
+            };
             let (x, y) = (16.0, 12.0);
             let back = D2D_RECT_F { left: x - 8.0, top: y - 5.0, right: x + size.width + 8.0, bottom: y + size.height + 6.0 };
             self.context.BeginDraw();
             self.context.FillRectangle(&back, &self.shade);
             self.context.DrawTextLayout(
                 windows_numerics::Vector2 { x, y },
-                &layout,
+                layout,
                 &self.white,
                 D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
             );
