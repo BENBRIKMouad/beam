@@ -28,12 +28,18 @@ jobs:
           persist-credentials: false
       - run: .\check-libraries.ps1
 
-  # Two at the same time, because each builds everything in its own way.
+  # All at the same time, because each builds something else. The engine and its tests do not need the windows of the app,
+  # which take the longest to build.
   code:
     strategy:
       fail-fast: false
       matrix:
-        what: [format and warnings, tests]
+        include:
+          - what: format and warnings
+          - what: tests of the engine
+            tests: --workspace --exclude beam-ui --lib
+          - what: tests of the app
+            tests: --workspace --bins
     name: ${{ matrix.what }}
     runs-on: windows-2025
     timeout-minutes: 25
@@ -46,7 +52,7 @@ jobs:
           rustup toolchain install $env:RUST --profile minimal --component rustfmt,clippy
           if (-not $LASTEXITCODE) { rustup default $env:RUST }
           exit $LASTEXITCODE
-      - if: matrix.what != 'tests'
+      - if: ${{ !matrix.tests }}
         run: cargo fmt --all --check
       - run: .\get-ffmpeg.ps1
       - run: .\get-gstreamer.ps1
@@ -69,29 +75,33 @@ jobs:
       # the same windows: with an old time on changed ones, Cargo would test those from before.
       - if: contains(steps.cache.outputs.cache-matched-key, hashFiles('app/ui/**', 'app/lang/**'))
         run: Get-ChildItem app\ui, app\lang -Recurse -File | ForEach-Object { $_.LastWriteTimeUtc = '2020-01-01' }
-      - if: matrix.what != 'tests'
+      - if: ${{ !matrix.tests }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Build the tests
-        if: matrix.what == 'tests'
-        run: cargo test --workspace --locked --no-run
-      # Before the tests run, so that a failed test does not cost the next run its cache.
-      - if: steps.cache.outputs.cache-hit != 'true'
+        if: matrix.tests
+        run: cargo test ${{ matrix.tests }} --locked --no-run
+      # Before the tests run, so that a failed test does not cost the next run its cache. Only on main: GitHub keeps 10 GB
+      # for the whole repo, and what a pull request saves is of no use to any other.
+      - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *built
           key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: Tests of the app
+        if: matrix.what == 'tests of the app'
+        run: cargo test ${{ matrix.tests }} --locked --no-fail-fast
       # The PCs of GitHub have no graphics card and no sound. What needs one is left out by name, and said so.
       # publish.ps1 runs these on the maker's PC before every release.
-      - name: Tests, without those that need a graphics card or sound
-        if: matrix.what == 'tests'
+      - name: Tests of the engine, without those that need a graphics card or sound
+        if: matrix.what == 'tests of the engine'
         run: |
           $left = Get-Content .github\not-on-github.txt
-          $all = cargo test --workspace --locked -- --list
+          $all = cargo test ${{ matrix.tests }} --locked -- --list
           if ($LASTEXITCODE) { exit 1 }
           $gone = $left | Where-Object { "${_}: test" -notin $all }
           if ($gone) { throw "not a test any more: $gone" }
           "::warning::$($left.Count) tests were NOT run here, because they need a graphics card or sound"
           "### $($left.Count) tests were not run here`n`nThey need a graphics card or sound, and run on the maker's PC before a release:`n" >> $env:GITHUB_STEP_SUMMARY
           $left | ForEach-Object { "- ``$_``" } >> $env:GITHUB_STEP_SUMMARY
-          cargo test --workspace --locked --no-fail-fast -- --exact @($left | ForEach-Object { '--skip', $_ })
+          cargo test ${{ matrix.tests }} --locked -- --exact @($left | ForEach-Object { '--skip', $_ })
           exit $LASTEXITCODE
