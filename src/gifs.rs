@@ -59,7 +59,7 @@ pub struct Gif {
     pub rgba: Vec<u8>,
     /// What to do with the last frame before the next one, and where it is.
     after: (DisposalMethod, [usize; 4]),
-    /// What was there before it.
+    /// The rows under a Previous frame, packed together without the rest of the canvas.
     before: Vec<u8>,
     due: Instant,
     /// Has only one picture, or one is enough.
@@ -133,19 +133,29 @@ impl Gif {
     fn draw(&mut self) -> bool {
         let Ok(Some(frame)) = self.reader.read_next_frame() else { return false };
         let (width, height) = (self.size.0 as usize, self.size.1 as usize);
-        let clear = |rgba: &mut [u8], [left, top, right, bottom]: [usize; 4]| {
-            (top..bottom).for_each(|y| rgba[(y * width + left) * 4..(y * width + right) * 4].fill(0));
-        };
+        let rows =
+            |[left, top, right, bottom]: [usize; 4]| (top..bottom).map(move |y| (y * width + left) * 4..(y * width + right) * 4);
         match self.after {
-            (DisposalMethod::Background, place) => clear(&mut self.rgba, place),
-            (DisposalMethod::Previous, _) if self.before.len() == self.rgba.len() => self.rgba.copy_from_slice(&self.before),
+            (DisposalMethod::Background, place) => rows(place).for_each(|row| self.rgba[row].fill(0)),
+            (DisposalMethod::Previous, place) => {
+                for (i, row) in rows(place).enumerate() {
+                    let bytes = row.len();
+                    self.rgba[row].copy_from_slice(&self.before[i * bytes..][..bytes]);
+                }
+            }
             _ => {}
         }
-        if frame.dispose == DisposalMethod::Previous {
-            self.before.clone_from(&self.rgba);
-        }
-        let (left, top, wide) = (frame.left as usize, frame.top as usize, frame.width as usize);
+        let (left, top) = ((frame.left as usize).min(width), (frame.top as usize).min(height));
+        let wide = frame.width as usize;
         let (right, bottom) = ((left + wide).min(width), (top + frame.height as usize).min(height));
+        let place = [left, top, right, bottom];
+        if frame.dispose == DisposalMethod::Previous {
+            self.before.clear();
+            self.before.reserve((right - left) * (bottom - top) * 4);
+            for row in rows(place) {
+                self.before.extend_from_slice(&self.rgba[row]);
+            }
+        }
         for y in top..bottom {
             for x in left..right {
                 let from = ((y - top) * wide + x - left) * 4;
@@ -154,7 +164,7 @@ impl Gif {
                 }
             }
         }
-        self.after = (frame.dispose, [left.min(right), top.min(bottom), right, bottom]);
+        self.after = (frame.dispose, place);
         // Nobody means it when they ask for a hundred pictures a second. Browsers do the same.
         let hundredths = if frame.delay < 2 { 10 } else { frame.delay as u64 };
         self.due += Duration::from_millis(10 * hundredths);
@@ -193,6 +203,57 @@ mod tests {
         // Nobody looked for a long time.
         assert!(gif.step(begun + at(90_000)));
         assert!(gif.due().unwrap() > begun + at(90_000));
+    }
+
+    #[test]
+    fn previous_restores_only_the_part_of_the_frame_on_the_canvas() {
+        use DisposalMethod::{Background, Keep, Previous};
+
+        // A 3 by 3 picture. Zero is transparent, one is red and two is green.
+        let mut out = Vec::new();
+        let mut encoder = gif::Encoder::new(&mut out, 3, 3, &[0, 0, 0, 255, 0, 0, 0, 255, 0]).unwrap();
+        let mut add = |left, top, width, dispose, pixels: &[u8]| {
+            let frame = gif::Frame {
+                left,
+                top,
+                width,
+                height: pixels.len() as u16 / width,
+                dispose,
+                transparent: Some(0),
+                buffer: pixels.to_vec().into(),
+                ..Default::default()
+            };
+            encoder.write_frame(&frame).unwrap();
+        };
+        add(0, 0, 3, Keep, &[0, 1, 2, 1, 2, 1, 2, 1, 2]);
+        add(1, 0, 2, Previous, &[2, 0, 1, 2]);
+        add(0, 1, 2, Previous, &[2, 0, 1, 2]);
+        add(1, 1, 1, Background, &[1]);
+        add(2, 1, 2, Previous, &[2, 2, 1, 1, 2, 2]);
+        add(4, 0, 1, Previous, &[2]);
+        add(0, 4, 1, Previous, &[2]);
+        add(0, 0, 3, Previous, &[2; 9]);
+        add(0, 0, 1, Keep, &[1]);
+        drop(encoder);
+
+        let mut gif = Gif::new(out.into(), false).unwrap();
+        let mut step = |expected: [usize; 9], saved: usize| {
+            assert!(gif.step(gif.due().unwrap()));
+            let colours = [[0; 4], [255, 0, 0, 255], [0, 255, 0, 255]];
+            assert_eq!(gif.rgba, expected.map(|i| colours[i]).concat());
+            if gif.after.0 == Previous {
+                assert_eq!(gif.before.len(), saved * 4);
+            }
+        };
+        step([0, 2, 2, 1, 1, 2, 2, 1, 2], 4);
+        step([0, 1, 2, 2, 2, 1, 1, 2, 2], 4);
+        step([0, 1, 2, 1, 1, 1, 2, 1, 2], 0);
+        step([0, 1, 2, 1, 0, 2, 2, 1, 1], 2);
+        step([0, 1, 2, 1, 0, 1, 2, 1, 2], 0);
+        step([0, 1, 2, 1, 0, 1, 2, 1, 2], 0);
+        step([2; 9], 9);
+        step([1, 1, 2, 1, 0, 1, 2, 1, 2], 0);
+        step([0, 1, 2, 1, 2, 1, 2, 1, 2], 0); // Back to the first picture.
     }
 
     #[test]
