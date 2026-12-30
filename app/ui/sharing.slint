@@ -663,7 +663,6 @@ export component Sharing inherits Rectangle {
         }
 
         if Room.panel == Panel.code: sheet-others := Sheet {
-            glass: true;
             wide: 340px;
             middle: root.width - 190px;
             top: 70px;
@@ -676,7 +675,6 @@ export component Sharing inherits Rectangle {
             }
         }
         if Room.panel == Panel.friend && root.crowd: Sheet {
-            glass: true;
             property <Viewer> viewer: root.viewers[Room.place];
             // They left, so that is over.
             property <bool> gone: viewer.id != Room.whom || viewer.leaving;
@@ -706,7 +704,6 @@ export component Sharing inherits Rectangle {
             }
         }
         if Room.panel == Panel.change: sheet-change := Sheet {
-            glass: true;
             wide: 340px;
             middle: root.change-middle;
             low: root.height - root.foot - 10px;
@@ -721,7 +718,6 @@ export component Sharing inherits Rectangle {
             }
         }
         if Room.panel == Panel.invite: sheet-invite := Sheet {
-            glass: true;
             wide: 420px;
             middle: root.invite-middle;
             low: root.height - root.foot - 10px;
@@ -748,7 +744,6 @@ export component Sharing inherits Rectangle {
             }
         }
         if Room.panel == Panel.sounds && Board.on: sheet-sounds := Sheet {
-            glass: true;
             wide: 470px;
             middle: root.sounds-middle;
             low: root.height - root.foot - 10px;

@@ -39,18 +39,78 @@ Take all pictures of the app's screens with one start, instead of one start with
 
 `SLINT_SCALE_FACTOR=2` in front makes them twice as large. `--demo list` prints the names of the screens.
 
+# Which tests to run
+
+For each change, do these four steps:
+
+1. Find every row below that the change touches, and run its tests. If you changed a file that several features use, such as
+   `share.rs`, `engine.rs`, `live.rs` or `settings.rs`, take the rows of all features that use the changed part.
+2. Try what the row says in the real app.
+3. Run the stripes test only if the row names parts of it. No part means no stripes test.
+4. Say in your answer which rows you took, what you ran, and what is still untested.
+
+The words in the table are filters for these two commands. Several fit into one command:
+
+    cargo test -p beam --lib -- share:: guest::                  # "Engine"
+    cargo test -p beam-app -- live::asking turns::               # "App"
+    cargo test -p beam --lib -- --skip ::tests::                 # "GPU": src/tests.rs, pictures on the real graphics card
+
+Run everything (`cargo test --workspace` and all parts of the stripes test) only before a release, after a new version of a
+library, or when the user asks for a thorough test.
+
+| Feature | Engine | App | Try in the real app | Stripes |
+| --- | --- | --- | --- | --- |
+| Codes and letting people in | `code:: guest:: strangers:: share::` | `code:: state:: demo::` | Join with a code, say yes once and no once | |
+| Pairing, renaming, forgetting | `pair:: friends:: engine:: share::` | `live::friends demo::` | Two apps: pair, rename, forget during a share | |
+| Who is there, "Sharing now" | `bell:: line::` | `live::around live::asking` | Two apps: start, stop, end one app and start it again | |
+| Asking to share | `line::` | `live::asking turns:: demo::` | Two apps: ask, accept, "Not now", ask while they share | |
+| Starting, stopping, removing viewers | `engine:: share:: watch::` | `state:: live:: demo::` | Two apps: join, stop during a join, remove a viewer | |
+| Choosing what to share, two things | `engine:: capture:: peek::` | `picks:: state:: demo::` | Share a window, change it, add a second one, swap | |
+| Quality that comes back | `ladder::` | `manner:: demo::` | Share a program twice, the second time without choosing | |
+| Sound of a share | `audio:: sound:: share::` | `manner::` | Share with sound and without, and listen on the other side | |
+| Soundboard | `clip:: jukebox:: share::` | `shelf:: jam:: live::sounds demo::` | Play a sound on both sides, add one, remove one | |
+| Pausing, own GIF | `pause:: gifs:: viewer:: share::` and GPU | `live::rest demo::` | Pause and go on, with the key and with the button | |
+| Testing the connection | `speed:: line::` | `live::testing demo::` | Two apps: run a test, stop one, refuse one | |
+| Private mode, firewall, Tailscale | `private:: firewall:: tailscale:: nudge:: share::` | `live::hello demo::` | A private share between the two PCs | |
+| Ways to connect, router, relay | `net:: router:: detour:: private::` | `state::` | Join between the two PCs | 3 |
+| Settings and their search | | `settings:: find:: demo::` | Change it, start the app again, look whether it stayed | |
+| Updates | `release::` | `updates:: live:: demo::` | The `update` screens with `--pictures` | |
+| Icon beside the clock, small bar, shortcuts | | `tray:: native:: live::around demo::` | Click it with a real mouse, press the keys, run `app/hidden.ps1` | |
+| Look, animations, texts, languages | | `demo:: stage:: light::` | Pictures of the changed screens: dark, light, in all languages | |
+| Capture, HDR | `capture:: host::` and GPU | | Share a monitor and a window | 1, 2 and `--capture` |
+| Encoding, decoding, colours | `gpu:: cage::` and GPU | | Watch a share, on the laptop too | 1, 2 |
+| Speed and size of the stream | `pace:: ladder:: share::` | | Watch a share between the two PCs | 1, 3 |
+| Order and timing at the viewer | `watch:: viewer:: sound::` | | Watch a share, and listen whether sound and picture fit | 1, 3 |
+| The locked-down decoder | `cage::` | | Watch the share of somebody who is not paired | 1 |
+| How a share starts: first pictures | `engine:: share:: watch::` | | Join and look at the first second | 1, 3 with the repeated starts |
+| The command line | `code::`, and `cargo test -p beam --bins` | | The changed command | |
+
+## A feature without a test
+
+- A new feature gets its tests in the same change. So does an old feature without tests, as soon as you change it.
+- For a fault, first write a test that fails because of it, and then fix it.
+- Test what the user sees or relies on: what works, what is refused, and what happens when it breaks off in the middle. Do
+  not write a test that only repeats the code.
+- If something cannot be tested by a program, say so in your answer, and say how you tried it instead.
+- A new feature also gets a row in the table.
+
+These files have no tests of their own yet: `live/gate.rs` (the button for the firewall), `live/memory.rs` (what is
+remembered about programs), `live/two.rs` (two things in the window), `live/updating.rs`, `overlay.rs`, `diary.rs` and
+`motion.rs` in `app/src`, and `hdr.rs` in `src`. Tests of other files cover some of it. Take a file out of this list when it
+gets its tests.
+
 # The stripes test
 
 "The stripes test" is `beam bench`: moving bands of text-like detail, where each picture has its own number burned in. It
-counts lost, late and wrong pictures. Run it after every change to capture, encoding, the network, decoding or the
-viewer, and whenever the user asks for a thorough test. It adds to a try in the real app and does not replace it: it
-skips the app's windows and buttons, and only `--capture` captures the screen.
+counts lost, late and wrong pictures. "Which tests to run" says when it is needed. It adds to a try in the real app and does
+not replace it: it skips the app's windows and buttons, and only `--capture` captures the screen.
 
 Compare the new version with the one before the change. Build the new one with `cargo build --release`, in the build folder
 you use anyway. `.\old-version.ps1 (git merge-base main HEAD)` builds the old one, from where your branch left `main`, and
 says where its `beam.exe` is. `main` itself may have other changes by now. If your change is on `main` already, name the
 commit before it instead. The script takes a commit, a branch or a tag, and builds each commit only once. Do not make a
-`CARGO_TARGET_DIR` for a comparison: it builds all libraries again. Then do all three parts.
+`CARGO_TARGET_DIR` for a comparison: it builds all libraries again. Then do the parts
+that the table above names.
 
 ## 1. On the desktop
 

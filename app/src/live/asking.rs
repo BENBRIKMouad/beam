@@ -3,6 +3,7 @@
 //! A question comes in the corner of the screen, one at a time, and waits on the pages of the app as well. How often a
 //! friend can ask to see this screen is counted here too, see turns.rs.
 use super::*;
+use crate::settings::Notifications;
 use crate::turns::{ROUND, Turns};
 use crate::{Ask, Askable, Wants};
 use beam::line::{MAY_ASK, Say as Tell, Word};
@@ -116,7 +117,7 @@ impl App {
         w.on_ask_friend(|name| later(move |app| app.ask_friend(&name)));
         w.on_offered(|on| {
             later(move |app| {
-                app.settings.borrow_mut().offered = true;
+                app.settings.adjust(|s| s.state.share_requests_offered = true);
                 app.window.global::<Wish>().set_asks(on);
                 app.settle();
                 app.show_offer();
@@ -127,13 +128,14 @@ impl App {
     /// Whether friends can ask each other to share now.
     fn asks(&self) -> bool {
         let settings = &self.settings.borrow();
-        settings.asks && !settings.private
+        settings.friends.allow_share_requests && !settings.privacy.private_network
     }
 
     /// Only once, and only where there is somebody to ask.
     pub(super) fn show_offer(&self) {
         let settings = &self.settings.borrow();
-        let new = !settings.asks && !settings.offered && !settings.private;
+        let new = !settings.friends.allow_share_requests && !settings.state.share_requests_offered;
+        let new = new && !settings.privacy.private_network;
         self.window.set_offers(new && self.window.get_friends().row_count() > 0);
     }
 
@@ -146,7 +148,7 @@ impl App {
         let line = self.line.borrow();
         let Some((_, line)) = line.as_ref() else { return };
         let settings = self.settings.borrow();
-        let may = |tag: &String| if on && !settings.not_from.contains(tag) { MAY_ASK } else { 0 };
+        let may = |tag: &String| if on && !settings.remembered.share_requests_blocked.contains(tag) { MAY_ASK } else { 0 };
         line.allow(self.friends.borrow().iter().map(|(name, tag)| (name.clone(), may(tag))).collect());
     }
 
@@ -257,7 +259,8 @@ impl App {
     // A friend asks us.
 
     fn asked_by(&self, name: String, now: Instant) {
-        let refused = self.friends.borrow().iter().any(|(n, tag)| *n == name && self.settings.borrow().not_from.contains(tag));
+        let blocked = |tag| self.settings.borrow().remembered.share_requests_blocked.contains(tag);
+        let refused = self.friends.borrow().iter().any(|(n, tag)| *n == name && blocked(tag));
         // Their beam does not know yet, or does not care.
         if !self.asks() || refused {
             return;
@@ -284,12 +287,12 @@ impl App {
         let missed = self.only.borrow().as_ref() == Some(&(name.clone(), true));
         wants.push(Want { friend: name, at: native::time_of_day(), until, missed });
         drop(wants);
-        if self.settings.borrow().corner_sound && !missed && self.share.borrow().is_none() {
+        if self.settings.borrow().notifications.sound && !missed && self.share.borrow().is_none() {
             native::ring();
         }
     }
 
-    /// The room comes up, for only this friend. Nothing is shared before something is chosen there.
+    /// The first page comes up, for only this friend. Nothing is shared before something is chosen there.
     fn pick_for(&self, name: &str) {
         self.wants.borrow_mut().iter_mut().filter(|w| w.friend == name).for_each(|w| w.missed = true);
         self.show_window();
@@ -480,7 +483,8 @@ impl App {
     }
 
     fn tend_corner(&self, waiting: &[About]) {
-        let (wanted, sound) = (self.settings.borrow().corner, self.settings.borrow().corner_sound);
+        let Notifications { popups, sound } = self.settings.borrow().notifications.clone();
+        let wanted = popups != Popups::Never;
         // It has been there long enough.
         if let Some(Corner { about: About::Show(friend), seen: Some((since, _)), .. }) = self.corner.borrow().as_ref()
             && since.elapsed() > CORNER
@@ -560,7 +564,7 @@ impl App {
     fn show_corner(&self, id: u64, handle: isize, size: (f32, f32)) {
         let mut corner = self.corner.borrow_mut();
         let Some(corner) = corner.as_mut().filter(|c| c.id == id) else { return };
-        if native::screen_is_taken(!self.settings.borrow().corner_games) {
+        if native::screen_is_taken(self.settings.borrow().notifications.popups != Popups::Always) {
             return Timer::single_shot(Duration::from_millis(500), move || {
                 later(move |app| app.show_corner(id, handle, size));
             });
@@ -646,9 +650,11 @@ mod tests {
     fn with_friends(names: &[&str]) -> (Rc<App>, Own) {
         let (app, own) = app();
         own.befriend(names);
-        app.settings.borrow_mut().asks = true;
-        app.settings.borrow_mut().corner = false;
-        app.settings.borrow_mut().corner_sound = false;
+        app.settings.change(|s| {
+            s.friends.allow_share_requests = true;
+            s.notifications.popups = crate::settings::Popups::Never;
+            s.notifications.sound = false;
+        });
         app.list_friends();
         SAID.take();
         (app, own)
@@ -799,7 +805,7 @@ mod tests {
         let (app, _own) = with_friends(&["Anna"]);
         app.hang_line();
         let old = app.hung.get();
-        app.settings.borrow_mut().ports ^= true;
+        app.settings.change(|s| s.privacy.open_router_port ^= true);
         app.hang_line();
         app.heard(old, "Anna".into(), Word::Shares(true));
         assert!(!app.is_sharing("Anna"));
@@ -810,7 +816,7 @@ mod tests {
     #[test]
     fn a_friend_who_may_not_ask_is_not_heard_and_nobody_can_flood() {
         let (app, _own) = with_friends(&["Anna", "Ben"]);
-        app.settings.borrow_mut().not_from.insert(App::tag("Ben").unwrap());
+        app.settings.change(|s| s.remembered.share_requests_blocked.insert(App::tag("Ben").unwrap()));
         for id in 0..50 {
             app.note_word("Anna".into(), Word::Ask(id));
             app.note_word("Ben".into(), Word::Ask(id));

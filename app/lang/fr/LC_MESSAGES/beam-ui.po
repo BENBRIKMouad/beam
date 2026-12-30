@@ -188,17 +188,8 @@ msgstr "Réglages"
 msgid "Share my screen"
 msgstr "Partager mon écran"
 
-msgid "Watch with a code"
-msgstr "Regarder avec un code"
-
-msgid "Ask your friend for the five-word share code, then enter it here."
-msgstr "Demande à ton ami le code de partage de cinq mots, puis saisis-le ici."
-
 msgid "Code from your friend"
 msgstr "Code de ton ami"
-
-msgid "Paste share or pairing code"
-msgstr "Code : regarder ou associer"
 
 msgid "Paste and pair"
 msgstr "Coller et associer"
@@ -223,9 +214,6 @@ msgstr "{} : plus, actuellement {}"
 
 msgid "Share what instead?"
 msgstr "Partager quoi à la place ?"
-
-msgid "Share what?"
-msgstr "Partager quoi ?"
 
 msgid "Search"
 msgstr "Rechercher"
@@ -308,9 +296,6 @@ msgstr "Débit maximal par spectateur"
 msgid "{} Mbps"
 msgstr "{} Mbit/s"
 
-msgid "Use a quality preset"
-msgstr "Choisir un préréglage"
-
 msgid "Automatic"
 msgstr "Automatique"
 
@@ -322,15 +307,6 @@ msgstr "Mouvement fluide"
 
 msgid "Sharpest text"
 msgstr "Texte le plus net"
-
-msgid "Set custom limits"
-msgstr "Définir mes limites"
-
-msgid "The total upload limit is {} Mbps. All viewers share this cap."
-msgstr "La limite d'envoi totale est de {} Mbit/s. Tous les spectateurs la partagent."
-
-msgid "Up to {} Mbps per viewer, or {} Mbps total for {} viewers."
-msgstr "Jusqu'à {} Mbit/s par spectateur, ou {} Mbit/s au total pour {} spectateurs."
 
 msgid "Share this instead"
 msgstr "Partager ceci à la place"
@@ -386,24 +362,6 @@ msgstr "Pas en mode privé, car il faut des serveurs publics pour se trouver."
 msgid "No limit"
 msgstr "Sans limite"
 
-msgid "3 Mbps"
-msgstr "3 Mbit/s"
-
-msgid "5 Mbps"
-msgstr "5 Mbit/s"
-
-msgid "10 Mbps"
-msgstr "10 Mbit/s"
-
-msgid "20 Mbps"
-msgstr "20 Mbit/s"
-
-msgid "40 Mbps"
-msgstr "40 Mbit/s"
-
-msgid "80 Mbps"
-msgstr "80 Mbit/s"
-
 msgid "Sharing"
 msgstr "Partage"
 
@@ -422,8 +380,8 @@ msgstr "Choisis l'appli vocale à exclure quand tu partages un écran, pour que 
 msgid "Keep beam visible while I share a monitor"
 msgstr "Garder beam visible quand je partage un écran"
 
-msgid "When this is on, beam's windows, except for the floating live bar, are included in the monitor capture so you can control beam remotely. Viewers may also see beam and the share code."
-msgstr "Si c'est activé, les fenêtres de beam, sauf la barre flottante en direct, sont incluses dans la capture de l'écran pour que tu puisses contrôler beam à distance. Les spectateurs peuvent aussi voir beam et le code de partage."
+msgid "Includes beam's windows, except for the floating live bar, in the monitor capture, so that you can control beam remotely. Viewers may also see beam and the share code."
+msgstr "Inclut les fenêtres de beam, sauf la barre flottante en direct, dans la capture de l'écran pour que tu puisses contrôler beam à distance. Les spectateurs peuvent aussi voir beam et le code de partage."
 
 msgid "Tell my friends when I share"
 msgstr "Prévenir mes amis quand je partage"
@@ -1462,12 +1420,6 @@ msgstr "Retenir mes choix pour chaque programme"
 
 msgid "memory history last time forget"
 msgstr "mémoire historique dernière fois oublier"
-
-msgid "As last time with {}"
-msgstr "Comme la dernière fois avec {}"
-
-msgid "Saved when this share starts"
-msgstr "Retenu dès le début de ce partage"
 
 msgid "My usual"
 msgstr "Mon habitude"
@@ -2591,24 +2543,6 @@ msgstr "Taille de la source, jusqu'à 60 fps. Des quatre préréglages, c'est ce
 msgid "When sharing a window, beam captures audio only from that app."
 msgstr "Quand tu partages une fenêtre, beam capte seulement l'audio de cette application."
 
-msgid "Enter a code"
-msgstr "Saisir un code"
-
-msgid "Select the previous window or monitor"
-msgstr "Choisir la fenêtre ou l'écran précédent"
-
-msgid "Nothing is chosen"
-msgstr "Rien n'est choisi"
-
-msgid "Friends see everything on it"
-msgstr "Tes amis voient tout ce qui s'y trouve"
-
-msgid "Select the next window or monitor"
-msgstr "Choisir la fenêtre ou l'écran suivant"
-
-msgid "Browse all windows and monitors"
-msgstr "Parcourir les fenêtres et les écrans"
-
 msgid "With a code"
 msgstr "Avec un code"
 
@@ -2623,9 +2557,6 @@ msgstr "Approuver chacun"
 
 msgid "No approval required"
 msgstr "Sans approbation"
-
-msgid "Stream quality and sound"
-msgstr "Qualité du flux et son"
 
 msgid "Invite"
 msgstr "Inviter"
@@ -2675,9 +2606,6 @@ msgstr "Choisir quoi montrer"
 msgid "Then no codes"
 msgstr "Puis sans code"
 
-msgid "No windows or monitors are available. Minimized windows cannot be shared."
-msgstr "Aucune fenêtre ni aucun écran disponible. Les fenêtres réduites ne peuvent pas être partagées."
-
 msgid "Starts at source size and up to 120 fps, using up to 1.5 times the usual bitrate for that size. On a slow connection, frame rate can fall as low as 10 fps before beam reduces picture size."
 msgstr "Démarre à la taille de la source et jusqu'à 120 fps, avec jusqu'à 1,5 fois le débit habituel pour cette taille. Si la connexion est lente, les fps peuvent descendre jusqu'à 10 avant que beam réduise la taille d'image."
 
@@ -2696,23 +2624,8 @@ msgstr "Diminuer d'un cran : {}"
 msgid "Increase {} by one step"
 msgstr "Augmenter d'un cran : {}"
 
-msgid "Sets the maximum number of video frames sent per second. The actual frame rate can fall when the connection or PC cannot keep up."
-msgstr "Définit le nombre maximal d'images vidéo envoyées par seconde. La fréquence réelle peut baisser quand la connexion ou le PC ne suit pas."
-
-msgid "Limits the longest side of the encoded picture. beam does not enlarge a smaller source."
-msgstr "Limite le plus grand côté de l'image encodée. beam n'agrandit pas une source plus petite."
-
 msgid "Sets the bitrate ceiling for one viewer. The total upload limit still applies across all viewers."
 msgstr "Définit le débit maximal pour un spectateur. La limite d'envoi totale s'applique toujours à l'ensemble des spectateurs."
-
-msgid "Up to {} Mbps for one viewer."
-msgstr "Jusqu'à {} Mbit/s pour un spectateur."
-
-msgid "Custom values replace the preset's frame rate and picture size, and its bitrate once you change it. The selected preset still controls how quality adapts on a slow connection."
-msgstr "Tes valeurs remplacent la fréquence d'images et la taille d'image du préréglage, et son débit dès que tu le modifies. Le préréglage choisi décide toujours comment la qualité s'adapte à une connexion lente."
-
-msgid "Controls audio captured from the selected window or monitor. It does not control soundboard effects."
-msgstr "Concerne l'audio capté dans la fenêtre ou l'écran choisi. Ne concerne pas les sons de la table de sons."
 
 msgid "When off, anyone with the share code can join without approval. The code can be forwarded."
 msgstr "Si c'est désactivé, quiconque a le code de partage peut entrer sans accord. Le code peut être transféré."
@@ -2861,8 +2774,8 @@ msgstr "Cela ne concerne que la connexion de ce spectateur. Si elle n'est pas bo
 msgid "Let beam open a port on your router"
 msgstr "Laisser beam ouvrir un port sur ta box"
 
-msgid "Friends connect faster and more often directly, without a relay. The port leads only to beam and closes when beam no longer needs it. When this is off, beam never asks your router. This applies from the next share."
-msgstr "Tes amis se connectent plus vite et plus souvent directement, sans relais. Le port ne mène qu'à beam et se ferme quand beam n'en a plus besoin. Si c'est désactivé, beam ne demande jamais rien à ta box. Compte à partir du prochain partage."
+msgid "Friends connect faster and more often directly, without a relay. The port leads only to beam and closes when beam no longer needs it. This applies from the next share."
+msgstr "Tes amis se connectent plus vite et plus souvent directement, sans relais. Le port ne mène qu'à beam et se ferme quand beam n'en a plus besoin. Compte à partir du prochain partage."
 
 msgid "port forwarding UPnP router firewall NAT open security"
 msgstr "port ouvrir redirection UPnP box routeur pare-feu firewall NAT sécurité"
@@ -2921,15 +2834,6 @@ msgstr "Tes amis reçoivent jusqu'à {}, {} fps."
 msgid "Your own limits. On a slow connection, beam still adapts as with “{}”."
 msgstr "Tes propres limites. Si la connexion est lente, beam s'adapte toujours comme avec « {} »."
 
-msgid "Slideshow on the home page"
-msgstr "Diaporama sur la page d'accueil"
-
-msgid "Shows one window or monitor at a time, as in earlier versions. When this is off, the home page shows all of them beside each other."
-msgstr "Montre une seule fenêtre ou un seul écran à la fois, comme dans les versions précédentes. Si c'est désactivé, la page d'accueil les montre tous côte à côte."
-
-msgid "old classic home look view carousel arrows grid"
-msgstr "ancien classique accueil aspect vue carrousel flèches grille"
-
 msgid "Floating live bar"
 msgstr "Barre flottante en direct"
 
@@ -2947,3 +2851,27 @@ msgstr "Encode la vidéo que tu partages et décode celle que tu regardes, à pa
 
 msgid "codec encoder decoder encoding decoding hardware"
 msgstr "codec encodeur décodeur encoder décoder matériel"
+
+msgid "Privacy & security"
+msgstr "Confidentialité"
+
+msgid "Advanced"
+msgstr "Avancé"
+
+msgid "Reset settings"
+msgstr "Réinitialiser les réglages"
+
+msgid "Your friends, sounds, remembered programs and answer about updates stay."
+msgstr "Tes amis, tes sons, les programmes mémorisés et ta réponse sur les mises à jour restent."
+
+msgid "default standard original undo restore"
+msgstr "défaut standard origine annuler restaurer"
+
+msgid "Your settings are back to their defaults."
+msgstr "Tes réglages sont revenus aux valeurs par défaut."
+
+msgid "This also turns off Private network mode."
+msgstr "Cela désactive aussi le mode réseau privé."
+
+msgid "Reset to defaults"
+msgstr "Rétablir les valeurs par défaut"

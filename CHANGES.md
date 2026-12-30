@@ -2,6 +2,9 @@
 
 ## Not released yet
 
+- **Settings are easier to find.** **Privacy & security** has who gets in without a question, whether viewers can see beam itself, the private mode and the router. **Advanced** has your own relay and the video engine.
+- **Reset to defaults**, under Advanced, sets all settings back at once, and **Undo** brings them back. Your friends, sounds and remembered programs stay.
+- **The slideshow on the home page is gone.** The home page always shows all windows and monitors.
 - **"Sharing for you" goes away when the share is over**, also if the beam of your friend crashed and started again, or if the share was stopped while it opened. Your friend needs this version for it.
 - **Forgetting a friend counts at once during a share.** It could take up to a second. If beam was just asking you about them, the question goes away, and nobody slips in at the same moment.
 - **A share for paired friends can run for days.** Friends who joined more than a day after its start could not find it.

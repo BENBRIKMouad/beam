@@ -199,7 +199,7 @@ impl App {
         }
     }
 
-    /// The room comes up for this friend. A share that runs stays for whom it was.
+    /// The first page comes up for this friend. A share that runs stays for whom it was.
     fn share_with(&self, name: &str) {
         if self.share.borrow().is_some() {
             return self.window.set_page(Page::Sharing);
@@ -254,7 +254,7 @@ impl App {
             return answer(Answer::NotNow);
         }
         self.going.replace(Some(Going { friend: name.clone(), ours: false, progress: None, pings: Vec::new() }));
-        if self.settings.borrow().corner_sound {
+        if self.settings.borrow().notifications.sound {
             native::ring();
         }
     }

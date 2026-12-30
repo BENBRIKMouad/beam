@@ -1,12 +1,10 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { Words, Silent, Small, Title, Button, IconButton, Kind, Field, Press } from "widgets.slint";
+import { Words, Silent, Small, Button, IconButton, Kind, Field, Press } from "widgets.slint";
 import { Pals } from "friends.slint";
 import { Ask, Asks } from "question.slint";
 import { Frost } from "glass.slint";
-import { Room, Panel, Island, IslandButton, Dock, Chip, Main, Figure, Crowded, Sheet } from "room.slint";
-import { Asking, Manners, Before, Next } from "choices.slint";
-import { Both, Couple } from "two.slint";
+import { Room, Panel, Sheet } from "room.slint";
 
 // Whether they can be asked to share: not at all, not again yet, or now.
 export enum Askable { no, soon, now }
@@ -22,69 +20,7 @@ export component Mark inherits Image {
     accessible-role: none;
 }
 
-// Where the code of a friend goes, in a sheet.
-component Enter inherits VerticalLayout {
-    in-out property <string> code;
-    // What the field says about the words so far.
-    in property <string> code-note;
-    in property <bool> code-wrong;
-    in property <bool> code-ready;
-    // There is a code on the clipboard.
-    in property <bool> offer;
-    // What is typed or copied is for pairing, and not for watching.
-    in property <bool> pairs;
-    callback code-reached;
-    callback code-edited(string);
-    callback use-offer;
-    callback join;
-    padding: 20px;
-    spacing: 12px;
-    alignment: start;
-    VerticalLayout {
-        spacing: 2px;
-        Words { text: @tr("Watch with a code"); font-weight: 600; }
-        Small { text: @tr("Ask your friend for the five-word share code, then enter it here."); wrap: word-wrap; }
-    }
-    HorizontalLayout {
-        spacing: 8px;
-        field := Field {
-            horizontal-stretch: 1;
-            mono: true;
-            name: @tr("Code from your friend");
-            placeholder: @tr("Paste share or pairing code");
-            text <=> root.code;
-            wrong: root.code-wrong;
-            init => {
-                if Room.paste {
-                    Room.paste = false;
-                    self.paste-in();
-                } else {
-                    self.focus();
-                }
-            }
-            edited => { root.code-edited(self.text); }
-            accepted => { if root.code-ready { root.join(); } else if root.offer { root.use-offer(); } }
-            changed focused => { if self.focused { root.code-reached(); } }
-        }
-        Button {
-            text: root.pairs ? (root.offer ? @tr("Paste and pair") : @tr("Pair")) : root.offer ? @tr("Paste and watch") : @tr("Watch");
-            said: root.offer ? self.text : root.pairs ? @tr("Pair with this code") : @tr("Watch with this code");
-            min-height: 40px;
-            enabled: root.code-ready || root.offer;
-            kind: self.enabled ? Kind.main : Kind.plain;
-            clicked => { if root.offer { root.use-offer(); } else { root.join(); } }
-        }
-    }
-    Small {
-        height: 18px;
-        text: root.code-note;
-        color: root.code-wrong ? Theme.wrong : Theme.quiet;
-        accessible-role: text;
-        accessible-live-region: AccessibleLiveness.polite;
-    }
-}
-
-// The same in one line, which is always there. What the field says hangs below it, over whatever is there, so nothing
+// Where the code of a friend goes. What the field says hangs below it, over whatever is there, so nothing
 // around the line may cut it off.
 export component CodeLine inherits Rectangle {
     in-out property <string> code;
@@ -173,42 +109,6 @@ export component CodeLine inherits Rectangle {
     }
 }
 
-// A friend. If they share, one click watches. Otherwise it opens what can be done.
-component Pal inherits Rectangle {
-    in property <Friend> friend;
-    callback watch;
-    callback open;
-    callback change;
-    callback reached;
-    height: 96px;
-    whole := Figure {
-        width: 100%;
-        name: root.friend.name;
-        said: root.friend.sharing ? @tr("Watch {}", root.friend.name) : "";
-        letter: root.friend.letter;
-        hue: root.friend.hue;
-        lit: root.friend.sharing;
-        ring: Theme.green;
-        line: root.friend.sharing ? (root.friend.for-us ? @tr("Sharing for you") : @tr("Sharing now")) : root.friend.note;
-        line-color: root.friend.sharing ? Theme.green : Theme.quiet;
-        clicked => { if root.friend.sharing { root.watch(); } else { root.open(); } }
-        reached => { root.reached(); }
-    }
-    // It is always there for the keyboard, and shows itself for the mouse.
-    if root.friend.sharing: more := IconButton {
-        x: root.width / 2 + 14px;
-        y: -2px;
-        width: 32px;
-        height: 32px;
-        around: 16px;
-        icon: Icons.settings;
-        name: @tr("Open friend settings for {}", root.friend.name);
-        opacity: self.focused || self.hover || whole.hover ? 1 : 0;
-        clicked => { root.change(); }
-        reached => { root.reached(); }
-    }
-}
-
 // What friends ask, and what beam asks about that. It lies over the upper edge.
 export component Calls inherits Rectangle {
     in property <[Ask]> asks;
@@ -258,18 +158,13 @@ export component Visits inherits Rectangle {
     callback watch(string);
     callback ask-friend(string);
     callback change(string);
-    // It lies over pictures.
-    in property <bool> glass;
-    // Where the friend is, below or above it.
+    // Where the friend is, above it.
     in property <length> friend-middle;
-    in property <length> friend-low;
-    in property <length> friend-top: -1px;
+    in property <length> friend-top;
     if Room.panel == Panel.friend: Sheet {
         property <Friend> friend: root.friends[Room.place];
         wide: 260px;
-        glass: root.glass;
         middle: root.friend-middle;
-        low: root.friend-low;
         top: root.friend-top;
         high: about.preferred-height;
         about := VerticalLayout {
@@ -445,294 +340,5 @@ export component Front inherits Rectangle {
             join => { root.join(); }
         }
         VerticalLayout { alignment: center; IconButton { icon: Icons.settings; name: @tr("Open beam settings"); clicked => { root.settings(); } } }
-    }
-}
-
-// The first page as a room, where one thing at a time hangs on the wall. Settings has a switch for it.
-export component Home inherits Rectangle {
-    in property <[Friend]> friends;
-    in-out property <string> code;
-    in property <string> code-note;
-    in property <bool> code-wrong;
-    in property <bool> code-ready;
-    in property <bool> offer;
-    in property <bool> pairs;
-    callback code-reached;
-    callback use-offer;
-    callback join;
-    callback code-edited(string);
-    callback watch(string);
-    // Questions that wait for an answer.
-    in property <[Ask]> asks;
-    callback answer(string, bool);
-    // Asks a friend to share.
-    callback ask-friend(string);
-    // Offers that friends can ask each other, once.
-    in property <bool> offers;
-    callback offered(bool);
-    callback change(string);
-    callback pair;
-    callback settings;
-    // A version that is newer than this one.
-    in property <string> newer;
-    // In private mode nobody hears of one, so this is how many days old this one is, once that is many.
-    in property <int> old;
-    callback get-newer;
-
-    // What is on the screen, and how many there are to choose from.
-    in property <string> what;
-    in property <bool> monitor;
-    in property <int> chosen;
-    in property <int> count;
-    callback step(int);
-    // All windows beside each other. A letter searches there at once.
-    callback all;
-    callback find(string);
-    callback second;
-    // Whether a key makes a letter or a digit.
-    pure callback types(string) -> bool;
-
-    // How it is shared, and with whom.
-    in-out property <bool> friends-only;
-    in property <string> only;
-    in-out property <bool> only-them;
-    in property <bool> only-asked;
-    in-out property <int> people: 4;
-    // Without it, everyone who has the code gets in. That is for one share only, and takes a second click.
-    in-out property <bool> ask: true;
-    in-out property <bool> sure;
-    in-out property <bool> apart;
-    callback go-apart;
-    in-out property <bool> sound: true;
-    in-out property <int> quality;
-    in-out property <bool> tune;
-    in property <string> tune-size;
-    in property <int> tune-fps;
-    in property <int> rate;
-    in property <bool> remembers;
-    in property <Before> past;
-    in property <string> program;
-    callback as-usual;
-    callback step-tune(int, int);
-    // Shares it, or asks first for what is missing. `near` is a share for the same network, and `go` one for everyone.
-    callback share;
-    callback share-near;
-    callback go;
-    in property <bool> crew;
-    // Something is chosen.
-    in property <bool> any;
-    property <int> watchers: friends-only ? (only-them ? 1 : friends.length) : people;
-    property <length> line: Room.base(root.width, root.height);
-    property <length> faces: Room.people(root.width, root.height);
-
-    keys := FocusScope {
-        focus-on-tab-navigation: false;
-        focus-on-click: false;
-        init => { if Room.panel == Panel.none { self.focus(); } }
-        key-pressed(event) => {
-            // A code can be pasted without looking for the field first.
-            if event.modifiers.control && !event.modifiers.alt && (event.text == "v" || event.text == "V") {
-                Room.paste = true;
-                Room.panel = Panel.code;
-                return accept;
-            }
-            if event.text == Key.LeftArrow || event.text == Key.RightArrow {
-                root.step(event.text == Key.LeftArrow ? -1 : 1);
-                return accept;
-            }
-            if event.modifiers.control || event.modifiers.alt || event.modifiers.meta || !root.types(event.text) {
-                return reject;
-            }
-            root.find(event.text);
-            accept
-        }
-        property <Panel> open: Room.panel;
-        changed open => {
-            if self.open == Panel.none { self.focus(); }
-            if self.open != Panel.who { root.sure = false; }
-        }
-
-        Button { x: 16px; y: 14px; width: self.min-width; height: 36px; kind: Kind.bare; text: @tr("Enter a code"); clicked => { Room.open(Panel.code); } }
-        IconButton { x: parent.width - 56px; y: 12px; icon: Icons.settings; name: @tr("Open beam settings"); clicked => { root.settings(); } }
-
-        // What beam has to say.
-        Calls {
-            width: 100%;
-            height: 100%;
-            asks: root.asks;
-            offers: root.offers;
-            answer(id, yes) => { root.answer(id, yes); }
-            offered(on) => { root.offered(on); }
-        }
-        if root.asks.length == 0 && !root.offers && Room.caller != "": Island {
-            VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: #4ade80; } }
-            Words { text: @tr("{} is sharing", Room.caller); color: Theme.on-island; font-size: Theme.small; font-weight: 600; overflow: elide; accessible-live-region: AccessibleLiveness.polite; }
-            VerticalLayout { alignment: center; IslandButton { name: @tr("Watch"); said: @tr("{} is sharing", Room.caller) + ": " + @tr("Watch"); under: #4ade80; ink: #052e14; clicked => { root.watch(Room.caller); } } }
-        }
-        if root.asks.length == 0 && !root.offers && Room.caller == "" && (root.newer != "" || root.old > 0): Island {
-            VerticalLayout {
-                alignment: center;
-                IslandButton { under: Theme.island; ink: Theme.on-island; name: root.newer != "" ? @tr("Update to {}", root.newer) : @tr("This beam is {} days old", root.old); clicked => { root.get-newer(); } }
-            }
-        }
-
-        // What is chosen.
-        Rectangle {
-            y: root.line + min(14px, (root.faces - root.line - 36px) / 2);
-            height: 36px;
-            if Both.next.name != "": Couple { width: parent.width; most: min(280px, parent.width / 4); }
-            if Both.next.name == "": HorizontalLayout {
-                alignment: center;
-                spacing: 6px;
-                IconButton { height: 36px; icon: Icons.back; name: @tr("Select the previous window or monitor"); enabled: root.chosen > 0; opacity: self.enabled ? 1 : 0.3; clicked => { root.step(-1); } }
-                HorizontalLayout {
-                    padding-left: 6px;
-                    padding-right: 6px;
-                    spacing: 10px;
-                    Title {
-                        width: min(self.preferred-width, root.width * (root.monitor ? 0.3 : 0.44));
-                        font-size: 22px;
-                        text: root.any ? root.what : @tr("Nothing is chosen");
-                        overflow: elide;
-                        accessible-live-region: AccessibleLiveness.polite;
-                    }
-                    if root.monitor: Small { text: @tr("Friends see everything on it"); }
-                }
-                IconButton { height: 36px; icon: Icons.next; name: @tr("Select the next window or monitor"); enabled: root.chosen < root.count - 1; opacity: self.enabled ? 1 : 0.3; clicked => { root.step(1); } }
-                IconButton { height: 36px; icon: Icons.sounds; name: @tr("Browse all windows and monitors"); clicked => { root.all(); } }
-                IconButton { height: 36px; icon: Icons.plus; name: @tr("Add a second window or monitor"); enabled: root.any; clicked => { root.second(); } }
-            }
-        }
-
-        if Pals.unreadable != "": Words {
-            x: (parent.width - self.width) / 2;
-            y: root.faces;
-            width: min(620px, parent.width - 64px);
-            height: 90px;
-            text: Pals.unreadable;
-            wrap: word-wrap;
-            horizontal-alignment: center;
-        }
-        if Pals.unreadable == "": row := Crowded {
-            count: root.friends.length + 1;
-            for friend[i] in root.friends: Pal {
-                x: row.start + i * row.pitch;
-                width: row.pitch;
-                friend: friend;
-                watch => { root.watch(friend.name); }
-                open => {
-                    Room.whom = friend.name;
-                    Room.place = i;
-                    Room.open(Panel.friend);
-                }
-                change => { root.change(friend.name); }
-                reached => { row.show(self.x); }
-            }
-            Figure {
-                x: row.start + root.friends.length * row.pitch;
-                width: row.pitch;
-                grey: true;
-                icon: Icons.plus;
-                name: @tr("Pair a friend");
-                line: root.friends.length == 0 ? @tr("Then no codes") : "";
-                clicked => { root.pair(); }
-                reached => { row.show(self.x); }
-            }
-        }
-
-        if Room.panel == Panel.code: Sheet {
-            typed: true;
-            wide: 400px;
-            middle: 0px;
-            top: 58px;
-            high: enter.preferred-height;
-            enter := Enter {
-                width: 400px;
-                code <=> root.code;
-                code-note: root.code-note;
-                code-wrong: root.code-wrong;
-                code-ready: root.code-ready;
-                offer: root.offer;
-                pairs: root.pairs;
-                code-reached => { root.code-reached(); }
-                code-edited(text) => { root.code-edited(text); }
-                use-offer => { root.use-offer(); }
-                join => { root.join(); }
-            }
-        }
-        Visits {
-            width: 100%;
-            height: 100%;
-            friends: root.friends;
-            friend-middle: Room.start(root.width, root.friends.length + 1) + (Room.place + 0.5) * Room.pitch(root.width, root.friends.length + 1) + Room.slid;
-            friend-low: root.faces - 6px;
-            watch(name) => { root.watch(name); }
-            ask-friend(name) => { root.ask-friend(name); }
-            change(name) => { root.change(name); }
-        }
-        if Room.panel == Panel.who: Asking {
-            width: 100%;
-            height: 100%;
-            middle: who.absolute-position.x + who.width / 2;
-            friends-only <=> root.friends-only;
-            only: root.only;
-            only-them <=> root.only-them;
-            only-asked: root.only-asked;
-            people <=> root.people;
-            ask <=> root.ask;
-            sure <=> root.sure;
-            friend-count: root.friends.length;
-            crew: root.crew;
-            apart: root.apart;
-            what: root.what;
-            go-apart => { root.go-apart(); }
-            share-near => { root.share-near(); }
-            go => { root.go(); }
-        }
-        if Room.panel == Panel.manner: sheet-manner := Sheet {
-            wide: 372px;
-            middle: manner.absolute-position.x + manner.width / 2;
-            high: manners.preferred-height;
-            manners := Manners {
-                width: 372px;
-                sound <=> root.sound;
-                quality <=> root.quality;
-                tune <=> root.tune;
-                tune-size: root.tune-size;
-                tune-fps: root.tune-fps;
-                rate: root.rate;
-                viewers: root.watchers;
-                monitor: root.monitor;
-                remembers: root.remembers;
-                past: root.past;
-                program: root.program;
-                step(which, by) => { root.step-tune(which, by); }
-                as-usual => { root.as-usual(); }
-                reached(y, height) => { sheet-manner.show(y, height); }
-            }
-        }
-
-        // Above the small windows, so that one click leads from one to the next.
-        Dock {
-            who := Chip {
-                icon: Icons.people;
-                name: @tr("Who can watch");
-                on: Room.panel == Panel.who;
-                title: Next.whom(root.friends-only, root.only-them, root.only, root.crew);
-                line: Next.entry(root.friends-only, root.crew, root.ask);
-                about: self.title + ", " + self.line;
-                clicked => { Room.open(Panel.who); }
-            }
-            Main { name: @tr("Start sharing"); about: Both.next.name != "" ? Both.first.name + ", " + Both.next.name : root.what; enabled: root.any; opacity: root.any ? 1 : 0.45; clicked => { root.share(); } }
-            manner := Chip {
-                icon: Icons.monitor;
-                name: @tr("Stream quality and sound");
-                on: Room.panel == Panel.manner;
-                title: Next.quality(root.quality, root.tune);
-                line: Next.sound(root.sound);
-                about: self.title + ", " + self.line;
-                clicked => { Room.open(Panel.manner); }
-            }
-        }
     }
 }

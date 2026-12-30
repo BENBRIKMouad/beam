@@ -64,17 +64,6 @@ component Named inherits HorizontalLayout {
     Words { width: min(self.preferred-width, root.most); text: root.name; font-weight: 600; overflow: elide; }
 }
 
-// Both of them, below the screen, before they are shared.
-export component Couple inherits HorizontalLayout {
-    in property <length> most;
-    alignment: center;
-    spacing: 8px;
-    Named { name: Both.first.name; number: 1; most: root.most; loud: true; }
-    IconButton { height: 36px; icon: Icons.swap; name: @tr("Show the second source first"); clicked => { Both.turn(); } }
-    Named { name: Both.next.name; number: 2; most: root.most; }
-    IconButton { height: 36px; icon: Icons.cross; name: @tr("Remove the second source from this share"); clicked => { Both.add(-1); } }
-}
-
 // The one that friends see now, and the one that waits.
 export component Shown inherits HorizontalLayout {
     in property <length> most;
