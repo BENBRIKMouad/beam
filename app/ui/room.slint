@@ -1,15 +1,10 @@
 import { Theme } from "theme.slint";
-import { Icons } from "icons.slint";
-import { Silent, Small, Press, Ring, Along } from "widgets.slint";
-import { Frost } from "glass.slint";
+import { Along, Pane } from "widgets.slint";
 
 // What is open over the page. Only one of them at a time.
 export enum Panel { none, code, friend, who, manner, change, sounds, invite }
 
-// Where the screen is, in steps of Slint, and whether one can see it.
-export struct Shape { on: bool, side: float, base: float }
-
-// The room with its screen. The graphics card draws it, see stage.rs and scene.rs.
+// What is open over a page, and what the pages tell each other about it.
 export global Room {
     in-out property <Panel> panel;
     // Whose panel is open: a friend, or somebody who watches.
@@ -17,120 +12,30 @@ export global Room {
     in-out property <int> place;
     // What is on the clipboard goes into the field as soon as that is there.
     in-out property <bool> paste;
-    // Where the friend was clicked, in the row of the first page.
+    // Where the person was clicked, at the side of the window.
     in-out property <length> near;
     // The first friend who shares right now.
     in property <string> caller;
-    callback shape(Shape);
-
-    // Only light, for the first page that anybody sees.
-    in property <image> hello;
     // How many pixels wide the picture on the page of a share is, and has to be made.
     in-out property <int> sharp-wide: 960;
-    // Nothing can be drawn below Slint, so it shows the picture by itself.
-    in property <bool> flat;
 
     public function open(panel: Panel) { root.panel = root.panel == panel ? Panel.none : panel; }
     public function close() { root.panel = Panel.none; }
-
-    // The screen would be this wide with 16 to 9, and stands on this line.
-    pure public function side(w: length, h: length) -> length { max(240px, min(w * 0.62, (h - 318px) * 16 / 9)) }
-    pure public function base(w: length, h: length) -> length { round((66px + side(w, h) * 9 / 16) / 1px) * 1px }
 }
 
-// The wall, the floor, and the screen with its light. All of that lies below this window. It is always there, so that the
-// light only has to get weaker on the way to another page.
-export component Stage inherits Rectangle {
-    // One can see the screen. On any other page only its glow is left.
-    in property <bool> on;
-    property <length> side: Room.side(root.width, root.height);
-    property <length> base: Room.base(root.width, root.height);
-    function tell() {
-        if root.width > 0 && root.height > root.base {
-            Room.shape({ on: root.on, side: root.side / 1px, base: root.base / 1px });
-        }
-    }
-    init => { root.tell(); }
-    changed on => { root.tell(); }
-    changed width => { root.tell(); }
-    changed height => { root.tell(); }
-    property <bool> dark: Theme.dark;
-    changed dark => { root.tell(); }
-    property <float> turned: Theme.turned;
-    changed turned => { root.tell(); }
-    clip: true;
-    if root.on && Room.flat: Rectangle {
-        width: root.side;
-        height: root.side * 9 / 16;
-        x: (parent.width - self.width) / 2;
-        y: root.base - self.height;
-        border-radius: 14px;
-        border-width: 1px;
-        border-color: Theme.line;
-        background: Theme.raised;
-        clip: true;
-        Image { width: 100%; height: 100%; source: Room.hello; image-fit: fill; accessible-role: none; }
-    }
-}
-
-// The bar at the bottom of the first page that anybody sees.
-export component Dock inherits Rectangle {
-    Rectangle {
-        x: (parent.width - self.width) / 2;
-        y: parent.height - self.height - 18px;
-        width: inside.preferred-width;
-        height: 66px;
-        border-radius: 33px;
-        border-width: 1px;
-        border-color: Theme.glass-edge;
-        background: Theme.glass;
-        drop-shadow-blur: 34px;
-        drop-shadow-offset-y: 14px;
-        drop-shadow-color: Theme.rim == #ffffff ? #00000070 : #00000026;
-        TouchArea { }
-        inside := HorizontalLayout {
-            padding: 7px;
-            spacing: 2px;
-            @children
-        }
-    }
-}
-
-// The one thing that this page is for.
-export component Main inherits Press {
-    around: 26px;
-    height: 52px;
-    width: max(116px, word.preferred-width + 48px);
-    Rectangle {
-        border-radius: 26px;
-        transform-scale-x: root.give * 100%;
-        transform-scale-y: root.give * 100%;
-        background: root.enabled ? (root.hover ? Theme.rose-bright : Theme.rose) : Theme.rose.mix(Theme.raised, 0.45);
-        animate background { duration: Theme.quick; }
-        // It shines on what is below it.
-        drop-shadow-blur: root.hover ? 30px : 24px;
-        drop-shadow-offset-y: 7px;
-        drop-shadow-color: Theme.rose.with-alpha(root.enabled ? (root.hover ? 0.62 : 0.45) : 0);
-        animate drop-shadow-blur, drop-shadow-color { duration: Theme.quick; }
-        Rectangle {
-            border-radius: 26px;
-            background: @linear-gradient(180deg, #ffffff38 0%, #ffffff00 38%, #0000001c 100%);
-        }
-        word := Silent { text: root.name; color: Theme.on-rose; font-size: 17px; font-weight: 600; accessible-role: none; }
-    }
-}
-
-// A sheet of glass over the page. A click beside it or Escape puts it away.
+// Something open over the page. A click beside it or Escape puts it away.
 export component Sheet inherits Rectangle {
     in property <length> wide: 340px;
     // How high all of it would be.
     in property <length> high;
-    // Its middle and its lower edge, or its upper one if that is given.
+    // Its middle and its lower edge, or its upper one if that is given. It moves up from there if it would not fit.
     in property <length> middle: root.width / 2;
     in property <length> low: root.height - 96px;
     in property <length> top: -1px;
     // Escape goes one step back first, if there is one.
     in property <bool> deeper;
+    // There is a field in it, which has the keyboard from the start.
+    in property <bool> typed;
     callback back;
     public function show(y: length, height: length) {
         inside.content-y = Theme.seen(inside.content-y, inside.height, y - inside.absolute-position.y - inside.content-y, height);
@@ -141,28 +46,16 @@ export component Sheet inherits Rectangle {
     animate there { duration: Theme.travel; easing: ease-out; }
     TouchArea { clicked => { Room.close(); } }
     plate := Rectangle {
-        property <length> room: root.top >= 0px ? root.height - root.top - 96px : root.low - 12px;
+        property <length> room: root.top >= 0px ? root.height - 24px : root.low - 12px;
         x: clamp(root.middle - self.width / 2, 12px, root.width - self.width - 12px);
-        y: (root.top >= 0px ? root.top : root.low - self.height) + 10px * (1 - root.there);
+        y: (root.top >= 0px ? min(root.top, root.height - self.height - 12px) : root.low - self.height) + 8px * (1 - root.there);
         width: root.wide;
         height: min(root.high, self.room);
-        TouchArea { }
-        Frost { round: 22px; }
-        Rectangle {
-            border-radius: 22px;
-            border-width: 1px;
-            border-color: Theme.pane-edge;
-            background: Theme.pane;
-            drop-shadow-blur: 48px;
-            drop-shadow-offset-y: 18px;
-            drop-shadow-color: Theme.pane-shadow;
-            inner-shadow-offset-y: 1px;
-            inner-shadow-color: Theme.shine;
-        }
+        Pane { }
         keys := FocusScope {
             focus-on-tab-navigation: false;
             focus-on-click: false;
-            init => { self.focus(); }
+            init => { if !root.typed { self.focus(); } }
             key-pressed(event) => {
                 if event.text == Key.Escape {
                     if root.deeper { root.back(); } else { Room.close(); }
@@ -182,8 +75,8 @@ export component Sheet inherits Rectangle {
             }
             Along {
                 x: parent.width - 13px;
-                y: 18px;
-                height: parent.height - 36px;
+                y: 10px;
+                height: parent.height - 20px;
                 at <=> inside.content-y;
                 seen: inside.height;
                 all: inside.content-height;

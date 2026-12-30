@@ -8,21 +8,21 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 
 ### Codes, and letting people in
 
-- The home page shows everything that you can share. The row at the top has your friends, **Pair a friend** (the **+**), the field **Have a code?** and the settings. If there is a newer version, **Update to** is there, too.
-- Below that are two lists: **Applications** are the open windows, and **Entire screen** are whole monitors, with their size and refresh rate. The number beside each says how many there are. Minimized windows
+- The home page shows everything that you can share. The side on the left has your friends and **Pair a friend** (the **+**), and below them the field **Have a code?** and **Settings**. If there is a newer version, **Update to** is there, too.
+- Beside that are two lists: **Applications** are the open windows, and **Entire screen** are whole monitors, with their size and refresh rate. The number beside each says how many there are. Minimized windows
   are not among them. One click selects, and two clicks share it at once. Typing searches the windows by their title and their program.
 - The bar at the bottom shows what is selected, who can watch, the sound and the stream quality, and has a **+** for a second thing and **Start sharing**. In a narrow window it takes two lines.
 - With the keyboard, the arrow keys go from one to the next. <kbd>Enter</kbd> selects, and <kbd>Enter</kbd> on the selected one shares it. <kbd>Esc</kbd> first closes what is open, then clears the search.
-- To watch with a code, type or paste it into the field beside **Have a code?** and click **Watch**. <kbd>Ctrl</kbd>+<kbd>V</kbd> puts it there from anywhere on the page. The same field is at the top while you share. In a narrow window, only the field and its button are there.
+- To watch with a code, type or paste it into the field below **Have a code?**, on the left, and click **Watch**. <kbd>Ctrl</kbd>+<kbd>V</kbd> puts it there from anywhere on the page. The same field is there while you share.
 - When you share something else during a share, a page with all windows and monitors opens. **Cancel** leads back, and so does <kbd>Esc</kbd> once the search is empty.
 - However you start, beam asks once more if anyone with the code could join without a question.
 - If nothing moves in beam, **Animation effects** are off in Windows, under Settings > Accessibility > Visual effects. beam does as Windows does.
 - Each share gets a new code. Send it privately. While nobody watches, it is below the picture on the page of the share, and a click copies it. After that it is under **Invite**.
-- During a share the bar has **Pause**, **Change**, **Soundboard**, **Invite** and **Stop sharing**, and also **Swap** with two things. On its left it says what you share, and since when. The large picture shows what your friends see.
+- During a share the bar has **Pause**, **Change**, **Soundboard**, **Invite** and **Stop sharing**, and also **Swap** with two things. On its left it says what you share, and since when. The large picture shows what your friends see. Its frame is red with **Live** while you share, and amber while the share is paused.
   In the first second of a share, **Stop sharing** does nothing, so that a second click on **Start sharing** cannot end it.
 - If you close the window during a share, the share goes on, and beam stays beside the clock. With **Floating live bar**, in the settings under Sharing, a small bar stays on top of your other windows whenever you close or minimize
   the window. It shows that you are live, how many people watch, and buttons to pause, stop and open beam. There is also a button **Minimize to bar** for it. The switch is off at first. Viewers never see the bar.
-- Everyone who watches is in the row at the top, and after them your friends who share right now. The button with two people beside the field for a code lists all paired friends, so that you can watch one of them while you share. It has a green dot while one of them shares.
+- Everyone who watches is on the left, and below them your friends who share right now. **Watch a friend too** lists all paired friends, so that you can watch one of them while you share. It has a green dot while one of them shares.
 - A button that shows only an icon says its name when the mouse is on it. What you choose under **Change** counts for this share only, and your settings stay as they are.
 - Beside everyone who watches it says **Good connection**, **Limited connection** or **Slow connection**. That is about their connection only.
 - Click somebody who watches to see their connection, or to **Remove viewer**. They leave at once, and their PC cannot come back into this share. A paired friend stays your friend. From then on beam asks you about everyone new,
@@ -40,7 +40,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 - In the app, both click **Pair a friend**. In the terminal, run `beam --pair` and send your friend the command it shows. Compare the
   number, and give each other a name.
 - A share for **My paired friends** needs no code, and nobody else can join it. Choose it with the button in the bar at the bottom that says **With a code** at first.
-- Your friends are in the row at the top of the home page. Whoever shares is green, with **Sharing now**, and one click watches them. If you watch them already, it brings their video to the front. A click on another friend opens a small window with **Watch**,
+- Your friends are on the left of the home page. Whoever shares is green, with **Sharing now**, and one click watches them. If you watch them already, it brings their video to the front. A click on another friend opens a small window with **Watch**,
   **Ask to share** and **Friend settings**, which leads to their page.
 - **Approval for paired friends**, in the settings under Privacy & security, has three choices. **Always ask me** is chosen at first: the app asks you about every friend, every time.
   **Decide for each friend** leaves it to the page of each friend, with **Ask me each time** or **Never ask for this friend**. **Never ask me** lets all paired friends in without a question. It counts at once, also in
@@ -84,7 +84,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 - **Sharpest text** puts sharp letters above everything else. A picture goes out only once the one before it is nearly through, so there are up to 60 fps while you type, and often only about 10 while a whole page
   or a video moves. It can be up to about a second behind. Small coloured letters keep their exact colours if everyone who watches has this version, on pictures up to 2160 pixels high.
 - **Default audio and stream quality**, in the settings under Sharing, holds your usual ones, for everything else. Only you change them.
-- **When I share a program again**, in the same card, says whether beam uses your last choice or your usual one. Below it is what is remembered. Forget one, or all of them. With **Use my usual**, nothing remembered
+- **When I share a program again**, in the same place, says whether beam uses your last choice or your usual one. Below it is what is remembered. Forget one, or all of them. With **Use my usual**, nothing remembered
   is used and nothing is added.
 - **Share something else**, under **Change**, goes on with the sound and quality of the share that runs.
 
@@ -133,7 +133,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 - Switch off **Pause sharing when this PC is locked** in the settings under Sharing, under **Change** for one share only, or with `--no-away`. Then viewers keep hearing the PC.
 - A share goes on after your monitor was off or asleep. If the monitor is unplugged while you use the PC, beam waits 15 seconds for it. After that the share ends, unless you share a
   second thing. beam never shows another monitor that is in its place.
-- The GIF can be your own: choose **My own GIF** in the card **Pause**, in the settings under Sharing. It can have up to 8 MB and 2000 pixels wide or high. Everyone who watches gets the file when they join, because a PC that sleeps cannot send it any more.
+- The GIF can be your own: choose **My own GIF** under **Pause**, in the settings under Sharing. It can have up to 8 MB and 2000 pixels wide or high. Everyone who watches gets the file when they join, because a PC that sleeps cannot send it any more.
   A friend with a version before this one still sees black.
 - Over a borderless game, beam's questions show, and the floating live bar if you switched it on, and the game keeps the keyboard.
 - Over a game in *exclusive* full screen, Windows shows nothing else. The shortcuts still work. If somebody wants to watch, beam rings, and shows the
@@ -192,7 +192,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
   who hears of a private share. **Undo** brings your settings back, until you change something else or leave the settings.
 - **Video engine**, under Advanced, is what encodes the video you share and decodes the video you watch: **FFmpeg**, which is the usual one, or **GStreamer**. It counts from the next share. Your friends can use a different one, and the picture is equally
   clear with both. When a PC with an NVIDIA card shares, the first second is smoother with GStreamer. If the video makes trouble with one of them, try the other.
-- Settings that belong together share a card, such as **In-app pop-ups** or **Paired-friend sharing alerts**.
+- Settings that belong together stand together, such as **In-app pop-ups** or **Paired-friend sharing alerts**.
 - A small **i** beside a name has more to say. Put the mouse on it, or go to it with <kbd>Tab</kbd>. A stream quality tells more in the same way.
 - Just type to search all of them, or press <kbd>Ctrl</kbd>+<kbd>F</kbd>. Other words for the same thing work too, such as "hotkey" or "dark mode", and so does a small typo.
 - What the search finds can be changed right there. <kbd>Enter</kbd> goes to the first one, and <kbd>Esc</kbd> ends the search.

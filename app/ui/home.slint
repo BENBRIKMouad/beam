@@ -1,9 +1,9 @@
 import { Theme } from "theme.slint";
-import { Icon, Icons } from "icons.slint";
-import { Words, Silent, Small, Button, IconButton, Kind, Field, Press } from "widgets.slint";
+import { Icons } from "icons.slint";
+import { Words, Small, Button, IconButton, Kind, Pane } from "widgets.slint";
 import { Pals } from "friends.slint";
 import { Ask, Asks } from "question.slint";
-import { Frost } from "glass.slint";
+import { Rail, Person } from "rail.slint";
 import { Room, Panel, Sheet } from "room.slint";
 
 // Whether they can be asked to share: not at all, not again yet, or now.
@@ -18,95 +18,6 @@ export component Mark inherits Image {
     width: 40px;
     height: 40px;
     accessible-role: none;
-}
-
-// Where the code of a friend goes. What the field says hangs below it, over whatever is there, so nothing
-// around the line may cut it off.
-export component CodeLine inherits Rectangle {
-    in-out property <string> code;
-    in property <string> code-note;
-    in property <bool> code-wrong;
-    in property <bool> code-ready;
-    // There is a code on the clipboard.
-    in property <bool> offer;
-    // What is typed or copied is for pairing, and not for watching.
-    in property <bool> pairs;
-    // There is no room for the words before the field.
-    in property <bool> narrow;
-    callback code-reached();
-    callback code-edited(string);
-    callback use-offer();
-    callback join();
-    height: 48px;
-    width: (root.narrow ? 0px : label.preferred-width + 12px) + field.width + 8px + go.width;
-
-    // Ctrl+V anywhere on the page.
-    property <bool> paste: Room.paste;
-    changed paste => {
-        if self.paste {
-            Room.paste = false;
-            field.paste-in();
-        }
-    }
-
-    // The field has a name of its own for screen readers.
-    label := Silent { x: 0; visible: !root.narrow; text: @tr("Have a code?"); color: Theme.quiet; font-size: Theme.small; accessible-role: none; }
-    field := Field {
-        x: go.x - 8px - self.width;
-        width: 210px;
-        background: Theme.well;
-        border-color: root.code-wrong ? Theme.wrong : self.focused ? Theme.ice : Theme.well-edge;
-        name: @tr("Code from your friend");
-        placeholder: @tr("Share or pairing code");
-        text <=> root.code;
-        edited => { root.code-edited(self.text); }
-        accepted => { if root.code-ready { root.join(); } else if root.offer { root.use-offer(); } }
-        changed focused => { if self.focused { root.code-reached(); } }
-    }
-    go := Press {
-        x: root.width - self.width;
-        width: max(88px, word.preferred-width + 28px);
-        height: 40px;
-        name: root.pairs ? (root.offer ? @tr("Paste and pair") : @tr("Pair")) : root.offer ? @tr("Paste and watch") : @tr("Watch");
-        said: root.offer ? "" : root.pairs ? @tr("Pair with this code") : @tr("Watch with this code");
-        enabled: root.code-ready || root.offer;
-        clicked => { if root.offer { root.use-offer(); } else { root.join(); } }
-        Rectangle {
-            border-radius: Theme.round;
-            border-width: 1px;
-            border-color: go.enabled ? Theme.lit-edge : Theme.well-edge;
-            background: go.enabled ? Theme.lit : Theme.cap;
-            transform-scale-x: go.give * 100%;
-            transform-scale-y: go.give * 100%;
-            if go.hover: Rectangle { border-radius: Theme.round; background: Theme.ice.with-alpha(0.12); }
-            word := Silent { text: go.name; color: go.enabled ? Theme.text : Theme.quiet; font-size: Theme.small; font-weight: 600; accessible-role: none; }
-        }
-    }
-    if root.code-note != "" && field.focused: Rectangle {
-        x: field.x;
-        y: 50px;
-        width: root.width - field.x;
-        height: note.preferred-height + 24px;
-        // What is below it must not get the click.
-        TouchArea { }
-        Frost { round: 12px; }
-        Rectangle {
-            border-radius: 12px;
-            border-width: 1px;
-            border-color: Theme.pane-edge;
-            background: Theme.pane;
-        }
-        note := Small {
-            x: 12px;
-            y: 12px;
-            width: parent.width - 24px;
-            text: root.code-note;
-            color: root.code-wrong ? Theme.wrong : Theme.quiet;
-            wrap: word-wrap;
-            accessible-role: text;
-            accessible-live-region: AccessibleLiveness.polite;
-        }
-    }
 }
 
 // What friends ask, and what beam asks about that. It lies over the upper edge.
@@ -124,18 +35,13 @@ export component Calls inherits Rectangle {
         most: root.height < 640px ? 1 : 2;
         answer(id, yes) => { root.answer(id, yes); }
     }
-    if root.asks.length == 0 && root.offers: Rectangle {
+    if root.asks.length == 0 && root.offers: Pane {
         x: (parent.width - self.width) / 2;
         y: 12px;
         width: 400px;
         height: said.min-height;
-        border-radius: 22px;
-        border-width: 1px;
-        border-color: Theme.line;
-        background: Theme.raised;
-        TouchArea { }
         said := VerticalLayout {
-            padding: 18px;
+            padding: 16px;
             spacing: 12px;
             VerticalLayout {
                 spacing: 2px;
@@ -158,7 +64,7 @@ export component Visits inherits Rectangle {
     callback watch(string);
     callback ask-friend(string);
     callback change(string);
-    // Where the friend is, above it.
+    // Where the friend is.
     in property <length> friend-middle;
     in property <length> friend-top;
     if Room.panel == Panel.friend: Sheet {
@@ -169,18 +75,18 @@ export component Visits inherits Rectangle {
         high: about.preferred-height;
         about := VerticalLayout {
             width: 260px;
-            padding: 18px;
-            spacing: 10px;
+            padding: 16px;
+            spacing: 8px;
             VerticalLayout {
                 spacing: 2px;
-                Words { text: friend.name; font-weight: 600; horizontal-alignment: center; overflow: elide; }
-                if friend.note != "": Small { text: friend.note; horizontal-alignment: center; wrap: word-wrap; }
+                Words { text: friend.name; font-weight: 600; overflow: elide; }
+                if friend.note != "": Small { text: friend.note; wrap: word-wrap; }
             }
-            Button { text: @tr("Watch"); said: @tr("Watch {}", friend.name); kind: Kind.light; min-height: 44px; clicked => { root.watch(friend.name); } }
+            Rectangle { height: 2px; }
+            Button { text: @tr("Watch"); said: @tr("Watch {}", friend.name); kind: Kind.light; clicked => { root.watch(friend.name); } }
             if friend.askable != Askable.no: Button {
                 text: @tr("Ask to share");
                 said: @tr("Ask {} to share", friend.name);
-                min-height: 44px;
                 enabled: friend.askable == Askable.now;
                 clicked => { root.ask-friend(friend.name); }
             }
@@ -189,53 +95,7 @@ export component Visits inherits Rectangle {
     }
 }
 
-// A friend in the row at the top. If they share, one click watches. Otherwise it opens what can be done.
-export component Face inherits Press {
-    in property <string> letter;
-    in property <string> icon;
-    in property <int> hue;
-    in property <bool> lit;
-    in property <string> line;
-    // Somebody who is not here, or not yet, and somebody who is just going.
-    in property <bool> grey;
-    in property <bool> leaving;
-    opacity: root.leaving ? 0 : 1;
-    animate opacity { duration: Theme.travel; easing: ease-out; }
-    height: 48px;
-    width: 60px + min(150px, max(first.preferred-width, second.preferred-width));
-    accessible-description: root.line;
-    Rectangle {
-        border-radius: root.around;
-        background: root.hover ? Theme.high.with-alpha(0.7) : Theme.high.with-alpha(0);
-        animate background { duration: Theme.quick; }
-    }
-    HorizontalLayout {
-        padding-left: 6px;
-        padding-right: 8px;
-        spacing: 10px;
-        VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: 36px;
-                height: 36px;
-                border-radius: 18px;
-                background: root.icon != "" || root.grey ? Theme.high : @linear-gradient(180deg, Theme.faces[root.hue].brighter(38%) 0%, Theme.faces[root.hue] 46%, Theme.faces[root.hue].darker(38%) 100%);
-                if root.lit: Rectangle { x: -3px; y: -3px; width: 42px; height: 42px; border-radius: 21px; border-width: 2px; border-color: Theme.green; }
-                if root.icon == "": Silent { text: root.letter; color: root.grey ? Theme.text : Theme.on-face; font-size: 15px; font-weight: 600; accessible-role: none; }
-                if root.icon != "": Icon { shape: root.icon; ink: Theme.text; size: 18px; }
-            }
-        }
-        VerticalLayout {
-            alignment: center;
-            horizontal-stretch: 1;
-            spacing: 1px;
-            first := Silent { text: root.name; font-size: Theme.small; font-weight: 600; overflow: elide; accessible-role: none; }
-            second := Silent { height: root.line == "" ? 0px : self.preferred-height; text: root.line; font-size: 12.5px; color: root.lit ? Theme.green : Theme.quiet; overflow: elide; accessible-role: none; }
-        }
-    }
-}
-
-// The first row of the first page: the friends, the field for a code, and the way to the settings.
+// The side of the first page: the friends, the field for a code, and the way to the settings.
 export component Front inherits Rectangle {
     in property <[Friend]> friends;
     in-out property <string> code;
@@ -255,90 +115,63 @@ export component Front inherits Rectangle {
     callback pair;
     callback settings;
     callback get-newer;
-    height: 48px;
-    property <length> row-end;
     // Whoever cannot see the green ring hears of it.
     Words { width: 0px; height: 0px; opacity: 0; text: Room.caller != "" ? @tr("{} is sharing", Room.caller) : ""; accessible-live-region: AccessibleLiveness.polite; }
-    if Pals.unreadable != "": Words { x: 0; width: ways.x - 16px; height: 100%; text: Pals.unreadable; font-size: Theme.small; wrap: word-wrap; overflow: elide; vertical-alignment: center; }
-    if Pals.unreadable == "": row := Flickable {
-        x: -6px;
-        // It ends where its people do, and leaves room for the one that is always there.
-        width: max(0px, min(faces.preferred-width, ways.x - more.width - 10px));
-        content-width: max(self.width, faces.preferred-width);
-        content-height: self.height;
-        interactive: faces.preferred-width > self.width + 1px;
-        property <length> end: self.x + self.width;
-        changed end => { root.row-end = self.end; }
-        init => { root.row-end = self.end; }
-        function see(x: length, width: length) { self.content-x = Theme.seen(self.content-x, self.width, x, width); }
-        // A wheel goes up and down, and there is nothing else to push.
-        TouchArea {
-            scroll-event(event) => {
-                if !row.interactive { return reject; }
-                row.content-x = clamp(row.content-x + event.delta-y + event.delta-x, row.width - row.content-width, 0px);
-                accept
-            }
-            faces := HorizontalLayout {
-                x: 0;
-                width: self.preferred-width;
-                spacing: 4px;
-                for friend[i] in root.friends: HorizontalLayout {
-                    face := Face {
-                        name: friend.name;
-                        said: friend.sharing ? @tr("Watch {}", friend.name) : "";
-                        letter: friend.letter;
-                        hue: friend.hue;
-                        lit: friend.sharing;
-                        line: friend.sharing ? (friend.for-us ? @tr("Sharing for you") : @tr("Sharing now")) : friend.note;
-                        clicked => {
-                            if friend.sharing {
-                                root.watch(friend.name);
-                            } else {
-                                Room.near = self.absolute-position.x + self.width / 2;
-                                Room.whom = friend.name;
-                                Room.place = i;
-                                Room.open(Panel.friend);
-                            }
-                        }
-                        reached => { row.see(self.absolute-position.x - faces.absolute-position.x, self.width); }
-                    }
-                    if friend.sharing: VerticalLayout {
-                        alignment: center;
-                        IconButton { width: 32px; height: 32px; icon: Icons.settings; name: @tr("Open friend settings for {}", friend.name); clicked => { root.change(friend.name); } }
+    rail := Rail {
+        width: 100%;
+        height: 100%;
+        title: @tr("Friends");
+        code <=> root.code;
+        code-note: root.code-note;
+        code-wrong: root.code-wrong;
+        code-ready: root.code-ready;
+        offer: root.offer;
+        pairs: root.pairs;
+        code-reached => { root.code-reached(); }
+        code-edited(text) => { root.code-edited(text); }
+        use-offer => { root.use-offer(); }
+        join => { root.join(); }
+        settings => { root.settings(); }
+        version: root.newer != "" ? @tr("Update to {}", root.newer) : root.old > 0 ? @tr("This beam is {} days old", root.old) : "";
+        get-newer => { root.get-newer(); }
+        if Pals.unreadable != "": VerticalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            Small { text: Pals.unreadable; color: Theme.text; wrap: word-wrap; }
+        }
+        for friend[i] in Pals.unreadable != "" ? [] : root.friends: HorizontalLayout {
+            spacing: 2px;
+            face := Person {
+                name: friend.name;
+                said: friend.sharing ? @tr("Watch {}", friend.name) : "";
+                letter: friend.letter;
+                hue: friend.hue;
+                lit: friend.sharing;
+                line: friend.sharing ? (friend.for-us ? @tr("Sharing for you") : @tr("Sharing now")) : friend.note;
+                open: Room.panel == Panel.friend && Room.place == i;
+                clicked => {
+                    if friend.sharing {
+                        root.watch(friend.name);
+                    } else {
+                        Room.near = self.absolute-position.y;
+                        Room.whom = friend.name;
+                        Room.place = i;
+                        Room.open(Panel.friend);
                     }
                 }
+                reached => { rail.see(self.absolute-position.y, self.height); }
+            }
+            if friend.sharing: VerticalLayout {
+                alignment: center;
+                IconButton { icon: Icons.settings; ink: Theme.quiet; name: @tr("Open friend settings for {}", friend.name); clicked => { root.change(friend.name); } reached => { rail.see(self.absolute-position.y, self.height); } }
             }
         }
-    }
-    more := Face {
-        x: Pals.unreadable != "" ? 0px : root.friends.length == 0 ? -6px : row-end + 4px;
-        visible: Pals.unreadable == "";
-        icon: Icons.plus;
-        name: @tr("Pair a friend");
-        line: root.friends.length == 0 ? @tr("Then no codes") : "";
-        clicked => { root.pair(); }
-    }
-    ways := HorizontalLayout {
-        x: root.width - self.width;
-        width: self.preferred-width;
-        spacing: 8px;
-        if root.newer != "" || root.old > 0: VerticalLayout {
-            alignment: center;
-            Button { kind: Kind.light; text: root.newer != "" ? @tr("Update to {}", root.newer) : @tr("This beam is {} days old", root.old); clicked => { root.get-newer(); } }
+        if Pals.unreadable == "": Person {
+            icon: Icons.plus;
+            name: @tr("Pair a friend");
+            line: root.friends.length == 0 ? @tr("Then no codes") : "";
+            clicked => { root.pair(); }
+            reached => { rail.see(self.absolute-position.y, self.height); }
         }
-        CodeLine {
-            narrow: root.width < 940px;
-            code <=> root.code;
-            code-note: root.code-note;
-            code-wrong: root.code-wrong;
-            code-ready: root.code-ready;
-            offer: root.offer;
-            pairs: root.pairs;
-            code-reached => { root.code-reached(); }
-            code-edited(text) => { root.code-edited(text); }
-            use-offer => { root.use-offer(); }
-            join => { root.join(); }
-        }
-        VerticalLayout { alignment: center; IconButton { icon: Icons.settings; name: @tr("Open beam settings"); clicked => { root.settings(); } } }
     }
 }

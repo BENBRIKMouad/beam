@@ -30,14 +30,33 @@ export component Ring inherits Rectangle {
     in property <bool> on;
     in property <length> around: Theme.round;
     if on: Rectangle {
-        x: -4px;
-        y: -4px;
-        width: parent.width + 8px;
-        height: parent.height + 8px;
-        border-radius: root.around + 4px;
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        border-radius: root.around + 3px;
         border-width: 2px;
-        border-color: Theme.text;
+        border-color: Theme.focus;
     }
+}
+
+// A thin line between two things.
+export component Rule inherits Rectangle {
+    height: 1px;
+    background: Theme.line;
+}
+
+// What is open over the page, or says something there.
+export component Pane inherits Rectangle {
+    border-radius: Theme.plate;
+    border-width: 1px;
+    border-color: Theme.edge;
+    background: Theme.open;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: Theme.shade;
+    // What is below it must not get the click.
+    TouchArea { }
 }
 
 // Lets what is below it appear, on a plain ground. It looks like fading that in, but does not need a layer of its own
@@ -106,24 +125,24 @@ export component Hints inherits Rectangle {
         property <bool> wide: Hint.width > 200px;
         property <bool> right: Hint.x + Hint.width + 10px + self.width <= root.width - 8px;
         property <bool> aside: self.wide && (self.right || Hint.x - 10px - self.width >= 8px);
-        width: min(320px, all.preferred-width + 24px);
-        height: said.preferred-height + 16px;
+        width: min(300px, all.preferred-width + 20px);
+        height: said.preferred-height + 12px;
         x: self.aside ? (self.right ? Hint.x + Hint.width + 10px : Hint.x - 10px - self.width)
             : clamp(Hint.x + (Hint.width - self.width) / 2, 8px, root.width - self.width - 8px);
         y: self.aside ? clamp(Hint.y + (Hint.height - self.height) / 2, 8px, root.height - self.height - 8px)
             : Hint.y - self.height - 8px >= 8px ? Hint.y - self.height - 8px : Hint.y + Hint.height + 8px;
-        border-radius: 8px;
-        background: #f4f4f5;
-        drop-shadow-blur: 16px;
-        drop-shadow-offset-y: 4px;
-        drop-shadow-color: #00000059;
+        border-radius: Theme.round;
+        background: Theme.text;
+        drop-shadow-blur: 12px;
+        drop-shadow-offset-y: 3px;
+        drop-shadow-color: Theme.shade;
         // Not at once, because the mouse passes many things on its way.
         property <float> there: 0;
         init => { there = 1; }
         animate there { delay: Theme.still ? 0ms : 350ms; duration: Theme.quick; }
         opacity: there;
         all := Silent { visible: false; font-size: Theme.small; text: Hint.text; accessible-role: none; }
-        said := Silent { x: 12px; y: 8px; width: parent.width - 24px; font-size: Theme.small; text: Hint.text; color: #17171a; wrap: word-wrap; accessible-role: none; }
+        said := Silent { x: 10px; y: 6px; width: parent.width - 20px; font-size: Theme.small; text: Hint.text; color: Theme.ground; wrap: word-wrap; accessible-role: none; }
     }
 }
 
@@ -201,17 +220,18 @@ export component Press {
     Ring { on: scope.has-focus; around: root.around; }
 }
 
-export enum Kind { main, plain, bare, amber, light }
+// `live` starts what friends see, or says yes to what cannot be undone. `light` is the one thing that any other page is
+// for. There is only one of either in a view.
+export enum Kind { live, plain, bare, amber, light }
 
 export component Button inherits Press {
     in property <string> text <=> root.name;
     in property <string> icon;
     in property <Kind> kind: plain;
     in property <bool> large: false;
-    in property <string> hint;
     property <color> ink: !root.enabled ? Theme.quiet
-        : kind == Kind.main ? Theme.on-rose : kind == Kind.amber ? Theme.on-amber : kind == Kind.light ? Theme.ground : Theme.text;
-    min-height: large ? 56px : 36px;
+        : kind == Kind.live ? Theme.on-rose : kind == Kind.amber ? Theme.on-amber : kind == Kind.light ? Theme.ground : Theme.text;
+    min-height: large ? 40px : 32px;
     max-height: self.min-height;
     min-width: row.preferred-width;
     horizontal-stretch: 0;
@@ -220,24 +240,27 @@ export component Button inherits Press {
         transform-scale-x: root.give * 100%;
         transform-scale-y: root.give * 100%;
         border-radius: Theme.round;
-        background: !root.enabled ? Theme.high
-            : root.kind == Kind.main ? (root.hover ? Theme.rose-deep : Theme.rose)
-            : root.kind == Kind.amber ? (root.hover ? Theme.amber.darker(8%) : Theme.amber)
-            : root.kind == Kind.bare ? (root.hover ? Theme.high : transparent)
-            : root.kind == Kind.light ? (root.hover ? Theme.quiet.mix(Theme.text, 0.35) : Theme.text)
-            : (root.hover ? Theme.line : Theme.high);
+        background: !root.enabled ? (root.kind == Kind.bare ? transparent : Theme.high.with-alpha(0.55))
+            : root.kind == Kind.live ? (root.hover ? Theme.rose-deep : Theme.rose)
+            : root.kind == Kind.amber ? (root.hover ? Theme.amber-deep : Theme.amber)
+            : root.kind == Kind.bare ? (root.hover ? Theme.high : Theme.high.with-alpha(0))
+            : root.kind == Kind.light ? (root.hover ? Theme.text.mix(Theme.ground, 0.86) : Theme.text)
+            : (root.hover ? Theme.over : Theme.high);
         animate background { duration: Theme.quick; }
         row := HorizontalLayout {
-            padding-left: root.large ? 20px : 14px;
+            padding-left: root.large ? 18px : 12px;
             padding-right: self.padding-left;
-            spacing: 10px;
+            spacing: 8px;
             alignment: center;
             if root.icon != "": VerticalLayout {
                 alignment: center;
-                Icon { shape: root.icon; ink: root.ink; size: root.large ? 22px : 18px; }
+                Icon { shape: root.icon; ink: root.ink; size: 16px; }
             }
-            Silent { text: root.text; color: root.ink; font-weight: 600; font-size: root.large ? Theme.body : Theme.small; accessible-role: none; }
-            if root.hint != "": Small { text: root.hint; color: root.kind == Kind.plain || root.kind == Kind.bare ? Theme.quiet : root.ink; }
+            // The letters of the font stand low in their line.
+            VerticalLayout {
+                padding-bottom: 1px;
+                Silent { text: root.text; color: root.ink; font-weight: 600; font-size: root.large ? Theme.body : Theme.small; accessible-role: none; }
+            }
         }
     }
 }
@@ -255,28 +278,29 @@ export component IconButton inherits Press {
     in property <bool> on: false;
     // How far to the right a label may go.
     in property <length> room: 1000px;
-    width: 40px;
-    height: 40px;
+    in property <length> size: 32px;
+    width: root.size;
+    height: root.size;
     Rectangle {
         transform-scale-x: root.give * 100%;
         transform-scale-y: root.give * 100%;
         border-radius: Theme.round;
-        background: root.hover || root.on ? root.under : transparent;
+        background: root.hover || root.on ? root.under : root.under.with-alpha(0);
         animate background { duration: Theme.quick; }
-        Icon { shape: root.icon; ink: root.ink; }
+        Icon { shape: root.icon; ink: root.enabled ? root.ink : root.ink.with-alpha(0.4); size: 18px; }
     }
     if root.tip != Tip.none && (root.hover || root.focused): Rectangle {
         width: said.preferred-width + 20px;
-        height: 32px;
+        height: 30px;
         x: root.tip == Tip.left ? -self.width - 8px : min((root.width - self.width) / 2, root.room - self.width);
         y: root.tip == Tip.left ? (root.height - self.height) / 2 : -self.height - 16px;
-        border-radius: 8px;
-        background: #f4f4f5;
+        border-radius: Theme.round;
+        background: Theme.text;
         property <float> there: 0;
         init => { there = 1; }
         animate there { duration: Theme.quick; }
         opacity: there;
-        said := Silent { font-size: Theme.small; text: root.name; color: #17171a; accessible-role: none; }
+        said := Silent { font-size: Theme.small; text: root.name; color: Theme.ground; accessible-role: none; }
     }
 }
 
@@ -286,43 +310,51 @@ export component Info inherits Press {
     name: @tr("More about {}", root.title);
     width: 32px;
     height: 32px;
-    around: 12px;
     clicked => { Hint.text = root.more; }
     Icon { shape: Icons.about; ink: root.hover ? Theme.text : Theme.quiet; size: 16px; }
+}
+
+// What a switch looks like.
+export component Track inherits Rectangle {
+    in property <bool> on;
+    in property <bool> hover;
+    width: 36px;
+    height: 20px;
+    border-radius: 10px;
+    background: root.on ? Theme.text : Theme.text.with-alpha(0);
+    border-width: root.on ? 0px : 1.5px;
+    border-color: root.hover ? Theme.text : Theme.quiet;
+    animate background, border-color { duration: Theme.quick; }
+    Rectangle {
+        x: root.on ? 19px : 4px;
+        width: root.on ? 14px : 12px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.on ? Theme.ground : root.hover ? Theme.text : Theme.quiet;
+        animate x, width, background { duration: Theme.quick; easing: ease-out; }
+    }
 }
 
 export component Switch inherits Press {
     in-out property <bool> on;
     // It only asks for something, and whoever it asks says how it is.
     in property <bool> led;
+    // The mouse is on the line that it belongs to.
+    in property <bool> near;
     callback wanted(bool);
-    width: 44px;
+    width: 36px;
     height: 32px;
-    around: 12px;
     // Slint tells Windows that a "switch" cannot have the keyboard, so it is a checkbox there.
     accessible-role: checkbox;
     accessible-checkable: true;
     accessible-checked: on;
     clicked => { if root.led { root.wanted(!root.on); } else { root.on = !root.on; } }
     // On whole pixels, wherever the texts around it have pushed it. Its thin line would be blurred otherwise.
-    property <length> top: root.absolute-position.y + 4px;
-    Rectangle {
-        y: 4px + round(root.top / 1phx) * 1phx - root.top;
-        width: 44px;
-        height: 24px;
-        border-radius: 12px;
-        background: root.on ? Theme.text : Theme.high;
-        animate background { duration: Theme.quick; }
-        border-width: root.on ? 0px : 1px;
-        border-color: Theme.quiet;
-        Rectangle {
-            x: root.on ? 24px : 4px;
-            width: 16px;
-            height: 16px;
-            border-radius: 8px;
-            background: root.on ? Theme.ground : Theme.quiet;
-            animate x, background { duration: Theme.quick; easing: ease-out; }
-        }
+    property <length> top: root.absolute-position.y + 6px;
+    Track {
+        y: 6px + round(root.top / 1phx) * 1phx - root.top;
+        on: root.on;
+        hover: root.hover || root.near;
     }
 }
 
@@ -333,13 +365,12 @@ export component Choice inherits Press {
     accessible-role: radio-button;
     accessible-checkable: true;
     accessible-checked: on;
-    around: 8px;
     min-height: max(32px, body.preferred-height);
     body := HorizontalLayout {
         spacing: 10px;
         VerticalLayout {
             alignment: start;
-            padding-top: 7px;
+            padding-top: 8px;
             Rectangle {
                 width: 16px;
                 height: 16px;
@@ -350,8 +381,8 @@ export component Choice inherits Press {
             }
         }
         VerticalLayout {
-            padding-top: 5px;
-            padding-bottom: 5px;
+            padding-top: 6px;
+            padding-bottom: 6px;
             spacing: 1px;
             horizontal-stretch: 1;
             Silent { text: root.name; font-size: Theme.small; accessible-role: none; }
@@ -393,22 +424,22 @@ export component Field inherits Rectangle {
         root.edited();
     }
     forward-focus: input;
-    height: 40px;
+    height: 32px;
     border-radius: Theme.round;
     background: Theme.ground;
     border-width: input.has-focus ? 2px : 1px;
-    border-color: wrong ? Theme.wrong : input.has-focus ? Theme.text : Theme.line;
+    border-color: wrong ? Theme.wrong : input.has-focus ? Theme.focus : Theme.line;
     animate border-color { duration: Theme.quick; }
     clip: true;
     HorizontalLayout {
-        padding-left: 12px;
-        padding-right: root.clears != "" ? 4px : 12px;
+        padding-left: 10px;
+        padding-right: root.clears != "" ? 0px : 10px;
         spacing: 8px;
         if root.icon != "": VerticalLayout {
             alignment: center;
             // The middle of letters is a little below that of their line.
-            padding-top: 2px;
-            Icon { shape: root.icon; ink: Theme.quiet; size: 18px; }
+            padding-top: 1px;
+            Icon { shape: root.icon; ink: Theme.quiet; size: 16px; }
         }
         Rectangle {
             horizontal-stretch: 1;
@@ -425,7 +456,7 @@ export component Field inherits Rectangle {
                 font-size: root.mono ? Theme.small : Theme.body;
                 font-family: root.mono ? Theme.mono : Theme.face;
                 color: root.enabled ? Theme.text : Theme.quiet;
-                selection-background-color: Theme.line;
+                selection-background-color: Theme.over;
                 selection-foreground-color: Theme.text;
                 vertical-alignment: center;
                 single-line: true;
@@ -436,12 +467,12 @@ export component Field inherits Rectangle {
             }
         }
         if root.hint != "" && input.text == "" && !input.has-focus: HorizontalLayout {
-            padding-right: 8px;
-            Silent { text: root.hint; color: Theme.quiet; font-size: Theme.small; accessible-role: none; }
+            padding-right: 10px;
+            Silent { text: root.hint; color: Theme.quiet; font-size: Theme.tiny; accessible-role: none; }
         }
         if root.clears != "" && input.text != "": VerticalLayout {
             alignment: center;
-            IconButton { width: 32px; height: 32px; around: 6px; icon: Icons.cross; name: root.clears; clicked => { root.clear(); } }
+            IconButton { icon: Icons.cross; ink: Theme.quiet; under: transparent; name: root.clears; clicked => { root.clear(); } }
         }
     }
 }
@@ -454,14 +485,14 @@ export component Face inherits Rectangle {
     in property <bool> grey;
     // Instead of a letter.
     in property <string> icon;
-    in property <length> size: 34px;
+    in property <length> size: 32px;
     width: size;
     height: size;
     border-radius: size / 2;
     background: grey ? Theme.high : Theme.faces[hue];
     property <color> ink: grey ? Theme.text : Theme.on-face;
-    if icon == "": Silent { text: root.letter; color: root.ink; font-weight: 600; font-size: root.size > 40px ? 20px : Theme.body; accessible-role: none; }
-    if icon != "": Icon { shape: root.icon; ink: root.ink; size: root.size > 40px ? 24px : 18px; }
+    if icon == "": Silent { text: root.letter; color: root.ink; font-weight: 600; font-size: root.size > 40px ? Theme.title : root.size < 30px ? Theme.tiny : Theme.body; accessible-role: none; }
+    if icon != "": Icon { shape: root.icon; ink: root.ink; size: root.size > 40px ? 24px : 16px; }
 }
 
 // One of several that can all be on. The whole line shows it, and a check mark for whoever does not see that. Those
@@ -476,13 +507,13 @@ export component Row inherits Press {
     accessible-role: checkbox;
     accessible-checkable: true;
     accessible-checked: on;
-    height: 48px;
+    height: 44px;
     Rectangle {
-        border-top-left-radius: root.on && root.above ? 0px : 12px;
+        border-top-left-radius: root.on && root.above ? 0px : Theme.round;
         border-top-right-radius: self.border-top-left-radius;
-        border-bottom-left-radius: root.on && root.below ? 0px : 12px;
+        border-bottom-left-radius: root.on && root.below ? 0px : Theme.round;
         border-bottom-right-radius: self.border-bottom-left-radius;
-        background: root.on ? (root.hover ? Theme.quiet.mix(Theme.text, 0.2) : Theme.text) : root.hover ? Theme.high : Theme.high.with-alpha(0);
+        background: root.on ? (root.hover ? Theme.over : Theme.high) : root.hover ? Theme.high.with-alpha(0.5) : Theme.high.with-alpha(0);
         animate background { duration: Theme.quick; easing: ease-out; }
         HorizontalLayout {
             padding-left: 8px;
@@ -495,14 +526,14 @@ export component Row inherits Press {
             Silent {
                 text: root.name;
                 font-weight: root.on ? 600 : 400;
-                color: root.on ? Theme.ground : root.enabled ? Theme.text : Theme.quiet;
+                color: root.enabled ? Theme.text : Theme.quiet;
                 overflow: elide;
                 horizontal-stretch: 1;
                 accessible-role: none;
             }
             if root.enabled: VerticalLayout {
                 alignment: center;
-                Icon { shape: Icons.check; ink: Theme.ground; size: 18px; visible: root.on; }
+                Icon { shape: Icons.check; ink: Theme.text; size: 16px; visible: root.on; }
             }
             if !root.enabled: Silent { text: root.about; font-size: Theme.small; color: Theme.quiet; accessible-role: none; }
         }
@@ -520,19 +551,17 @@ export component Either inherits Rectangle {
     callback clicked;
     // Where an arrow led. It counts only once that one is on.
     property <int> to: -1;
-    height: 44px;
-    border-radius: 11px;
+    height: 36px;
+    border-radius: Theme.plate;
     background: Theme.ground;
     accessible-role: radio-group;
     Rectangle {
-        x: root.second ? root.width / 2 : 4px;
-        y: 4px;
-        width: root.width / 2 - 4px;
-        height: 36px;
-        border-radius: 8px;
+        x: root.second ? root.width / 2 : 2px;
+        y: 2px;
+        width: root.width / 2 - 2px;
+        height: 32px;
+        border-radius: Theme.round;
         background: Theme.high;
-        border-width: 1px;
-        border-color: Theme.line;
         animate x { duration: Theme.travel; easing: ease-out; }
     }
     FocusScope {
@@ -555,11 +584,10 @@ export component Either inherits Rectangle {
                     root.to = -1;
                 }
             }
-            x: i == 0 ? 4px : root.width / 2;
-            y: 4px;
-            width: root.width / 2 - 4px;
-            height: 36px;
-            around: 8px;
+            x: i == 0 ? 2px : root.width / 2;
+            y: 2px;
+            width: root.width / 2 - 2px;
+            height: 32px;
             name: name;
             stop: self.on;
             accessible-role: radio-button;
@@ -598,7 +626,7 @@ export component Along inherits Rectangle {
         width: touch.has-hover || touch.pressed ? 8px : 4px;
         height: root.size;
         border-radius: self.width / 2;
-        background: touch.has-hover || touch.pressed ? Theme.quiet : Theme.line;
+        background: touch.has-hover || touch.pressed ? Theme.quiet : Theme.over;
         animate width, background { duration: Theme.quick; }
     }
     touch := TouchArea {
@@ -617,9 +645,9 @@ export component Slider inherits Rectangle {
     in-out property <float> value: 1;
     in property <string> name;
     in property <color> ink: Theme.text;
-    in property <color> under: Theme.line;
+    in property <color> under: Theme.over;
     width: 120px;
-    height: 40px;
+    height: 32px;
     accessible-role: slider;
     accessible-label: name;
     accessible-value: round(value * 100);
@@ -652,10 +680,45 @@ export component Slider inherits Rectangle {
     Rectangle { x: 0; height: 4px; width: parent.width * root.value; border-radius: 2px; background: root.ink; }
     Rectangle {
         x: (parent.width - self.width) * root.value;
-        width: 14px;
-        height: 14px;
-        border-radius: 7px;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
         background: root.ink;
     }
     Ring { on: scope.has-focus; }
+}
+
+// One of the places at the side of a window.
+export component Nav inherits Press {
+    in property <string> icon;
+    in property <bool> on;
+    in property <bool> faint: true;
+    // Something is new there, and in which colour that is said.
+    in property <bool> dot;
+    in property <color> dot-ink: Theme.text;
+    // A number there instead.
+    in property <string> count;
+    property <color> ink: root.on || root.hover || !root.faint ? Theme.text : Theme.quiet;
+    height: 36px;
+    Rectangle {
+        border-radius: Theme.round;
+        background: root.on ? Theme.high : root.hover ? Theme.high.with-alpha(0.5) : Theme.high.with-alpha(0);
+        animate background { duration: Theme.quick; }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 12px;
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                padding-top: 1px;
+                Icon { shape: root.icon; ink: root.ink; size: 18px; }
+            }
+            Silent { text: root.name; color: root.ink; font-weight: root.on ? 600 : 400; horizontal-stretch: 1; overflow: elide; accessible-role: none; }
+            if root.count != "": Silent { text: root.count; font-size: Theme.tiny; font-weight: 600; accessible-role: none; }
+            if root.dot: VerticalLayout {
+                alignment: center;
+                Rectangle { width: 8px; height: 8px; border-radius: 4px; background: root.dot-ink; }
+            }
+        }
+    }
 }

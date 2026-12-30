@@ -549,7 +549,7 @@ msgid "Share something else"
 msgstr "Etwas anderes teilen"
 
 msgid "Watch a friend too"
-msgstr "Auch einem Freund zusehen"
+msgstr "Freund ansehen"
 
 msgid "Stop sharing"
 msgstr "Teilen beenden"

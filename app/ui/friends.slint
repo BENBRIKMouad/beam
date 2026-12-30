@@ -2,7 +2,7 @@ import { Theme } from "theme.slint";
 import { Wish } from "wish.slint";
 import { Icons } from "icons.slint";
 import { Words, Small, Title, Button, IconButton, Kind, Field, Along } from "widgets.slint";
-import { Card, Told, OnOff, OneOf } from "settings.slint";
+import { Card, Item, Told, OnOff, OneOf } from "settings.slint";
 import { Hello, Hearers } from "hello.slint";
 import { Answer, Digits } from "question.slint";
 import { Way, Ways } from "gate.slint";
@@ -115,7 +115,7 @@ component Naming inherits Center {
                     accepted => { Pals.call-them(); }
                     init => { self.focus(); }
                 }
-                Button { text: @tr("Pair"); said: @tr("Pair with this friend"); min-height: 40px; kind: Kind.main; clicked => { Pals.call-them(); } }
+                Button { text: @tr("Pair"); said: @tr("Pair with this friend"); kind: Kind.light; clicked => { Pals.call-them(); } }
             }
             Note { text: Pals.name-note; wrong: true; }
         }
@@ -140,7 +140,7 @@ component Start inherits VerticalLayout {
                 padding: 24px;
                 spacing: 16px;
                 Told { name: @tr("One of you makes a code"); about: @tr("It is only for pairing. Send it to your friend, privately."); }
-                HorizontalLayout { alignment: start; Button { text: @tr("Make a code"); min-height: 40px; kind: Kind.main; clicked => { Pals.invite(); } } }
+                HorizontalLayout { alignment: start; Button { text: @tr("Make a code"); kind: Kind.light; clicked => { Pals.invite(); } } }
             }
         }
         Card {
@@ -165,7 +165,7 @@ component Start inherits VerticalLayout {
                             edited => { Pals.code-edited(self.text); }
                             accepted => { if Pals.code-ready { Pals.join(); } }
                         }
-                        Button { text: @tr("Pair"); said: @tr("Pair with this code"); min-height: 40px; enabled: Pals.code-ready; clicked => { Pals.join(); } }
+                        Button { text: @tr("Pair"); said: @tr("Pair with this code"); enabled: Pals.code-ready; clicked => { Pals.join(); } }
                     }
                     Note { text: Pals.code-note; wrong: Pals.code-wrong; }
                 }
@@ -247,11 +247,11 @@ export component PairPage inherits Rectangle {
             reject
         }
         VerticalLayout {
-            padding: 32px;
-            padding-top: 24px;
+            padding: 24px;
+            padding-top: 12px;
             spacing: 20px;
             HorizontalLayout {
-                height: 40px;
+                height: 32px;
                 spacing: 8px;
                 IconButton { icon: Icons.back; name: Pals.step == Step.start || Pals.step == Step.done ? @tr("Go back") : @tr("Cancel pairing"); clicked => { root.back(); } }
                 Title { text: @tr("Pair a friend"); horizontal-stretch: 1; }
@@ -294,7 +294,7 @@ export component PairPage inherits Rectangle {
                     title: @tr("You are paired with {}", Pals.name);
                     about: @tr("That was needed only once. To let them watch, share with My paired friends. To watch them, click their name on the first page. Neither takes a code.") + " " + (Wish.join == 0 ? @tr("beam asks you before they get in, as the settings say.") : Wish.join == 1 ? @tr("beam asks you before they get in, until you choose something else on their page.") : @tr("They get in without a question, as the settings say."))
                         + (root.live ? " " + @tr("They can watch from your next share on, not the one that runs now.") : "");
-                    HorizontalLayout { alignment: center; Button { text: @tr("Done"); kind: Kind.main; clicked => { root.back(); } } }
+                    HorizontalLayout { alignment: center; Button { text: @tr("Done"); kind: Kind.light; clicked => { root.back(); } } }
                 }
             }
         }
@@ -320,12 +320,12 @@ export component FriendPage inherits Rectangle {
             reject
         }
         VerticalLayout {
-            padding: 32px;
-            padding-top: 24px;
+            padding: 24px;
+            padding-top: 12px;
             padding-bottom: 0px;
             spacing: 20px;
             HorizontalLayout {
-                height: 40px;
+                height: 32px;
                 spacing: 8px;
                 IconButton { icon: Icons.back; name: @tr("Go back"); clicked => { root.back(); } }
                 Title { text: Pals.friend; horizontal-stretch: 1; overflow: elide; }
@@ -340,13 +340,15 @@ export component FriendPage inherits Rectangle {
                     page := Flickable {
                         content-height: all.preferred-height;
                         all := VerticalLayout {
-                            width: page.width;
+                            x: 0;
+                            width: min(page.width, 720px);
                             alignment: start;
-                            padding-bottom: 12px;
-                            spacing: 12px;
-                            if Pals.private: Card {
+                            padding: 4px;
+                            padding-bottom: 24px;
+                            if Pals.private: Item {
                                 VerticalLayout {
-                                    padding: 20px;
+                                    padding-top: 20px;
+                                    padding-bottom: 20px;
                                     spacing: 12px;
                                     Told { name: @tr("Watch"); about: @tr("In Private mode beam cannot look for {}. Ask them for the address that their beam shows during the share. It is a new one each time.", Pals.friend); }
                                     HorizontalLayout {
@@ -362,13 +364,14 @@ export component FriendPage inherits Rectangle {
                                             accepted => { if Pals.address-ready { root.watch(); } }
                                             changed focused => { if self.focused { root.show(self.absolute-position.y, self.height); } }
                                         }
-                                        Button { text: @tr("Watch"); said: @tr("Watch {}", Pals.friend); min-height: 40px; kind: self.enabled ? Kind.main : Kind.plain; enabled: Pals.address-ready; clicked => { root.watch(); } reached => { root.show(self.absolute-position.y, self.height); } }
+                                        Button { text: @tr("Watch"); said: @tr("Watch {}", Pals.friend); kind: self.enabled ? Kind.light : Kind.plain; enabled: Pals.address-ready; clicked => { root.watch(); } reached => { root.show(self.absolute-position.y, self.height); } }
                                     }
                                 }
                             }
-                            Card {
+                            Item {
                                 HorizontalLayout {
-                                    padding: 20px;
+                                    padding-top: 20px;
+                                    padding-bottom: 20px;
                                     spacing: 32px;
                                     Told { name: @tr("Name"); about: @tr("Only you see it. One word."); warning: Pals.name-note; }
                                     VerticalLayout {
@@ -377,7 +380,7 @@ export component FriendPage inherits Rectangle {
                                             alignment: end;
                                             spacing: 8px;
                                             Field { width: 240px; name: @tr("New name"); text <=> Pals.name; wrong: Pals.name-note != ""; accepted => { Pals.rename(); } changed focused => { if self.focused { root.show(self.absolute-position.y, self.height); } } }
-                                            Button { text: @tr("Rename"); min-height: 40px; enabled: Pals.name != Pals.friend && Pals.name != ""; clicked => { Pals.rename(); } reached => { root.show(self.absolute-position.y, self.height); } }
+                                            Button { text: @tr("Rename"); enabled: Pals.name != Pals.friend && Pals.name != ""; clicked => { Pals.rename(); } reached => { root.show(self.absolute-position.y, self.height); } }
                                         }
                                     }
                                 }
@@ -403,9 +406,10 @@ export component FriendPage inherits Rectangle {
                                 changed on => { Pals.may-ask-changed(); }
                                 reached => { root.show(self.absolute-position.y, self.height); }
                             }
-                            Card {
+                            Item {
                                 HorizontalLayout {
-                                    padding: 20px;
+                                    padding-top: 20px;
+                                    padding-bottom: 20px;
                                     spacing: 32px;
                                     Told {
                                         name: Pals.forgetting ? @tr("Remove pairing with {}?", Pals.friend) : @tr("Forget");
@@ -416,7 +420,7 @@ export component FriendPage inherits Rectangle {
                                         HorizontalLayout {
                                             spacing: 8px;
                                             if Pals.forgetting: Button { text: @tr("Keep"); clicked => { Pals.forgetting = false; } reached => { root.show(self.absolute-position.y, self.height); } }
-                                            if Pals.forgetting: Button { text: @tr("Forget"); said: @tr("Really forget {}", Pals.friend); kind: Kind.main; clicked => { Pals.forget(); } reached => { root.show(self.absolute-position.y, self.height); } }
+                                            if Pals.forgetting: Button { text: @tr("Forget"); said: @tr("Really forget {}", Pals.friend); kind: Kind.live; clicked => { Pals.forget(); } reached => { root.show(self.absolute-position.y, self.height); } }
                                             if !Pals.forgetting: Button { text: @tr("Forget"); said: @tr("Forget {}", Pals.friend); clicked => { Pals.forgetting = true; } reached => { root.show(self.absolute-position.y, self.height); } }
                                         }
                                     }

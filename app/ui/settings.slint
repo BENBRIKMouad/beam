@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { Words, Silent, Small, Title, IconButton, Button, Switch, Field, Kind, Tip, Press, Cover, Along, Slider, Info } from "widgets.slint";
+import { Words, Silent, Small, Title, IconButton, Button, Switch, Field, Kind, Tip, Press, Cover, Along, Slider, Info, Rule, Nav } from "widgets.slint";
 import { Wish, Remembered, Keys, Site, Version, Stage, Broke } from "wish.slint";
 import { Index, Entry, Hits } from "index.slint";
 import { Next } from "choices.slint";
@@ -8,9 +8,15 @@ import { Board, Sound } from "board.slint";
 
 export { Wish, Remembered, Keys, Site, Version, Stage, Broke }
 
+// Holds what belongs together.
 export component Card inherits Rectangle {
-    border-radius: Theme.round;
+    border-radius: Theme.plate;
     background: Theme.raised;
+}
+
+// One of several things below each other. A line is all that parts it from the one above.
+export component Item inherits Rectangle {
+    Rule { y: 0; }
 }
 
 // What it is and what it does. The part of the name that was searched for is marked, if the name fits on one line.
@@ -27,16 +33,18 @@ export component Told inherits VerticalLayout {
     Rectangle {
         for mark in Wish.search == "" || title.preferred-width > title.width ? [] : Index.marks(root.name, Wish.search): Rectangle {
             x: before.preferred-width - 2px;
+            y: (parent.height - self.height) / 2;
             width: hit.preferred-width + 2px;
+            height: hit.preferred-height;
             border-radius: 4px;
-            background: Theme.line;
+            background: Theme.over;
             before := Silent { visible: false; text: mark.before; font-weight: 600; accessible-role: none; }
             hit := Silent { visible: false; text: mark.hit; font-weight: 600; accessible-role: none; }
         }
         HorizontalLayout {
             spacing: 4px;
             title := Words { text: root.name; font-weight: 600; wrap: word-wrap; color: root.dim ? Theme.quiet : Theme.text; horizontal-stretch: root.more == "" ? 1 : 0; }
-            if root.more != "": VerticalLayout { alignment: start; Info { title: root.name; more: root.more; } }
+            if root.more != "": Rectangle { width: 32px; Info { y: (min(parent.height, 20px) - self.height) / 2; title: root.name; more: root.more; } }
             if root.more != "": Rectangle { horizontal-stretch: 1; }
         }
     }
@@ -44,7 +52,7 @@ export component Told inherits VerticalLayout {
     if root.warning != "": Small { text: root.warning; color: Theme.text; wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
 }
 
-export component OnOff inherits Card {
+export component OnOff inherits Item {
     in property <string> name;
     in property <string> about;
     in property <string> warning;
@@ -54,20 +62,19 @@ export component OnOff inherits Card {
     in property <bool> wanted;
     changed wanted => { if root.wanted { switch.focus(); } }
     callback reached <=> switch.reached;
-    background: touch.has-hover || switch.hover ? Theme.raised.mix(Theme.high, 0.5) : Theme.raised;
-    animate background { duration: Theme.quick; }
     // All of it is for the mouse, not just the switch.
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { switch.on = !switch.on; }
     }
     HorizontalLayout {
-        padding: 20px;
+        padding-top: 20px;
+        padding-bottom: 20px;
         spacing: 32px;
         Told { name: root.name; about: root.about; warning: root.warning; more: root.more; }
         VerticalLayout {
             alignment: center;
-            switch := Switch { name: root.name; about: root.about; }
+            switch := Switch { name: root.name; about: root.about; near: touch.has-hover; }
         }
     }
 }
@@ -77,10 +84,22 @@ component Tiny inherits Rectangle {
     in property <bool> night;
     property <color> raised: night ? Theme.night-raised : Theme.day-raised;
     background: night ? Theme.night : Theme.day;
-    Rectangle { x: 10px; y: 10px; width: 24px; height: 4px; border-radius: 2px; background: root.night ? Theme.day : Theme.night; }
-    Rectangle { x: 10px; y: 22px; width: (parent.width - 28px) / 2; height: 24px; border-radius: 4px; background: Theme.rose; }
-    Rectangle { x: (parent.width - 28px) / 2 + 18px; y: 22px; width: (parent.width - 28px) / 2; height: 24px; border-radius: 4px; background: root.raised; }
-    Rectangle { x: 10px; y: 54px; width: parent.width - 20px; height: 30px; border-radius: 4px; background: root.raised; }
+    property <color> high: night ? Theme.night-high : Theme.day-high;
+    property <length> side: 36px;
+    // People, what there is to share, and the bar below it.
+    Rectangle { x: 0; y: 0; width: root.side; background: root.raised; }
+    for i in 3: Rectangle { x: 8px; y: 10px + i * 12px; width: 20px; height: 6px; border-radius: 3px; background: root.high; }
+    for i in 2: Rectangle {
+        property <length> wide: (root.width - root.side - 24px) / 2;
+        x: root.side + 8px + i * (self.wide + 8px);
+        y: 10px;
+        width: self.wide;
+        height: 32px;
+        border-radius: 3px;
+        background: root.high;
+    }
+    Rectangle { x: 0; y: parent.height - 18px; height: 18px; background: root.raised; }
+    Rectangle { x: parent.width - 30px; y: parent.height - 13px; width: 22px; height: 8px; border-radius: 2px; background: Theme.rose; }
 }
 
 component Look inherits Rectangle {
@@ -144,7 +163,7 @@ component Choices inherits Rectangle {
     callback picked(int);
     callback reached;
     property <int> across: looks ? 3 : max(1, min(root.all.length, floor((root.width + 8px) / (root.least + 8px))));
-    property <length> pitch: looks ? 110px : 44px;
+    property <length> pitch: looks ? 110px : 40px;
     property <bool> moved;
     function go(i: int) {
         root.moved = true;
@@ -192,10 +211,10 @@ component Choices inherits Rectangle {
                 transform-scale-x: one.give * 100%;
                 transform-scale-y: one.give * 100%;
                 border-radius: Theme.round;
-                background: one.on ? Theme.text : one.hover ? Theme.line : Theme.high;
+                background: one.on ? Theme.text : one.hover ? Theme.over : Theme.high;
                 animate background { duration: Theme.quick; }
                 Silent {
-                    width: parent.width - 4px;
+                    width: parent.width - 8px;
                     horizontal-alignment: center;
                     overflow: elide;
                     text: name;
@@ -210,7 +229,7 @@ component Choices inherits Rectangle {
     }
 }
 
-export component OneOf inherits Card {
+export component OneOf inherits Item {
     in property <Entry> entry;
     in property <[string]> all;
     in property <int> chosen;
@@ -223,7 +242,8 @@ export component OneOf inherits Card {
     callback picked(int);
     callback reached;
     VerticalLayout {
-        padding: 20px;
+        padding-top: 20px;
+        padding-bottom: 20px;
         spacing: 14px;
         Told { name: root.entry.name; about: root.entry.about; more: root.more; }
         Choices {
@@ -306,7 +326,7 @@ component Tick inherits Press {
             Rectangle {
                 width: 20px;
                 height: 20px;
-                border-radius: 5px;
+                border-radius: 4px;
                 border-width: root.on ? 0px : 1.5px;
                 border-color: root.hover ? Theme.text : Theme.quiet;
                 background: root.on ? Theme.text : transparent;
@@ -324,13 +344,8 @@ component Tick inherits Press {
     }
 }
 
-component Rule inherits Rectangle {
-    height: 1px;
-    background: Theme.line;
-}
-
 component Heading inherits Words {
-    height: 32px;
+    height: 56px;
     vertical-alignment: center;
     font-weight: 600;
     accessible-role: text;
@@ -338,13 +353,11 @@ component Heading inherits Words {
 
 component Cap inherits Rectangle {
     in property <string> key;
-    height: 28px;
-    min-width: max(28px, said.preferred-width + 16px);
-    border-radius: 6px;
-    border-width: 1px;
-    border-color: Theme.quiet;
+    height: 24px;
+    min-width: max(24px, said.preferred-width + 14px);
+    border-radius: 4px;
     background: Theme.high;
-    said := Silent { text: root.key; font-size: Theme.small; font-weight: 600; accessible-role: none; }
+    said := Silent { text: root.key; font-size: Theme.tiny; font-weight: 600; accessible-role: none; }
 }
 
 // A shortcut, and a way to change it.
@@ -380,7 +393,7 @@ component Shortcut inherits HorizontalLayout {
                 spacing: 4px;
                 padding-top: 4px;
                 padding-bottom: 4px;
-                padding-right: 8px;
+                padding-right: 12px;
                 accessible-role: text;
                 accessible-label: root.keys;
                 for key in Index.caps(root.keys): Cap { key: key; }
@@ -393,9 +406,7 @@ component Shortcut inherits HorizontalLayout {
                 reached => { root.reached(); }
             }
             if root.removable && root.keys != "" && !root.listening: IconButton {
-                width: 36px;
-                height: 36px;
-                icon: Icons.cross;
+                                icon: Icons.cross;
                 ink: Theme.quiet;
                 tip: Tip.above;
                 room: self.width;
@@ -409,11 +420,11 @@ component Shortcut inherits HorizontalLayout {
 }
 
 // All of them.
-component Shortcuts inherits Card {
+component Shortcuts inherits Item {
     in property <bool> wanted;
     callback reached;
     VerticalLayout {
-        padding: 20px;
+        padding-top: 20px;
         padding-bottom: 6px;
         Told { name: Index.keys.name; about: Index.keys.about; }
         Rectangle { height: 8px; }
@@ -428,11 +439,12 @@ component Shortcuts inherits Card {
 }
 
 // When a share pauses by itself, and the GIF that friends see in any pause.
-component Rest inherits Card {
+component Rest inherits Item {
     in property <bool> wanted;
     callback reached;
     VerticalLayout {
-        padding: 20px;
+        padding-top: 20px;
+        padding-bottom: 20px;
         spacing: 16px;
         Told { name: Index.rest.name; about: Index.rest.about; }
         Line {
@@ -487,14 +499,15 @@ component Rest inherits Card {
 }
 
 // Who hears of a share: friends of ours, and we of theirs.
-component Alerts inherits Card {
+component Alerts inherits Item {
     in property <bool> wanted;
     // Why nobody hears of it now.
     in property <string> unheard;
     callback reached;
     changed wanted => { if root.wanted { first.focus(); } }
     VerticalLayout {
-        padding: 20px;
+        padding-top: 20px;
+        padding-bottom: 20px;
         spacing: 16px;
         Told { name: Index.alerts.name; about: Index.alerts.about; more: @tr("A Windows alert is sent only when the sender enables outgoing alerts and the recipient enables incoming alerts."); warning: root.unheard; }
         first := Tick {
@@ -522,11 +535,12 @@ component Alerts inherits Card {
 }
 
 // How questions come.
-component Notify inherits Card {
+component Notify inherits Item {
     in property <bool> wanted;
     callback reached;
     VerticalLayout {
-        padding: 20px;
+        padding-top: 20px;
+        padding-bottom: 20px;
         spacing: 16px;
         Told { name: Index.notify.name; about: Index.notify.about; more: @tr("This controls beam's corner pop-ups. Windows notifications are controlled separately by Windows."); }
         VerticalLayout {
@@ -568,12 +582,13 @@ component Notify inherits Card {
 }
 
 // Whether we hear the soundboard of a friend, and how loud.
-component Hearing inherits Card {
+component Hearing inherits Item {
     in property <bool> wanted;
     callback reached;
     changed wanted => { if root.wanted { switch.focus(); } }
     HorizontalLayout {
-        padding: 20px;
+        padding-top: 20px;
+        padding-bottom: 20px;
         spacing: 24px;
         Told { name: Index.hear-board.name; about: Index.hear-board.about; }
         VerticalLayout {
@@ -600,15 +615,15 @@ component Kept inherits Rectangle {
         HorizontalLayout {
             height: 52px;
             spacing: 8px;
-            Silent { text: root.sound.sign; font-size: 20px; width: 28px; horizontal-alignment: center; accessible-role: none; }
+            Silent { text: root.sound.sign; font-size: Theme.title; width: 28px; horizontal-alignment: center; accessible-role: none; }
             if root.sound.note != "": Small { text: root.sound.note; color: Theme.text; horizontal-stretch: 1; overflow: elide; accessible-live-region: AccessibleLiveness.polite; }
             if root.sound.note != "": VerticalLayout { alignment: center; Button { text: @tr("Undo"); said: @tr("Undo: {}", root.sound.note); clicked => { Board.undo(root.sound.id); } reached => { root.reached(); } } }
             if root.sound.note == "": Words { text: root.sound.name; horizontal-stretch: 1; overflow: elide; }
             if root.sound.note == "" && root.theirs: Small { text: @tr("From {}", root.sound.by); }
             if root.sound.note == "" && !root.theirs && !root.listens: HorizontalLayout {
                 spacing: 4px;
-                padding-top: 12px;
-                padding-bottom: 12px;
+                padding-top: 14px;
+                padding-bottom: 14px;
                 for key in Index.caps(root.sound.keys): Cap { key: key; }
             }
             if root.sound.note == "" && !root.theirs: VerticalLayout {
@@ -623,11 +638,11 @@ component Kept inherits Rectangle {
             }
             if root.sound.note == "" && !root.theirs && root.sound.keys != "" && !root.listens: VerticalLayout {
                 alignment: center;
-                IconButton { width: 36px; height: 36px; icon: Icons.cross; ink: Theme.quiet; tip: Tip.above; room: self.width; name: @tr("No keys"); said: @tr("No keys: {}", root.sound.name); clicked => { Board.no-keys(root.sound.id); } reached => { root.reached(); } }
+                IconButton { icon: Icons.cross; ink: Theme.quiet; tip: Tip.above; room: self.width; name: @tr("No keys"); said: @tr("No keys: {}", root.sound.name); clicked => { Board.no-keys(root.sound.id); } reached => { root.reached(); } }
             }
             if root.sound.note == "" && !root.theirs: VerticalLayout {
                 alignment: center;
-                IconButton { width: 36px; height: 36px; icon: Icons.bin; ink: Theme.quiet; tip: Tip.above; room: self.width; name: @tr("Delete"); said: @tr("Delete {}", root.sound.name); clicked => { Board.throw-away(root.sound.id); } reached => { root.reached(); } }
+                IconButton { icon: Icons.bin; ink: Theme.quiet; tip: Tip.above; room: self.width; name: @tr("Delete"); said: @tr("Delete {}", root.sound.name); clicked => { Board.throw-away(root.sound.id); } reached => { root.reached(); } }
             }
             if root.sound.note == "" && root.theirs: VerticalLayout {
                 alignment: center;
@@ -645,7 +660,7 @@ component Kept inherits Rectangle {
 }
 
 // One's own sounds, or those from friends that were allowed.
-component Shelf inherits Card {
+component Shelf inherits Item {
     in property <Entry> entry;
     in property <[Sound]> all;
     in property <bool> theirs;
@@ -659,7 +674,7 @@ component Shelf inherits Card {
         changed has-focus => { if self.has-focus { root.reached(); } }
     }
     VerticalLayout {
-        padding: 20px;
+        padding-top: 20px;
         padding-bottom: 12px;
         spacing: 12px;
         HorizontalLayout {
@@ -680,7 +695,7 @@ component Shelf inherits Card {
 }
 
 // What a share starts with, and the programs that beam knows something about.
-component Memory inherits Card {
+component Memory inherits Item {
     in property <bool> wanted;
     callback reached;
     // Forgetting all of them takes a second click.
@@ -688,7 +703,8 @@ component Memory inherits Card {
     property <int> left: Wish.known.length;
     VerticalLayout {
         VerticalLayout {
-            padding: 20px;
+            padding-top: 20px;
+            padding-bottom: 20px;
             spacing: 16px;
             Told { name: Index.manner.name; about: Index.manner.about; }
             Line {
@@ -736,13 +752,11 @@ component Memory inherits Card {
             }
         }
         VerticalLayout {
-            padding-left: 20px;
-            padding-right: 20px;
             padding-bottom: 12px;
-            Rectangle { height: 1px; background: Theme.line; }
+            if Wish.known.length > 0: Rectangle { height: 1px; background: Theme.line; }
             if !Wish.remember && Wish.known.length > 0: Small { height: 44px; text: @tr("Not used now, and nothing new is added."); }
             if Wish.known.length == 0: Small {
-                min-height: 56px;
+                min-height: 32px;
                 wrap: word-wrap;
                 text: Wish.remember ? @tr("Nothing yet. When you share something with other choices than your usual, it is listed here.") : @tr("Nothing is remembered.");
             }
@@ -791,7 +805,7 @@ component Memory inherits Card {
                         alignment: center;
                         Button {
                             text: @tr("Forget all");
-                            kind: Kind.light;
+                            kind: Kind.live;
                             clicked => {
                                 root.sure = false;
                                 Wish.forget-all();
@@ -800,42 +814,6 @@ component Memory inherits Card {
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-// One of the tabs at the side.
-component Side inherits Press {
-    in property <string> icon;
-    in property <bool> on;
-    // While somebody searches: how many it has of what they look for.
-    in property <bool> searching;
-    in property <int> hits;
-    in property <bool> dot;
-    property <color> ink: on || (searching && hits > 0) || self.hover ? Theme.text : Theme.quiet;
-    height: 40px;
-    accessible-role: tab;
-    accessible-item-selectable: true;
-    accessible-item-selected: on;
-    Rectangle {
-        border-radius: Theme.round;
-        background: root.hover && !root.on ? Theme.high.with-alpha(0.5) : transparent;
-        animate background { duration: Theme.quick; }
-        HorizontalLayout {
-            padding-left: 12px;
-            padding-right: 12px;
-            spacing: 12px;
-            VerticalLayout {
-                alignment: center;
-                padding-top: 2px;
-                Icon { shape: root.icon; ink: root.ink; }
-            }
-            Silent { text: root.name; color: root.ink; font-weight: root.on ? 600 : 400; horizontal-stretch: 1; overflow: elide; accessible-role: none; }
-            if root.searching && root.hits > 0: Silent { text: root.hits; color: Theme.text; font-size: Theme.small; font-weight: 600; accessible-role: none; }
-            if root.dot && !root.searching: VerticalLayout {
-                alignment: center;
-                Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.rose; }
             }
         }
     }
@@ -907,16 +885,17 @@ export component Settings inherits Rectangle {
         }
         HorizontalLayout {
             Rectangle {
-                width: root.width < 860px ? 216px : 240px;
+                width: Theme.side(root.width);
                 background: Theme.raised;
+                Rectangle { x: parent.width - 1px; width: 1px; background: Theme.line; }
                 VerticalLayout {
                     alignment: start;
-                    padding: 16px;
-                    padding-top: 24px;
-                    spacing: 16px;
+                    padding: 10px;
+                    padding-top: 12px;
+                    spacing: 12px;
                     HorizontalLayout {
-                        height: 40px;
-                        spacing: 4px;
+                        height: 32px;
+                        spacing: 6px;
                         IconButton { icon: Icons.back; name: @tr("Go back"); clicked => { root.back(); } }
                         Title { text: @tr("Settings"); horizontal-stretch: 1; }
                     }
@@ -933,18 +912,9 @@ export component Settings inherits Rectangle {
                         }
                     }
                     Rectangle {
-                        height: Index.tabs.length * 44px - 4px;
+                        height: Index.tabs.length * 38px - 2px;
                         accessible-role: tab-list;
                         accessible-label: @tr("Settings");
-                        // Slides from the one to the other.
-                        Rectangle {
-                            y: Wish.tab * 44px;
-                            height: 40px;
-                            border-radius: Theme.round;
-                            background: Theme.high;
-                            visible: !root.found.on;
-                            animate y { duration: Theme.travel; easing: ease-out; }
-                        }
                         tabs := FocusScope {
                             property <bool> moved;
                             focus-on-tab-navigation: false;
@@ -960,7 +930,10 @@ export component Settings inherits Rectangle {
                                 if event.text == Key.End { self.go(Index.tabs.length - 1); return accept; }
                                 reject
                             }
-                            for tab[i] in Index.tabs: Side {
+                            for tab[i] in Index.tabs: Nav {
+                                accessible-role: AccessibleRole.tab;
+                                accessible-item-selectable: true;
+                                accessible-item-selected: self.on;
                                 property <bool> called: Wish.tab == i && tabs.moved;
                                 changed called => {
                                     if self.called {
@@ -968,16 +941,17 @@ export component Settings inherits Rectangle {
                                         tabs.moved = false;
                                     }
                                 }
-                                y: i * 44px;
+                                y: i * 38px;
                                 width: 100%;
                                 name: tab.name;
                                 icon: tab.icon;
                                 on: Wish.tab == i && !root.found.on;
                                 stop: Wish.tab == i;
-                                searching: root.found.on;
-                                hits: root.found.tabs[i];
-                                dot: i == Index.about.tab && Wish.version == Version.newer;
-                                about: self.dot ? @tr("Version {} is out.", Wish.newer) : "";
+                                // While somebody searches: how many it has of what they look for.
+                                count: root.found.on && root.found.tabs[i] > 0 ? root.found.tabs[i] : "";
+                                faint: self.count == "";
+                                dot: i == Index.about.tab && Wish.version == Version.newer && !root.found.on;
+                                about: i == Index.about.tab && Wish.version == Version.newer ? @tr("Version {} is out.", Wish.newer) : "";
                                 accessible-item-index: i;
                                 accessible-item-count: Index.tabs.length;
                                 clicked => { root.open(i); }
@@ -993,10 +967,10 @@ export component Settings inherits Rectangle {
                     y: (1 - root.there) * 12px;
                     height: 100%;
                     padding-left: 24px;
-                    padding-top: 24px;
-                    spacing: 10px;
+                    padding-top: 12px;
+                    spacing: 12px;
                     HorizontalLayout {
-                        height: 40px;
+                        height: 32px;
                         padding-left: 4px;
                         Title {
                             overflow: elide;
@@ -1014,16 +988,16 @@ export component Settings inherits Rectangle {
                             content-height: body.preferred-height;
                             // With room for the ring around what has the keyboard.
                             body := VerticalLayout {
+                                x: 0;
                                 width: min(list.width, 720px);
                                 alignment: start;
-                                spacing: 10px;
                                 padding: 4px;
-                                padding-top: 6px;
                                 padding-bottom: 24px;
 
-                                if root.found.on && root.found.count == 0: Card {
+                                if root.found.on && root.found.count == 0: Item {
                                     VerticalLayout {
-                                        padding: 20px;
+                                        padding-top: 20px;
+                                        padding-bottom: 20px;
                                         spacing: 16px;
                                         Small { text: @tr("No setting is called \"{}\". Try another word for it, or look through the tabs.", Wish.search); wrap: word-wrap; }
                                         HorizontalLayout {
@@ -1236,11 +1210,12 @@ export component Settings inherits Rectangle {
                                 }
 
                                 if root.found.on && root.found.tabs[5] > 0: Heading { text: Index.tabs[5].name; }
-                                if root.has(Index.relay): relay := Card {
+                                if root.has(Index.relay): relay := Item {
                                     property <bool> wanted: root.wanted == Index.relay.n;
                                     changed wanted => { if self.wanted { field.focus(); } }
                                     VerticalLayout {
-                                        padding: 20px;
+                                        padding-top: 20px;
+                                        padding-bottom: 20px;
                                         spacing: 14px;
                                         Told {
                                             name: Index.relay.name;
@@ -1267,7 +1242,6 @@ export component Settings inherits Rectangle {
                                             }
                                             Button {
                                                 text: @tr("Save relay URL");
-                                                min-height: 40px;
                                                 enabled: !Wish.private && Wish.relay != Wish.relay-used;
                                                 clicked => { Wish.use-relay(); }
                                                 reached => { root.show(relay.y, relay.height); }
@@ -1287,11 +1261,12 @@ export component Settings inherits Rectangle {
                                     wanted: root.wanted == self.entry.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
-                                if root.has(Index.reset): reset := Card {
+                                if root.has(Index.reset): reset := Item {
                                     property <bool> wanted: root.wanted == Index.reset.n;
                                     changed wanted => { if self.wanted { again.focus(); } }
                                     HorizontalLayout {
-                                        padding: 20px;
+                                        padding-top: 20px;
+                                        padding-bottom: 20px;
                                         spacing: 32px;
                                         Told {
                                             name: Index.reset.name;
@@ -1324,17 +1299,18 @@ export component Settings inherits Rectangle {
                                     wanted: root.wanted == Index.updates.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
-                                if root.has(Index.about): about := Card {
+                                if root.has(Index.about): about := Item {
                                     property <bool> wanted: root.wanted == Index.about.n;
                                     changed wanted => { if self.wanted { get.focus(); } }
                                     VerticalLayout {
-                                        padding: 20px;
+                                        padding-top: 20px;
+                                        padding-bottom: 20px;
                                         spacing: 16px;
                                         HorizontalLayout {
                                             spacing: 16px;
                                             VerticalLayout {
                                                 alignment: start;
-                                                Image { source: @image-url("night.png"); width: 48px; height: 48px; accessible-role: none; }
+                                                Image { source: @image-url("night.png"); width: 40px; height: 40px; accessible-role: none; }
                                             }
                                             Told { name: Index.about.name; about: Index.about.about; }
                                         }
@@ -1343,7 +1319,7 @@ export component Settings inherits Rectangle {
                                             spacing: 8px;
                                             get := Button {
                                                 text: Wish.version == Version.newer ? @tr("Update to {}", Wish.newer) : @tr("Look for an update");
-                                                kind: Wish.version == Version.newer ? Kind.main : Kind.plain;
+                                                kind: Wish.version == Version.newer ? Kind.light : Kind.plain;
                                                 clicked => { root.update(); }
                                                 reached => { root.show(about.y, about.height); }
                                             }

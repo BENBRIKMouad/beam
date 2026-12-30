@@ -1,9 +1,9 @@
 import { Theme, Turn } from "theme.slint";
 import { Front, Calls, Visits, Friend, Askable } from "home.slint";
 import { Picker } from "picker.slint";
-import { Source, Shrunk } from "glass.slint";
+import { Source, Shrunk } from "parts.slint";
 import { Before } from "choices.slint";
-import { Room, Panel, Shape, Stage as RoomStage } from "room.slint";
+import { Room, Panel } from "room.slint";
 import { Way, Doorway, Asked, Gate } from "gate.slint";
 import { Sharing, SmallBar, Viewer, Is } from "sharing.slint";
 import { Question, Waiting, Ask } from "question.slint";
@@ -19,9 +19,9 @@ import { Welcome } from "welcome.slint";
 import { PairPage, FriendPage, Pals, Step } from "friends.slint";
 import { TestPage, Trial, Testing, Tip, Fit } from "check.slint";
 import { Hello, Someone, Crowd } from "hello.slint";
-import { Words, Small, Title, Arrive, Hint, Hints } from "widgets.slint";
+import { Arrive, Hint, Hints } from "widgets.slint";
 
-export { Theme, Room, Panel, Shape, Both, Part, Board, View, Sound, Listener, Played, Maker, Making, Before, Remembered, Index, Say, Notice, Returned, Wants, Ask, Askable, Trouble, Help, Way, Doorway, Asked, Gate, Wish, Keys, Site, Version, Stage, Broke, Pals, Step, Hello, Someone, Crowd, Is, Trial, Testing, Tip, Fit, Shrunk }
+export { Theme, Room, Panel, Both, Part, Board, View, Sound, Listener, Played, Maker, Making, Before, Remembered, Index, Say, Notice, Returned, Wants, Ask, Askable, Trouble, Help, Way, Doorway, Asked, Gate, Wish, Keys, Site, Version, Stage, Broke, Pals, Step, Hello, Someone, Crowd, Is, Trial, Testing, Tip, Fit, Shrunk }
 
 export enum Page { home, picker, sharing, waiting, trouble, settings, pair, friend, welcome, update, test, sound }
 
@@ -191,11 +191,6 @@ export component MainWindow inherits Window {
     property <bool> home: page == Page.home;
 
     Turn { }
-    RoomStage {
-        width: 100%;
-        height: 100%;
-        on: root.page == Page.welcome;
-    }
     if page == Page.picker || home: Arrive {
         from-y: 16px;
         Picker {
@@ -242,6 +237,7 @@ export component MainWindow inherits Window {
             go => { if root.instead { root.go(); } else { root.begin(); } }
             if root.home && !Both.adding: Front {
                 width: 100%;
+                height: 100%;
                 friends: root.friends;
                 code <=> root.code;
                 code-note: root.code-note;
@@ -267,7 +263,8 @@ export component MainWindow inherits Window {
         }
     }
     if home: Calls {
-        width: 100%;
+        x: Theme.side(root.width);
+        width: root.width - self.x;
         height: 100%;
         asks: root.asks;
         answer(id, yes) => { root.answer(id, yes); }
@@ -277,8 +274,8 @@ export component MainWindow inherits Window {
     if home: Visits {
         width: 100%;
         height: 100%;
-        friend-middle: Room.near;
-        friend-top: 70px;
+        friend-middle: Theme.side(root.width) + 138px;
+        friend-top: Room.near;
         friends: root.friends;
         ask-friend(name) => { root.ask-friend(name); }
         watch(name) => { root.watch(name); }
@@ -425,7 +422,7 @@ export component BarWindow inherits Window {
     default-font-family: Theme.face;
     // With two things there is more to say and to do.
     in property <bool> wide;
-    out property <length> across: (wide ? 404px : 340px) + (Board.on ? 42px : 0px);
+    out property <length> across: (wide ? 376px : 316px) + (Board.on ? 36px : 0px);
     width: root.across;
     in-out property <bool> tray <=> bar.tray;
     init => { Theme.black = true; }
@@ -474,6 +471,7 @@ export component QuestionWindow inherits Window {
 
 export component WatchWindow inherits Window {
     title: @tr("{}'s screen", root.who);
+    init => { Theme.black = true; }
     background: #000000;
     default-font-family: Theme.face;
     preferred-width: 1075px;
@@ -518,6 +516,7 @@ export component WatchWindow inherits Window {
 // The controls for the real video, which has a window of its own. They float above its lower edge.
 export component ControlsWindow inherits Window {
     title: @tr("beam controls");
+    init => { Theme.black = true; }
     no-frame: true;
     background: transparent;
     default-font-family: Theme.face;
@@ -611,8 +610,8 @@ export component ControlsWindow inherits Window {
             y: parent.height - 80px - self.height;
             width: min(380px, parent.width - 32px);
             most: root.room - 104px;
-            ink: #f4f4f5;
-            under: #3a3a41;
+            ink: Theme.on-veil;
+            under: Theme.veil-high;
             opacity: root.there;
             bring => { root.bring(); }
         }

@@ -43,14 +43,13 @@ export component Ways inherits VerticalLayout {
     pure function any-shut(i: int) -> bool { root.ways.length > i && (root.ways[i].door == Doorway.shut || root.ways[i].door == Doorway.half-shut) }
     if root.invite: VerticalLayout {
         spacing: 10px;
-        Text { text: "@ " + root.ways[0].address; font-family: Theme.mono; font-size: Theme.body; color: Theme.quiet; }
+        Text { text: "@ " + root.ways[0].address; font-family: Theme.mono; font-size: Theme.small; color: Theme.quiet; }
         HorizontalLayout {
             alignment: start;
             Button {
                 text: root.copied == 0 ? @tr("Copied") : @tr("Copy invite");
                 icon: root.copied == 0 ? Icons.check : Icons.copy;
                 kind: Kind.light;
-                min-height: 44px;
                 clicked => { root.copy(0); }
                 reached => { root.reached(self.absolute-position.y, self.height); }
             }

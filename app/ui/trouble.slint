@@ -299,7 +299,7 @@ export component TroublePage inherits Rectangle {
     VerticalLayout {
         alignment: center;
         spacing: 16px;
-        HorizontalLayout { alignment: center; Icon { shape: Icons.cross; ink: Theme.quiet; size: 36px; } }
+        HorizontalLayout { alignment: center; Icon { shape: Icons.cross; ink: Theme.quiet; size: 28px; } }
         Title {
             text: Say.title(root.trouble);
             horizontal-alignment: center;
@@ -319,7 +319,7 @@ export component TroublePage inherits Rectangle {
             alignment: center;
             padding-top: 12px;
             spacing: 12px;
-            Button { text: Say.button(root.way); kind: Kind.main; clicked => { root.help(root.way); } }
+            Button { text: Say.button(root.way); kind: Kind.light; clicked => { root.help(root.way); } }
             if root.way != Help.home: Button { text: Say.button(Help.home); clicked => { root.help(Help.home); } }
         }
     }

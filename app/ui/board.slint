@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { Words, Silent, Small, Title, Button, IconButton, Slider, Switch, Press, Face, Kind, Tip, Changing } from "widgets.slint";
+import { Words, Silent, Small, Title, Button, IconButton, Slider, Switch, Press, Face, Kind, Tip, Changing, Rule } from "widgets.slint";
 
 // What the panel with the sounds shows, on the page of a share.
 export enum View { play, people, add }
@@ -106,7 +106,7 @@ export component Tile inherits Press {
     in property <color> ink: Theme.text;
     in property <color> faint: Theme.quiet;
     in property <color> under: Theme.high;
-    in property <color> over: Theme.line;
+    in property <color> over: Theme.over;
     in property <color> ground: Theme.ground;
     property <bool> on: Board.now == sound.id;
     property <bool> dim: sound.waits || (!on && Board.rests);
@@ -129,7 +129,7 @@ export component Tile inherits Press {
         if !root.flat: VerticalLayout {
             alignment: center;
             spacing: 4px;
-            Silent { text: root.sound.sign; font-size: 24px; height: 28px; horizontal-alignment: center; opacity: root.dim ? 0.45 : 1; accessible-role: none; }
+            Silent { text: root.sound.sign; font-size: Theme.title; height: 28px; horizontal-alignment: center; opacity: root.dim ? 0.45 : 1; accessible-role: none; }
             HorizontalLayout {
                 padding-left: 6px;
                 padding-right: 6px;
@@ -140,13 +140,13 @@ export component Tile inherits Press {
             padding-left: 8px;
             padding-right: 10px;
             spacing: 8px;
-            Silent { text: root.sound.sign; font-size: 18px; width: 26px; horizontal-alignment: center; opacity: root.dim ? 0.45 : 1; accessible-role: none; }
+            Silent { text: root.sound.sign; font-size: Theme.title; width: 26px; horizontal-alignment: center; opacity: root.dim ? 0.45 : 1; accessible-role: none; }
             Silent { text: root.sound.name; font-size: Theme.small; font-weight: root.on ? 600 : 400; color: root.now; horizontal-stretch: 1; overflow: elide; accessible-role: none; }
-            if root.sound.cap != "" && !root.on: Silent { text: root.sound.cap; font-size: 12px; color: root.faint; accessible-role: none; }
+            if root.sound.cap != "" && !root.on: Silent { text: root.sound.cap; font-size: Theme.tiny; color: root.faint; accessible-role: none; }
             if root.on && Board.ours: VerticalLayout { alignment: center; Icon { shape: Icons.stop; ink: root.now; size: 14px; } }
             if root.sound.waits: VerticalLayout { alignment: center; Icon { shape: Icons.clock; ink: root.faint; size: 16px; } }
         }
-        if !root.flat && root.sound.cap != "" && !root.on: Silent { x: parent.width - self.width - 8px; y: 4px; text: root.sound.cap; font-size: 12px; color: root.faint; accessible-role: none; }
+        if !root.flat && root.sound.cap != "" && !root.on: Silent { x: parent.width - self.width - 8px; y: 4px; text: root.sound.cap; font-size: Theme.tiny; color: root.faint; accessible-role: none; }
         if !root.flat && root.on && Board.ours: Icon { x: parent.width - self.width - 8px; y: 8px; shape: Icons.stop; ink: root.now; size: 14px; }
         if root.on || (Board.waits && !root.sound.waits): Rectangle {
             property <float> along: Board.along;
@@ -170,7 +170,7 @@ export component Tiles inherits Rectangle {
     in property <color> ink: Theme.text;
     in property <color> faint: Theme.quiet;
     in property <color> under: Theme.high;
-    in property <color> over: Theme.line;
+    in property <color> over: Theme.over;
     in property <color> ground: Theme.ground;
     property <length> gap: 8px;
     property <int> across: min(root.most, max(1, floor((root.width + gap) / (root.least + gap))));
@@ -227,9 +227,9 @@ component Status inherits HorizontalLayout {
 // On the page of a share, always in sight.
 export component Strip inherits VerticalLayout {
     in property <bool> tall;
-    spacing: 8px;
+    spacing: 12px;
     HorizontalLayout {
-        height: 40px;
+        height: 32px;
         spacing: 12px;
         Words { text: @tr("Soundboard"); font-weight: 600; }
         Status { }
@@ -263,8 +263,6 @@ export component Strip inherits VerticalLayout {
     }
 }
 
-component Line inherits Rectangle { height: 1px; background: Theme.line; }
-
 // A sound from a friend that waits for a yes. That button is only there once somebody has listened.
 component Gift inherits Rectangle {
     in property <Sound> sound;
@@ -272,7 +270,7 @@ component Gift inherits Rectangle {
     height: 56px;
     HorizontalLayout {
         spacing: 8px;
-        Silent { text: root.sound.sign; font-size: 20px; width: 28px; horizontal-alignment: center; accessible-role: none; }
+        Silent { text: root.sound.sign; font-size: Theme.title; width: 28px; horizontal-alignment: center; accessible-role: none; }
         if root.sound.note != "": Small { text: root.sound.note; color: Theme.text; horizontal-stretch: 1; overflow: elide; accessible-live-region: AccessibleLiveness.polite; }
         if root.sound.note != "": VerticalLayout {
             alignment: center;
@@ -312,7 +310,7 @@ component Gift inherits Rectangle {
             IconButton { icon: Icons.cross; name: @tr("No, thanks"); said: @tr("No, thanks: {}", root.sound.name); tip: Tip.left; clicked => { Board.allow(root.sound.id, false); } reached => { root.reached(); } }
         }
     }
-    Line { y: parent.height - 1px; }
+    Rule { y: parent.height - 1px; }
 }
 
 component Two inherits HorizontalLayout {
@@ -331,7 +329,7 @@ export component People inherits VerticalLayout {
     spacing: 4px;
     alignment: start;
     HorizontalLayout {
-        height: 40px;
+        height: 32px;
         spacing: 8px;
         IconButton { icon: Icons.back; name: @tr("Go back"); init => { self.focus(); } clicked => { Board.view = View.play; } reached => { root.reached(self.absolute-position.y, self.height); } }
         Title { text: @tr("Friends and volume"); horizontal-stretch: 1; overflow: elide; }
@@ -348,7 +346,7 @@ export component People inherits VerticalLayout {
         Small { text: @tr("Hears"); width: 72px; horizontal-alignment: center; }
         Small { text: @tr("Plays"); width: 72px; horizontal-alignment: center; }
     }
-    Line { }
+    Rule { }
     HorizontalLayout {
         height: 48px;
         Words { text: @tr("You"); width: 64px; }
@@ -369,7 +367,7 @@ export component People inherits VerticalLayout {
         VerticalLayout { alignment: center; width: 72px; HorizontalLayout { alignment: center; Switch { led: true; name: @tr("You hear the sounds"); on: !Board.deaf; wanted => { Board.turn-deaf(); } reached => { root.reached(self.absolute-position.y, self.height); } } } }
         Small { text: @tr("Always"); width: 72px; horizontal-alignment: center; }
     }
-    Line { }
+    Rule { }
     everyone := HorizontalLayout {
         height: 48px;
         Words { text: @tr("Everyone"); horizontal-stretch: 1; overflow: elide; }
@@ -377,7 +375,7 @@ export component People inherits VerticalLayout {
     }
     for listener in Board.listeners: Rectangle {
         height: 48px;
-        Line { y: 0; }
+        Rule { y: 0; }
         HorizontalLayout {
             spacing: 12px;
             VerticalLayout { alignment: center; Face { letter: listener.letter; hue: listener.hue; size: 28px; } }
@@ -391,7 +389,7 @@ export component People inherits VerticalLayout {
     for one[i] in Board.played: HorizontalLayout {
         height: 40px;
         spacing: 10px;
-        Silent { text: one.sign; font-size: 18px; width: 26px; horizontal-alignment: center; accessible-role: none; }
+        Silent { text: one.sign; font-size: Theme.title; width: 26px; horizontal-alignment: center; accessible-role: none; }
         Small { text: one.name + ", " + one.about; color: Theme.text; horizontal-stretch: 1; overflow: elide; }
         Small { text: one.ago; }
         if one.id != "": VerticalLayout {
@@ -417,7 +415,7 @@ export component BarTray inherits Rectangle {
             spacing: 12px;
             Words { text: @tr("Soundboard"); font-weight: 600; }
             Status { }
-            IconButton { icon: Board.deaf ? Icons.muted : Icons.speaker; name: Board.deaf ? @tr("Turn soundboard sounds back on") : @tr("Mute soundboard sounds for me"); clicked => { Board.turn-deaf(); } }
+            VerticalLayout { alignment: center; IconButton { icon: Board.deaf ? Icons.muted : Icons.speaker; name: Board.deaf ? @tr("Turn soundboard sounds back on") : @tr("Mute soundboard sounds for me"); clicked => { Board.turn-deaf(); } } }
         }
         if Board.all.length > 0: Tiles { flat: true; most: 2; seen: root.seen; ground: Theme.raised; }
         if Board.all.length == 0: Small { height: root.seen; text: @tr("No sounds here"); }
@@ -430,12 +428,12 @@ export component Drawer inherits Rectangle {
     in property <color> ink;
     in property <color> under;
     callback bring;
-    property <color> faint: #a9a9b2;
+    property <color> faint: Theme.on-veil-quiet;
     // No more than there is room for.
     in property <length> most: 1000px;
     property <length> seen: !Board.plays ? 40px : clamp(ceil(Board.all.length / 2) * 48px - 8px, 40px, max(40px, min(184px, root.most - 96px)));
-    border-radius: 12px;
-    background: #131316f2;
+    border-radius: Theme.plate;
+    background: Theme.veil;
     height: 96px + root.seen;
     VerticalLayout {
         padding: 12px;
@@ -444,12 +442,12 @@ export component Drawer inherits Rectangle {
         HorizontalLayout {
             height: 40px;
             spacing: 4px;
-            IconButton { icon: Board.deaf ? Icons.muted : Icons.speaker; ink: root.ink; under: root.under; name: Board.deaf ? @tr("Turn soundboard sounds back on") : @tr("Mute soundboard sounds"); clicked => { Board.turn-deaf(); } }
+            VerticalLayout { alignment: center; IconButton { icon: Board.deaf ? Icons.muted : Icons.speaker; ink: root.ink; under: root.under; name: Board.deaf ? @tr("Turn soundboard sounds back on") : @tr("Mute soundboard sounds"); clicked => { Board.turn-deaf(); } } }
             Words { text: @tr("Soundboard"); color: root.ink; font-size: Theme.small; horizontal-stretch: 1; }
-            VerticalLayout { alignment: center; Slider { name: @tr("Volume of the sounds"); ink: Board.deaf ? #8a8a93 : root.ink; under: root.under; value <=> Board.volume; changed value => { Board.turned(self.value); } } }
-            if Board.brings && Board.plays: IconButton { icon: Icons.plus; ink: root.ink; under: root.under; name: @tr("Bring a sound"); tip: Tip.above; room: self.width; clicked => { root.bring(); } }
+            VerticalLayout { alignment: center; Slider { name: @tr("Volume of the sounds"); ink: Board.deaf ? Theme.on-veil-quiet : root.ink; under: root.under; value <=> Board.volume; changed value => { Board.turned(self.value); } } }
+            if Board.brings && Board.plays: VerticalLayout { alignment: center; IconButton { icon: Icons.plus; ink: root.ink; under: root.under; name: @tr("Bring a sound"); tip: Tip.above; room: self.width; clicked => { root.bring(); } } }
         }
-        if Board.plays && Board.all.length > 0: Tiles { flat: true; most: 2; seen: root.seen; ink: root.ink; faint: root.faint; under: #26262b; over: root.under; ground: #131316; }
+        if Board.plays && Board.all.length > 0: Tiles { flat: true; most: 2; seen: root.seen; ink: root.ink; faint: root.faint; under: Theme.night-high; over: root.under; ground: Theme.night; }
         if !Board.plays || Board.all.length == 0: Small { height: root.seen; color: root.faint; wrap: word-wrap; text: Board.host == "" ? @tr("You cannot play sounds in this share") : @tr("You cannot play sounds in {}'s share", Board.host); }
         Small { height: 20px; text: Board.line; color: root.ink; overflow: elide; accessible-live-region: AccessibleLiveness.polite; }
     }

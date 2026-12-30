@@ -76,7 +76,7 @@ library, or when the user asks for a thorough test.
 | Settings and their search | | `settings:: find:: demo::` | Change it, start the app again, look whether it stayed | |
 | Updates | `release::` | `updates:: live:: demo::` | The `update` screens with `--pictures` | |
 | Icon beside the clock, small bar, shortcuts | | `tray:: native:: live::around demo::` | Click it with a real mouse, press the keys, run `app/hidden.ps1` | |
-| Look, animations, texts, languages | | `demo:: stage:: light::` | Pictures of the changed screens: dark, light, in all languages | |
+| Look, animations, texts, languages | | `demo:: light::` | Pictures of the changed screens: dark, light, in all languages | |
 | Capture, HDR | `capture:: host::` and GPU | | Share a monitor and a window | 1, 2 and `--capture` |
 | Encoding, decoding, colours | `gpu:: cage::` and GPU | | Watch a share, on the laptop too | 1, 2 |
 | Speed and size of the stream | `pace:: ladder:: share::` | | Watch a share between the two PCs | 1, 3 |

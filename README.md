@@ -15,7 +15,7 @@ Up to 5120x2160 at 120 fps, encrypted. No account, no subscription, no ads.
 
 **[Download](https://github.com/BENBRIKMouad/beam/releases/latest)** · [Guide](GUIDE.md) · [Security](GUIDE.md#security-and-privacy) · [What is new](CHANGES.md) · [Report a problem](https://github.com/BENBRIKMouad/beam/issues)
 
-<img src="assets/app-home.png" width="800" alt="The first page of beam: share my screen, watch with a code, and three paired friends">
+<img src="assets/app-home.png" width="800" alt="The home page of beam: the windows to share, three paired friends, and the field for a code">
 
 </div>
 

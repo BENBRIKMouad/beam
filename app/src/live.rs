@@ -549,7 +549,6 @@ impl App {
         self.connect_two();
         self.connect_sounds();
         self.connect_people();
-        stage::connect(w);
         self.load_gif();
         self.typed("");
     }

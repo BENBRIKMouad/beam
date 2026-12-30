@@ -1,100 +1,64 @@
 // Everything that decides how the app looks. No other file names a colour or a size of type.
 export global Theme {
     in-out property <bool> dark: true;
-    // The whole window turns when a share is paused.
+    // The whole window turns a little when a share is paused.
     in-out property <bool> paused: false;
     // How far that has got, from 0 to 1.
     in-out property <float> turned: 0;
     // Nothing moves: Windows is set that way, or somebody shares and uses another window.
     in property <bool> still: true;
 
-    // A window that is always dark, as the bar beside a game and the question in the corner are. It is black.
+    // A window that is always dark, as the bar beside a game and the question in the corner are.
     in-out property <bool> black;
     property <bool> by-night: dark || black;
+    property <float> cool: 1 - turned;
 
     // The two looks, wherever a picture shows both of them.
-    out property <color> night: #0d0d0f;
-    out property <color> night-raised: #26262b;
-    out property <color> day: #f4f4f6;
+    out property <color> night: #1b1c1e;
+    out property <color> night-raised: #242528;
+    out property <color> night-high: #34363b;
+    out property <color> day: #f1f1f3;
     out property <color> day-raised: #ffffff;
+    out property <color> day-high: #e4e5e8;
 
-    // Three steps of surface.
-    out property <color> ground: (by-night ? night : day).mix(by-night ? #1c1404 : #fff3d6, 1 - turned);
-    out property <color> raised: (black ? #000000 : by-night ? #18181b : #ffffff).mix(by-night ? #2a1f09 : #fffbf0, 1 - turned);
-    out property <color> high: (black ? #222226 : by-night ? #26262b : #dddde3).mix(by-night ? #3a2c10 : #fbe3ad, 1 - turned);
-    // What lies over the page lets some of its light through.
-    out property <color> glass: raised.with-alpha(by-night ? 0.80 : 0.84);
-    out property <color> glass-edge: by-night ? #ffffff24 : #0000001a;
-    out property <color> line: (by-night ? #34343b : #d3d3da).mix(by-night ? #54411b : #e5c67c, 1 - turned);
+    // The surfaces are grey without a tint, so that the pictures on them are the only colour. From below to above: what
+    // pictures lie on, what frames it, what can be pressed, that under the mouse, and what is open over all of it.
+    out property <color> ground: (by-night ? night : day).mix(by-night ? #221d13 : #fbf3e0, cool);
+    out property <color> raised: (by-night ? night-raised : day-raised).mix(by-night ? #2c2517 : #fffaf0, cool);
+    out property <color> high: (by-night ? night-high : day-high).mix(by-night ? #43371f : #f3e2b8, cool);
+    out property <color> over: (by-night ? #41444a : #d6d8dc).mix(by-night ? #524427 : #ead5a2, cool);
+    out property <color> open: (by-night ? #2a2c30 : #ffffff).mix(by-night ? #342b1b : #fffdf7, cool);
+    // Between two surfaces, and around what is open.
+    out property <color> line: (by-night ? #393b40 : #dcdde1).mix(by-night ? #4c4027 : #e3cf9e, cool);
+    out property <color> edge: by-night ? #ffffff1f : #0000001f;
+    out property <color> shade: by-night ? #00000080 : #1b1c1e38;
 
-    // The room: its wall, its floor, and the line around its screen.
-    out property <color> wall: (by-night ? #09090b : #eceef1).mix(by-night ? #0b0a07 : #f7f0e0, 1 - turned);
-    out property <color> floor: (by-night ? #131317 : #fbfbfc).mix(by-night ? #15120b : #fffaf0, 1 - turned);
-    out property <color> rim: by-night ? #ffffff : #17171a;
+    out property <color> text: by-night ? #f1f1f3 : #1b1c1e;
+    out property <color> quiet: (by-night ? #a8abb2 : #595b62).mix(by-night ? #d0bf9b : #6b5417, cool);
+    // Around whatever has the keyboard, and nowhere else.
+    out property <color> focus: by-night ? #7db0ff : #1f62d0;
 
-    out property <color> text: by-night ? #f4f4f5 : #17171a;
-    out property <color> quiet: (by-night ? #a9a9b2 : #56565f).mix(by-night ? #d8c49a : #6b5417, 1 - turned);
-
-    // Only for "you are live" and the main action.
+    // Red is for what friends see right now: for starting that, and for ending it. The only other place is a yes that
+    // cannot be taken back.
     out property <color> rose: #e11d48;
     out property <color> rose-deep: #be123c;
-    out property <color> rose-bright: #f0305a;
     out property <color> on-rose: #ffffff;
     // Paused.
     out property <color> amber: #f5a524;
+    out property <color> amber-deep: #dd9217;
     out property <color> on-amber: #1c1404;
+    // The frame around what friends see: red while it is live, and amber while it rests.
+    out property <color> tally: rose.mix(amber, cool);
     // A friend is sharing.
     out property <color> green: by-night ? #4ade80 : #15803d;
     // Something is wrong with what was typed.
     out property <color> wrong: by-night ? #fda4af : #be123c;
 
-    // Glass, for the page with everything there is to share. The light on it goes from the top left to the bottom right,
-    // through these four colours. They turn with the rest when a share is paused.
-    property <float> cool: 1 - turned;
-    out property <color> ice: (by-night ? #6fe6ff : #12a9dc).mix(amber, cool);
-    out property <color> blue: (by-night ? #4a86ff : #2f6bff).mix(amber, cool);
-    out property <color> violet: (by-night ? #a184ff : #7d55ff).mix(amber, cool);
-    out property <color> pink: (by-night ? #ff9ad5 : #e667b6).mix(amber, cool);
-    // The two corners of the page.
-    out property <color> haze-near: (by-night ? #14305f59 : #cfe4ff99).mix(transparent, cool);
-    out property <color> haze-far: (by-night ? #33206b4d : #e2d8ff99).mix(transparent, cool);
-    // Around the one that is chosen, with a line inside that sets it apart from any picture.
-    out property <brush> halo: @linear-gradient(120deg, ice 0%, blue 30%, violet 58%, pink 74%, violet 84%, ice 100%);
-    out property <color> halo-line: by-night ? #060d1acc : #ffffffd9;
-    out property <color> halo-near: (by-night ? #5cc8ff : #2f9bff).mix(amber, cool).with-alpha(0.42);
-    out property <color> halo-far: violet.with-alpha(0.36);
-    out property <color> gloss: #ffffff24;
-    // What lies over the pictures. They shine through, so all of it has to be dark or light enough for text.
-    out property <color> bar-top: (by-night ? #171b2adc : #fffffff0).mix(raised, cool);
-    out property <color> bar-low: (by-night ? #0c0e16e8 : #f4f7fff2).mix(raised, cool);
-    out property <brush> bar: @linear-gradient(180deg, bar-top 0%, bar-low 100%);
-    out property <brush> bar-edge: @linear-gradient(90deg, ice.with-alpha(0) 0%, ice.with-alpha(0.5) 14%, (by-night ? #ffffff40 : #ffffff) 42%, violet.with-alpha(0.5) 72%, pink.with-alpha(0.3) 86%, pink.with-alpha(0) 100%);
-    out property <color> pane-top: (by-night ? #172038dc : #fffffff2).mix(raised, cool);
-    out property <color> pane-middle: (by-night ? #0b0f1ce2 : #f7f9ffee).mix(raised, cool);
-    out property <color> pane-low: (by-night ? #14142edc : #f6f2fff2).mix(raised, cool);
-    out property <brush> pane: @linear-gradient(170deg, pane-top 0%, pane-middle 45%, pane-low 100%);
-    out property <brush> pane-edge: @linear-gradient(135deg, ice.with-alpha(0.8) 0%, ice.with-alpha(0.35) 22%, (by-night ? #ffffff1f : #1a2a5024) 48%, violet.with-alpha(0.6) 78%, pink.with-alpha(0.5) 100%);
-    out property <color> pane-shadow: by-night ? #00000066 : #1a2a5052;
-    out property <color> shine: by-night ? #ffffff2e : #ffffff;
-    // Sunk into the glass, and what stands out in there.
-    out property <color> well: by-night ? #05070d8c : #1a2a5012;
-    out property <color> well-shade: by-night ? #00000080 : #1a2a5026;
-    out property <color> well-edge: by-night ? #ffffff1f : #1a2a5024;
-    out property <brush> cap: by-night ? @linear-gradient(180deg, #ffffff24 0%, #ffffff0d 100%) : @linear-gradient(180deg, #ffffff 0%, #ffffffb3 100%);
-    out property <brush> cap-edge: @linear-gradient(120deg, ice.with-alpha(0.85) 0%, blue.with-alpha(0.45) 45%, violet.with-alpha(0.75) 100%);
-    out property <brush> lit: @linear-gradient(180deg, blue.with-alpha(by-night ? 0.34 : 0.10) 0%, blue.with-alpha(by-night ? 0.24 : 0.20) 100%);
-    out property <brush> lit-edge: @linear-gradient(120deg, ice.with-alpha(0.8) 0%, blue.with-alpha(0.8) 60%, violet.with-alpha(0.8) 100%);
-    out property <brush> flowing: @linear-gradient(90deg, #46d3f5 0%, #2a78ea 55%, #2563dc 100%);
-    // Over a picture, whatever is on it.
-    out property <color> cue: #0c101be0;
-    out property <color> on-cue: #f4f4f5;
-    out property <color> mark: #0b1c38d9;
-    // The one warm thing on that page.
-    out property <color> warm-top: #dc2747;
-    out property <color> warm: #cf1740;
-    out property <color> warm-low: #9c0c32;
-    out property <color> warm-edge: #ffb7a0;
-    out property <color> warm-glow: #ff3d5e;
+    // Over a picture, whatever is on it. The same in both looks.
+    out property <color> veil: #141517e6;
+    out property <color> veil-high: #3a3c41;
+    out property <color> on-veil: #f1f1f3;
+    out property <color> on-veil-quiet: #a8abb2;
 
     // Behind the first letter of somebody's name, always with white on it.
     out property <[color]> faces: [#4f6bb5, #27776c, #96612c, #8a5a9e, #b0555f, #54733a];
@@ -102,19 +66,26 @@ export global Theme {
 
     out property <string> face: "Segoe UI Variable";
     out property <string> mono: "Consolas";
-    // Four sizes, no more.
-    out property <length> small: 14px;
-    out property <length> body: 16px;
-    out property <length> title: 24px;
-    out property <length> huge: 44px;
+    // What stands below something, what explains it, what it is, a page, a code, and a number to read out.
+    out property <length> tiny: 12px;
+    out property <length> small: 13px;
+    out property <length> body: 14px;
+    out property <length> title: 20px;
+    out property <length> big: 28px;
+    out property <length> huge: 40px;
 
-    out property <length> round: 10px;
+    // What can be pressed, and what holds something.
+    out property <length> round: 6px;
+    out property <length> plate: 8px;
+
+    // How wide the side of a window is, which has people on it or the tabs of the settings.
+    pure public function side(width: length) -> length { width < 860px ? 204px : 236px }
+
     // For what answers a click or the mouse, and for what comes from somewhere.
     out property <duration> quick: still ? 0ms : 120ms;
-    out property <duration> travel: still ? 0ms : 200ms;
+    out property <duration> travel: still ? 0ms : 180ms;
     // Between one card and the next.
     out property <duration> step: still ? 0ms : 20ms;
-
 
     // Where a list has to be scrolled to, so that all of a row can be seen that the keyboard has reached.
     public pure function seen(now: length, height: length, row: length, row-height: length) -> length {

@@ -20,26 +20,26 @@ export component Controls inherits Rectangle {
     callback leave;
     callback mini;
     callback fullscreen;
-    property <color> ink: #f4f4f5;
-    property <color> under: #3a3a41;
+    property <color> ink: Theme.on-veil;
+    property <color> under: Theme.veil-high;
     height: 56px;
-    border-radius: 28px;
-    background: #000000e6;
+    border-radius: Theme.plate;
+    background: Theme.veil;
     HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
+        padding-left: 10px;
+        padding-right: 10px;
         spacing: 4px;
-        VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: root.muted ? Icons.muted : Icons.speaker; ink: root.ink; under: root.under; name: root.muted ? @tr("Sound on (M)") : @tr("Mute (M)"); clicked => { root.muted = !root.muted; } } }
-        if !root.small: VerticalLayout { alignment: center; Slider { name: @tr("Volume"); ink: root.muted ? #8a8a93 : root.ink; under: root.under; value <=> root.volume; } }
-        if !root.small && Board.on: VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: Icons.note; on: root.tray; ink: root.ink; under: root.under; name: @tr("Open the soundboard"); clicked => { root.tray = !root.tray; } } }
+        VerticalLayout { alignment: center; IconButton { size: 36px; tip: Tip.above; icon: root.muted ? Icons.muted : Icons.speaker; ink: root.ink; under: root.under; name: root.muted ? @tr("Sound on (M)") : @tr("Mute (M)"); clicked => { root.muted = !root.muted; } } }
+        if !root.small: VerticalLayout { alignment: center; Slider { name: @tr("Volume"); ink: root.muted ? Theme.on-veil-quiet : root.ink; under: root.under; value <=> root.volume; } }
+        if !root.small && Board.on: VerticalLayout { alignment: center; IconButton { size: 36px; tip: Tip.above; icon: Icons.note; on: root.tray; ink: root.ink; under: root.under; name: @tr("Open the soundboard"); clicked => { root.tray = !root.tray; } } }
         Rectangle { width: root.small ? 4px : 12px; }
-        Words { accessible-live-region: AccessibleLiveness.polite; text: root.leaving ? @tr("Press Esc again to stop watching") : root.who; color: root.ink; horizontal-stretch: 1; overflow: elide; }
+        Words { accessible-live-region: AccessibleLiveness.polite; text: root.leaving ? @tr("Press Esc again to stop watching") : root.who; color: root.ink; font-weight: 600; horizontal-stretch: 1; overflow: elide; }
         if !root.small && Both.offered.length > 0: Offers { ink: root.ink; under: root.under; narrow: root.width < 900px; }
-        if !root.small: VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: Icons.figures; on: root.show-figures; ink: root.ink; under: root.under; name: @tr("Figures (S)"); clicked => { root.show-figures = !root.show-figures; } } }
-        if !root.small: VerticalLayout { alignment: center; IconButton { tip: Tip.above; icon: Icons.pin; on: root.on-top; ink: root.ink; under: root.under; name: @tr("Always on top"); clicked => { root.on-top = !root.on-top; } } }
-        VerticalLayout { alignment: center; IconButton { tip: Tip.above; room: 132px; icon: root.small ? Icons.expand : Icons.mini; ink: root.ink; under: root.under; name: root.small ? @tr("Normal window (P)") : @tr("Mini player (P)"); clicked => { root.mini(); } } }
-        VerticalLayout { alignment: center; IconButton { tip: Tip.above; room: 92px; icon: Icons.full; ink: root.ink; under: root.under; name: @tr("Full screen (F11)"); clicked => { root.fullscreen(); } } }
-        VerticalLayout { alignment: center; IconButton { tip: Tip.above; room: 48px; icon: Icons.leave; ink: root.ink; under: root.under; name: @tr("Stop watching"); clicked => { root.leave(); } } }
+        if !root.small: VerticalLayout { alignment: center; IconButton { size: 36px; tip: Tip.above; icon: Icons.figures; on: root.show-figures; ink: root.ink; under: root.under; name: @tr("Figures (S)"); clicked => { root.show-figures = !root.show-figures; } } }
+        if !root.small: VerticalLayout { alignment: center; IconButton { size: 36px; tip: Tip.above; icon: Icons.pin; on: root.on-top; ink: root.ink; under: root.under; name: @tr("Always on top"); clicked => { root.on-top = !root.on-top; } } }
+        VerticalLayout { alignment: center; IconButton { size: 36px; tip: Tip.above; room: 122px; icon: root.small ? Icons.expand : Icons.mini; ink: root.ink; under: root.under; name: root.small ? @tr("Normal window (P)") : @tr("Mini player (P)"); clicked => { root.mini(); } } }
+        VerticalLayout { alignment: center; IconButton { size: 36px; tip: Tip.above; room: 82px; icon: Icons.full; ink: root.ink; under: root.under; name: @tr("Full screen (F11)"); clicked => { root.fullscreen(); } } }
+        VerticalLayout { alignment: center; IconButton { size: 36px; tip: Tip.above; room: 42px; icon: Icons.leave; ink: root.ink; under: root.under; name: @tr("Stop watching"); clicked => { root.leave(); } } }
     }
 }
 
@@ -58,8 +58,8 @@ export component Watching inherits Rectangle {
     callback leave;
     callback mini;
     callback fullscreen;
-    property <color> ink: #f4f4f5;
-    property <color> plate: #131316f2;
+    property <color> ink: Theme.on-veil;
+    property <color> plate: Theme.veil;
     background: #000000;
     property <float> there: controls ? 1 : 0;
     animate there { duration: Theme.travel; easing: ease-out; }
@@ -107,7 +107,7 @@ export component Watching inherits Rectangle {
         y: 16px - 12px * (1 - there);
         height: 36px;
         width: line.preferred-width;
-        border-radius: 8px;
+        border-radius: Theme.round;
         background: root.plate;
         line := HorizontalLayout {
             padding-left: 14px;
@@ -120,7 +120,7 @@ export component Watching inherits Rectangle {
         y: 16px;
         width: numbers.preferred-width + 24px;
         height: numbers.preferred-height + 16px;
-        border-radius: 8px;
+        border-radius: Theme.round;
         background: root.plate;
         numbers := Text { text: root.figures; font-family: Theme.mono; font-size: Theme.small; color: root.ink; }
     }
