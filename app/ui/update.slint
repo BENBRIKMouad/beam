@@ -56,7 +56,7 @@ export component UpdatePage inherits Rectangle {
         spacing: 16px;
         HorizontalLayout {
             alignment: center;
-            Icon { shape: Wish.stage == Stage.failed ? Icons.cross : Wish.stage == Stage.done || Wish.version == Version.newest ? Icons.check : Icons.down; ink: Theme.quiet; size: 36px; }
+            Icon { shape: Wish.stage == Stage.failed ? Icons.cross : Wish.stage == Stage.done || Wish.version == Version.newest ? Icons.check : Icons.down; ink: Theme.quiet; size: 28px; }
         }
         Title { text: root.title(); horizontal-alignment: center; accessible-live-region: AccessibleLiveness.polite; }
         HorizontalLayout {
@@ -80,20 +80,20 @@ export component UpdatePage inherits Rectangle {
             alignment: center;
             padding-top: 12px;
             spacing: 12px;
-            if Wish.stage == Stage.ready: Button { text: @tr("Restart now"); kind: Kind.main; enabled: !Wish.busy; clicked => { Wish.update(); } }
+            if Wish.stage == Stage.ready: Button { text: @tr("Restart now"); kind: Kind.light; enabled: !Wish.busy; clicked => { Wish.update(); } }
             if root.newer && !root.shut && (Wish.stage == Stage.none || Wish.stage == Stage.failed): Button {
                 text: Wish.stage == Stage.failed ? @tr("Try again") : @tr("Update now");
-                kind: Kind.main;
+                kind: Kind.light;
                 clicked => { Wish.update(); }
             }
             if !root.newer && !root.shut && Wish.stage != Stage.done && Wish.version != Version.asking && Wish.version != Version.newest: Button {
                 text: @tr("Try again");
-                kind: Kind.main;
+                kind: Kind.light;
                 clicked => { Wish.look(); }
             }
             if root.shut && (Wish.stage == Stage.none || Wish.stage == Stage.failed): Button {
                 text: @tr("Ask GitHub this once");
-                kind: Kind.main;
+                kind: Kind.light;
                 enabled: !Wish.busy;
                 clicked => { Wish.look-outside(); }
             }

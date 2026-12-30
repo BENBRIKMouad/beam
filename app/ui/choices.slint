@@ -5,8 +5,8 @@ import { Wish } from "wish.slint";
 import { Both } from "two.slint";
 import { Board } from "board.slint";
 import { Room, Panel, Sheet } from "room.slint";
-import { Segments } from "glass.slint";
-import { Words, Silent, Small, Title, Button, IconButton, Info, Kind, Press, Choice, Switch } from "widgets.slint";
+import { Segments } from "parts.slint";
+import { Words, Silent, Small, Title, Button, IconButton, Info, Kind, Press, Choice, Switch, Rule } from "widgets.slint";
 
 // How sound and quality stand to what is remembered: nothing to say, as the last time, new, or as usual again.
 export enum Before { plain, last, new, usual }
@@ -66,9 +66,9 @@ component Stepper inherits HorizontalLayout {
     VerticalLayout {
         alignment: center;
         HorizontalLayout {
-            IconButton { width: 32px; height: 32px; icon: Icons.minus; name: @tr("Decrease {} by one step", root.name); said: @tr("{}: less, now {}", root.name, root.value); clicked => { root.step(-1); } reached => { root.reached(); } }
+            IconButton { icon: Icons.minus; name: @tr("Decrease {} by one step", root.name); said: @tr("{}: less, now {}", root.name, root.value); clicked => { root.step(-1); } reached => { root.reached(); } }
             Silent { width: 104px; horizontal-alignment: center; font-size: Theme.small; text: root.value; accessible-role: none; }
-            IconButton { width: 32px; height: 32px; icon: Icons.plus; name: @tr("Increase {} by one step", root.name); said: @tr("{}: more, now {}", root.name, root.value); clicked => { root.step(1); } reached => { root.reached(); } }
+            IconButton { icon: Icons.plus; name: @tr("Increase {} by one step", root.name); said: @tr("{}: more, now {}", root.name, root.value); clicked => { root.step(1); } reached => { root.reached(); } }
         }
     }
 }
@@ -80,9 +80,8 @@ component Grade inherits Press {
     accessible-checkable: true;
     accessible-checked: on;
     min-height: lines.preferred-height;
-    around: 12px;
     Rectangle {
-        border-radius: 12px;
+        border-radius: Theme.round;
         background: root.on ? Theme.high : root.hover ? Theme.high.with-alpha(0.5) : Theme.high.with-alpha(0);
         animate background { duration: Theme.quick; }
         lines := HorizontalLayout {
@@ -94,16 +93,11 @@ component Grade inherits Press {
                 alignment: center;
                 horizontal-stretch: 1;
                 Silent { text: root.name; font-size: Theme.small; font-weight: 600; accessible-role: none; }
-                Silent { text: root.about; font-size: 13px; color: Theme.quiet; wrap: word-wrap; accessible-role: none; }
+                Silent { text: root.about; font-size: Theme.small; color: Theme.quiet; wrap: word-wrap; accessible-role: none; }
             }
-            if root.on: VerticalLayout { alignment: center; Icon { shape: Icons.check; ink: Theme.text; size: 18px; } }
+            if root.on: VerticalLayout { alignment: center; Icon { shape: Icons.check; ink: Theme.text; size: 16px; } }
         }
     }
-}
-
-component Thin inherits Rectangle {
-    height: 1px;
-    background: Theme.line;
 }
 
 // How good the picture is, and below that what friends hear.
@@ -165,7 +159,7 @@ export component Manners inherits VerticalLayout {
         spacing: 8px;
         Small {
             horizontal-stretch: 1;
-            font-size: 13px;
+            font-size: Theme.small;
             text: root.limit > 0 && root.rate * root.viewers > root.limit ? @tr("The total upload limit is {} Mbps. All viewers share this cap.", root.limit)
                 : root.viewers == 1 ? @tr("Up to {} Mbps for one viewer.", root.rate)
                 : @tr("Up to {} Mbps per viewer, or {} Mbps total for {} viewers.", root.rate, root.rate * root.viewers, root.viewers);
@@ -184,9 +178,9 @@ export component Manners inherits VerticalLayout {
     }
     if root.remembers && (root.past == Before.last || root.past == Before.new): HorizontalLayout {
         padding-left: 12px;
-        Small { font-size: 13px; text: root.past == Before.last ? @tr("As last time with {}", root.program) : @tr("Saved when this share starts"); overflow: elide; accessible-live-region: AccessibleLiveness.polite; }
+        Small { font-size: Theme.small; text: root.past == Before.last ? @tr("As last time with {}", root.program) : @tr("Saved when this share starts"); overflow: elide; accessible-live-region: AccessibleLiveness.polite; }
     }
-    Thin { }
+    Rule { }
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 8px;
@@ -214,20 +208,19 @@ component Preset inherits Press {
     accessible-role: radio-button;
     accessible-checkable: true;
     accessible-checked: on;
-    height: 40px;
-    around: 12px;
+    height: 36px;
     horizontal-stretch: 1;
     Rectangle {
-        border-radius: 12px;
-        background: root.on ? Theme.cap : root.hover ? Theme.high.with-alpha(0.5) : Theme.high.with-alpha(0);
-        border-width: root.on ? 1px : 0px;
-        border-color: Theme.well-edge;
+        border-radius: Theme.round;
+        background: root.on ? Theme.high : root.hover ? Theme.high.with-alpha(0.5) : Theme.high.with-alpha(0);
+        border-width: 1px;
+        border-color: root.on ? Theme.text : Theme.line;
         HorizontalLayout {
             padding-left: 12px;
             padding-right: 12px;
             spacing: 8px;
             Silent { text: root.name; font-size: Theme.small; font-weight: 600; overflow: elide; horizontal-stretch: 1; accessible-role: none; }
-            if root.on: VerticalLayout { alignment: center; Icon { shape: Icons.check; ink: Theme.text; size: 18px; } }
+            if root.on: VerticalLayout { alignment: center; Icon { shape: Icons.check; ink: Theme.text; size: 16px; } }
         }
     }
 }
@@ -257,9 +250,9 @@ export component Streaming inherits VerticalLayout {
         : root.smaller == 2 ? [Next.side(0), Next.side(1920), Next.side(1280)] : root.smaller == 1 ? [Next.side(0), Next.side(1280)] : [Next.side(0)];
     property <[int]> rates: [30, 60, 90, 120];
     alignment: start;
-    padding: 18px;
+    padding: 16px;
     HorizontalLayout {
-        height: 30px;
+        height: 32px;
         padding-bottom: 8px;
         spacing: 8px;
         Words { text: @tr("Stream quality"); font-weight: 600; horizontal-stretch: 1; }
@@ -272,8 +265,8 @@ export component Streaming inherits VerticalLayout {
         }
     }
     for row in 2: HorizontalLayout {
-        padding-bottom: 4px;
-        spacing: 4px;
+        padding-bottom: 8px;
+        spacing: 8px;
         for column in 2: Preset {
             property <int> which: row * 2 + column;
             width: (root.width - 40px) / 2;
@@ -290,7 +283,7 @@ export component Streaming inherits VerticalLayout {
     // Always as high as three lines, so that nothing below moves away under the mouse.
     Small {
         min-height: 58px;
-        font-size: 13px;
+        font-size: Theme.small;
         text: root.tune ? @tr("Your own limits. On a slow connection, beam still adapts as with “{}”.", Next.quality(root.quality, false)) : Next.about(root.quality);
         wrap: word-wrap;
         vertical-alignment: top;
@@ -319,8 +312,8 @@ export component Streaming inherits VerticalLayout {
     if root.own > 0: VerticalLayout {
         padding-top: 14px;
         spacing: 3px;
-        Small { font-size: 13px; text: @tr("The source is {}.", root.own-size); }
-        Small { font-size: 13px; color: Theme.text; font-weight: 600; text: @tr("Friends get up to {}, {} fps.", root.tune-size, root.tune-fps); wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
+        Small { font-size: Theme.small; text: @tr("The source is {}.", root.own-size); }
+        Small { font-size: Theme.small; color: Theme.text; font-weight: 600; text: @tr("Friends get up to {}, {} fps.", root.tune-size, root.tune-fps); wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
     }
 }
 
@@ -342,7 +335,7 @@ export component Whom inherits VerticalLayout {
     callback clicked;
     callback reached(length, length);
     alignment: start;
-    padding: 20px;
+    padding: 16px;
     spacing: 14px;
     if root.crew: Crew {
         height: Hello.usable ? 316px : self.min-height;
@@ -352,7 +345,7 @@ export component Whom inherits VerticalLayout {
         clicked => { root.clicked(); }
         near => { root.share-near(); }
     }
-    if root.crew && Hello.usable: Thin { }
+    if root.crew && Hello.usable: Rule { }
     if !root.crew: Words { text: @tr("Who can watch"); font-weight: 600; }
     if root.apart: Small {
         text: @tr("Without Private mode, only for this share. Public servers help your friends to find this PC, and learn its address.");
@@ -403,14 +396,14 @@ export component Whom inherits VerticalLayout {
             VerticalLayout {
                 alignment: center;
                 HorizontalLayout {
-                    IconButton { width: 32px; height: 32px; icon: Icons.minus; name: @tr("Allow one fewer person to join"); said: @tr("Fewer people, now {}", root.people); clicked => { root.people = max(1, root.people - 1); } reached => { root.reached(self.absolute-position.y, self.height); } }
+                    IconButton { icon: Icons.minus; name: @tr("Allow one fewer person to join"); said: @tr("Fewer people, now {}", root.people); clicked => { root.people = max(1, root.people - 1); } reached => { root.reached(self.absolute-position.y, self.height); } }
                     Words { width: 24px; horizontal-alignment: center; text: root.people; }
-                    IconButton { width: 32px; height: 32px; icon: Icons.plus; name: @tr("Allow one more person to join"); said: @tr("More people, now {}", root.people); clicked => { root.people = min(16, root.people + 1); } reached => { root.reached(self.absolute-position.y, self.height); } }
+                    IconButton { icon: Icons.plus; name: @tr("Allow one more person to join"); said: @tr("More people, now {}", root.people); clicked => { root.people = min(16, root.people + 1); } reached => { root.reached(self.absolute-position.y, self.height); } }
                 }
             }
         }
     }
-    if Wish.board && (!root.crew || Hello.usable): Thin { }
+    if Wish.board && (!root.crew || Hello.usable): Rule { }
     if Wish.board && (!root.crew || Hello.usable): HorizontalLayout {
         spacing: 12px;
         VerticalLayout {
@@ -428,8 +421,8 @@ export component Sure inherits VerticalLayout {
     in property <string> what;
     callback ask;
     callback go;
-    padding: 24px;
-    spacing: 14px;
+    padding: 20px;
+    spacing: 12px;
     alignment: start;
     Title { text: @tr("Let everyone in?"); wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
     Words {
@@ -446,8 +439,7 @@ export component Sure inherits VerticalLayout {
 export component Asking inherits Rectangle {
     // The middle of the button that opened it, and where the sheet ends.
     in property <length> middle;
-    in property <length> low: root.height - 96px;
-    in property <bool> glass;
+    in property <length> low: root.height - 92px;
     in-out property <bool> friends-only;
     in property <string> only;
     in-out property <bool> only-them;
@@ -463,7 +455,6 @@ export component Asking inherits Rectangle {
     callback share-near;
     callback go;
     if Room.panel == Panel.who && !root.sure: sheet := Sheet {
-        glass: root.glass;
         wide: 372px;
         middle: root.middle;
         low: root.low;
@@ -486,7 +477,6 @@ export component Asking inherits Rectangle {
         }
     }
     if Room.panel == Panel.who && root.sure: Sheet {
-        glass: root.glass;
         wide: 372px;
         low: root.low;
         high: certain.preferred-height;

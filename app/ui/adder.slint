@@ -118,7 +118,7 @@ component Wave inherits Rectangle {
         width: max(1px, pitch - 2px);
         height: max(2px, 84px * peak);
         border-radius: self.width / 2;
-        background: middle >= root.x-of(Maker.from) && middle <= root.x-of(Maker.to) ? Theme.text : Theme.line;
+        background: middle >= root.x-of(Maker.from) && middle <= root.x-of(Maker.to) ? Theme.text : Theme.over;
     }
     if Maker.at >= 0: Rectangle { x: root.x-of(Maker.at) - 1px; width: 2px; height: parent.height - 12px; background: Theme.text; }
     End { x: root.x-of(Maker.from) - 12px; first: true; name: @tr("Where it begins"); value: Maker.from; across: root.across; }
@@ -127,12 +127,12 @@ component Wave inherits Rectangle {
 
 component Sign inherits Press {
     in property <bool> on;
-    in property <length> size: 24px;
+    in property <length> size: 20px;
     width: 40px;
     height: 40px;
     Rectangle {
-        border-radius: 8px;
-        background: root.on || root.hover ? Theme.line : Theme.high;
+        border-radius: Theme.round;
+        background: root.on || root.hover ? Theme.over : Theme.high;
         animate background { duration: Theme.quick; }
         Silent { text: root.name; font-size: root.size; accessible-role: none; }
     }
@@ -144,7 +144,7 @@ export component Adder inherits VerticalLayout {
     alignment: start;
     spacing: 14px;
     HorizontalLayout {
-        height: 40px;
+        height: 32px;
         spacing: 8px;
         IconButton { icon: Icons.back; name: @tr("Go back"); init => { self.focus(); } clicked => { Maker.back(); } reached => { root.reached(self.absolute-position.y, self.height); } }
         Title { text: Maker.friend == "" ? @tr("Add a sound") : @tr("Bring a sound"); horizontal-stretch: 1; overflow: elide; }
@@ -155,7 +155,7 @@ export component Adder inherits VerticalLayout {
     }
     if Maker.step == Making.drop || Maker.step == Making.reading: Rectangle {
         height: 220px;
-        border-radius: Theme.round;
+        border-radius: Theme.plate;
         border-width: Maker.over ? 2px : 1px;
         border-color: Maker.over ? Theme.text : Theme.line;
         background: Maker.over ? Theme.raised : transparent;
@@ -184,7 +184,7 @@ export component Adder inherits VerticalLayout {
     if Maker.step == Making.trim: VerticalLayout {
         spacing: 14px;
         HorizontalLayout {
-            height: 36px;
+            height: 32px;
             spacing: 12px;
             Words { text: Maker.file; font-size: Theme.small; horizontal-stretch: 1; overflow: elide; }
             Button { text: @tr("Other file"); kind: Kind.bare; clicked => { Maker.choose(); } reached => { root.reached(self.absolute-position.y, self.height); } }
@@ -205,7 +205,7 @@ export component Adder inherits VerticalLayout {
             VerticalLayout {
                 spacing: 4px;
                 Small { text: @tr("Emoji"); }
-                Sign { width: 56px; name: Maker.sign; said: @tr("Change the emoji"); on: Maker.signs; clicked => { Maker.signs = !Maker.signs; } reached => { root.reached(self.absolute-position.y, self.height); } }
+                Sign { width: 56px; height: 32px; name: Maker.sign; said: @tr("Change the emoji"); on: Maker.signs; clicked => { Maker.signs = !Maker.signs; } reached => { root.reached(self.absolute-position.y, self.height); } }
             }
             VerticalLayout {
                 spacing: 4px;
@@ -229,11 +229,11 @@ export component Adder inherits VerticalLayout {
         if Maker.friend == "": VerticalLayout {
             spacing: 4px;
             HorizontalLayout {
-                height: 36px;
+                height: 32px;
                 spacing: 8px;
                 Small { text: @tr("Keys"); }
                 Words { text: Maker.keys == "" ? @tr("None") : Maker.keys; font-size: Theme.small; font-weight: 600; horizontal-stretch: 1; overflow: elide; }
-                Button { text: root.listens ? @tr("Cancel") : Maker.keys == "" ? @tr("Set keys") : @tr("Change"); kind: Kind.bare; clicked => { Maker.set-keys(); } reached => { root.reached(self.absolute-position.y, self.height); } }
+                Button { text: root.listens ? @tr("Cancel") : Maker.keys == "" ? @tr("Set keys") : @tr("Change"); said: root.listens || Maker.keys == "" ? "" : @tr("Change: {}", @tr("Keys")); kind: Kind.bare; clicked => { Maker.set-keys(); } reached => { root.reached(self.absolute-position.y, self.height); } }
             }
             if root.listens || (Wish.keys-noted == Keys.sound && Wish.listening-to < 0 && Wish.keys-note != ""): Small {
                 text: Wish.keys-note != "" ? Wish.keys-note : @tr("Press the new keys now: two of Ctrl, Alt and Shift with a letter, a digit or an F key.");
@@ -243,18 +243,18 @@ export component Adder inherits VerticalLayout {
             }
         }
         if Maker.wrong != "": Small { text: Maker.wrong + ". " + Maker.why; color: Theme.text; wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
-        Button { text: Maker.friend == "" ? @tr("Add") : @tr("Send to {}", Maker.friend); icon: Icons.plus; kind: Kind.light; min-height: 44px; enabled: Maker.name != ""; clicked => { Maker.add(); } reached => { root.reached(self.absolute-position.y, self.height); } }
+        Button { text: Maker.friend == "" ? @tr("Add") : @tr("Send to {}", Maker.friend); icon: Icons.plus; kind: Kind.light; enabled: Maker.name != ""; clicked => { Maker.add(); } reached => { root.reached(self.absolute-position.y, self.height); } }
     }
     if Maker.step == Making.done: Rectangle {
         height: 240px;
-        border-radius: Theme.round;
+        border-radius: Theme.plate;
         border-width: 1px;
         border-color: Theme.line;
         VerticalLayout {
             alignment: center;
             padding: 20px;
             spacing: 8px;
-            Silent { text: Maker.sign; font-size: 36px; horizontal-alignment: center; accessible-role: none; }
+            Silent { text: Maker.sign; font-size: Theme.huge; horizontal-alignment: center; accessible-role: none; }
             Words { text: Maker.said; font-weight: 600; horizontal-alignment: center; wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
             Small { text: Maker.more; horizontal-alignment: center; wrap: word-wrap; }
             HorizontalLayout {

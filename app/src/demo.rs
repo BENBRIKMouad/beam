@@ -807,6 +807,8 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
     window.on_types(|text| code::types(&text));
     let pals = window.global::<Pals>();
     let open = |panel| window.global::<Room>().set_panel(panel);
+    // As if somebody at the side was clicked, in this place there.
+    let beside = |place: i32| window.global::<Room>().set_near(52.0 + 50.0 * place as f32);
     // Only the slideshow has to open something for a code.
     let open_code = || open(if slides { Panel::Code } else { Panel::None });
     match screen {
@@ -823,6 +825,7 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
         }
         "home-friend" => {
             show_friends(&window, askable(&window));
+            beside(0);
             open(Panel::Friend);
         }
         "home-middle" => window.set_chosen(2),
@@ -1154,10 +1157,14 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
             "sharing" => set_viewers(&window, 2),
             "sharing-invite" => open(Panel::Invite),
             "sharing-change" => open(Panel::Change),
-            "sharing-watch" => open(Panel::Code),
+            "sharing-watch" => {
+                beside(3);
+                open(Panel::Code);
+            }
             "sharing-viewer" => {
                 window.global::<Room>().set_whom("1".into());
                 window.global::<Room>().set_place(1);
+                beside(1);
                 open(Panel::Friend);
             }
             "sharing-asked" => window.set_asks(list([asks(&window.global::<Say>(), Wants::Join, "Ben", false)])),
@@ -2923,7 +2930,9 @@ pub mod tests {
                 ("white on deep rose", t.get_on_rose(), t.get_rose_deep()),
                 ("on amber", t.get_on_amber(), t.get_amber()),
             ];
-            for (ground, colour) in [("ground", t.get_ground()), ("raised", t.get_raised()), ("high", t.get_high())] {
+            for (ground, colour) in
+                [("ground", t.get_ground()), ("raised", t.get_raised()), ("high", t.get_high()), ("open", t.get_open())]
+            {
                 pairs.push((ground, t.get_text(), colour));
                 pairs.push((ground, t.get_quiet(), colour));
             }
@@ -2934,18 +2943,16 @@ pub mod tests {
             pairs.push(("chosen", t.get_ground(), t.get_text()));
             pairs.push(("green", t.get_green(), t.get_raised()));
             pairs.push(("wrong", t.get_wrong(), t.get_raised()));
-            // On glass, whatever picture is below it.
-            let worst = if dark { 255.0 } else { 0.0 };
-            for glass in [t.get_bar_top(), t.get_bar_low(), t.get_pane_top(), t.get_pane_middle(), t.get_pane_low()] {
-                let part = f32::from(glass.alpha()) / 255.0;
-                let over = |c: u8| (f32::from(c) * part + worst * (1.0 - part)).round() as u8;
-                let under = slint::Color::from_rgb_u8(over(glass.red()), over(glass.green()), over(glass.blue()));
-                pairs.push(("text on glass", t.get_text(), under));
-                pairs.push(("quiet on glass", t.get_quiet(), under));
-            }
-            for warm in [t.get_warm_top(), t.get_warm(), t.get_warm_low()] {
-                pairs.push(("white on warm", t.get_on_rose(), warm));
-            }
+            // Stop sharing, on its own button.
+            pairs.push(("wrong on high", t.get_wrong(), t.get_high()));
+            pairs.push(("on deep amber", t.get_on_amber(), t.get_amber_deep()));
+            // On a picture, whatever it shows.
+            let veil = t.get_veil();
+            let part = f32::from(veil.alpha()) / 255.0;
+            let over = |c: u8| (f32::from(c) * part + 255.0 * (1.0 - part)).round() as u8;
+            let under = slint::Color::from_rgb_u8(over(veil.red()), over(veil.green()), over(veil.blue()));
+            pairs.push(("text on a picture", t.get_on_veil(), under));
+            pairs.push(("quiet on a picture", t.get_on_veil_quiet(), under));
             for (name, ink, under) in pairs {
                 let (a, b) = (light(ink).max(light(under)), light(ink).min(light(under)));
                 let ratio = (a + 0.05) / (b + 0.05);

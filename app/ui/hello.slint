@@ -128,7 +128,7 @@ component Faces inherits HorizontalLayout {
             width: 64px;
             height: 64px;
             border-radius: 32px;
-            background: Theme.raised;
+            background: Theme.open;
             Face { size: 56px; letter: one.letter; icon: one.mine ? Icons.monitor : ""; hue: one.hue; grey: root.grey; }
         }
         if Hello.count > 3: Rectangle {
@@ -136,7 +136,7 @@ component Faces inherits HorizontalLayout {
             width: 64px;
             height: 64px;
             border-radius: 32px;
-            background: Theme.raised;
+            background: Theme.open;
             Face { size: 56px; letter: "+" + (Hello.count - 3); grey: true; }
         }
     }
@@ -145,8 +145,8 @@ component Faces inherits HorizontalLayout {
 // Windows keeps them out, or may do so.
 component Blocked inherits Rectangle {
     in property <bool> shut: Hello.door != Doorway.public;
-    border-radius: 11px;
-    border-width: 2px;
+    border-radius: Theme.plate;
+    border-width: 1.5px;
     border-color: Theme.amber;
     VerticalLayout {
         padding: 16px;
@@ -160,7 +160,7 @@ component Blocked inherits Rectangle {
         }
         if root.shut: VerticalLayout {
             padding-top: 10px;
-            Button { text: @tr("Let friends connect"); kind: Kind.light; min-height: 40px; enabled: Gate.asked != Asked.now; clicked => { Gate.open(); } }
+            Button { text: @tr("Let friends connect"); kind: Kind.light; enabled: Gate.asked != Asked.now; clicked => { Gate.open(); } }
         }
     }
 }
@@ -243,16 +243,16 @@ export component Crew inherits VerticalLayout {
         HorizontalLayout {
             alignment: center;
             padding-bottom: 10px;
-            Icon { shape: Hello.crowd == Crowd.nobody ? Icons.invite : Icons.power; ink: Hello.crowd == Crowd.nobody ? Theme.quiet : Theme.amber; size: 46px; }
+            Icon { shape: Hello.crowd == Crowd.nobody ? Icons.invite : Icons.power; ink: Hello.crowd == Crowd.nobody ? Theme.quiet : Theme.amber; size: 36px; }
         }
     }
     if !Hello.usable: VerticalLayout {
         spacing: 8px;
-        if Hello.crowd == Crowd.nobody: Button { text: @tr("Invite a friend to Tailscale"); kind: Kind.light; min-height: 44px; clicked => { Hello.invite(); } }
-        if Hello.crowd == Crowd.off: Button { text: @tr("Open Tailscale"); kind: Kind.light; min-height: 44px; clicked => { Hello.open-tailscale(); } }
-        if Hello.crowd == Crowd.missing: Button { text: @tr("Get Tailscale"); kind: Kind.light; min-height: 44px; clicked => { Hello.get-tailscale(); } }
-        Button { text: @tr("Share without Private mode"); min-height: 44px; clicked => { root.apart(); } }
-        if Hello.near: Button { text: @tr("Share on my local network only"); kind: Kind.bare; min-height: 44px; clicked => { root.near(); } }
+        if Hello.crowd == Crowd.nobody: Button { text: @tr("Invite a friend to Tailscale"); kind: Kind.light; clicked => { Hello.invite(); } }
+        if Hello.crowd == Crowd.off: Button { text: @tr("Open Tailscale"); kind: Kind.light; clicked => { Hello.open-tailscale(); } }
+        if Hello.crowd == Crowd.missing: Button { text: @tr("Get Tailscale"); kind: Kind.light; clicked => { Hello.get-tailscale(); } }
+        Button { text: @tr("Share without Private mode"); clicked => { root.apart(); } }
+        if Hello.near: Button { text: @tr("Share on my local network only"); kind: Kind.bare; clicked => { root.near(); } }
     }
 }
 

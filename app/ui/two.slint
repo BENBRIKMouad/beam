@@ -45,13 +45,17 @@ export global Both {
 export component Badge inherits Rectangle {
     in property <int> number;
     in property <bool> loud;
+    // It lies on a picture, and not on the page.
+    in property <bool> pictured;
+    property <color> ink: pictured ? Theme.on-veil : Theme.text;
+    property <color> under: pictured ? Theme.veil.with-alpha(1) : Theme.ground;
     width: 24px;
     height: 24px;
     border-radius: 12px;
-    background: loud ? #f4f4f5 : #131316;
+    background: loud ? root.ink : root.under;
     border-width: loud ? 0px : 1.5px;
-    border-color: #f4f4f5;
-    Silent { text: root.number; font-size: Theme.small; font-weight: 700; color: root.loud ? #17171a : #f4f4f5; accessible-role: none; }
+    border-color: root.ink;
+    Silent { text: root.number; font-size: Theme.small; font-weight: 700; color: root.loud ? root.under : root.ink; accessible-role: none; }
 }
 
 component Named inherits HorizontalLayout {
@@ -70,9 +74,9 @@ export component Couple inherits HorizontalLayout {
     alignment: center;
     spacing: 8px;
     Named { name: Both.first.name; number: 1; most: root.most; loud: true; }
-    IconButton { height: 36px; icon: Icons.swap; name: @tr("Show the second source first"); clicked => { Both.turn(); } }
+    IconButton { icon: Icons.swap; name: @tr("Show the second source first"); clicked => { Both.turn(); } }
     Named { name: Both.next.name; number: 2; most: root.most; }
-    IconButton { height: 36px; icon: Icons.cross; name: @tr("Remove the second source from this share"); clicked => { Both.add(-1); } }
+    IconButton { icon: Icons.cross; name: @tr("Remove the second source from this share"); clicked => { Both.add(-1); } }
 }
 
 // The one that friends see now, and the one that waits.
@@ -89,7 +93,7 @@ component One inherits Press {
     in property <bool> on;
     in property <color> ink;
     in property <color> under;
-    height: 40px;
+    height: 32px;
     width: min(150px, words.preferred-width + 24px);
     accessible-role: radio-button;
     accessible-checkable: true;
@@ -125,6 +129,7 @@ export component Offers inherits HorizontalLayout {
         alignment: center;
         IconButton {
             tip: Tip.above;
+            size: 36px;
             icon: Icons.swap;
             ink: root.ink;
             under: root.under;

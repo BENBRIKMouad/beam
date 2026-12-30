@@ -1,0 +1,171 @@
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Room } from "room.slint";
+import { Silent, Small, Words, Button, Kind, Field, Press, Face, Nav, Along, Rule } from "widgets.slint";
+
+// Somebody at the side of the window: a friend, or a viewer.
+export component Person inherits Press {
+    in property <string> letter;
+    in property <string> icon;
+    in property <int> hue;
+    // They share something right now, which a ring around them says.
+    in property <bool> lit;
+    in property <string> line;
+    // Somebody who is not here, or not yet, and somebody who is just going.
+    in property <bool> grey;
+    in property <bool> leaving;
+    // What can be done with them is open.
+    in property <bool> open;
+    opacity: root.leaving ? 0 : 1;
+    animate opacity { duration: Theme.travel; easing: ease-out; }
+    height: 48px;
+    horizontal-stretch: 1;
+    accessible-description: root.line;
+    Rectangle {
+        border-radius: Theme.round;
+        background: root.open ? Theme.high : root.hover ? Theme.high.with-alpha(0.5) : Theme.high.with-alpha(0);
+        animate background { duration: Theme.quick; }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 30px;
+                height: 30px;
+                Face { letter: root.letter; icon: root.icon; hue: root.hue; grey: root.grey || root.icon != ""; size: 30px; }
+                if root.lit: Rectangle { x: -4px; y: -4px; width: 38px; height: 38px; border-radius: 19px; border-width: 2px; border-color: Theme.green; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Silent { text: root.name; font-weight: 600; font-size: Theme.small; overflow: elide; accessible-role: none; }
+            if root.line != "": Silent { text: root.line; font-size: Theme.tiny; color: root.lit ? Theme.green : Theme.quiet; overflow: elide; accessible-role: none; }
+        }
+    }
+}
+
+// Where a code goes. What there is to say about it stands above the field, so that nothing below it ever moves.
+component Code inherits VerticalLayout {
+    in-out property <string> code;
+    in property <string> note;
+    in property <bool> wrong;
+    in property <bool> ready;
+    // There is a code on the clipboard.
+    in property <bool> offer;
+    // What is typed or copied is for pairing, and not for watching.
+    in property <bool> pairs;
+    callback reached;
+    callback edited(string);
+    callback use-offer;
+    callback join;
+    spacing: 8px;
+    // Ctrl+V anywhere on the page.
+    property <bool> paste: Room.paste;
+    changed paste => {
+        if self.paste {
+            Room.paste = false;
+            field.paste-in();
+        }
+    }
+    property <bool> tells: root.note != "" && field.focused;
+    // The field has a name of its own for screen readers.
+    if !root.tells: Silent { text: @tr("Have a code?"); color: Theme.quiet; font-size: Theme.small; accessible-role: none; }
+    if root.tells: Small {
+        text: root.note;
+        color: root.wrong ? Theme.wrong : Theme.text;
+        wrap: word-wrap;
+        accessible-role: text;
+        accessible-live-region: AccessibleLiveness.polite;
+    }
+    field := Field {
+        name: @tr("Code from your friend");
+        placeholder: @tr("Share or pairing code");
+        text <=> root.code;
+        wrong: root.wrong;
+        edited => { root.edited(self.text); }
+        accepted => { if root.ready { root.join(); } else if root.offer { root.use-offer(); } }
+        changed focused => { if self.focused { root.reached(); } }
+    }
+    Button {
+        text: root.pairs ? (root.offer ? @tr("Paste and pair") : @tr("Pair")) : root.offer ? @tr("Paste and watch") : @tr("Watch");
+        said: root.offer ? "" : root.pairs ? @tr("Pair with this code") : @tr("Watch with this code");
+        enabled: root.ready || root.offer;
+        kind: root.ready ? Kind.light : Kind.plain;
+        clicked => { if root.offer { root.use-offer(); } else { root.join(); } }
+    }
+}
+
+// The side of a page: people, and below them the field for a code and the way to the settings.
+export component Rail inherits Rectangle {
+    in property <string> title;
+    in-out property <string> code;
+    in property <string> code-note;
+    in property <bool> code-wrong;
+    in property <bool> code-ready;
+    in property <bool> offer;
+    in property <bool> pairs;
+    callback code-reached;
+    callback code-edited(string);
+    callback use-offer;
+    callback join;
+    callback settings;
+    // Something to do about this version of beam.
+    in property <string> version;
+    callback get-newer;
+    public function see(y: length, height: length) {
+        list.content-y = Theme.seen(list.content-y, list.height, y - inside.absolute-position.y, height);
+    }
+    background: Theme.raised;
+    Rectangle { x: parent.width - 1px; width: 1px; background: Theme.line; }
+    Words { x: 20px; y: 0; width: parent.width - 40px; height: 52px; text: root.title; font-weight: 600; overflow: elide; accessible-live-region: AccessibleLiveness.polite; }
+    list := Flickable {
+        y: 52px;
+        width: parent.width - 1px;
+        height: max(0px, foot.y - self.y);
+        content-width: self.width;
+        content-height: max(self.height, inside.preferred-height);
+        interactive: inside.preferred-height > self.height + 1px;
+        inside := VerticalLayout {
+            y: 0;
+            height: self.preferred-height;
+            padding-left: 10px;
+            padding-right: 9px;
+            padding-bottom: 8px;
+            spacing: 2px;
+            @children
+        }
+    }
+    Along { x: parent.width - 12px; y: list.y; height: list.height; at <=> list.content-y; seen: list.height; all: list.content-height; }
+    if list.interactive: Rule { y: foot.y; }
+    foot := VerticalLayout {
+        y: parent.height - self.height;
+        height: self.preferred-height;
+        width: parent.width - 1px;
+        padding: 10px;
+        padding-top: 14px;
+        spacing: 12px;
+        VerticalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 16px;
+            if root.version != "": Button { text: root.version; clicked => { root.get-newer(); } }
+            Code {
+                code <=> root.code;
+                note: root.code-note;
+                wrong: root.code-wrong;
+                ready: root.code-ready;
+                offer: root.offer;
+                pairs: root.pairs;
+                reached => { root.code-reached(); }
+                edited(text) => { root.code-edited(text); }
+                use-offer => { root.use-offer(); }
+                join => { root.join(); }
+            }
+        }
+        Nav { icon: Icons.settings; name: @tr("Settings"); said: @tr("Open beam settings"); clicked => { root.settings(); } }
+    }
+}

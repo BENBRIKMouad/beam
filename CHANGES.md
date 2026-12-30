@@ -1,5 +1,11 @@
 # What is new
 
+## Next
+
+- **A new look for the whole app.** Your friends, the field for a code and the settings are now in one place, at the left side of the home page and while you share. The buttons for the share are in a bar at the
+  bottom. The app is grey, and a color always means something: red is live, amber is paused, and green is a friend who shares. While you share, the frame around the picture shows the same.
+- **The settings are lists instead of cards.** The tabs, the names and the order are as before.
+
 ## 0.4.1
 
 - **A choice of video engine**, in the settings under General: FFmpeg as before, or GStreamer. Friends can use a different one, and this version and 0.4.0 can share with each other. When a PC

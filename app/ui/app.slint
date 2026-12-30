@@ -1,7 +1,7 @@
 import { Theme, Turn } from "theme.slint";
 import { Home, Front, Calls, Visits, Friend, Askable } from "home.slint";
 import { Picker } from "picker.slint";
-import { Source, Shrunk } from "glass.slint";
+import { Source, Shrunk } from "parts.slint";
 import { Before } from "choices.slint";
 import { Room, Panel, Shape, Stage as RoomStage } from "room.slint";
 import { Way, Doorway, Asked, Gate } from "gate.slint";
@@ -208,9 +208,8 @@ export component MainWindow inherits Window {
     RoomStage {
         width: 100%;
         height: 100%;
-        on: root.room || root.page == Page.welcome;
-        bright: root.page == Page.welcome;
-        picture: root.page == Page.welcome ? Room.hello : root.source(root.chosen).picture;
+        on: root.room;
+        picture: root.source(root.chosen).picture;
         before: root.page == Page.home && root.chosen > 0 ? root.source(root.chosen - 1).picture : root.nothing;
         next: root.page == Page.home && root.chosen >= 0 && root.chosen < root.count - 1 ? root.source(root.chosen + 1).picture : root.nothing;
         before-that: root.page == Page.home && root.chosen > 1 ? root.source(root.chosen - 2).picture : root.nothing;
@@ -220,6 +219,8 @@ export component MainWindow inherits Window {
         step(by) => { root.step(by); }
     }
     property <image> nothing;
+    // Only the first page is a room.
+    if !root.room: Rectangle { background: Theme.ground; }
     if page == Page.home && Wish.slides: Home {
         width: 100%;
         height: 100%;
@@ -337,6 +338,7 @@ export component MainWindow inherits Window {
             go => { if root.instead { root.go(); } else { root.begin(); } }
             if root.all && !Both.adding: Front {
                 width: 100%;
+                height: 100%;
                 friends: root.friends;
                 code <=> root.code;
                 code-note: root.code-note;
@@ -362,7 +364,8 @@ export component MainWindow inherits Window {
         }
     }
     if all: Calls {
-        width: 100%;
+        x: Theme.side(root.width);
+        width: root.width - self.x;
         height: 100%;
         asks: root.asks;
         answer(id, yes) => { root.answer(id, yes); }
@@ -372,9 +375,8 @@ export component MainWindow inherits Window {
     if all: Visits {
         width: 100%;
         height: 100%;
-        glass: true;
-        friend-middle: Room.near;
-        friend-top: 70px;
+                friend-middle: Theme.side(root.width) + 138px;
+        friend-top: Room.near;
         friends: root.friends;
         ask-friend(name) => { root.ask-friend(name); }
         watch(name) => { root.watch(name); }
@@ -521,7 +523,7 @@ export component BarWindow inherits Window {
     default-font-family: Theme.face;
     // With two things there is more to say and to do.
     in property <bool> wide;
-    out property <length> across: (wide ? 404px : 340px) + (Board.on ? 42px : 0px);
+    out property <length> across: (wide ? 376px : 316px) + (Board.on ? 36px : 0px);
     width: root.across;
     in-out property <bool> tray <=> bar.tray;
     init => { Theme.black = true; }
@@ -570,6 +572,7 @@ export component QuestionWindow inherits Window {
 
 export component WatchWindow inherits Window {
     title: @tr("{}'s screen", root.who);
+    init => { Theme.black = true; }
     background: #000000;
     default-font-family: Theme.face;
     preferred-width: 1075px;
@@ -614,6 +617,7 @@ export component WatchWindow inherits Window {
 // The controls for the real video, which has a window of its own. They float above its lower edge.
 export component ControlsWindow inherits Window {
     title: @tr("beam controls");
+    init => { Theme.black = true; }
     no-frame: true;
     background: transparent;
     default-font-family: Theme.face;
@@ -707,8 +711,8 @@ export component ControlsWindow inherits Window {
             y: parent.height - 80px - self.height;
             width: min(380px, parent.width - 32px);
             most: root.room - 104px;
-            ink: #f4f4f5;
-            under: #3a3a41;
+            ink: Theme.on-veil;
+            under: Theme.veil-high;
             opacity: root.there;
             bring => { root.bring(); }
         }

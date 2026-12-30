@@ -3,15 +3,13 @@
 use crate::light::{Blur, pale, vivid};
 use crate::scene::{Card, Eye, Room as Drawn, Scene};
 use crate::{Both, MainWindow, Page, Room, Shape, Theme};
-use slint::{Color, ComponentHandle, GraphicsAPI, Image, Model, RenderingState, Rgba8Pixel, SharedPixelBuffer};
+use slint::{Color, ComponentHandle, GraphicsAPI, Image, Model, RenderingState};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 /// So many windows can be seen on each side of the chosen one.
 const BESIDE: i32 = 2;
-/// The first page has a screen of its own, which is only light.
-const HELLO: &str = "hello";
 
 /// Told of every step of the drawing, and whether the room still moves. For a measurement.
 type Noting = Box<dyn FnMut(&RenderingState, bool)>;
@@ -86,7 +84,6 @@ struct Painter {
     last: Blur,
     glow: Glide,
     mirror: Glide,
-    light: Glide,
     eye: [Glide; 2],
     past: Option<Instant>,
     begun: bool,
@@ -96,7 +93,6 @@ struct Painter {
 pub fn connect(window: &MainWindow) {
     let painter = Rc::new(RefCell::new(Painter::default()));
     let room = window.global::<Room>();
-    room.set_hello(hello());
     let (weak, shaped) = (window.as_weak(), painter.clone());
     room.on_shape(move |shape| {
         shaped.borrow_mut().shape = Some(shape);
@@ -153,9 +149,6 @@ impl Painter {
     fn wanted(&self, window: &MainWindow) -> (Vec<Wanted>, i32) {
         let page = window.get_page();
         let room = window.global::<Room>();
-        if page == Page::Welcome {
-            return (vec![Wanted { key: HELLO.into(), picture: room.get_hello(), place: 0 }], 0);
-        }
         if page != Page::Home || !window.global::<crate::Wish>().get_slides() {
             return (Vec::new(), self.at.to as i32);
         }
@@ -278,21 +271,12 @@ impl Painter {
         // The light goes on in the first moment, and then follows what is on the screen.
         self.glow.to = match () {
             _ if !shape.on => 0.10,
-            _ if shape.bright => 0.40,
             _ => 0.34,
         } * if dark { 1.0 } else { 0.62 };
         self.mirror.to = match () {
             _ if !shape.on => 0.0,
-            _ if shape.bright => 0.30,
             _ => 0.55,
         } * if dark { 1.0 } else { 0.7 };
-        self.light.to = match () {
-            _ if !shape.on => 0.0,
-            // There are words on it.
-            _ if shape.bright => 0.34,
-            _ if dark => 0.95,
-            _ => 0.75,
-        };
         // Whoever looks from the left sees a little more of what is on the right.
         let eye = if shape.on { (shape.mouse_x - 0.5, shape.mouse_y - 0.5) } else { (0.0, 0.0) };
         (self.eye[0].to, self.eye[1].to) = eye;
@@ -303,7 +287,6 @@ impl Painter {
         self.begun = true;
         if begins {
             [&mut self.glow, &mut self.mirror].into_iter().for_each(|g| g.now = 0.0);
-            self.light.jump();
         }
         let mut moves = waits;
         // Quick enough that nobody has to wait for it.
@@ -312,7 +295,7 @@ impl Painter {
             moves |= hung.there.step(past, 0.8);
             moves |= hung.near.step(past, 1.6);
         }
-        for (glide, quick) in [(&mut self.glow, 0.5), (&mut self.mirror, 0.6), (&mut self.light, 0.8)] {
+        for (glide, quick) in [(&mut self.glow, 0.5), (&mut self.mirror, 0.6)] {
             moves |= glide.step(past, quick);
         }
         for glide in &mut self.eye {
@@ -320,7 +303,7 @@ impl Painter {
         }
         moves |= self.shine(dark, past, still);
         if still {
-            let all = [&mut self.at, &mut self.glow, &mut self.mirror, &mut self.light];
+            let all = [&mut self.at, &mut self.glow, &mut self.mirror];
             all.into_iter().chain(&mut self.eye).for_each(Glide::jump);
             self.hung.iter_mut().for_each(|h| (h.there.jump(), h.near.jump()).1);
             moves = false;
@@ -360,8 +343,7 @@ impl Painter {
             let gives = part * (2.0 - part) * there;
             sum += gives;
             let zoom = between(1.0, 0.62, 0.46) * (0.90 + 0.10 * there) * (1.0 + 0.04 * near);
-            let line = if shape.bright { 2.0 } else { 1.2 };
-            let edge = between(if shape.bright { 1.0 } else { 0.30 }, 0.20, 0.12);
+            let edge = between(0.30, 0.20, 0.12);
             let color = if far < 0.5 { mix(rim, [0.96, 0.65, 0.14], amber) } else { rim };
             let on = if shape.on { 1.0 } else { 0.0 };
             cards.push((
@@ -375,7 +357,7 @@ impl Painter {
                     bright: (dim * (1.0 + 0.45 * near * far.min(1.0))).min(1.4),
                     there: there * (3.0 - far).clamp(0.0, 1.0) * on,
                     haze: 1.0 - between(1.0, 0.86, 0.45),
-                    line: line * scale,
+                    line: 1.2 * scale,
                     rim: [color[0], color[1], color[2], (edge + 0.35 * near).min(1.0)],
                     plain: rgb(theme.get_raised()),
                     gives,
@@ -396,9 +378,6 @@ impl Painter {
             let middle = self.hung.iter().find(|h| h.place == self.at.to);
             room.set_sharp_wide(fit(middle.map_or(16.0 / 9.0, |h| h.shape)).0 as i32);
         }
-        // On the first page that anybody sees nobody is there yet, and three beams of light wait for them.
-        let beams = if shape.bright { 3 } else { 0 };
-        let (first, pitch) = (width / 2.0 - side * 0.62, side * 0.62);
         let drawn = Drawn {
             size: (width, height),
             scale,
@@ -408,10 +387,7 @@ impl Painter {
             dark,
             glow: self.glow.now,
             mirror: self.mirror.now,
-            light: self.light.now,
-            reach: (if shape.bright { height / scale - 110.0 } else { shape.people + 40.0 }) * scale - base,
-            half: side * 0.20,
-            rays: (0..beams).map(|n| (first + n as f32 * pitch, self.light.now / 0.34)).collect(),
+            reach: (shape.people + 40.0) * scale - base,
             amber,
         };
         let eye = Eye { at: (width * (0.5 + self.eye[0].now * 0.14), height * (0.5 + self.eye[1].now * 0.10)), far: side * 2.05 };
@@ -455,22 +431,6 @@ fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
 
 fn rgb(color: Color) -> [f32; 3] {
     [color.red(), color.green(), color.blue()].map(|c| c as f32 / 255.0)
-}
-
-/// A screen that is only light: white in the middle, and rose towards its edges.
-fn hello() -> Image {
-    // The tests open thousands of windows, and never look at this.
-    let size = if cfg!(test) { (48_u32, 27_u32) } else { (480, 270) };
-    let mut rgba = Vec::with_capacity((size.0 * size.1 * 4) as usize);
-    for y in 0..size.1 {
-        for x in 0..size.0 {
-            let (dx, dy) = (x as f32 / size.0 as f32 * 2.0 - 1.0, y as f32 / size.1 as f32 * 2.0 - 1.0);
-            let far = ((dx * dx * 0.55 + dy * dy * 0.6).sqrt() - 0.45).clamp(0.0, 1.0) * 1.5;
-            let mix = |to: f32| (255.0 + (to - 255.0) * far.min(1.0)) as u8;
-            rgba.extend([255, mix(152.0), mix(176.0), 255]);
-        }
-    }
-    Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&rgba, size.0, size.1))
 }
 
 #[cfg(test)]

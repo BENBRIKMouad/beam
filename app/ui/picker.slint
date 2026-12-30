@@ -5,8 +5,8 @@ import { Both, Badge } from "two.slint";
 import { Room, Panel, Sheet } from "room.slint";
 import { Asking, Streaming, Next, Before } from "choices.slint";
 import { Hello } from "hello.slint";
-import { Source, Shrunk, Frost, Tabs, Setting, Warm, Quiet } from "glass.slint";
-import { Cover, Words, Silent, Small, Title, Button, IconButton, Field, Press, Along } from "widgets.slint";
+import { Source, Shrunk, Deck, Tabs, Setting } from "parts.slint";
+import { Cover, Words, Silent, Small, Title, Button, IconButton, Kind, Field, Press, Along, Rule } from "widgets.slint";
 
 // The icon of the program, or one for a window or a monitor.
 component Sign inherits Rectangle {
@@ -36,31 +36,25 @@ component Card inherits Press {
     accessible-role: radio-button;
     accessible-checkable: true;
     accessible-checked: chosen;
-    // The light around the one that is chosen. A shadow of the picture itself would be cut off with its corners.
+    // The frame around what is chosen. A little way off, so that it is seen on a picture of any colour.
     if root.on: Rectangle {
-        y: 0;
-        height: root.width * 9 / 16;
-        border-radius: Theme.round;
-        background: Theme.raised;
-        drop-shadow-blur: 26px;
-        drop-shadow-offset-y: 6px;
-        drop-shadow-color: Theme.halo-far;
-        Rectangle {
-            border-radius: Theme.round;
-            background: Theme.raised;
-            drop-shadow-blur: 14px;
-            drop-shadow-color: Theme.halo-near;
-        }
+        x: -5px;
+        y: -5px;
+        width: root.width + 10px;
+        height: root.width * 9 / 16 + 10px;
+        border-radius: Theme.plate + 5px;
+        border-width: 2px;
+        border-color: Theme.text;
     }
     VerticalLayout {
-        spacing: 8px;
+        spacing: 12px;
         Rectangle {
             height: root.width * 9 / 16;
-            border-radius: Theme.round;
+            border-radius: Theme.plate;
             background: Theme.raised;
             clip: true;
             // Only the picture. Text that changes its size is drawn anew each time, which takes too long.
-            transform-scale-x: root.give * (94 + 6 * root.there) * 1%;
+            transform-scale-x: root.give * 100%;
             transform-scale-y: self.transform-scale-x;
             Image {
                 source: root.source.picture;
@@ -68,95 +62,57 @@ component Card inherits Press {
                 height: 100%;
                 image-fit: cover;
                 accessible-role: none;
-                property <float> near: root.hover ? 1.04 : 1;
-                animate near { duration: Theme.travel; easing: ease-out; }
-                transform-scale-x: near * 100%;
-                transform-scale-y: near * 100%;
             }
-            if root.on: Rectangle {
-                border-radius: Theme.round;
-                border-width: 3px;
-                border-color: Theme.halo-line;
-                background: @linear-gradient(168deg, Theme.gloss 0%, Theme.gloss.with-alpha(0) 22%);
-                Rectangle {
-                    border-radius: Theme.round;
-                    border-width: 2px;
-                    border-color: Theme.halo;
-                    inner-shadow-blur: 16px;
-                    inner-shadow-color: Theme.ice.with-alpha(0.25);
-                }
-            }
-            if !root.on: Rectangle {
-                border-radius: Theme.round;
-                border-width: root.hover ? 1.5px : 1px;
-                border-color: root.hover ? Theme.text.with-alpha(0.7) : Theme.glass-edge;
-            }
-            if root.number > 0 || root.source.taken > 0: Badge {
-                x: parent.width - 34px;
-                y: 10px;
-                number: root.number > 0 ? root.number : root.source.taken;
-                loud: self.number == 1;
+            Rectangle {
+                border-radius: Theme.plate;
+                border-width: root.hover && !root.on ? 2px : 1px;
+                border-color: root.hover && !root.on ? Theme.quiet : Theme.edge;
             }
             if root.source.taken > 0: Rectangle { background: Theme.ground.with-alpha(0.5); }
+            if root.number > 0 || root.source.taken > 0: Badge {
+                x: parent.width - 32px;
+                y: 8px;
+                number: root.number > 0 ? root.number : root.source.taken;
+                loud: self.number == 1;
+                pictured: true;
+            }
             if root.chosen && root.number == 0: Rectangle {
-                x: parent.width - 34px;
-                y: 10px;
+                x: parent.width - 32px;
+                y: 8px;
                 width: 24px;
                 height: 24px;
                 border-radius: 12px;
-                border-width: 1px;
-                border-color: Theme.ice;
-                background: Theme.mark;
-                property <float> size: 0;
-                init => { size = 1; }
-                animate size { duration: Theme.quick; easing: ease-out; }
-                transform-scale-x: size * 100%;
-                transform-scale-y: self.transform-scale-x;
-                Icon { shape: Icons.check; ink: Theme.on-cue; size: 16px; }
+                background: Theme.on-veil;
+                Icon { shape: Icons.check; ink: Theme.veil.with-alpha(1); size: 16px; }
             }
             if root.hover && root.cue != "": Rectangle {
-                x: 10px;
-                y: parent.height - 38px;
+                x: 8px;
+                y: parent.height - 36px;
                 width: does.preferred-width + 20px;
                 height: 28px;
-                border-radius: 8px;
-                background: Theme.cue;
-                does := Silent { text: root.cue; color: Theme.on-cue; font-size: 13px; font-weight: 600; accessible-role: none; }
+                border-radius: Theme.round;
+                background: Theme.veil;
+                does := Silent { text: root.cue; color: Theme.on-veil; font-size: Theme.small; font-weight: 600; accessible-role: none; }
             }
         }
-        VerticalLayout {
-            spacing: 1px;
-            HorizontalLayout {
-                spacing: 8px;
-                VerticalLayout { alignment: center; Sign { source: root.source; } }
-                Silent { text: root.source.name; font-size: Theme.small; font-weight: 600; overflow: elide; horizontal-stretch: 1; accessible-role: none; }
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                Silent { font-size: Theme.small; color: Theme.quiet; text: root.source.monitor ? root.source.size : root.source.program; overflow: elide; horizontal-stretch: root.main ? 0 : 1; accessible-role: none; }
-                if root.main: VerticalLayout {
-                    alignment: center;
-                    Rectangle {
-                        width: first.preferred-width + 12px;
-                        height: 18px;
-                        border-radius: 5px;
-                        border-width: 1px;
-                        border-color: Theme.line;
-                        first := Silent { text: @tr("Primary"); font-size: 12px; font-weight: 600; color: Theme.quiet; accessible-role: none; }
-                    }
+        HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout { alignment: start; padding-top: 1px; Sign { source: root.source; } }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 1px;
+                Silent { text: root.source.name; font-size: Theme.small; font-weight: 600; overflow: elide; accessible-role: none; }
+                Silent {
+                    font-size: Theme.tiny;
+                    color: Theme.quiet;
+                    text: !root.source.monitor ? root.source.program : root.main ? root.source.size + ", " + @tr("Primary") : root.source.size;
+                    overflow: elide;
+                    accessible-role: none;
                 }
-                if root.main: Rectangle { horizontal-stretch: 1; }
             }
         }
     }
     Cover { there: root.there; }
-}
-
-// A soft light from a corner.
-export component Haze inherits Rectangle {
-    in property <color> light;
-    height: self.width;
-    background: @radial-gradient(circle, root.light 0%, root.light.with-alpha(0) 70%);
 }
 
 // Everything there is to share: windows, and in a list of their own whole monitors. One click chooses, and the bar at the
@@ -220,17 +176,24 @@ export component Picker inherits Rectangle {
     property <bool> two: Both.next.name != "";
 
     property <bool> narrow: root.width < 1000px;
-    property <length> edge: narrow ? 20px : 32px;
+    property <length> edge: narrow ? 16px : 24px;
+    // People are at its left, on the first page.
+    property <length> side: front ? Theme.side(root.width) : 0px;
+    property <length> room: root.width - root.side - 2 * root.edge;
+    // Where the two lists begin, below their tabs.
+    property <length> tops: front ? 0px : 52px;
     // The bar takes two rows as soon as one would leave too little for the name of what is chosen.
     property <length> need: 1000px;
     property <bool> stacked: root.width < need;
-    property <length> foot: instead ? 96px : stacked && begins ? 137px : 77px;
+    property <length> foot: stacked && begins ? 124px : 72px;
     property <[Source]> here: tab == 0 ? windows : monitors;
     // Where the numbers of this list begin.
     property <int> from: tab == 0 ? 0 : windows.length;
-    property <int> across: max(3, floor((root.width - 2 * edge + 16px) / 256px));
-    property <length> card: (root.width - 2 * edge - 16px * (across - 1)) / across;
-    property <length> pitch: card * 9 / 16 + 66px;
+    property <int> across: max(2, floor((root.room + 16px) / 256px));
+    property <length> card: (root.room - 16px * (across - 1)) / across;
+    property <length> pitch: card * 9 / 16 + 76px;
+    // A line of words is above the first of them.
+    property <length> lead: 52px;
 
     // Which one has the keyboard, and where an arrow led.
     property <int> at: -1;
@@ -281,8 +244,6 @@ export component Picker inherits Rectangle {
     }
 
     clip: true;
-    Haze { x: parent.width * 0.08 - self.width / 2; y: -0.05 * parent.height - self.height / 2; width: parent.width * 1.1; light: Theme.haze-near; }
-    Haze { x: parent.width - self.width / 2; y: parent.height * 1.05 - self.height / 2; width: parent.width * 1.1; light: Theme.haze-far; }
 
     // Typing searches, wherever the keyboard is.
     keys := FocusScope {
@@ -323,14 +284,11 @@ export component Picker inherits Rectangle {
         }
 
         FocusScope {
-            x: root.edge;
-            y: 16px;
-            width: root.width - 2 * root.edge;
-            height: 48px;
+            x: 0;
+            y: 0;
+            width: Theme.side(root.width);
+            height: root.height - root.foot;
             visible: root.front;
-            // What hangs below this row is drawn over the list. A plain 1 would also make it the last for Tab, because
-            // Slint then sorts the elements themselves.
-            z: root.front ? 1 : 0;
             focus-on-tab-navigation: false;
             focus-on-click: false;
             // Escape only gives the keyboard back to the page, and leaves the search as it is.
@@ -341,22 +299,20 @@ export component Picker inherits Rectangle {
             }
             @children
         }
-        if !root.front: IconButton { x: root.edge; y: 20px; icon: Icons.back; name: @tr("Go back"); clicked => { root.leave(); } }
+        if !root.front: IconButton { x: root.edge - 6px; y: 12px; icon: Icons.back; name: @tr("Go back"); clicked => { root.leave(); } }
         if !root.front: Title {
-            x: root.edge + 48px;
-            y: 20px;
-            width: root.width - self.x - root.edge - 276px;
+            x: root.edge + 36px;
+            y: 8px;
+            width: root.width - self.x - root.edge;
             height: 40px;
             text: Both.adding || (root.instead && Both.more) ? @tr("And what else?") : root.instead ? @tr("Share what instead?") : @tr("Share what?");
             overflow: elide;
         }
         find := Field {
             x: root.width - root.edge - self.width;
-            y: root.front ? 75px : 20px;
-            width: root.front && root.narrow ? 200px : 260px;
+            y: root.tops + 10px;
+            width: root.narrow ? 176px : 220px;
             visible: root.tab == 0;
-            background: Theme.well;
-            border-color: self.focused ? Theme.ice : Theme.well-edge;
             icon: Icons.search;
             name: @tr("Search");
             placeholder: @tr("Search");
@@ -367,31 +323,32 @@ export component Picker inherits Rectangle {
             accepted => { if root.here.length > 0 { root.to = root.stop; } }
         }
 
-        tabs := Tabs {
-            x: root.edge;
-            y: 74px;
+        Tabs {
+            x: root.side + root.edge;
+            y: root.tops;
             all: [{ name: @tr("Applications"), count: root.open-windows }, { name: @tr("Entire screen"), count: root.monitors.length }];
             on: root.tab;
             pick(tab) => { root.show(tab); }
         }
-        Small {
-            x: root.edge + tabs.width + 16px;
-            y: 74px;
-            width: (root.front && root.tab == 0 ? find.x - 16px : root.width - root.edge) - self.x;
-            height: 42px;
-            text: root.tab == 0 ? @tr("Minimized windows cannot be shared.") : @tr("This also shows notifications and other pop-ups.");
-            wrap: word-wrap;
-            overflow: elide;
-        }
+        Rule { x: root.side; y: root.tops + 52px; width: root.width - root.side; }
 
-        // It goes on below the bar, so that the glass has something to show, and to both edges, so that no light is cut off.
         list := Flickable {
-            y: 116px;
-            height: root.height - self.y;
+            x: root.side;
+            y: root.tops + 53px;
+            width: root.width - root.side;
+            height: root.height - self.y - root.foot;
             content-width: self.width;
-            content-height: max(self.height, 16px + ceil(root.here.length / root.across) * root.pitch + root.foot);
+            content-height: max(self.height, root.lead + ceil(root.here.length / root.across) * root.pitch);
             interactive: self.content-height > self.height;
             init => { self.content-y = 0px; }
+            if root.here.length > 0: Small {
+                x: root.edge;
+                y: 8px;
+                width: root.room;
+                height: 32px;
+                text: root.tab == 0 ? @tr("Minimized windows cannot be shared.") : @tr("This also shows notifications and other pop-ups.");
+                overflow: elide;
+            }
             FocusScope {
                 focus-on-tab-navigation: false;
                 focus-on-click: false;
@@ -430,9 +387,9 @@ export component Picker inherits Rectangle {
                         }
                     }
                     x: root.edge + mod(i, root.across) * (root.card + 16px);
-                    y: 16px + floor(i / root.across) * root.pitch;
+                    y: root.lead + floor(i / root.across) * root.pitch;
                     width: root.card;
-                    height: root.pitch - 18px;
+                    height: root.pitch - 24px;
                     source: source;
                     main: source.monitor && i == 0;
                     after: min(i, 8) * Theme.step;
@@ -449,20 +406,23 @@ export component Picker inherits Rectangle {
                     double-clicked => { if self.again && root.begins && root.chosen == self.place { root.share(); } }
                     reached => {
                         root.at = i;
-                        list.content-y = Theme.seen(list.content-y, list.height - root.foot, self.y, self.height);
+                        list.content-y = Theme.seen(list.content-y, list.height, self.y, self.height);
                     }
                 }
             }
         }
         if root.here.length == 0: VerticalLayout {
+            x: list.x;
             y: list.y;
-            height: root.height - self.y - root.foot;
+            width: list.width;
+            height: list.height;
+            padding: root.edge;
             alignment: center;
             spacing: 6px;
             HorizontalLayout { alignment: center; Icon { shape: root.search == "" ? Icons.window : Icons.search; ink: Theme.quiet; size: 28px; } }
             HorizontalLayout {
                 alignment: center;
-                Words { width: min(self.preferred-width, root.width - 80px); horizontal-alignment: center; font-weight: 600; overflow: elide; text: root.search == "" ? @tr("No window is open") : @tr("Nothing is called “{}”", root.search); accessible-live-region: AccessibleLiveness.polite; }
+                Words { width: min(self.preferred-width, root.room); horizontal-alignment: center; font-weight: 600; overflow: elide; text: root.search == "" ? @tr("No window is open") : @tr("Nothing is called “{}”", root.search); accessible-live-region: AccessibleLiveness.polite; }
             }
             if root.search != "": Small { horizontal-alignment: center; text: @tr("Try the name of the program, or part of the title."); wrap: word-wrap; }
             Rectangle { height: 4px; }
@@ -476,25 +436,20 @@ export component Picker inherits Rectangle {
             }
         }
         Along {
-            x: parent.width - 16px;
-            y: list.y + 12px;
-            height: list.height - root.foot - 16px;
+            x: parent.width - 12px;
+            y: list.y + 4px;
+            height: list.height - 8px;
             at <=> list.content-y;
             seen: list.height;
             all: list.content-height;
         }
 
-        bar := Rectangle {
+        Deck {
             y: root.height - root.foot;
             height: root.foot;
-            // Nothing below it gets the click.
-            TouchArea { }
-            Frost { }
-            Rectangle { background: Theme.bar; }
-            Rectangle { y: 0; height: 1px; background: Theme.bar-edge; }
 
             if root.begins: Rectangle {
-                property <length> line: root.stacked ? 72px : root.foot;
+                property <length> line: root.stacked ? 68px : root.foot;
                 what := HorizontalLayout {
                     x: root.edge;
                     y: 0;
@@ -504,12 +459,10 @@ export component Picker inherits Rectangle {
                     VerticalLayout {
                         alignment: center;
                         Rectangle {
-                            width: 80px;
-                            height: 45px;
-                            border-radius: 7px;
-                            border-width: 1px;
-                            border-color: Theme.well-edge;
-                            background: Theme.well;
+                            width: 72px;
+                            height: 40px;
+                            border-radius: 4px;
+                            background: Theme.ground;
                             clip: true;
                             if !root.any: Icon { shape: Icons.window; ink: Theme.quiet; }
                             if root.any: Image { width: 100%; height: 100%; image-fit: cover; source: Shrunk.little(root.two ? Both.first.picture : root.it.picture); accessible-role: none; }
@@ -518,7 +471,7 @@ export component Picker inherits Rectangle {
                     VerticalLayout {
                         alignment: center;
                         horizontal-stretch: 1;
-                        spacing: 2px;
+                        spacing: 1px;
                         HorizontalLayout {
                             spacing: 8px;
                             if root.any && !root.two: VerticalLayout { alignment: center; Sign { source: root.it; } }
@@ -532,18 +485,18 @@ export component Picker inherits Rectangle {
                             }
                         }
                         if !root.any || root.two || root.monitor || root.it.program != "": Small {
-                            font-size: 13px;
+                            font-size: Theme.tiny;
                             overflow: elide;
                             text: root.two ? @tr("Friends see the first one") : !root.any ? @tr("Pick a window or a screen.") : root.monitor ? @tr("Entire screen") : root.it.program;
                         }
                     }
                 }
-                if root.stacked: Rectangle { x: root.edge; y: 72px; width: root.width - 2 * root.edge; height: 1px; background: Theme.well-edge; }
+                if root.stacked: Rule { y: 68px; }
                 sets := HorizontalLayout {
-                    x: root.stacked ? root.edge - 12px : acts.x - self.width - 14px;
-                    y: root.stacked ? 79px : 12px;
-                    width: root.stacked ? root.width - 2 * root.edge + 24px : self.preferred-width;
-                    height: 52px;
+                    x: root.stacked ? root.edge - 10px : acts.x - self.width - 12px;
+                    y: root.stacked ? 72px : 12px;
+                    width: root.stacked ? root.width - 2 * root.edge + 20px : self.preferred-width;
+                    height: 48px;
                     alignment: root.stacked ? space-between : start;
                     spacing: 2px;
                     who := Setting {
@@ -592,28 +545,28 @@ export component Picker inherits Rectangle {
                     }
                 }
                 acts := HorizontalLayout {
-                    x: root.width - self.width - 20px;
+                    x: root.width - self.width - root.edge;
                     y: (parent.line - self.height) / 2;
                     width: self.preferred-width;
-                    height: 44px;
+                    height: 40px;
                     spacing: 8px;
-                    if !root.front: Quiet { name: @tr("Cancel"); clicked => { root.leave(); } }
+                    if !root.front: Button { large: true; kind: Kind.bare; text: @tr("Cancel"); clicked => { root.leave(); } }
                     if root.front && !root.two: VerticalLayout { alignment: center; IconButton { icon: Icons.plus; name: @tr("Add a second window or monitor"); enabled: root.any; clicked => { Both.begin(true); } } }
                     if root.front && root.two: VerticalLayout { alignment: center; IconButton { icon: Icons.swap; name: @tr("Show the second source first"); clicked => { Both.turn(); } } }
                     if root.front && root.two: VerticalLayout { alignment: center; IconButton { icon: Icons.cross; name: @tr("Remove the second source from this share"); clicked => { Both.add(-1); } } }
-                    Warm { name: @tr("Start sharing"); about: root.two ? Both.first.name + ", " + Both.next.name : root.it.name; enabled: root.any; clicked => { root.share(); } }
+                    Button { large: true; kind: Kind.live; text: @tr("Start sharing"); about: root.two ? Both.first.name + ", " + Both.next.name : root.it.name; enabled: root.any; clicked => { root.share(); } }
                 }
                 property <length> who-middle: sets.x + who.x + who.width / 2;
                 property <length> manner-middle: sets.x + manner.x + manner.width / 2;
                 changed who-middle => { root.who-middle = self.who-middle; }
                 changed manner-middle => { root.manner-middle = self.manner-middle; }
-                property <length> need: root.edge + 180px + sets.preferred-width + acts.preferred-width + 48px;
+                property <length> need: root.edge + 200px + sets.preferred-width + acts.preferred-width + 48px;
                 changed need => { root.need = self.need; }
                 init => { root.need = self.need; root.who-middle = self.who-middle; root.manner-middle = self.manner-middle; }
             }
             if !root.begins: HorizontalLayout {
                 padding-left: root.edge;
-                padding-right: 20px;
+                padding-right: root.edge;
                 spacing: 20px;
                 VerticalLayout {
                     alignment: center;
@@ -628,10 +581,10 @@ export component Picker inherits Rectangle {
                         accessible-live-region: AccessibleLiveness.polite;
                     }
                 }
-                VerticalLayout { alignment: center; Quiet { name: @tr("Cancel"); clicked => { root.leave(); } } }
+                VerticalLayout { alignment: center; Button { large: true; kind: Kind.bare; text: @tr("Cancel"); clicked => { root.leave(); } } }
                 if root.instead: VerticalLayout {
                     alignment: center;
-                    Warm { name: Both.more ? @tr("Add this") : @tr("Share this instead"); about: root.it.name; enabled: root.valid; clicked => { root.go(); } }
+                    Button { large: true; kind: Kind.live; text: Both.more ? @tr("Add this") : @tr("Share this instead"); about: root.it.name; enabled: root.valid; clicked => { root.go(); } }
                 }
             }
         }
@@ -640,9 +593,8 @@ export component Picker inherits Rectangle {
             z: 2;
             width: 100%;
             height: 100%;
-            glass: true;
             middle: root.who-middle;
-            low: root.height - root.foot - 10px;
+            low: root.height - root.foot - 8px;
             friends-only <=> root.friends-only;
             only: root.only;
             only-them <=> root.only-them;
@@ -660,10 +612,9 @@ export component Picker inherits Rectangle {
         }
         if Room.panel == Panel.manner && root.begins: sheet := Sheet {
             z: 2;
-            glass: true;
             wide: 372px;
             middle: root.manner-middle;
-            low: root.height - root.foot - 10px;
+            low: root.height - root.foot - 8px;
             high: streaming.preferred-height;
             streaming := Streaming {
                 width: 372px;

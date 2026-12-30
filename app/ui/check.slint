@@ -1,7 +1,7 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Words, Small, Title, Button, IconButton, Kind, Face, Along } from "widgets.slint";
-import { Card } from "settings.slint";
+import { Card, Item } from "settings.slint";
 
 // How far a test of the connection is, or why there is no result.
 export enum Testing { none, asking, running, done, refused, unanswered, busy, stopped, broke, gone }
@@ -53,10 +53,11 @@ export global Trial {
 }
 
 // On the page of a friend.
-export component Connection inherits Card {
+export component Connection inherits Item {
     callback reached(length, length);
     VerticalLayout {
-        padding: 20px;
+        padding-top: 20px;
+        padding-bottom: 20px;
         spacing: 12px;
         HorizontalLayout {
             spacing: 32px;
@@ -177,9 +178,9 @@ component Results inherits Rectangle {
                 VerticalLayout {
                     alignment: center;
                     spacing: 6px;
-                    if root.done: Button { text: @tr("Share with {}", Trial.friend); kind: Kind.main; clicked => { Trial.share(); } }
+                    if root.done: Button { text: @tr("Share with {}", Trial.friend); kind: Kind.live; clicked => { Trial.share(); } }
                     if root.done: Button { text: @tr("Test again"); kind: Kind.bare; enabled: Trial.here && !Trial.busy; clicked => { Trial.test(); } }
-                    if !root.done: Button { text: @tr("Stop"); icon: Icons.stop; large: true; clicked => { Trial.stop(); } }
+                    if !root.done: Button { text: @tr("Stop"); icon: Icons.stop; clicked => { Trial.stop(); } }
                 }
             }
             HorizontalLayout {
@@ -198,14 +199,14 @@ component Results inherits Rectangle {
                             VerticalLayout {
                                 width: 124px;
                                 Text { text: fit.name; font-size: Theme.small; font-weight: 600; color: Theme.text; }
-                                Small { text: fit.size; font-size: 12px; }
+                                Small { text: fit.size; font-size: Theme.tiny; }
                             }
                             VerticalLayout {
                                 horizontal-stretch: 1;
                                 alignment: center;
                                 Rectangle {
                                     height: 12px;
-                                    Rectangle { x: 0; width: parent.width * min(1, fit.needs / 80); border-radius: 3px; background: root.done && !fit.fits ? Theme.line : Theme.text; }
+                                    Rectangle { x: 0; width: parent.width * min(1, fit.needs / 80); border-radius: 3px; background: root.done && !fit.fits ? Theme.over : Theme.text; }
                                     // How much gets through.
                                     if Trial.there != "": Rectangle { x: parent.width * Trial.there-part; y: -9px; width: 2px; height: parent.height + 18px; background: Theme.quiet; }
                                 }
@@ -244,8 +245,8 @@ component Results inherits Rectangle {
                         }
                         Rectangle {
                             height: 88px;
-                            Small { x: 0; y: 0; text: Trial.top; font-size: 12px; }
-                            Small { x: 0; y: parent.height - self.height; text: "0"; font-size: 12px; }
+                            Small { x: 0; y: 0; text: Trial.top; font-size: Theme.tiny; }
+                            Small { x: 0; y: parent.height - self.height; text: "0"; font-size: Theme.tiny; }
                             plot := Rectangle {
                                 x: 32px;
                                 y: 8px;
@@ -312,13 +313,13 @@ export component TestPage inherits Rectangle {
             reject
         }
         VerticalLayout {
-            padding: 32px;
-            padding-top: 24px;
+            padding: 24px;
+            padding-top: 12px;
             padding-right: 16px;
             padding-bottom: 0px;
             spacing: 16px;
             HorizontalLayout {
-                height: 40px;
+                height: 32px;
                 spacing: 8px;
                 padding-right: 16px;
                 IconButton { icon: Icons.back; name: @tr("Go back"); clicked => { root.back(); } }

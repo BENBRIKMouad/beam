@@ -1,13 +1,11 @@
 //! Draws the room on the graphics card, below everything that Slint draws: the wall with the glow of the screen, the
-//! floor that mirrors it, the beams of light on it, and the windows beside each other. What is where comes from stage.rs.
+//! floor that mirrors it, and the windows beside each other. What is where comes from stage.rs.
 use crate::light::Blur;
 use anyhow::{Context as _, Result, anyhow, ensure};
 use glow::HasContext;
 use std::collections::HashMap;
 use std::ffi::CStr;
 
-/// So many beams of light there can be at once.
-const BEAMS: usize = 16;
 /// So many screens can give light at once: the one that leaves, the one that comes, and one more.
 const LIGHTS: usize = 3;
 
@@ -23,14 +21,10 @@ pub struct Room {
     pub floor: [f32; 3],
     pub dark: bool,
     pub glow: f32,
-    /// What the floor shows of the screen, and how strong the beams are.
+    /// What the floor shows of the screen.
     pub mirror: f32,
-    pub light: f32,
-    /// How far down the beams end, and half of how wide each is there.
+    /// How far down the floor that is.
     pub reach: f32,
-    pub half: f32,
-    /// Where each of them ends, and how bright it is.
-    pub rays: Vec<(f32, f32)>,
     /// How much the light has turned to amber.
     pub amber: f32,
 }
@@ -113,10 +107,8 @@ void main() {
 const ROOM: &str = "
 in vec2 at;
 out vec4 color;
-uniform float scale, base, dark, glow, mirror, light, reach, half_ray, amber, bend, round_by;
+uniform float scale, base, dark, glow, mirror, reach, amber, bend, round_by;
 uniform vec3 wall, ground;
-uniform vec2 rays[16];
-uniform int count;
 // Each screen that gives light: the ends of its lower edge, its height, how much closer its right end is, how much light
 // it gives, and how often its picture can be halved.
 uniform vec4 edges[3], screens[3];
@@ -193,8 +185,8 @@ Floor floor_of(vec4 ends, vec4 screen) {
     return f;
 }
 // The light of one screen. It is always right around and below that screen, wherever it is on its way. `share` is less
-// than 1 where the light of another one falls too, so that it does not get brighter there. `part` is its part of all.
-vec3 shine(vec3 room, vec4 ends, vec4 screen, Floor f, float share, float part, sampler2D blur, sampler2D picture) {
+// than 1 where the light of another one falls too, so that it does not get brighter there.
+vec3 shine(vec3 room, vec4 ends, vec4 screen, Floor f, float share, sampler2D blur, sampler2D picture) {
     float left = ends.x, wide = max(ends.z - ends.x, 1.0), high = max(screen.x, 1.0), gives = screen.z;
     if (gives <= 0.0) return room;
     float foot = (ends.y + ends.w) * 0.5, center = left + wide * 0.5;
@@ -230,29 +222,6 @@ vec3 shine(vec3 room, vec4 ends, vec4 screen, Floor f, float share, float part, 
         // A white page must not outshine the words that stand there.
         float glare = dot(back, vec3(0.3, 0.59, 0.11));
         room = lit(room, back, mirror * f.much * share * (1.0 - 0.42 * glare * glare));
-
-        float ray = 0.0, ring = 0.0;
-        float many = float(max(count, 1));
-        for (int i = 0; i < count; i++) {
-            // Each has a part of the screen, with a little gap between them.
-            float from = left + wide * float(i) / many, to = left + wide * (float(i) + 1.0) / many;
-            float gap = count > 1 ? wide * 0.010 : wide * 0.004;
-            float lead = min(far, 1.0);
-            float near_x = mix(from + gap, rays[i].x - half_ray, lead), far_x = mix(to - gap, rays[i].x + half_ray, lead);
-            float blurred = scale * (2.0 + 30.0 * far);
-            float inside = smoothstep(-blurred, blurred, at.x - near_x) * smoothstep(-blurred, blurred, far_x - at.x);
-            float fade = 1.0 - smoothstep(0.62, 1.28, far);
-            // Brightest where it leaves the screen.
-            float strong = (0.62 + 0.38 * exp(-down / (22.0 * scale))) * (1.0 - 0.30 * lead);
-            ray = max(ray, rays[i].y * inside * fade * strong);
-            // It gathers where it ends.
-            vec2 feet = (at - vec2(rays[i].x, base + reach)) / vec2(half_ray * 1.75, 12.0 * scale);
-            ring = max(ring, rays[i].y * exp(-dot(feet, feet) * 1.5));
-        }
-        vec3 beam = min(mix(back, pool, 0.40) * 1.15 + 0.05 * dark, 1.0);
-        room = lit(room, beam, part * light * ray * f.fades);
-        vec3 middle_color = warm(rich(texture(blur, clamp(vec2(u, 0.52), 0.0, 1.0)).rgb, 1.35, 1.0));
-        room = lit(room, mix(middle_color, vec3(1.0), 0.25), part * light * 0.42 * ring);
         room = mix(behind, room, f.begins);
     }
     return room;
@@ -261,11 +230,9 @@ void main() {
     vec3 room = mix(wall, ground, smoothstep(0.0, 260.0 * scale, at.y - base));
     Floor a = floor_of(edges[0], screens[0]), b = floor_of(edges[1], screens[1]), c = floor_of(edges[2], screens[2]);
     float share = max(max(a.much, b.much), c.much) / max(a.much + b.much + c.much, 0.0001);
-    vec3 part = vec3(screens[0].z, screens[1].z, screens[2].z);
-    part /= max(part.x + part.y + part.z, 1.0);
-    room = shine(room, edges[0], screens[0], a, share, part.x, blur0, picture0);
-    room = shine(room, edges[1], screens[1], b, share, part.y, blur1, picture1);
-    room = shine(room, edges[2], screens[2], c, share, part.z, blur2, picture2);
+    room = shine(room, edges[0], screens[0], a, share, blur0, picture0);
+    room = shine(room, edges[1], screens[1], b, share, blur1, picture1);
+    room = shine(room, edges[2], screens[2], c, share, blur2, picture2);
     // Without the grain, a soft light in the dark would show steps.
     color = vec4(room + (grain(gl_FragCoord.xy) - 0.5) / 255.0 * 1.6, 1.0);
 }";
@@ -365,9 +332,8 @@ impl Scene {
             CORNERS,
             ROOM,
             &[
-                "size", "scale", "base", "dark", "glow", "mirror", "light", "reach", "half_ray", "amber", "bend", "round_by",
-                "wall", "ground", "rays", "count", "edges", "screens", "blur0", "blur1", "blur2", "picture0", "picture1",
-                "picture2",
+                "size", "scale", "base", "dark", "glow", "mirror", "reach", "amber", "bend", "round_by", "wall", "ground",
+                "edges", "screens", "blur0", "blur1", "blur2", "picture0", "picture1", "picture2",
             ],
         )
         .context("the room")?;
@@ -478,9 +444,7 @@ impl Scene {
                 ("dark", room.dark as u8 as f32),
                 ("glow", room.glow),
                 ("mirror", room.mirror),
-                ("light", room.light),
                 ("reach", room.reach.max(1.0)),
-                ("half_ray", room.half),
                 ("amber", room.amber),
                 ("bend", crate::light::BEND),
                 ("round_by", crate::light::ROUND),
@@ -489,10 +453,6 @@ impl Scene {
             }
             gl.uniform_3_f32(p.at("wall"), room.wall[0], room.wall[1], room.wall[2]);
             gl.uniform_3_f32(p.at("ground"), room.floor[0], room.floor[1], room.floor[2]);
-            let mut rays = [0.0; BEAMS * 2];
-            room.rays.iter().take(BEAMS).enumerate().for_each(|(n, r)| (rays[n * 2], rays[n * 2 + 1]) = *r);
-            gl.uniform_2_f32_slice(p.at("rays"), &rays);
-            gl.uniform_1_i32(p.at("count"), room.rays.len().min(BEAMS) as i32);
             gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
 
             let p = &self.card;
