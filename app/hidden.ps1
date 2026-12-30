@@ -3,7 +3,7 @@
 #   pwsh -Sta app\hidden.ps1
 # It clicks through the app, moves each of its windows over a plain backdrop, and captures only that place. Nothing of
 # that is kept. It takes about a minute, during which the backdrop covers every monitor. So that is all there is to see
-# when it shares one, and nobody is let in. It keeps its settings apart, and puts the text back that was on the clipboard.
+# when it shares one, and nobody is let in. It keeps its settings apart, and puts back what was on the clipboard.
 param([string]$folder = "$PSScriptRoot\..\target\release")
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
@@ -91,31 +91,37 @@ function Check($screen, $count, $what, $but) {
     if (!$good) { $script:failed++ }
     '{0,-40} {1} window(s), should be {2}: {3:0.0}% to {4:0.0}% can be seen{5}' -f $screen, $range.Count, $what, $range.Minimum, $range.Maximum, $(if (!$good) { '   FAILED' })
 }
-# The search leaves only one window, so that nothing has to be scrolled into sight.
+function Search($field, $what) { (Wait $field).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($what); Start-Sleep -Milliseconds 400 }
+# The search leaves only one window, so that nothing has to be scrolled into sight. Monitors have a tab of their own.
 function Pick($what, $button) {
-    (Wait 'Search').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('only a test'); Start-Sleep -Milliseconds 400
-    Click $what; Click $button; $null = Wait 'Copy code'
+    if ($what -like '*monitor*') { Click 'Entire screen' } else {
+        Click 'Applications'
+        Search 'Search' $what
+    }
+    Click $what; Click $button; $null = Wait 'Copy *-*'
 }
 # Someone wants to watch the present share, and is refused.
 function Knock {
-    $lines = foreach ($e in $A::FromHandle(([Win]::Of($app.Id) | Where-Object { [Win]::Title($_) -eq 'beam' })).FindAll('Descendants', $everything)) { $n = $e.Current.Name; if ($n -match '^Copy') { break }; if ($n -cmatch '^[a-z]+(-[a-z]*)*$' -and $n -ne 'beam') { $n } }
-    $script:others += Start-Process "$folder\beam.exe" (-join $lines) -PassThru -WindowStyle Hidden -RedirectStandardOutput "$log.2"
-    $null = Wait 'Let in'
+    $code = (Wait 'Copy *-*').Current.Name -replace '^Copy '
+    $script:others += Start-Process "$folder\beam.exe" $code -PassThru -WindowStyle Hidden -RedirectStandardOutput "$log.2"
+    $null = Wait '*: Let in'
 }
-if ([Windows.Forms.Clipboard]::GetDataObject().GetFormats().Count -and ![Windows.Forms.Clipboard]::ContainsText()) { throw 'Something else than text is on the clipboard, which this test could not put back.' }
-$clip = [Windows.Forms.Clipboard]::GetText()
+# Text, pictures and files, and whether the files were copied or cut.
+$was = [Windows.Forms.Clipboard]::GetDataObject(); $clip = New-Object Windows.Forms.DataObject
+foreach ($kind in 'UnicodeText', 'Bitmap', 'PNG', 'FileDrop', 'Preferred DropEffect') { if ($was.GetDataPresent($kind)) { $data = $was.GetData($kind); if ($null -ne $data) { $clip.SetData($kind, $data) } } }
+if ($was.GetFormats().Count -and !$clip.GetFormats().Count) { throw 'Something is on the clipboard that this test could not put back.' }
 $area = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $settings = New-Item -ItemType Directory "$([IO.Path]::GetTempPath())beam-$PID"
 $back = New-Object Windows.Forms.Form -Property @{ Text = 'backdrop'; FormBorderStyle = 'None'; StartPosition = 'Manual'; Bounds = [Windows.Forms.SystemInformation]::VirtualScreen; BackColor = $colour; TopMost = $true; ShowInTaskbar = $false }
 $shown = New-Object Windows.Forms.Form -Property @{ Text = 'only a test'; StartPosition = 'Manual'; Bounds = "$($area.Right - 320),$($area.Bottom - 240),300,200"; TopMost = $true }
 $back.Show(); [Win]::Front($back.Handle, 0, 0, $false); [Windows.Forms.Application]::DoEvents()
-# Closing the window ends it, as nobody is there for its menu beside the clock.
-$null = New-Item -ItemType Directory "$settings\beam"; Set-Content "$settings\beam\app.txt" 'tray false'
+# Closing the window ends it, as nobody is there for its menu beside the clock. And the first page has been answered.
+$null = New-Item -ItemType Directory "$settings\beam"; Set-Content "$settings\beam\settings.txt" 'settingsVersion 3', 'general.keepRunningOnClose false', 'general.checkForUpdates false', 'sharing.floatingBar true'
 $log = [IO.Path]::GetTempFileName(); $others = @()
 $app = Start-Process "$folder\beam-app.exe" -PassThru -Environment @{ LOCALAPPDATA = "$settings" }
 if ($app.WaitForExit(1000)) { throw 'beam runs already. Please close it first.' }
 try {
-    $null = Wait 'Share my screen'; Check 'home' 1 seen
+    $null = Wait 'Start sharing'; Check 'home' 1 seen
     # A window that the command line can share, and the app too.
     $shown.Show(); [Windows.Forms.Application]::DoEvents()
     $host_ = Start-Process "$folder\beam.exe" '--window', '"only a test"', '--no-ask' -PassThru -WindowStyle Hidden -RedirectStandardOutput $log; $others += $host_
@@ -127,34 +133,34 @@ try {
     Check 'the video and its controls' 3 seen 'beam'
     # It stays open from here on, so it is looked at each time.
 
-    Click 'Share my screen'; $null = Wait 'only a test'; Start-Sleep 2; Check 'picker with previews' 2 seen
-    Pick 'only a test' 'Share'; Check 'sharing a window, with the code' 2 seen
-    Knock; Check 'the question' 3 seen; Click 'Refuse'
-    Click 'Shrink to a small bar'; Start-Sleep -Milliseconds 500; Check 'the small bar' 2 seen; Click 'Open beam'
-    Click 'Share something else'; Pick 'Main monitor*' 'Share this instead'; Check 'a monitor instead' 2 hidden
+    Pick 'only a test' 'Start sharing'; Check 'sharing a window, with the code' 2 seen
+    Knock; Check 'the question' 3 seen; Click '*: Refuse'
+    # Viewers never see the bar, whatever is shared.
+    Click 'Minimize to bar'; Start-Sleep -Milliseconds 500; Check 'the floating bar' 2 hidden "Your friend's screen"; Click 'Open the beam window'
+    Click 'Change'; Click 'Share something else'; Pick 'Main monitor*' 'Share this instead'; Check 'a monitor instead' 2 hidden
     Click 'Stop sharing'; Start-Sleep 3; Check 'home again' 2 seen
 
-    Click 'Share my screen'; Pick 'Main monitor*' 'Share'; Check 'sharing a monitor, with the code' 2 hidden
+    Pick 'Main monitor*' 'Start sharing'; Check 'sharing a monitor, with the code' 2 hidden
     $null = [Win]::PostMessageW($video, 0x200, 0, 0x650065); Start-Sleep -Milliseconds 200; Check 'the video and its controls' 3 hidden 'beam'
-    Knock; Check 'the question' 3 hidden; Click 'Refuse'
-    Click 'Share something else'; $null = Wait 'Search'; Check 'picker during that' 2 hidden; Click 'Back'
-    Click 'Pause'; Check 'paused' 2 hidden; Click 'Resume'
-    Click 'Watch a friend too'; Check 'home during that' 2 hidden
-    Click 'Back to your share'; Click 'Shrink to a small bar'; Start-Sleep -Milliseconds 500; Check 'the small bar' 2 hidden; Click 'Open beam'; Click 'Watch a friend too'
-    Click 'Pair a friend'; Click 'Make a code'; $null = Wait 'Copy code'; Check 'a code for pairing' 2 hidden; Click 'Stop pairing'
-    Click 'Settings'; Check 'settings during that' 2 hidden
-    Click 'Keep beam visible*'; Check 'settings, now visible' 2 seen
-    Click 'Back'; Click 'Back to your share'; $null = Wait '*as you chose in the settings.'; Check 'sharing a monitor, now visible' 2 seen
+    Knock; Check 'the question' 3 hidden; Click '*: Refuse'
+    Click 'Change'; Click 'Share something else'; $null = Wait 'Entire screen'; Check 'picker during that' 2 hidden; Click 'Go back'
+    Click 'Pause'; Check 'paused' 2 hidden; Click 'Go on'
+    Click 'Invite'; $null = Wait 'Copy code'; Check 'the invite' 2 hidden; Click 'Invite'
+    Click 'Minimize to bar'; Start-Sleep -Milliseconds 500; Check 'the floating bar' 2 hidden; Click 'Open the beam window'
+    $switch = 'Show beam while sharing a monitor'
+    Click 'Open beam settings'; Click 'Privacy & security'; Check 'settings during that' 2 hidden
+    Search 'Search settings' $switch; Click $switch; Check 'settings, now visible' 2 seen
+    Click 'Go back'; $null = Wait 'Viewers can also see this code here*'; Check 'sharing a monitor, now visible' 2 seen
     # Whoever was refused is not asked about again in the same share.
-    Click 'Stop sharing'; Click 'Share my screen'; Pick 'Main monitor*' 'Share'
-    Knock; Check 'the question, now visible' 3 seen; Click 'Refuse'
-    if ((Get-Content "$settings\beam\app.txt") -notcontains 'visible true') { throw 'the setting was not kept' }
-    Click 'Watch a friend too'; Click 'Settings'; Click 'Keep beam visible*'; Check 'settings, hidden again' 2 hidden
-    Click 'Back'; Click 'Back to your share'; Click 'Stop sharing'
+    Click 'Stop sharing'; Start-Sleep 3; Pick 'Main monitor*' 'Start sharing'
+    Knock; Check 'the question, now visible' 3 seen; Click '*: Refuse'
+    if ((Get-Content "$settings\beam\settings.txt") -notcontains 'privacy.showBeamInCapture true') { throw 'the setting was not kept' }
+    Click 'Open beam settings'; Search 'Search settings' $switch; Click $switch; Check 'settings, hidden again' 2 hidden
+    Click 'Go back'; Click 'Stop sharing'
 } finally {
     $others | ForEach-Object { if (!$_.HasExited) { Stop-Process -Id $_.Id } }
     if (!$app.HasExited) { $null = $app.CloseMainWindow(); if (!$app.WaitForExit(7000)) { Stop-Process -Id $app.Id } }
-    $shown.Close(); $back.Close(); if ($clip) { [Windows.Forms.Clipboard]::SetText($clip) } else { [Windows.Forms.Clipboard]::Clear() }
+    $shown.Close(); $back.Close(); if ($clip.GetFormats().Count) { [Windows.Forms.Clipboard]::SetDataObject($clip, $true) } else { [Windows.Forms.Clipboard]::Clear() }
     Remove-Item $log, "$log.2" -ErrorAction SilentlyContinue
     Remove-Item -Recurse $settings -ErrorAction SilentlyContinue
 }

@@ -76,25 +76,13 @@ impl Manner {
         self.tune = Some(Tune { fps, longest: Some(longest).filter(|l| SIDES.contains(l)), mbps });
     }
 
-    /// One step up or down from what it is now, for the pictures per second, the size or the rate. It takes the place of
-    /// the quality.
-    pub fn step(&mut self, which: i32, up: bool, size: (u32, u32)) {
-        let (_, now) = self.plan(size);
+    /// The rate one step up or down from what it is now. It takes the place of the quality.
+    pub fn step(&mut self, up: bool, size: (u32, u32)) {
+        let now = (self.plan(size).1.bitrate / 1_000_000) as u32;
         self.fine_tune(true, size);
-        let Some(tune) = &mut self.tune else { return };
-        let next = |steps: &[u32], from: u32| {
-            if up { steps.iter().find(|s| **s > from) } else { steps.iter().rev().find(|s| **s < from) }.copied()
-        };
-        let own = size.0.max(size.1);
-        match which {
-            0 => tune.fps = next(&RATES, tune.fps).unwrap_or(tune.fps),
-            1 => {
-                let from = tune.longest.unwrap_or(own).min(own);
-                let to = next(&SIDES, from);
-                // Nothing gets sharper than it is.
-                tune.longest = if up { to.filter(|t| *t < own) } else { to.or(tune.longest) };
-            }
-            _ => tune.mbps = next(&MBPS, (now.bitrate / 1_000_000) as u32).or(tune.mbps),
+        let next = if up { MBPS.iter().find(|m| **m > now) } else { MBPS.iter().rev().find(|m| **m < now) };
+        if let (Some(tune), Some(mbps)) = (&mut self.tune, next) {
+            tune.mbps = Some(*mbps);
         }
     }
 
@@ -167,19 +155,20 @@ impl Kept {
         }
     }
 
-    pub fn write(&self) -> String {
+    /// One for each, as `read` takes them.
+    pub fn lines(&self) -> impl Iterator<Item = String> {
         let line = |(thing, manner): &(Thing, Manner)| {
             let thing = match thing {
                 Thing::Program(name) => format!("program {name}"),
                 Thing::Monitor(number) => format!("monitor {number}"),
-                Thing::Nameless => return String::new(),
+                Thing::Nameless => return None,
             };
-            format!("kept {} {thing}\n", manner.write())
+            Some(format!("{} {thing}", manner.write()))
         };
-        self.0.iter().map(line).collect()
+        self.0.iter().filter_map(line)
     }
 
-    /// Takes over what stands behind "kept".
+    /// Takes over one line.
     pub fn read(&mut self, line: &str) {
         let mut parts = line.splitn(4, ' ');
         let mut next = || parts.next().unwrap_or_default();
@@ -269,21 +258,11 @@ mod tests {
         manner.fine_tune(true, WIDE);
         assert_eq!(manner.plan(WIDE).1.width, before.width);
         assert_eq!(manner.plan(WIDE).1.fps, 60);
-        manner.step(0, true, WIDE);
-        manner.step(1, true, WIDE);
-        manner.step(2, true, WIDE);
-        let now = manner.plan(WIDE).1;
-        assert_eq!((now.width, now.fps, now.bitrate), (2560, 90, 8_000_000));
         // All the way up and down, and never out of it.
-        for up in [true, false] {
-            for which in 0..3 {
-                for _ in 0..20 {
-                    manner.step(which, up, WIDE);
-                }
-            }
+        for (up, most) in [(true, 300_000_000), (false, 4_000_000)] {
+            (0..20).for_each(|_| manner.step(up, WIDE));
             let now = manner.plan(WIDE).1;
-            let most = if up { (3440, 120, 300_000_000) } else { (1280, 30, 4_000_000) };
-            assert_eq!((now.width, now.fps, now.bitrate), most);
+            assert_eq!((now.width, now.fps, now.bitrate), (before.width, 60, most));
         }
         manner.fine_tune(false, WIDE);
         assert_eq!(manner.plan(WIDE).1.width, before.width);
@@ -300,7 +279,7 @@ mod tests {
         let format = manner.plan(WIDE).1;
         assert_eq!((format.fps, format.width, format.height), (60, 1920, 804));
         // A rate of one's own stays, and it can be written down.
-        manner.step(2, false, WIDE);
+        manner.step(false, WIDE);
         let mbps = manner.tune.unwrap().mbps;
         manner.aim(30, 1280);
         assert_eq!(manner.tune, Some(Tune { fps: 30, longest: Some(1280), mbps }));
@@ -316,10 +295,10 @@ mod tests {
     #[test]
     fn a_step_of_the_rate_starts_where_the_quality_was() {
         let mut manner = Manner { quality: 1, ..Default::default() };
-        manner.step(2, true, WIDE);
+        manner.step(true, WIDE);
         assert_eq!(manner.tune, Some(Tune { fps: 60, longest: Some(1920), mbps: Some(8) }));
         let mut manner = Manner::default();
-        manner.step(2, false, WIDE);
+        manner.step(false, WIDE);
         assert_eq!(manner.tune, Some(Tune { fps: 120, longest: None, mbps: Some(50) }));
     }
 
@@ -343,7 +322,7 @@ mod tests {
     fn a_manner_can_be_written_down() {
         let mut tuned = manner(false, 3);
         tuned.fine_tune(true, WIDE);
-        tuned.step(1, false, WIDE);
+        tuned.aim(60, 2560);
         for one in [manner(true, 0), manner(false, 2), tuned] {
             let text = one.write();
             let (sound, how) = text.split_once(' ').unwrap();
@@ -369,7 +348,7 @@ mod tests {
         assert_eq!(kept.all()[0].0, Thing::Monitor(2), "the newest comes first");
         assert_eq!(kept.of(&Thing::program("Browser")), Some(manner(true, 2)));
         let mut again = Kept::default();
-        kept.write().lines().for_each(|line| again.read(line.strip_prefix("kept ").unwrap()));
+        kept.lines().for_each(|line| again.read(&line));
         assert_eq!(again, kept);
         // Shared as usual again, it is forgotten.
         kept.note(&browser, usual, &usual);

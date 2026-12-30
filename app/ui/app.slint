@@ -1,5 +1,5 @@
 import { Theme, Turn } from "theme.slint";
-import { Home, Front, Calls, Visits, Friend, Askable } from "home.slint";
+import { Front, Calls, Visits, Friend, Askable } from "home.slint";
 import { Picker } from "picker.slint";
 import { Source, Shrunk } from "glass.slint";
 import { Before } from "choices.slint";
@@ -79,7 +79,7 @@ export component MainWindow inherits Window {
     in property <string> tune-size: "3440 x 1440";
     in property <int> tune-fps: 120;
     in property <int> rate: 35;
-    callback step-tune(int, int);
+    callback step-tune(int);
     // The longest side that is sent, or 0 for that of the source, and how large the source is.
     in property <int> tune-longest;
     in property <int> own: 3440;
@@ -99,7 +99,6 @@ export component MainWindow inherits Window {
     // How sound and quality stand to the last time.
     in property <bool> remembers;
     in property <Before> past;
-    in property <string> program;
     callback as-usual;
     // Whom the next share or this one is for, because they asked, and whether it is only for them.
     in-out property <string> only;
@@ -159,15 +158,12 @@ export component MainWindow inherits Window {
     callback remove(int);
     callback code-edited(string);
 
-    // Over all there is to choose from, windows first.
-    property <int> count: windows.length + monitors.length;
-    pure function source(i: int) -> Source { i < windows.length ? windows[i] : monitors[i - windows.length] }
     property <bool> crew: Wish.private && !apart;
     // Something is chosen, and it may be two things.
-    property <bool> any: Both.first.name != "" || (chosen >= 0 && chosen < count);
-    function browse(instead: bool) {
+    property <bool> any: Both.first.name != "" || (chosen >= 0 && chosen < windows.length + monitors.length);
+    function browse() {
         Room.close();
-        root.instead = instead;
+        root.instead = true;
         root.page = Page.picker;
     }
     function begin() {
@@ -192,113 +188,22 @@ export component MainWindow inherits Window {
             if !root.friends-only && !root.ask { root.sure = true; } else { root.begin(); }
         }
     }
-    // The first page is a room only if that is wished for. Otherwise it is all there is to share, beside each other.
-    property <bool> all: page == Page.home && !Wish.slides;
-    property <bool> room: page == Page.home && Wish.slides;
-    function step(by: int) {
-        // The second of two things is passed over.
-        if root.chosen + by == Both.second && Both.next.name != "" {
-            if root.chosen + 2 * by >= 0 && root.chosen + 2 * by < root.count { root.chosen += 2 * by; }
-        } else if root.chosen + by >= 0 && root.chosen + by < root.count {
-            root.chosen += by;
-        }
-    }
+    property <bool> home: page == Page.home;
 
     Turn { }
     RoomStage {
         width: 100%;
         height: 100%;
-        on: root.room || root.page == Page.welcome;
-        bright: root.page == Page.welcome;
-        picture: root.page == Page.welcome ? Room.hello : root.source(root.chosen).picture;
-        before: root.page == Page.home && root.chosen > 0 ? root.source(root.chosen - 1).picture : root.nothing;
-        next: root.page == Page.home && root.chosen >= 0 && root.chosen < root.count - 1 ? root.source(root.chosen + 1).picture : root.nothing;
-        before-that: root.page == Page.home && root.chosen > 1 ? root.source(root.chosen - 2).picture : root.nothing;
-        after-that: root.page == Page.home && root.chosen >= 0 && root.chosen < root.count - 2 ? root.source(root.chosen + 2).picture : root.nothing;
-        chosen: root.page == Page.home ? root.chosen : -1;
-        empty: root.page == Page.home && root.count == 0 ? @tr("No windows or monitors are available. Minimized windows cannot be shared.") : "";
-        step(by) => { root.step(by); }
+        on: root.page == Page.welcome;
     }
-    property <image> nothing;
-    if page == Page.home && Wish.slides: Home {
-        width: 100%;
-        height: 100%;
-        friends: root.friends;
-        asks: root.asks;
-        answer(id, yes) => { root.answer(id, yes); }
-        ask-friend(name) => { root.ask-friend(name); }
-        offers: root.offers;
-        offered(on) => { root.offered(on); }
-        code <=> root.code;
-        code-note: root.code-note;
-        code-wrong: root.code-wrong;
-        code-ready: root.code-ready;
-        offer: root.offer;
-        pairs: root.pairs;
-        code-reached => { root.code-reached(); }
-        code-edited(text) => { root.code-edited(text); }
-        use-offer => { root.use-offer(); }
-        join => { root.join(); }
-        watch(name) => { root.watch(name); }
-        change(name) => {
-            Pals.open(name);
-            root.page = Page.friend;
-        }
-        pair => { root.page = Page.pair; }
-        settings => { root.page = Page.settings; }
-        newer: Wish.version == Version.newer ? Wish.newer : "";
-        old: Wish.private && Wish.age >= 60 ? Wish.age : 0;
-        get-newer => { root.page = Page.update; }
-        what: Both.next.name != "" ? Both.first.name + ", " + Both.next.name : root.source(root.chosen).name;
-        monitor: root.chosen >= root.windows.length;
-        chosen: root.chosen;
-        count: root.count;
-        step(by) => { root.step(by); }
-        all => { root.browse(false); }
-        find(text) => {
-            root.search = text;
-            root.searched(text);
-            root.browse(false);
-        }
-        second => {
-            Both.begin(true);
-            root.browse(false);
-        }
-        types(text) => { root.types(text) }
-        friends-only <=> root.friends-only;
-        only: root.only;
-        only-them <=> root.only-them;
-        only-asked: root.only-asked;
-        people <=> root.people;
-        ask <=> root.ask;
-        sure <=> root.sure;
-        apart <=> root.apart;
-        go-apart => { root.go-apart(); }
-        crew: root.crew;
-        sound <=> root.sound;
-        quality <=> root.quality;
-        tune <=> root.tune;
-        tune-size: root.tune-size;
-        tune-fps: root.tune-fps;
-        rate: root.rate;
-        remembers: root.remembers;
-        past: root.past;
-        program: root.program;
-        as-usual => { root.as-usual(); }
-        step-tune(which, by) => { root.step-tune(which, by); }
-        any: root.any;
-        share => { root.share(); }
-        share-near => { root.share-near(); }
-        go => { root.begin(); }
-    }
-    if page == Page.picker || all: Arrive {
+    if page == Page.picker || home: Arrive {
         from-y: 16px;
         Picker {
             windows: root.windows;
             monitors: root.monitors;
             chosen <=> root.chosen;
-            instead: root.instead;
-            home: root.all;
+            // It may still be set from a share that is over.
+            instead: root.instead && !root.home;
             search <=> root.search;
             searched(text) => { root.searched(text); }
             types(text) => { root.types(text) }
@@ -324,7 +229,7 @@ export component MainWindow inherits Window {
             remembers: root.remembers;
             past: root.past;
             as-usual => { root.as-usual(); }
-            step-tune(which, by) => { root.step-tune(which, by); }
+            step-tune(by) => { root.step-tune(by); }
             own: root.own;
             own-size: root.own-size;
             aim(fps, longest) => { root.aim(fps, longest); }
@@ -335,7 +240,7 @@ export component MainWindow inherits Window {
             share => { root.share(); }
             share-near => { root.share-near(); }
             go => { if root.instead { root.go(); } else { root.begin(); } }
-            if root.all && !Both.adding: Front {
+            if root.home && !Both.adding: Front {
                 width: 100%;
                 friends: root.friends;
                 code <=> root.code;
@@ -361,7 +266,7 @@ export component MainWindow inherits Window {
             }
         }
     }
-    if all: Calls {
+    if home: Calls {
         width: 100%;
         height: 100%;
         asks: root.asks;
@@ -369,10 +274,9 @@ export component MainWindow inherits Window {
         offers: root.offers;
         offered(on) => { root.offered(on); }
     }
-    if all: Visits {
+    if home: Visits {
         width: 100%;
         height: 100%;
-        glass: true;
         friend-middle: Room.near;
         friend-top: 70px;
         friends: root.friends;
@@ -418,7 +322,7 @@ export component MainWindow inherits Window {
         pause => { root.pause(); }
         change(more) => {
             Both.more = more;
-            root.browse(true);
+            root.browse();
         }
         stop => {
             Room.close();

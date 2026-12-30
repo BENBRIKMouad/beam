@@ -1,14 +1,23 @@
-//! What is set once and kept, whatever is shared. Each share has choices of its own, see manner.rs.
+//! What is set once and kept, whatever is shared: every setting there is, with its name, what it is at first, and what makes
+//! sense for it. Each share has choices of its own, see manner.rs.
+//!
+//! Secrets are not in here. Those of friends are in the encrypted files of `beam::friends`.
+mod old;
+mod store;
+
+pub use store::Store;
+
 use crate::manner::{Kept, Manner, Thing};
 use anyhow::Result;
 use beam::codec::Engine;
 use beam::engine::{App, DISCORD};
-use beam::friends::Asks;
+use beam::friends::{self, Asks};
 use beam::net::Net;
 use beam::nudge::Hello;
 use beam::pause::Key;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// The programs that friends talk in, and what their files are called. Whatever they start belongs to them.
 pub const VOICES: [(&str, App); 9] = [
@@ -49,174 +58,467 @@ fn is_tag(text: &str) -> bool {
     text.len() == 16 && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Settings {
-    /// Our windows stay visible to whatever captures the screen, also while a monitor is shared.
-    pub visible: bool,
-    /// Only through Tailscale or the local network, without any public server.
-    pub private: bool,
-    /// Which paired friends need a yes before they get in.
-    pub join: Asks,
-    /// Who hears of a private share. By what Tailscale calls them, and without their names.
-    pub hello: Hello,
-    pub upload: u32,
-    /// How things are shared of which nothing else is known.
-    pub usual: Manner,
-    /// Programs come back with what was chosen for them the last time, which is in `kept`.
-    pub remember: bool,
-    pub kept: Kept,
-    /// One of `VOICES`.
-    pub voice: usize,
-    /// Pauses while nobody is at this PC.
-    pub away: bool,
-    /// Viewers see a GIF of one's own during a pause, see live/rest.rs.
-    pub gif: bool,
-    /// Friends may choose which of two things to see.
-    pub choose: bool,
-    /// The soundboard: whether there is one, whether paired friends may play it, and how loud it is here, in percent.
-    pub board: bool,
-    pub friends_play: bool,
-    pub ear: u32,
-    /// Whether we hear that of a friend, and how loud.
-    pub hear_board: bool,
-    pub board_volume: u32,
-    pub pause: Key,
-    /// Swaps two things.
-    pub swap: Key,
-    /// None is as Windows.
-    pub light: Option<bool>,
-    /// The old home page, with one window at a time.
-    pub slides: bool,
-    /// Closing the window during a share leaves a small bar on top of everything.
-    pub bar: bool,
-    /// Closing the window leaves the app beside the clock.
-    pub tray: bool,
-    /// Whether that has been explained.
-    pub explained: bool,
-    /// Starts with Windows.
-    pub start: bool,
-    /// What encodes and decodes the video here.
-    pub engine: Engine,
-    /// Paired friends are told when we share with them, if they want to be.
-    pub tell: bool,
-    /// We want to be told.
-    pub hear: bool,
-    /// Friends can ask to see this screen, and we can ask them. `offered` is whether the first page has said so.
-    pub asks: bool,
-    pub offered: bool,
-    /// Those who cannot ask all the same. By their tags, like `volumes`.
-    pub not_from: BTreeSet<String>,
-    /// How questions from friends come: in the corner of the screen, with a sound, and over full-screen games too.
-    pub corner: bool,
-    pub corner_sound: bool,
-    pub corner_games: bool,
-    /// The router may be asked to open a port.
-    pub ports: bool,
-    /// Empty for n0's.
-    pub relay: String,
-    /// Asks now and then whether there is a newer version. None is before the first page has asked about it.
-    pub updates: Option<bool>,
-    /// One of `LANGUAGES`. None is as Windows.
-    pub language: Option<usize>,
-    /// Keys that open the window, and that mute what we watch.
-    pub open_key: Option<Key>,
-    pub mute_key: Option<Key>,
-    /// How loud each friend is, in percent. Their names stand only in the encrypted list, so this has their tags.
-    pub volumes: BTreeMap<String, u32>,
+const FILE: &str = "settings.txt";
+/// Goes up when names or values change their meaning. 1 was the file that old.rs knows.
+const VERSION: u32 = 3;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Theme {
+    #[default]
+    Windows,
+    Dark,
+    Light,
 }
 
-impl Default for Settings {
+impl Theme {
+    pub const ALL: [Self; 3] = [Self::Windows, Self::Dark, Self::Light];
+
+    /// None is as Windows.
+    pub fn light(self) -> Option<bool> {
+        (self != Self::Windows).then_some(self == Self::Light)
+    }
+}
+
+/// Who can use the soundboard while we share.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Access {
+    Off,
+    Me,
+    /// Paired friends too.
+    #[default]
+    Friends,
+}
+
+impl Access {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Me, Self::Friends];
+}
+
+/// When a question from a friend comes up in the corner of the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Popups {
+    #[default]
+    Always,
+    NotInGames,
+    Never,
+}
+
+impl Popups {
+    pub const ALL: [Self; 3] = [Self::Always, Self::NotInGames, Self::Never];
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Settings {
+    pub general: General,
+    pub sharing: Sharing,
+    pub soundboard: Soundboard,
+    pub friends: Friends,
+    pub privacy: Privacy,
+    pub notifications: Notifications,
+    pub shortcuts: Shortcuts,
+    pub advanced: Advanced,
+    /// Nobody chooses the last two. They stay when everything else is reset.
+    pub state: State,
+    pub remembered: Remembered,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct General {
+    pub theme: Theme,
+    /// One of `LANGUAGES`. None is as Windows.
+    pub language: Option<usize>,
+    pub start_with_windows: bool,
+    /// Closing the window leaves the app beside the clock.
+    pub keep_running_on_close: bool,
+    /// Asks now and then whether there is a newer version. None is before the first page has asked about it.
+    pub check_for_updates: Option<bool>,
+}
+
+impl Default for General {
     fn default() -> Self {
         Self {
-            visible: false,
-            private: false,
-            join: Asks::Everyone,
-            hello: Hello::Everyone,
-            upload: 0,
-            usual: Manner::default(),
-            remember: true,
-            kept: Kept::default(),
-            voice: 0,
-            away: true,
-            gif: false,
-            choose: false,
-            board: true,
-            friends_play: true,
-            ear: 30,
-            hear_board: true,
-            board_volume: 60,
-            pause: Key::USUAL,
-            swap: Key::SWAP,
-            light: None,
-            slides: false,
-            bar: false,
-            tray: true,
-            explained: false,
-            start: false,
-            engine: Engine::default(),
-            tell: false,
-            hear: false,
-            asks: false,
-            offered: false,
-            not_from: BTreeSet::new(),
-            corner: true,
-            corner_sound: false,
-            corner_games: true,
-            ports: true,
-            relay: String::new(),
-            updates: None,
+            theme: Theme::Windows,
             language: None,
-            open_key: None,
-            mute_key: None,
-            volumes: BTreeMap::new(),
+            start_with_windows: false,
+            keep_running_on_close: true,
+            check_for_updates: None,
         }
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sharing {
+    /// How things are shared of which nothing else is known. The quality is one of those in manner.rs.
+    pub default_audio: bool,
+    pub default_quality: usize,
+    /// Programs come back with what was chosen for them the last time, which is in `Remembered`.
+    pub remember_per_program: bool,
+    /// For everyone together, one of `UPLOADS`.
+    pub upload_limit_mbps: u32,
+    /// One of `VOICES`.
+    pub excluded_voice_app: usize,
+    pub pause_when_locked: bool,
+    /// Viewers see a GIF of one's own during a pause, see live/rest.rs.
+    pub use_own_pause_gif: bool,
+    /// Friends may choose which of two things to see.
+    pub viewers_choose_source: bool,
+    /// Closing the window during a share leaves a small bar on top of everything.
+    pub floating_bar: bool,
+}
+
+impl Default for Sharing {
+    fn default() -> Self {
+        Self {
+            default_audio: true,
+            default_quality: 0,
+            remember_per_program: true,
+            upload_limit_mbps: 0,
+            excluded_voice_app: 0,
+            pause_when_locked: true,
+            use_own_pause_gif: false,
+            viewers_choose_source: false,
+            floating_bar: false,
+        }
+    }
+}
+
+/// The volumes are in percent.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Soundboard {
+    pub access: Access,
+    /// How loud our own is here.
+    pub own_volume: u32,
+    /// Whether we hear that of a friend, and how loud.
+    pub hear_friends: bool,
+    pub friends_volume: u32,
+}
+
+impl Default for Soundboard {
+    fn default() -> Self {
+        Self { access: Access::Friends, own_volume: 30, hear_friends: true, friends_volume: 60 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Friends {
+    /// Friends can ask to see this screen, and we can ask them.
+    pub allow_share_requests: bool,
+    /// Paired friends are told when we share with them, if they want to be.
+    pub send_share_alerts: bool,
+    pub receive_share_alerts: bool,
+    /// Who hears of a private share. By what Tailscale calls them, and without their names.
+    pub private_share_audience: Hello,
+}
+
+impl Default for Friends {
+    fn default() -> Self {
+        Self {
+            allow_share_requests: false,
+            send_share_alerts: false,
+            receive_share_alerts: false,
+            private_share_audience: Hello::Everyone,
+        }
+    }
+}
+
+/// Who gets in, what they see of beam, and how much of this PC the network learns.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Privacy {
+    /// Which paired friends need a yes before they get in.
+    pub join_approval: Asks,
+    /// Our windows stay visible to whatever captures the screen, also while a monitor is shared.
+    pub show_beam_in_capture: bool,
+    /// Only through Tailscale or the local network, without any public server.
+    pub private_network: bool,
+    pub open_router_port: bool,
+}
+
+impl Default for Privacy {
+    fn default() -> Self {
+        Self { join_approval: Asks::Everyone, show_beam_in_capture: false, private_network: false, open_router_port: true }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Notifications {
+    pub popups: Popups,
+    pub sound: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shortcuts {
+    pub pause: Key,
+    /// Swaps two things.
+    pub swap: Key,
+    pub open_beam: Option<Key>,
+    pub mute_watched: Option<Key>,
+}
+
+impl Default for Shortcuts {
+    fn default() -> Self {
+        Self { pause: Key::USUAL, swap: Key::SWAP, open_beam: None, mute_watched: None }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Advanced {
+    /// Empty for n0's.
+    pub relay_url: String,
+    /// What encodes and decodes the video here.
+    pub video_engine: Engine,
+}
+
+/// What the app has said once already.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct State {
+    /// That closing the window leaves it beside the clock.
+    pub tray_hint_shown: bool,
+    /// That friends can ask to see this screen.
+    pub share_requests_offered: bool,
+}
+
+/// What belongs to single programs and friends. Names of friends stand only in the encrypted list, so this has their tags.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Remembered {
+    pub programs: Kept,
+    /// In percent.
+    pub friend_volumes: BTreeMap<String, u32>,
+    /// Those who cannot ask to see this screen, although friends can.
+    pub share_requests_blocked: BTreeSet<String>,
+}
+
+/// How a value is written down, and how it is read. None writes nothing, or keeps what is there.
+struct Form<T>(fn(&T) -> Option<String>, fn(&str) -> Option<T>);
+
+const SWITCH: Form<bool> = Form(|on| Some(on.to_string()), |text| text.parse().ok());
+const ANSWER: Form<Option<bool>> = Form(|on| on.map(|on| on.to_string()), |text| text.parse().ok().map(Some));
+const PERCENT: Form<u32> = Form(|n| Some(n.to_string()), |text| text.parse().ok().filter(|n| *n <= 100));
+const UPLOAD: Form<u32> = Form(|n| Some(n.to_string()), |text| text.parse().ok().filter(|n| UPLOADS.contains(n)));
+const KEY: Form<Key> = Form(|key| Some(key.to_string()), |text| text.parse().ok().filter(|key| !is_answer(*key)));
+const MAYBE_KEY: Form<Option<Key>> = Form(|key| key.map(|k| k.to_string()), |text| (KEY.1)(text).map(Some));
+const VOICE: Form<usize> = Form(|n| Some(VOICES[*n].0.into()), |text| VOICES.iter().position(|v| v.0 == text));
+const ENGINE: Form<Engine> = Form(|engine| Some(engine.name().into()), Engine::named);
+const RELAY: Form<String> = Form(|url| Some(url.clone()).filter(|u| !u.is_empty()), |text| is_relay(text).then(|| text.into()));
+
+const QUALITIES: [&str; 4] = ["automatic", "saveUpload", "bestMotion", "sharpestText"];
+const QUALITY: Form<usize> = Form(|n| Some(QUALITIES[*n].into()), |text| QUALITIES.iter().position(|q| *q == text));
+
+const THEMES: [&str; 3] = ["windows", "dark", "light"];
+const THEME: Form<Theme> =
+    Form(|theme| Some(THEMES[*theme as usize].into()), |text| Some(Theme::ALL[THEMES.iter().position(|t| *t == text)?]));
+
+/// English has no name in Slint.
+const LANGUAGE: Form<Option<usize>> = Form(
+    |language| Some(language.map_or("windows", |n| Some(LANGUAGES[n].1).filter(|l| !l.is_empty()).unwrap_or("en")).into()),
+    |text| LANGUAGES.iter().position(|l| if l.1.is_empty() { text == "en" } else { l.1 == text }).map(Some),
+);
+
+const ACCESSES: [&str; 3] = ["off", "me", "friends"];
+/// Only a clear yes lets others do something here.
+const ACCESS: Form<Access> = Form(
+    |access| Some(ACCESSES[*access as usize].into()),
+    |text| Some(ACCESSES.iter().position(|a| *a == text).map_or(Access::Me, |n| Access::ALL[n])),
+);
+
+const POPUP: [&str; 3] = ["always", "notInGames", "never"];
+const POPUPS: Form<Popups> =
+    Form(|popups| Some(POPUP[*popups as usize].into()), |text| Some(Popups::ALL[POPUP.iter().position(|p| *p == text)?]));
+
+/// Only a clear word lets anybody in without a question.
+const JOIN: Form<Asks> = Form(
+    |asks| {
+        let word = match asks {
+            Asks::Everyone => "always",
+            Asks::Each => "decidePerFriend",
+            Asks::Nobody => "never",
+        };
+        Some(word.into())
+    },
+    |text| match text {
+        "always" => Some(Asks::Everyone),
+        "decidePerFriend" => Some(Asks::Each),
+        "never" => Some(Asks::Nobody),
+        _ => None,
+    },
+);
+
+const AUDIENCE: Form<Hello> = Form(
+    |whom| match whom {
+        Hello::Everyone => Some("all".into()),
+        Hello::Only(ids) => Some(format!("only {}", ids.join(" ")).trim_end().into()),
+    },
+    |text| {
+        let mut words = text.split(' ');
+        let is_id = |id: &&str| !id.is_empty() && id.len() < 21 && id.bytes().all(|b| b.is_ascii_digit());
+        match words.next() {
+            Some("only") => Some(Hello::Only(words.filter(is_id).map(Into::into).collect())),
+            _ => Some(Hello::Everyone),
+        }
+    },
+);
+
+/// Each name stands here once, for writing and for reading.
+macro_rules! settings {
+    ($($name:literal => $part:ident.$field:ident as $form:ident;)*) => {
+        #[cfg(test)]
+        const NAMES: &[&str] = &[$($name),*];
+
+        impl Settings {
+            fn write_each(&self, text: &mut String) {
+                $(if let Some(value) = ($form.0)(&self.$part.$field) {
+                    *text += &format!("{} {value}\n", $name);
+                })*
+            }
+
+            /// What makes no sense changes nothing.
+            fn read_one(&mut self, name: &str, value: &str) {
+                match name {
+                    $($name => if let Some(value) = ($form.1)(value) { self.$part.$field = value },)*
+                    _ => {}
+                }
+            }
+        }
+    };
+}
+
+settings! {
+    "general.theme" => general.theme as THEME;
+    "general.language" => general.language as LANGUAGE;
+    "general.startWithWindows" => general.start_with_windows as SWITCH;
+    "general.keepRunningOnClose" => general.keep_running_on_close as SWITCH;
+    "general.checkForUpdates" => general.check_for_updates as ANSWER;
+    "sharing.defaultAudio" => sharing.default_audio as SWITCH;
+    "sharing.defaultQuality" => sharing.default_quality as QUALITY;
+    "sharing.rememberPerProgram" => sharing.remember_per_program as SWITCH;
+    "sharing.uploadLimitMbps" => sharing.upload_limit_mbps as UPLOAD;
+    "sharing.excludedVoiceApp" => sharing.excluded_voice_app as VOICE;
+    "sharing.pauseWhenLocked" => sharing.pause_when_locked as SWITCH;
+    "sharing.useOwnPauseGif" => sharing.use_own_pause_gif as SWITCH;
+    "sharing.viewersChooseSource" => sharing.viewers_choose_source as SWITCH;
+    "sharing.floatingBar" => sharing.floating_bar as SWITCH;
+    "soundboard.access" => soundboard.access as ACCESS;
+    "soundboard.ownVolume" => soundboard.own_volume as PERCENT;
+    "soundboard.hearFriends" => soundboard.hear_friends as SWITCH;
+    "soundboard.friendsVolume" => soundboard.friends_volume as PERCENT;
+    "friends.allowShareRequests" => friends.allow_share_requests as SWITCH;
+    "friends.sendShareAlerts" => friends.send_share_alerts as SWITCH;
+    "friends.receiveShareAlerts" => friends.receive_share_alerts as SWITCH;
+    "friends.privateShareAudience" => friends.private_share_audience as AUDIENCE;
+    "privacy.joinApproval" => privacy.join_approval as JOIN;
+    "privacy.showBeamInCapture" => privacy.show_beam_in_capture as SWITCH;
+    "privacy.privateNetwork" => privacy.private_network as SWITCH;
+    "privacy.openRouterPort" => privacy.open_router_port as SWITCH;
+    "notifications.popups" => notifications.popups as POPUPS;
+    "notifications.sound" => notifications.sound as SWITCH;
+    "shortcuts.pause" => shortcuts.pause as KEY;
+    "shortcuts.swap" => shortcuts.swap as KEY;
+    "shortcuts.openBeam" => shortcuts.open_beam as MAYBE_KEY;
+    "shortcuts.muteWatched" => shortcuts.mute_watched as MAYBE_KEY;
+    "advanced.relayUrl" => advanced.relay_url as RELAY;
+    "advanced.videoEngine" => advanced.video_engine as ENGINE;
+    "state.trayHintShown" => state.tray_hint_shown as SWITCH;
+    "state.shareRequestsOffered" => state.share_requests_offered as SWITCH;
+}
+
+// These have a line for each program or friend.
+const PROGRAM: &str = "remembered.program";
+const VOLUME: &str = "remembered.friendVolume";
+const BLOCKED: &str = "remembered.shareRequestsBlocked";
+
 impl Settings {
+    /// Everything as at first, but for what `now` knows of friends and programs. Whether to ask GitHub was a question of its
+    /// own, and whom a private share is for is chosen there, so both stay too.
+    pub fn reset(now: &Self) -> Self {
+        Self::default().keeping(now)
+    }
+
+    /// These settings, with what a reset leaves alone as it is in `now`.
+    pub fn keeping(mut self, now: &Self) -> Self {
+        self.general.check_for_updates = now.general.check_for_updates;
+        self.friends.private_share_audience = now.friends.private_share_audience.clone();
+        self.state = now.state.clone();
+        self.remembered = now.remembered.clone();
+        self
+    }
+
     pub fn leave_out(&self) -> App {
-        VOICES[self.voice].1
+        VOICES[self.sharing.excluded_voice_app].1
     }
 
     /// Bits per second.
     pub fn most(&self) -> Option<u64> {
-        (self.upload > 0).then_some(self.upload as u64 * 1_000_000)
+        (self.sharing.upload_limit_mbps > 0).then_some(self.sharing.upload_limit_mbps as u64 * 1_000_000)
+    }
+
+    /// How things are shared of which nothing else is known. Numbers of one's own are only for single programs.
+    pub fn usual(&self) -> Manner {
+        Manner { sound: self.sharing.default_audio, quality: self.sharing.default_quality, tune: None }
     }
 
     /// What this was shared with the last time, unless nothing is to be remembered.
     pub fn last(&self, thing: &Thing) -> Option<Manner> {
-        self.kept.of(thing).filter(|_| self.remember)
+        self.remembered.programs.of(thing).filter(|_| self.sharing.remember_per_program)
     }
 
     /// It is shared like this now.
     pub fn note(&mut self, thing: &Thing, manner: Manner) {
-        if self.remember {
-            self.kept.note(thing, manner, &self.usual);
+        if self.sharing.remember_per_program {
+            let usual = self.usual();
+            self.remembered.programs.note(thing, manner, &usual);
         }
     }
 
     /// Where the app keeps what is this user's.
     pub fn place(name: &str) -> Option<PathBuf> {
-        Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("beam").join(name))
+        Some(friends::folder()?.join(name))
     }
 
     fn file() -> Option<PathBuf> {
-        Self::place("app.txt")
+        Self::place(FILE)
     }
 
+    /// The file of an older version, if nothing newer has been written since.
+    fn old_file() -> Option<PathBuf> {
+        let written = |file: &PathBuf| std::fs::metadata(file).and_then(|f| f.modified()).ok();
+        let (old, new) = (Self::place(old::FILE)?, Self::file()?);
+        Some(old).filter(|old| written(old) > written(&new))
+    }
+
+    /// Takes over the settings of an older version once. Its file stays until `forget_old`, because that version comes back
+    /// if this one does not start.
     pub fn load() -> Self {
-        let bytes = Self::file().and_then(|f| std::fs::read(f).ok());
         // One damaged letter costs only the line that it is in.
-        bytes.map_or_else(Self::default, |bytes| Self::read_all(&String::from_utf8_lossy(&bytes)))
+        let read = |file| std::fs::read(file).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        let old = Self::old_file().and_then(|file| Some((read(file.clone())?, file)));
+        let Some((text, old)) = old else {
+            return Self::file().and_then(read).map_or_else(Self::default, |text| Self::read_all(&text));
+        };
+        let settings = Self::read_all(&old::translate(&text));
+        if settings.save().is_ok() {
+            _ = Self::make_newer_than(&old);
+        }
+        settings
+    }
+
+    /// Our file counts from now on, also if the clock was ahead when the other file was written.
+    fn make_newer_than(old: &Path) -> Option<()> {
+        let written = std::fs::metadata(old).ok()?.modified().ok()?;
+        let new = std::fs::File::options().write(true).open(Self::file()?).ok()?;
+        new.set_modified(written.max(SystemTime::now())).ok()
+    }
+
+    /// This version works, so nobody needs the file of the old one any more.
+    pub fn forget_old() {
+        if Self::file().is_some_and(|f| f.exists()) && Self::old_file().is_none() {
+            _ = Self::place(old::FILE).map(std::fs::remove_file);
+        }
     }
 
     /// The internet, through the relay where there is no direct way.
     pub fn internet(&self) -> Net {
-        Net::through(&self.relay, self.ports)
+        Net::through(&self.advanced.relay_url, self.privacy.open_router_port)
     }
 
-    /// Losing them would do no harm.
-    pub fn save(&self) -> Result<()> {
+    fn save(&self) -> Result<()> {
         let Some(file) = Self::file() else { return Ok(()) };
         std::fs::create_dir_all(file.parent().unwrap_or(&file))?;
         // All of them or nothing, whatever happens to the PC meanwhile.
@@ -226,120 +528,37 @@ impl Settings {
     }
 
     fn write(&self) -> String {
-        let Self { visible, private, upload, voice, pause, light, tray, explained, start, tell, hear, relay, .. } = self;
-        // An older beam asks about everybody if it does not know the word.
-        let ask = match self.join {
-            Asks::Everyone => "true",
-            Asks::Each => "false",
-            Asks::Nobody => "never",
-        };
-        let theme = light.map_or("windows", |l| if l { "light" } else { "dark" });
-        let voice = VOICES[*voice].0;
-        let mut text = format!(
-            "visible {visible}\nprivate {private}\nask {ask}\nupload {upload}\nvoice {voice}\npause {pause}\ntheme {theme}\n"
-        );
-        text += &format!("tray {tray}\nexplained {explained}\nstart {start}\ntell {tell}\nhear {hear}\n");
-        text += &format!("away {}\ngif {}\nchoose {}\nswap {}\n", self.away, self.gif, self.choose, self.swap);
-        text += &format!("board {}\nboard-friends {}\near {}\n", self.board, self.friends_play, self.ear);
-        text += &format!("hear-board {}\nboard-volume {}\n", self.hear_board, self.board_volume);
-        text += &format!("asks {}\noffered {}\nports {}\n", self.asks, self.offered, self.ports);
-        text += &format!("corner {}\ncorner-sound {}\ncorner-games {}\n", self.corner, self.corner_sound, self.corner_games);
-        text += &format!("slides {}\nbar {}\nengine {}\n", self.slides, self.bar, self.engine.name());
-        let updates = self.updates.map(|on| format!("updates {on}\n"));
-        let language = self.language.map(|n| format!("language {}\n", LANGUAGES[n].0));
-        let relay = (!relay.is_empty()).then(|| format!("relay {relay}\n"));
-        let keys = [("open", self.open_key), ("mute", self.mute_key)];
-        let keys = keys.into_iter().filter_map(|(name, key)| Some(format!("{name} {}\n", key?)));
-        let volumes = self.volumes.iter().map(|(tag, percent)| format!("volume {tag} {percent}\n"));
-        let not_from = self.not_from.iter().map(|tag| format!("not-from {tag}\n"));
-        let hello = match &self.hello {
-            Hello::Everyone => "all".into(),
-            Hello::Only(ids) => format!("only {}", ids.join(" ")),
-        };
-        text += &format!("hello {}\nremember {}\nusual {}\n", hello.trim_end(), self.remember, self.usual.write());
-        text.extend(updates.into_iter().chain(language).chain(relay).chain(keys).chain(volumes).chain(not_from));
-        text + &self.kept.write()
+        let mut text = format!("settingsVersion {VERSION}\n");
+        self.write_each(&mut text);
+        let Remembered { programs, friend_volumes, share_requests_blocked } = &self.remembered;
+        text.extend(programs.lines().map(|line| format!("{PROGRAM} {line}\n")));
+        text.extend(friend_volumes.iter().map(|(tag, percent)| format!("{VOLUME} {tag} {percent}\n")));
+        text.extend(share_requests_blocked.iter().map(|tag| format!("{BLOCKED} {tag}\n")));
+        text
     }
 
     fn read_all(text: &str) -> Self {
         let mut all = Self::default();
-        text.lines().for_each(|line| all.read(line));
+        text.lines().filter_map(|line| line.split_once(' ')).for_each(|(name, value)| all.read(old::renamed(name), value));
         // Somebody may have had these keys for something else before there was anything to swap.
-        if [Some(all.pause), all.open_key, all.mute_key].contains(&Some(all.swap)) {
-            all.swap = Key { shift: true, ..Key::SWAP };
+        let Shortcuts { pause, swap, open_beam, mute_watched } = &mut all.shortcuts;
+        if [Some(*pause), *open_beam, *mute_watched].contains(&Some(*swap)) {
+            *swap = Key { shift: true, ..Key::SWAP };
         }
         all
     }
 
-    /// Takes over one line, if it makes sense.
-    fn read(&mut self, line: &str) {
-        let Some((name, value)) = line.split_once(' ') else { return };
+    fn read(&mut self, name: &str, value: &str) {
         match name {
-            "visible" => self.visible = value == "true",
-            "private" => self.private = value == "true",
-            // Only a clear word lets anybody in without a question.
-            "ask" => {
-                self.join = match value {
-                    "false" => Asks::Each,
-                    "never" => Asks::Nobody,
-                    _ => Asks::Everyone,
+            PROGRAM => self.remembered.programs.read(value),
+            VOLUME => {
+                let one = value.split_once(' ').and_then(|(tag, percent)| Some((tag, (PERCENT.1)(percent)?)));
+                if let Some((tag, percent)) = one.filter(|(tag, _)| is_tag(tag)) {
+                    self.remembered.friend_volumes.insert(tag.into(), percent);
                 }
             }
-            "hello" => {
-                let mut words = value.split(' ');
-                let is_id = |id: &&str| !id.is_empty() && id.len() < 21 && id.bytes().all(|b| b.is_ascii_digit());
-                self.hello = match words.next() {
-                    Some("only") => Hello::Only(words.filter(is_id).map(Into::into).collect()),
-                    _ => Hello::Everyone,
-                }
-            }
-            "usual" => {
-                let how = value.split_once(' ').and_then(|(sound, how)| Manner::read(sound, how));
-                self.usual = how.unwrap_or_default();
-            }
-            "remember" => self.remember = value != "false",
-            "kept" => self.kept.read(value),
-            "upload" => self.upload = value.parse().ok().filter(|u| UPLOADS.contains(u)).unwrap_or(0),
-            "voice" => self.voice = VOICES.iter().position(|v| v.0 == value).unwrap_or(0),
-            "pause" => self.pause = value.parse().ok().filter(|k| !is_answer(*k)).unwrap_or(Key::USUAL),
-            "swap" => self.swap = value.parse().ok().filter(|k| !is_answer(*k)).unwrap_or(Key::SWAP),
-            "choose" => self.choose = value == "true",
-            "board" => self.board = value != "false",
-            // Only a clear yes lets others do something here.
-            "board-friends" => self.friends_play = value == "true",
-            "ear" => self.ear = value.parse().ok().filter(|v| *v <= 100).unwrap_or(30),
-            "hear-board" => self.hear_board = value != "false",
-            "board-volume" => self.board_volume = value.parse().ok().filter(|v| *v <= 100).unwrap_or(60),
-            "tray" => self.tray = value != "false",
-            "away" => self.away = value != "false",
-            "gif" => self.gif = value == "true",
-            "explained" => self.explained = value == "true",
-            "slides" => self.slides = value == "true",
-            "bar" => self.bar = value == "true",
-            "start" => self.start = value == "true",
-            "engine" => self.engine = Engine::named(value).unwrap_or_default(),
-            "tell" => self.tell = value == "true",
-            "hear" => self.hear = value == "true",
-            "asks" => self.asks = value == "true",
-            "offered" => self.offered = value == "true",
-            "not-from" if is_tag(value) => _ = self.not_from.insert(value.into()),
-            "corner" => self.corner = value != "false",
-            "corner-sound" => self.corner_sound = value == "true",
-            "corner-games" => self.corner_games = value != "false",
-            "updates" => self.updates = Some(value == "true"),
-            "language" => self.language = LANGUAGES.iter().position(|l| l.0 == value),
-            "ports" => self.ports = value != "false",
-            "relay" if is_relay(value) => self.relay = value.into(),
-            "open" => self.open_key = value.parse().ok().filter(|k| !is_answer(*k)),
-            "mute" => self.mute_key = value.parse().ok().filter(|k| !is_answer(*k)),
-            "volume" => {
-                let one = value.split_once(' ').and_then(|(tag, percent)| Some((tag, percent.parse().ok()?)));
-                if let Some((tag, percent @ 0..=100)) = one.filter(|(tag, _)| is_tag(tag)) {
-                    self.volumes.insert(tag.into(), percent);
-                }
-            }
-            "theme" => self.light = ["dark", "light"].iter().position(|t| *t == value).map(|n| n == 1),
-            _ => {}
+            BLOCKED if is_tag(value) => _ = self.remembered.share_requests_blocked.insert(value.into()),
+            _ => self.read_one(name, value),
         }
     }
 }
@@ -382,32 +601,52 @@ pub mod tests {
     #[test]
     fn a_damaged_letter_costs_only_its_line() {
         let _own = Own::new();
-        let settings = Settings { private: true, tray: false, relay: "https://a.example/".into(), ..Default::default() };
+        let mut settings = Settings::default();
+        settings.privacy.private_network = true;
+        settings.general.keep_running_on_close = false;
+        settings.advanced.relay_url = "https://a.example/".into();
         settings.save().unwrap();
         let file = Settings::file().unwrap();
-        let mut bytes = std::fs::read(&file).unwrap();
-        let place = bytes.windows(9).position(|w| w == b"a.example").unwrap();
-        bytes[place] = 0xff;
-        std::fs::write(&file, bytes).unwrap();
-        assert_eq!(Settings::load(), Settings { relay: String::new(), ..settings });
+        let good = std::fs::read(&file).unwrap();
+        let damage = |part: &[u8]| {
+            let mut bytes = good.clone();
+            let place = bytes.windows(part.len()).position(|w| w == part).unwrap();
+            bytes[place] = 0xff;
+            std::fs::write(&file, bytes).unwrap();
+        };
+        damage(b"settingsVersion");
+        assert_eq!(Settings::load(), settings);
+        damage(b"a.example");
+        settings.advanced.relay_url.clear();
+        assert_eq!(Settings::load(), settings);
     }
 
     #[test]
     fn settings_that_cannot_be_written_stay_as_they_were() {
         let own = Own::new();
         assert_eq!(Settings::load(), Settings::default());
-        let (one, two) = (Settings { upload: 20, ..Default::default() }, Settings { upload: 40, ..Default::default() });
-        one.save().unwrap();
-        assert_eq!(Settings::load(), one);
+        let store = Store::new(Settings::default());
+        let limit = || Settings::load().sharing.upload_limit_mbps;
+        store.change(|s| s.sharing.upload_limit_mbps = 20);
+        assert!(store.save() && limit() == 20);
         // The new ones have no place to go to, and that is seen before the old ones are touched.
-        let new = own.0.join("beam").join("app.new");
+        let new = own.0.join("beam").join("settings.new");
         std::fs::create_dir(&new).unwrap();
-        assert!(two.save().is_err());
-        assert_eq!(Settings::load(), one);
+        store.change(|s| s.sharing.upload_limit_mbps = 40);
+        assert!(!store.save() && limit() == 20);
         std::fs::remove_dir(&new).unwrap();
-        two.save().unwrap();
-        assert_eq!(Settings::load(), two);
+        assert!(store.save() && limit() == 40, "it is tried again");
         assert!(!new.exists());
+    }
+
+    #[test]
+    fn what_goes_on_changing_is_written_later() {
+        let _own = Own::new();
+        let store = Store::new(Settings::default());
+        store.adjust(|s| s.soundboard.own_volume = 80);
+        assert_eq!((store.borrow().soundboard.own_volume, Settings::load().soundboard.own_volume), (80, 30));
+        assert!(store.save());
+        assert_eq!(Settings::load().soundboard.own_volume, 80);
     }
 
     fn read(text: &str) -> Settings {
@@ -420,133 +659,123 @@ pub mod tests {
         let mut settings = Settings::default();
         settings.note(&editor, quiet);
         assert_eq!(settings.last(&editor), Some(quiet));
-        settings.remember = false;
+        settings.sharing.remember_per_program = false;
         assert_eq!(settings.last(&editor), None, "it starts as usual");
         settings.note(&editor, Manner::default());
         settings.note(&Thing::Monitor(1), quiet);
-        assert_eq!(settings.kept.all().len(), 1, "nothing new is kept, and nothing is lost");
-        settings.remember = true;
+        assert_eq!(settings.remembered.programs.all().len(), 1, "nothing new is kept, and nothing is lost");
+        settings.sharing.remember_per_program = true;
         assert_eq!(settings.last(&editor), Some(quiet));
     }
 
-    #[test]
-    fn who_can_watch_is_never_written_down() {
-        let text = Settings { visible: true, ..Default::default() }.write();
-        assert!(!text.lines().any(|l| l.starts_with("friends") || l.starts_with("people")), "{text}");
-    }
+    /// A value for each setting that it does not have at first.
+    const OTHERS: [(&str, &str); 36] = [
+        ("general.theme", "dark"),
+        ("general.language", "en"),
+        ("general.startWithWindows", "true"),
+        ("general.keepRunningOnClose", "false"),
+        ("general.checkForUpdates", "false"),
+        ("sharing.defaultAudio", "false"),
+        ("sharing.defaultQuality", "bestMotion"),
+        ("sharing.rememberPerProgram", "false"),
+        ("sharing.uploadLimitMbps", "80"),
+        ("sharing.excludedVoiceApp", "Microsoft Teams"),
+        ("sharing.pauseWhenLocked", "false"),
+        ("sharing.useOwnPauseGif", "true"),
+        ("sharing.viewersChooseSource", "true"),
+        ("sharing.floatingBar", "true"),
+        ("soundboard.access", "off"),
+        ("soundboard.ownVolume", "0"),
+        ("soundboard.hearFriends", "false"),
+        ("soundboard.friendsVolume", "100"),
+        ("friends.allowShareRequests", "true"),
+        ("friends.sendShareAlerts", "true"),
+        ("friends.receiveShareAlerts", "true"),
+        ("friends.privateShareAudience", "only 17 4132091516275892"),
+        ("privacy.joinApproval", "decidePerFriend"),
+        ("privacy.showBeamInCapture", "true"),
+        ("privacy.privateNetwork", "true"),
+        ("privacy.openRouterPort", "false"),
+        ("notifications.popups", "never"),
+        ("notifications.sound", "true"),
+        ("shortcuts.pause", "Ctrl+Shift+F9"),
+        ("shortcuts.swap", "Ctrl+Shift+F8"),
+        ("shortcuts.openBeam", "Ctrl+Alt+B"),
+        ("shortcuts.muteWatched", "Ctrl+Shift+M"),
+        ("advanced.relayUrl", "https://relay.example.org/"),
+        ("advanced.videoEngine", "gstreamer"),
+        ("state.trayHintShown", "true"),
+        ("state.shareRequestsOffered", "true"),
+    ];
 
     #[test]
     fn settings_are_kept_and_nonsense_is_not() {
-        assert_eq!(read(&Settings::default().write()), Settings::default());
-        for voice in 0..VOICES.len() {
-            let pause = "Ctrl+Shift+F9".parse().unwrap();
-            let settings = Settings {
-                visible: true,
-                private: true,
-                join: [Asks::Everyone, Asks::Each, Asks::Nobody][voice % 3],
-                hello: Hello::Only(["17", "4132091516275892"].iter().take(voice % 3).map(|id| id.to_string()).collect()),
-                upload: 20,
-                usual: Manner { sound: voice % 2 == 0, quality: voice % 4, tune: None },
-                remember: voice % 2 == 0,
-                kept: Kept::default(),
-                voice,
-                away: voice % 2 == 0,
-                gif: voice % 2 == 1,
-                choose: voice % 2 == 0,
-                board: voice % 2 == 1,
-                friends_play: voice % 2 == 0,
-                ear: voice as u32,
-                hear_board: voice % 2 == 0,
-                board_volume: 100 - voice as u32,
-                pause,
-                swap: "Ctrl+Shift+F8".parse().unwrap(),
-                light: Some(voice % 2 == 0),
-                slides: voice % 2 == 1,
-                bar: voice % 2 == 0,
-                tray: false,
-                explained: true,
-                start: true,
-                engine: Engine::ALL[voice % 2],
-                tell: true,
-                hear: true,
-                asks: voice % 2 == 1,
-                offered: voice % 2 == 0,
-                not_from: ["fedcba9876543210".to_string()].into(),
-                corner: voice % 2 == 0,
-                corner_sound: voice % 2 == 1,
-                corner_games: voice % 2 == 0,
-                ports: voice % 2 == 1,
-                relay: "https://relay.example.org/".into(),
-                updates: Some(voice % 2 == 0),
-                language: Some(voice % LANGUAGES.len()),
-                open_key: "Ctrl+Alt+B".parse().ok(),
-                mute_key: "Ctrl+Shift+M".parse().ok(),
-                volumes: [("0123456789abcdef".to_string(), 70)].into(),
-            };
-            assert_eq!(read(&settings.write()), settings);
+        let usual = Settings::default();
+        assert_eq!(read(&usual.write()), usual);
+        assert!(OTHERS.iter().map(|o| o.0).eq(NAMES.iter().copied()));
+        let mut all = String::new();
+        for (name, value) in OTHERS {
+            let line = format!("{name} {value}");
+            let settings = read(&line);
+            assert_ne!(settings, usual, "{line}");
+            assert!(settings.write().lines().any(|l| l == line), "{line}");
+            assert_eq!(read(&settings.write()), settings, "{line}");
+            all += &format!("{line}\n");
+            // What is damaged leaves everything as at first. Only this one becomes stricter.
+            let nonsense = read(&format!("{name} maybe"));
+            assert!(nonsense == usual || name == "soundboard.access", "{name}");
         }
+        assert_eq!(read("soundboard.access maybe").soundboard.access, Access::Me);
+        all += "remembered.program off 3 program Mail\nremembered.friendVolume 0123456789abcdef 70\n\
+            remembered.shareRequestsBlocked fedcba9876543210\n";
+        assert_eq!(read(&all).write(), format!("settingsVersion 3\n{all}"));
         for text in [
             "",
-            "upload 7",
-            "upload -3",
-            "voice nothing",
-            "pause P",
-            "pause Ctrl+Alt+Y",
-            "swap S",
-            "swap Ctrl+Alt+N",
-            "choose maybe",
-            "board maybe",
-            "ear 101",
-            "ear loud",
-            "hear-board maybe",
-            "board-volume -1",
-            "theme pink",
-            "private",
-            "private 1",
-            "ask maybe",
-            "language Klingon",
-            "ports maybe",
-            "relay http://a.example",
-            "relay https://",
-            "open Ctrl+Alt+N",
-            "mute M",
-            "volume Anna 50",
-            "volume 0123456789abcdef 900",
-            "volume 0123456789abcdef",
-            "tray maybe",
-            "slides maybe",
-            "engine maybe",
-            "bar maybe",
-            "asks maybe",
-            "not-from Anna",
-            "corner maybe",
-            "corner-sound maybe",
-            "corner-games maybe",
-            "usual",
-            "usual on 7",
-            "remember maybe",
-            "kept on 0 window Mail",
-            "hello",
-            "hello anna",
-            "hello all 17",
+            "sharing.uploadLimitMbps 7",
+            "sharing.uploadLimitMbps -3",
+            "shortcuts.pause P",
+            "shortcuts.pause Ctrl+Alt+Y",
+            "shortcuts.swap Ctrl+Alt+N",
+            "shortcuts.openBeam Ctrl+Alt+N",
+            "soundboard.ownVolume 101",
+            "soundboard.friendsVolume -1",
+            "privacy.privateNetwork",
+            "privacy.privateNetwork 1",
+            "advanced.relayUrl http://a.example",
+            "advanced.relayUrl https://",
+            "friends.privateShareAudience all 17",
+            "remembered.friendVolume Anna 50",
+            "remembered.friendVolume 0123456789abcdef 900",
+            "remembered.friendVolume 0123456789abcdef",
+            "remembered.shareRequestsBlocked Anna",
+            "remembered.program on 0 window Mail",
+            // Names from before do not count here.
+            "private true",
+            "upload 20",
         ] {
-            assert_eq!(read(text), Settings::default(), "{text}");
+            assert_eq!(read(text), usual, "{text}");
         }
     }
 
     #[test]
-    fn settings_from_before_the_slideshow_was_a_choice_have_it_off() {
-        let text = Settings { slides: true, tray: false, ..Default::default() }.write();
-        assert!(read(&text).slides);
-        let older = read(&text.replace("slides true\n", ""));
-        assert_eq!(older, Settings { tray: false, ..Default::default() });
+    fn a_reset_leaves_friends_and_programs_alone() {
+        let all: String = OTHERS.iter().map(|(name, value)| format!("{name} {value}\n")).collect();
+        let before = read(&(all + "remembered.program off 3 program Mail\nremembered.friendVolume 0123456789abcdef 70\n"));
+        let reset = Settings::reset(&before);
+        for (name, value) in OTHERS {
+            let stays = name.starts_with("state.") || ["general.checkForUpdates", "friends.privateShareAudience"].contains(&name);
+            assert_eq!(reset.write().contains(&format!("{name} {value}\n")), stays, "{name}");
+        }
+        assert_eq!(reset.remembered, before.remembered);
+        assert_eq!(before.clone().keeping(&reset), before, "and it can be undone");
     }
 
     #[test]
     fn keys_that_somebody_has_chosen_already_stay_theirs() {
-        let settings = read("mute Ctrl+Alt+S");
-        assert_eq!((settings.mute_key, settings.swap), (Some(Key::SWAP), "Ctrl+Alt+Shift+S".parse().unwrap()));
-        assert_eq!(read("mute Ctrl+Alt+S\nswap Ctrl+Shift+F8").swap, "Ctrl+Shift+F8".parse().unwrap());
+        let shortcuts = read("shortcuts.muteWatched Ctrl+Alt+S").shortcuts;
+        assert_eq!((shortcuts.mute_watched, shortcuts.swap), (Some(Key::SWAP), "Ctrl+Alt+Shift+S".parse().unwrap()));
+        let shortcuts = read("shortcuts.muteWatched Ctrl+Alt+S\nshortcuts.swap Ctrl+Shift+F8").shortcuts;
+        assert_eq!(shortcuts.swap, "Ctrl+Shift+F8".parse().unwrap());
     }
 
     /// What stands between the quotes behind each of these, as it is written there.

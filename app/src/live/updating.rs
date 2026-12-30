@@ -6,7 +6,7 @@ use beam::release;
 impl App {
     /// The daily look, if somebody wants it.
     pub(super) fn look_for_versions(&self) {
-        if self.settings.borrow().updates == Some(true) && !self.is_private() {
+        if self.settings.borrow().general.check_for_updates == Some(true) && !self.is_private() {
             self.look();
         }
     }

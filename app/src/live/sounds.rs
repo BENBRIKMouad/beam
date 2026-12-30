@@ -168,9 +168,9 @@ impl App {
     /// What the engine needs to know of all this for a share.
     pub(super) fn sounds(&self, friends_play: bool, deaf: bool) -> Sounds {
         let (settings, board) = (self.settings.borrow(), self.window.global::<Board>());
-        let volume = if deaf { 0 } else { settings.ear };
+        let volume = if deaf { 0 } else { settings.soundboard.own_volume };
         let all = self.desk.shelf.borrow().sounds(|n| board.invoke_starter(n as i32).into());
-        Sounds { on: settings.board, friends_play, volume, ..all }
+        Sounds { on: settings.soundboard.access != Access::Off, friends_play, volume, ..all }
     }
 
     /// Tells the share about it.
@@ -278,14 +278,20 @@ impl App {
 
     fn set_ear(&self, volume: f32) {
         let percent = (volume * 100.0).round() as u32;
-        if std::mem::replace(&mut self.settings.borrow_mut().ear, percent) != percent {
+        if self.settings.borrow().soundboard.own_volume != percent {
+            self.settings.adjust(|s| s.soundboard.own_volume = percent);
             if let Some(share) = self.share.borrow_mut().as_mut() {
                 share.playful.deaf = false;
             }
-            self.desk.ear.store(percent, SeqCst);
-            self.deal();
-            self.show_board();
+            self.other_ear();
         }
+    }
+
+    /// Our own sounds are louder or quieter here now.
+    pub(super) fn other_ear(&self) {
+        self.desk.ear.store(self.settings.borrow().soundboard.own_volume, SeqCst);
+        self.deal();
+        self.show_board();
     }
 
     /// What can be done about whatever the line beside the buttons says.
@@ -327,7 +333,7 @@ impl App {
         let w = &self.window;
         let say = w.global::<Board>();
         let settings = self.settings.borrow();
-        let Some(share) = share.as_ref().filter(|_| settings.board) else { return say.set_on(false) };
+        let Some(share) = share.as_ref().filter(|_| settings.soundboard.access != Access::Off) else { return say.set_on(false) };
         let control = share.running.control.get();
         let state = control.map(Control::soundboard).unwrap_or_default();
         let (now, wait) = (state.now.as_ref(), state.wait);
@@ -390,7 +396,7 @@ impl App {
         let none = watchers.is_empty();
         board.set_all_hear(if none { share.playful.hears } else { watchers.iter().all(|w| w.hears) });
         board.set_all_play(if none { share.playful.plays } else { watchers.iter().all(|w| w.plays) });
-        let volume = self.settings.borrow().ear as f32 / 100.0;
+        let volume = self.settings.borrow().soundboard.own_volume as f32 / 100.0;
         // Not while somebody pulls it.
         if (board.get_volume() - volume).abs() > 0.01 {
             board.set_volume(volume);
@@ -481,7 +487,7 @@ impl App {
     fn try_here(&self, id: i32, clip: &Clip) {
         let Ok(samples) = clip.samples() else { return };
         // Whoever listens on purpose wants to hear something.
-        self.desk.ear.store(self.settings.borrow().ear.max(5), SeqCst);
+        self.desk.ear.store(self.settings.borrow().soundboard.own_volume.max(5), SeqCst);
         self.desk.trial.replace(Some((id, clip::play(samples, self.desk.ear.clone()))));
         self.show_shelf();
         self.beat();
@@ -745,7 +751,7 @@ impl App {
 
     /// The keys that work now, with the sounds they play.
     pub(super) fn sound_keys(&self) -> Vec<(u32, Key)> {
-        if self.share.borrow().is_none() || !self.settings.borrow().board {
+        if self.share.borrow().is_none() || self.settings.borrow().soundboard.access == Access::Off {
             return Vec::new();
         }
         self.desk.shelf.borrow().mine.iter().filter(|m| !m.gone).filter_map(|m| Some((m.id, m.key?))).collect()
@@ -769,7 +775,7 @@ impl App {
             later(|app| {
                 let deaf = app.watch.borrow().as_ref().is_some_and(|w| w.deaf);
                 // On a line of its own, because the settings must not be borrowed any more in there.
-                let volume = app.settings.borrow().board_volume;
+                let volume = app.settings.borrow().soundboard.friends_volume;
                 app.hear_theirs(volume, !deaf);
             })
         });
@@ -777,7 +783,7 @@ impl App {
         board.on_turned(|volume| {
             later(move |app| {
                 let percent = (volume * 100.0).round() as u32;
-                if percent != app.settings.borrow().board_volume {
+                if percent != app.settings.borrow().soundboard.friends_volume {
                     app.hear_theirs(percent, false);
                 }
             })
@@ -787,7 +793,7 @@ impl App {
 
     /// How loud the sounds of the friend are here.
     pub(super) fn hear_theirs(&self, percent: u32, deaf: bool) {
-        self.settings.borrow_mut().board_volume = percent;
+        self.settings.adjust(|s| s.soundboard.friends_volume = percent);
         if let Some(watch) = self.watch.borrow_mut().as_mut() {
             watch.deaf = deaf;
             watch.remote.sounds(percent, deaf);
@@ -839,7 +845,7 @@ impl Watched {
             _ => "".into(),
         });
         board.set_deaf(self.deaf);
-        let volume = settings.board_volume as f32 / 100.0;
+        let volume = settings.soundboard.friends_volume as f32 / 100.0;
         if (board.get_volume() - volume).abs() > 0.01 {
             board.set_volume(volume);
         }
@@ -878,7 +884,7 @@ mod tests {
     fn the_sounds_of_a_friend_go_off_and_on_with_the_mouse() {
         let (app, _own) = app();
         watch(&app, "Anna");
-        app.settings.borrow_mut().board_volume = 40;
+        app.settings.adjust(|s| s.soundboard.friends_volume = 40);
         let window = ControlsWindow::new().unwrap();
         app.connect_drawer(&window, Some("Anna"));
         window.global::<Board>().set_on(true);
@@ -892,13 +898,13 @@ mod tests {
             click(window.window(), button.1);
             catch_up();
             assert_eq!(app.watch.borrow().as_ref().unwrap().deaf, deaf);
-            assert_eq!(app.settings.borrow().board_volume, 40);
+            assert_eq!(app.settings.borrow().soundboard.friends_volume, 40);
         }
         // Whoever makes them louder hears them again.
         app.hear_theirs(40, true);
         window.global::<Board>().invoke_turned(0.7);
         catch_up();
         assert!(!app.watch.borrow().as_ref().unwrap().deaf);
-        assert_eq!(app.settings.borrow().board_volume, 70);
+        assert_eq!(app.settings.borrow().soundboard.friends_volume, 70);
     }
 }

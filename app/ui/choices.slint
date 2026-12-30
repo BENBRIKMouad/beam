@@ -2,7 +2,6 @@ import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Crew, Hello, Crowd } from "hello.slint";
 import { Wish } from "wish.slint";
-import { Both } from "two.slint";
 import { Board } from "board.slint";
 import { Room, Panel, Sheet } from "room.slint";
 import { Segments } from "glass.slint";
@@ -73,140 +72,9 @@ component Stepper inherits HorizontalLayout {
     }
 }
 
-// One of the four qualities. All of the line shows which one is chosen, and a check mark says it too.
-component Grade inherits Press {
-    in property <bool> on;
-    accessible-role: radio-button;
-    accessible-checkable: true;
-    accessible-checked: on;
-    min-height: lines.preferred-height;
-    around: 12px;
-    Rectangle {
-        border-radius: 12px;
-        background: root.on ? Theme.high : root.hover ? Theme.high.with-alpha(0.5) : Theme.high.with-alpha(0);
-        animate background { duration: Theme.quick; }
-        lines := HorizontalLayout {
-            padding: 8px;
-            padding-left: 12px;
-            padding-right: 12px;
-            spacing: 10px;
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 1;
-                Silent { text: root.name; font-size: Theme.small; font-weight: 600; accessible-role: none; }
-                Silent { text: root.about; font-size: 13px; color: Theme.quiet; wrap: word-wrap; accessible-role: none; }
-            }
-            if root.on: VerticalLayout { alignment: center; Icon { shape: Icons.check; ink: Theme.text; size: 18px; } }
-        }
-    }
-}
-
 component Thin inherits Rectangle {
     height: 1px;
     background: Theme.line;
-}
-
-// How good the picture is, and below that what friends hear.
-export component Manners inherits VerticalLayout {
-    in-out property <bool> sound;
-    in-out property <int> quality;
-    in-out property <bool> tune;
-    in property <string> tune-size;
-    in property <int> tune-fps;
-    in property <int> rate;
-    // How many are expected, for the upload.
-    in property <int> viewers;
-    in property <bool> monitor;
-    in property <bool> remembers;
-    in property <Before> past;
-    in property <string> program;
-    callback step(int, int);
-    callback as-usual;
-    callback reached(length, length);
-    property <int> limit: Wish.uploads[Wish.upload];
-    alignment: start;
-    padding: 16px;
-    spacing: 10px;
-    HorizontalLayout {
-        padding-left: 12px;
-        height: 28px;
-        spacing: 8px;
-        Words { text: @tr("Stream quality"); font-weight: 600; horizontal-stretch: 1; }
-        // What it is like is only said if it is not as usual.
-        if root.remembers && root.past != Before.plain: VerticalLayout {
-            alignment: center;
-            Button {
-                text: root.past == Before.usual ? @tr("As last time") : @tr("My usual");
-                said: root.past == Before.usual ? @tr("Sound and quality as last time") : @tr("Sound and quality as usual");
-                kind: Kind.bare;
-                clicked => { root.as-usual(); }
-                reached => { root.reached(self.absolute-position.y, self.height); }
-            }
-        }
-    }
-    if !root.tune: VerticalLayout {
-        for i in 4: Grade {
-            name: Next.quality(i, false);
-            about: Next.about(i);
-            more: Next.more(i);
-            on: root.quality == i;
-            clicked => { root.quality = i; }
-            reached => { root.reached(self.absolute-position.y, self.height); }
-        }
-    }
-    if root.tune: VerticalLayout {
-        padding-left: 12px;
-        Stepper { name: @tr("Target frame rate"); more: @tr("Sets the maximum number of video frames sent per second. The actual frame rate can fall when the connection or PC cannot keep up."); value: root.tune-fps; reached => { root.reached(self.absolute-position.y, self.height); } step(by) => { root.step(0, by); } }
-        Stepper { name: @tr("Target resolution"); more: @tr("Limits the longest side of the encoded picture. beam does not enlarge a smaller source."); value: root.tune-size; reached => { root.reached(self.absolute-position.y, self.height); } step(by) => { root.step(1, by); } }
-        Stepper { name: @tr("Maximum bitrate per viewer"); more: @tr("Sets the bitrate ceiling for one viewer. The total upload limit still applies across all viewers."); value: @tr("{} Mbps", root.rate); reached => { root.reached(self.absolute-position.y, self.height); } step(by) => { root.step(2, by); } }
-    }
-    HorizontalLayout {
-        padding-left: 12px;
-        spacing: 8px;
-        Small {
-            horizontal-stretch: 1;
-            font-size: 13px;
-            text: root.limit > 0 && root.rate * root.viewers > root.limit ? @tr("The total upload limit is {} Mbps. All viewers share this cap.", root.limit)
-                : root.viewers == 1 ? @tr("Up to {} Mbps for one viewer.", root.rate)
-                : @tr("Up to {} Mbps per viewer, or {} Mbps total for {} viewers.", root.rate, root.rate * root.viewers, root.viewers);
-            wrap: word-wrap;
-        }
-        VerticalLayout {
-            alignment: center;
-            Button {
-                text: root.tune ? @tr("Use a quality preset") : @tr("Set custom limits");
-                more: root.tune ? "" : @tr("Custom values replace the preset's frame rate and picture size, and its bitrate once you change it. The selected preset still controls how quality adapts on a slow connection.");
-                kind: Kind.bare;
-                clicked => { root.tune = !root.tune; }
-                reached => { root.reached(self.absolute-position.y, self.height); }
-            }
-        }
-    }
-    if root.remembers && (root.past == Before.last || root.past == Before.new): HorizontalLayout {
-        padding-left: 12px;
-        Small { font-size: 13px; text: root.past == Before.last ? @tr("As last time with {}", root.program) : @tr("Saved when this share starts"); overflow: elide; accessible-live-region: AccessibleLiveness.polite; }
-    }
-    Thin { }
-    HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 8px;
-        spacing: 12px;
-        VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: 2px;
-            HorizontalLayout {
-                spacing: 4px;
-                Words { text: @tr("Share audio"); font-weight: 600; }
-                Info { title: @tr("Share audio"); more: @tr("Controls audio captured from the selected window or monitor. It does not control soundboard effects."); reached => { root.reached(self.absolute-position.y, self.height); } }
-                Rectangle { horizontal-stretch: 1; }
-            }
-            Small {
-                text: Next.heard(root.sound, Both.next.name != "", root.monitor);
-                wrap: word-wrap;
-            }
-        }
-        VerticalLayout { alignment: center; Switch { name: @tr("Share audio"); on <=> root.sound; reached => { root.reached(self.absolute-position.y, self.height); } } }
-    }
 }
 
 component Preset inherits Press {
@@ -232,7 +100,7 @@ component Preset inherits Press {
     }
 }
 
-// How good the picture is, in as few clicks as there can be. The room has the same with more to it, see Manners.
+// How good the picture is, in as few clicks as there can be.
 export component Streaming inherits VerticalLayout {
     in-out property <int> quality;
     in-out property <bool> tune;
@@ -243,10 +111,10 @@ export component Streaming inherits VerticalLayout {
     in property <string> tune-size;
     in property <int> tune-fps;
     in property <int> rate;
-    // How this stands to the last time, as in the room.
+    // How this stands to the last time.
     in property <bool> remembers;
     in property <Before> past;
-    callback step(int, int);
+    callback step(int);
     callback as-usual;
     callback aim(int, int);
     callback reached(length, length);
@@ -314,7 +182,7 @@ export component Streaming inherits VerticalLayout {
     // Shows what the quality allows. A step from there is a limit of one's own.
     VerticalLayout {
         padding-top: 6px;
-        Stepper { name: @tr("Maximum bitrate per viewer"); more: @tr("Sets the bitrate ceiling for one viewer. The total upload limit still applies across all viewers."); value: @tr("{} Mbps", root.rate); reached => { root.reached(self.absolute-position.y, self.height); } step(by) => { root.step(2, by); } }
+        Stepper { name: @tr("Maximum bitrate per viewer"); more: @tr("Sets the bitrate ceiling for one viewer. The total upload limit still applies across all viewers."); value: @tr("{} Mbps", root.rate); reached => { root.reached(self.absolute-position.y, self.height); } step(by) => { root.step(by); } }
     }
     if root.own > 0: VerticalLayout {
         padding-top: 14px;
@@ -410,8 +278,8 @@ export component Whom inherits VerticalLayout {
             }
         }
     }
-    if Wish.board && (!root.crew || Hello.usable): Thin { }
-    if Wish.board && (!root.crew || Hello.usable): HorizontalLayout {
+    if Wish.board-access > 0 && (!root.crew || Hello.usable): Thin { }
+    if Wish.board-access > 0 && (!root.crew || Hello.usable): HorizontalLayout {
         spacing: 12px;
         VerticalLayout {
             horizontal-stretch: 1;
@@ -446,8 +314,7 @@ export component Sure inherits VerticalLayout {
 export component Asking inherits Rectangle {
     // The middle of the button that opened it, and where the sheet ends.
     in property <length> middle;
-    in property <length> low: root.height - 96px;
-    in property <bool> glass;
+    in property <length> low;
     in-out property <bool> friends-only;
     in property <string> only;
     in-out property <bool> only-them;
@@ -463,7 +330,6 @@ export component Asking inherits Rectangle {
     callback share-near;
     callback go;
     if Room.panel == Panel.who && !root.sure: sheet := Sheet {
-        glass: root.glass;
         wide: 372px;
         middle: root.middle;
         low: root.low;
@@ -486,7 +352,6 @@ export component Asking inherits Rectangle {
         }
     }
     if Room.panel == Panel.who && root.sure: Sheet {
-        glass: root.glass;
         wide: 372px;
         low: root.low;
         high: certain.preferred-height;

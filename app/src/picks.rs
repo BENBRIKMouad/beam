@@ -2,11 +2,11 @@
 use crate::manner::Thing;
 use crate::native::{self, Program};
 use beam::capture::{self, Target};
-use beam::peek::{Previews, SMALL, Small, Tools};
+use beam::peek::{Previews, Small, Tools};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// A window or a monitor that can be shared.
@@ -21,24 +21,11 @@ pub enum Seen {
     /// All there is now. What was there before keeps its place.
     All(Vec<Found>),
     Picture(isize, Small),
-    /// The one that somebody looks at closely, as sharp as it is shown.
-    Sharp(isize, Small),
 }
 
 /// Looks around on a thread of its own, until it is dropped.
 pub struct Looker {
     over: Arc<AtomicBool>,
-    eye: Eye,
-}
-
-/// What is looked at closely, and how wide and high it is shown.
-type Eye = Arc<Mutex<Option<(isize, (u32, u32))>>>;
-
-impl Looker {
-    /// This one is in the middle now, and is shown that large. It gets new pictures all the time.
-    pub fn look_at(&self, what: Option<(isize, (u32, u32))>) {
-        *self.eye.lock().unwrap() = what;
-    }
 }
 
 impl Drop for Looker {
@@ -51,8 +38,6 @@ impl Drop for Looker {
 /// give back late. So it is quick only until everything has a picture.
 const REST: Duration = Duration::from_millis(400);
 const QUICK: Duration = Duration::from_millis(40);
-/// Between two pictures of what is looked at closely.
-const CLOSE: Duration = Duration::from_millis(60);
 /// For how long to leave something alone that shows nothing.
 const TIRED: Duration = Duration::from_secs(5);
 
@@ -65,8 +50,7 @@ pub fn begin() -> Early {
 
 pub fn look(mut early: Option<Early>, tell: impl Fn(Seen) + Send + 'static) -> Looker {
     let over = Arc::new(AtomicBool::new(false));
-    let eye = Eye::default();
-    let looker = Looker { over: over.clone(), eye: eye.clone() };
+    let looker = Looker { over: over.clone() };
     std::thread::spawn(move || {
         let (mut all, mut listed) = (Vec::<Found>::new(), None::<Instant>);
         let mut programs = HashMap::new();
@@ -86,17 +70,6 @@ pub fn look(mut early: Option<Early>, tell: impl Fn(Seen) + Send + 'static) -> L
             if previews.is_none() {
                 let made = early.take().and_then(|t| t.join().ok()).flatten();
                 previews = made.or_else(|| Tools::new().ok()).map(Previews::new);
-            }
-            let close = eye.lock().unwrap().and_then(|(id, size)| Some((all.iter().find(|f| f.target.id() == id)?, size)));
-            if let Some(previews) = previews.as_mut() {
-                let id = close.map_or(0, |(f, _)| f.target.id());
-                let rests = tired.get(&id).is_some_and(|t| t.elapsed() < TIRED);
-                let (target, room) = close.filter(|_| !rests).map_or((None, SMALL), |(f, size)| (Some(&f.target), size));
-                match previews.close_up(target, room) {
-                    Ok(Some(sharp)) => tell(Seen::Sharp(id, sharp)),
-                    Ok(None) => {}
-                    Err(_) => _ = tired.insert(id, Instant::now()),
-                }
             }
             let id = |f: &Found| f.target.id();
             let seen = all.iter().all(|f| looks.contains_key(&id(f)) || tired.contains_key(&id(f)));
@@ -119,14 +92,8 @@ pub fn look(mut early: Option<Early>, tell: impl Fn(Seen) + Send + 'static) -> L
                     }
                 }
             }
-            std::thread::sleep(if !seen {
-                QUICK
-            } else if close.is_some() {
-                CLOSE
-            } else {
-                REST
-            });
-            // The room is there all the time, and somebody may play a game beside it. That gets the whole graphics card.
+            std::thread::sleep(if seen { REST } else { QUICK });
+            // The first page is there all the time, and somebody may play a game beside it. That gets the whole graphics card.
             while seen && !native::in_front() && !over.load(Relaxed) {
                 std::thread::sleep(REST);
             }

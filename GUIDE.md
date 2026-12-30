@@ -13,11 +13,8 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
   are not among them. One click selects, and two clicks share it at once. Typing searches the windows by their title and their program.
 - The bar at the bottom shows what is selected, who can watch, the sound and the stream quality, and has a **+** for a second thing and **Start sharing**. In a narrow window it takes two lines.
 - With the keyboard, the arrow keys go from one to the next. <kbd>Enter</kbd> selects, and <kbd>Enter</kbd> on the selected one shares it. <kbd>Esc</kbd> first closes what is open, then clears the search.
-- To watch with a code, type or paste it into the field beside **Have a code?** and click **Watch**. <kbd>Ctrl</kbd>+<kbd>V</kbd> puts it there from anywhere on the page. The same field is at the top while you share. In a narrow window, only the field and its button are there. The slideshow has a button **Enter a code** instead.
-- **Slideshow on the home page**, in the settings under General, brings back the home page of earlier versions. It is off at first, and counts at once. The home page is then a dark room with a screen in it, which shows live the
-  window that you would share. The arrows below it go to the next one, and clicking a window beside the screen brings that one to the middle. **Start sharing** is in the middle of the bar below. The button on its left says who can watch, the one on its right the stream quality and the sound.
-- In the slideshow, the squares or typing open a page with all windows and monitors. It works like the home page without the slideshow, but has **Cancel** where that one has the **+**. **Cancel** leads back, and so does <kbd>Esc</kbd>
-  once nothing is open and the search is empty. What you selected stays selected. During a share, a page like this opens when you share something else.
+- To watch with a code, type or paste it into the field beside **Have a code?** and click **Watch**. <kbd>Ctrl</kbd>+<kbd>V</kbd> puts it there from anywhere on the page. The same field is at the top while you share. In a narrow window, only the field and its button are there.
+- When you share something else during a share, a page with all windows and monitors opens. **Cancel** leads back, and so does <kbd>Esc</kbd> once the search is empty.
 - However you start, beam asks once more if anyone with the code could join without a question.
 - If nothing moves in beam, **Animation effects** are off in Windows, under Settings > Accessibility > Visual effects. beam does as Windows does.
 - Each share gets a new code. Send it privately. While nobody watches, it is below the picture on the page of the share, and a click copies it. After that it is under **Invite**.
@@ -43,9 +40,9 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 - In the app, both click **Pair a friend**. In the terminal, run `beam --pair` and send your friend the command it shows. Compare the
   number, and give each other a name.
 - A share for **My paired friends** needs no code, and nobody else can join it. Choose it with the button in the bar at the bottom that says **With a code** at first.
-- Your friends are in the row at the top of the home page, or below the screen in the slideshow. Whoever shares is green, with **Sharing now**, and one click watches them. A click on another friend opens a small window with **Watch**,
+- Your friends are in the row at the top of the home page. Whoever shares is green, with **Sharing now**, and one click watches them. A click on another friend opens a small window with **Watch**,
   **Ask to share** and **Friend settings**, which leads to their page.
-- **Approval for paired friends**, in the settings under Friends, has three choices. **Always ask me** is chosen at first: the app asks you about every friend, every time.
+- **Approval for paired friends**, in the settings under Privacy & security, has three choices. **Always ask me** is chosen at first: the app asks you about every friend, every time.
   **Decide for each friend** leaves it to the page of each friend, with **Ask me each time** or **Never ask for this friend**. **Never ask me** lets all paired friends in without a question. It counts at once, also in
   a share that runs. People who come with a code are asked about as before. The command only knows the pages of the friends.
 - Paired friends who come with a code are recognised, so the app names them, and those you let in without a question get in like that there, too. Their PC
@@ -79,8 +76,8 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 ### Sound and quality that come back
 
 - beam keeps the sound and quality you last shared each program with, by the name of the program. It never keeps what a window was called, or who may join.
-- The qualities are **Automatic**, **Save upload**, **Best motion** and **Sharpest text**, and below them you can set a **Target resolution**, a **Target frame rate** and a **Maximum bitrate per viewer** of your own. In the slideshow all three are under **Set custom limits**.
-- **Target resolution** has **Source**, **1440p**, **1080p** and **720p**, which are 2560, 1920 and 1280 pixels on the longest side. **Target frame rate** has 30, 60, 90 and 120 fps. The slideshow also has 3440 and 3840 pixels. Only
+- The qualities are **Automatic**, **Save upload**, **Best motion** and **Sharpest text**, and below them you can set a **Target resolution**, a **Target frame rate** and a **Maximum bitrate per viewer** of your own.
+- **Target resolution** has **Source**, **1440p**, **1080p** and **720p**, which are 2560, 1920 and 1280 pixels on the longest side. **Target frame rate** has 30, 60, 90 and 120 fps. Only
   sizes that are smaller than your picture are there. Below that it says how large your picture is, and what friends get at most. A choice there replaces the limits of the quality above it.
 - **Automatic** puts a clear picture first, and fps after it. **Best motion** and **Save upload** put motion first, for games.
 - **Sharpest text** puts sharp letters above everything else. A picture goes out only once the one before it is nearly through, so there are up to 60 fps while you type, and often only about 10 while a whole page
@@ -93,7 +90,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 ### Two things at once
 
 - Pick one thing, then **Add a second window or monitor**, the **+** in the bar at the bottom, and click the second one. **Cancel** leaves it at one. With two, the bar has a button that shows the second one first, and one that removes it.
-  In the slideshow, the **+** and these two buttons are below the screen. During a share, adding a second thing is under **Change**, and **Stop showing** takes one of the two away. Friends see the first one. The other waits, and nobody can tell what it is or that it is there.
+  During a share, adding a second thing is under **Change**, and **Stop showing** takes one of the two away. Friends see the first one. The other waits, and nobody can tell what it is or that it is there.
 - <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd> swaps them, also from inside a game. So do **Swap** and a click on the other picture on the page of the share, and the floating live bar. You can choose other keys in the settings.
 - Friends hear only what they see. The sound follows the picture.
 - If the window on show closes, friends see the other one at once, and beam tells you. If it is a monitor and it is unplugged, that takes 15 seconds, in case it comes back. So take only
@@ -154,9 +151,9 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
   is used. It cannot read anything, but it is slow: about 10 fps with a small picture.
 - To make a direct way more likely, beam asks your router to open ports, while you share or watch and while the app is connected to paired friends. It closes them afterwards.
   If beam or the PC crashes, the router closes them after two hours at most. Many routers do that (it is called UPnP), some have it switched off, and then nothing changes.
-- If you do not want that, switch off **Let beam open a port on your router**, in the settings under Connection. Then beam never asks the router. Everything else works as before, but
+- If you do not want that, switch off **Let beam open a port on your router**, in the settings under Privacy & security. Then beam never asks the router. Everything else works as before, but
   connecting can take a few seconds longer, and with some routers a friend comes through a relay. A share that runs already keeps its port until it ends.
-- Two ways out: [Tailscale](https://tailscale.com) on both PCs, which beam finds by itself once one of you shares their PC with the other, or your own iroh relay, which you enter as **Custom relay URL** in the settings under Connection. **Save relay URL** confirms that it is saved.
+- Two ways out: [Tailscale](https://tailscale.com) on both PCs, which beam finds by itself once one of you shares their PC with the other, or your own iroh relay, which you enter as **Custom relay URL** in the settings under Advanced. **Save relay URL** confirms that it is saved.
 - A direct connection sometimes works in one direction only for a few seconds, most often when Tailscale changes its route. As long as pictures still reach the watcher, their beam then answers through the
   relay, and the picture pauses for about half a second instead of five or more. Private mode uses no relay, so the pause stays longer there.
 - When the network is gone for less than about five seconds, the picture usually goes on within half a second after it is back.
@@ -164,7 +161,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 
 ### Private mode
 
-- With **Private network mode**, in the settings under Connection, beam uses only Tailscale and the local network you are on. It asks no lookup or relay server, does not ask your router to open a port, and never falls back to the internet.
+- With **Private network mode**, in the settings under Privacy & security, beam uses only Tailscale and the local network you are on. It asks no lookup or relay server, does not ask your router to open a port, and never falls back to the internet.
 - Your friend needs the whole command that you see, such as `beam copper-otter-lantern-walnut-quill --private=100.101.102.103:51234`.
 - Local means any network you are on, also in a café. People there could try to connect, but still need the code and your yes.
 - You do not need it for Tailscale. Without Private mode, beam takes the fastest way it finds, through Tailscale or not.
@@ -188,8 +185,11 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 
 ### Finding a setting
 
-- The settings have six tabs: General, Sharing, Friends, Shortcuts, Connection and About beam.
-- **Video engine**, under General, is what encodes the video you share and decodes the video you watch: **FFmpeg**, which is the usual one, or **GStreamer**. It counts from the next share. Your friends can use a different one, and the picture is equally
+- The settings have seven tabs: General, Sharing, Friends, Privacy & security, Shortcuts, Advanced and About beam. Privacy & security has who gets in without a question, whether viewers can see
+  beam itself, the private mode and the router. Advanced has what few people need: a relay of your own and the video engine.
+- **Reset to defaults**, at the end of Advanced, sets everything back at once, and also turns **Private network mode** off. Your friends, sounds and remembered programs stay, and so do your answer about updates and your choice of
+  who hears of a private share. **Undo** brings your settings back, until you change something else or leave the settings.
+- **Video engine**, under Advanced, is what encodes the video you share and decodes the video you watch: **FFmpeg**, which is the usual one, or **GStreamer**. It counts from the next share. Your friends can use a different one, and the picture is equally
   clear with both. When a PC with an NVIDIA card shares, the first second is smoother with GStreamer. If the video makes trouble with one of them, try the other.
 - Settings that belong together share a card, such as **In-app pop-ups** or **Paired-friend sharing alerts**.
 - A small **i** beside a name has more to say. Put the mouse on it, or go to it with <kbd>Tab</kbd>. A stream quality tells more in the same way.
@@ -241,7 +241,7 @@ y
   **Ask me before each viewer joins** switched off in the app, the code alone is enough until you remove somebody. Then beam asks about everyone new.
 - **Watchers cannot control your PC or reach your files.** Besides watching and listening, paired friends can play sounds until you choose otherwise, and others once you let them.
 - **Mind what is on the monitor.** Sharing one shows everything on it, including messages and passwords that pop up. Share a window instead when that matters. The app
-  hides its own windows from viewers while you share a monitor, unless you switch on **Show beam while sharing a monitor**. The floating live bar is hidden in any case.
+  hides its own windows from viewers while you share a monitor, unless you switch on **Show beam while sharing a monitor**, in the settings under Privacy & security. The floating live bar is hidden in any case.
 - **People you connect with see your IP address**, as in most calls between two PCs. The public servers of [iroh](https://www.iroh.computer/) see it too, and when
   you are connected. In Private mode those servers are not asked.
 - **The ports that your router opens** lead only to beam. Whoever finds one still needs the code and your yes, or a pairing. If you share without asking, the code alone is enough.
@@ -262,7 +262,8 @@ For this, beam gives the decoder the right to read `beam.exe` and the FFmpeg and
 
 ### What is stored, and who is contacted
 
-- beam keeps a few small files in `%LOCALAPPDATA%\beam`. Among them are the names of programs with a sound or quality of their own, unless you choose **Use my usual**,
+- beam keeps a few small files in `%LOCALAPPDATA%\beam`. Your settings are in `settings.txt`. Versions up to 0.4.1 had them in `app.txt`. beam takes them over once, and deletes that file as soon as the
+  new version has started. An older version that you start after that begins with its defaults. Among the files are also the names of programs with a sound or quality of their own, unless you choose **Use my usual**,
   and a copy of your GIF. In `sounds` are your sounds, and those from friends that wait or that you allowed. If the list of them is damaged, beam deletes no sound and keeps the old list
   as `list.old`. `picture.log` says which size, fps, bitrate and coding the last share had, and when that changed. It holds no names, and starts anew with each share.
 - **Sounds from friends** arrive as plain sound, never as the file they came from. The locked-down decoder opens them, and beam then makes them anew before anyone else gets them.

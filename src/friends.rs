@@ -56,6 +56,11 @@ impl Friend {
     }
 }
 
+/// Where beam keeps what is this user's.
+pub fn folder() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("beam"))
+}
+
 /// Days since 1970, the same everywhere.
 pub fn today() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86400)
@@ -82,8 +87,7 @@ const TITLE: &str = "beam friends 1";
 
 impl Book {
     pub fn open() -> Result<Self> {
-        let folder = std::env::var_os("LOCALAPPDATA").context("Windows has no folder for the data of programs")?;
-        Ok(Self::at(PathBuf::from(folder).join("beam")))
+        Ok(Self::at(folder().context("Windows has no folder for the data of programs")?))
     }
 
     pub fn at(folder: PathBuf) -> Self {

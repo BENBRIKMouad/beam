@@ -536,10 +536,9 @@ component Notify inherits Card {
                 name: @tr("Pop-ups");
                 least: 180px;
                 all: [@tr("Always"), @tr("Not during full-screen games"), @tr("Never")];
-                chosen: !Wish.corner ? 2 : Wish.corner-games ? 0 : 1;
+                chosen: Wish.popups;
                 picked(i) => {
-                    Wish.corner = i != 2;
-                    Wish.corner-games = i == 0;
+                    Wish.popups = i;
                     Wish.chosen();
                 }
                 wanted: root.wanted;
@@ -548,8 +547,8 @@ component Notify inherits Card {
             Small {
                 wrap: word-wrap;
                 accessible-live-region: AccessibleLiveness.polite;
-                text: !Wish.corner ? @tr("Requests stay in beam until you open them.")
-                    : Wish.corner-games ? @tr("A small beam pop-up appears in the corner while you play. The game keeps control of the mouse and keyboard, though some games may still cover the pop-up.")
+                text: Wish.popups == 2 ? @tr("Requests stay in beam until you open them.")
+                    : Wish.popups == 0 ? @tr("A small beam pop-up appears in the corner while you play. The game keeps control of the mouse and keyboard, though some games may still cover the pop-up.")
                     : @tr("The pop-up appears after you leave the full-screen game. The request stays in beam until then.");
             }
         }
@@ -852,7 +851,6 @@ export component Settings inherits Rectangle {
     // Where the keyboard goes from the search.
     property <int> wanted: -1;
     property <string> unheard: Wish.private ? @tr("Not while Private mode is on, because it takes public servers to find each other.") : "";
-    property <[string]> limits: [@tr("No limit"), @tr("3 Mbps"), @tr("5 Mbps"), @tr("10 Mbps"), @tr("20 Mbps"), @tr("40 Mbps"), @tr("80 Mbps")];
 
     function show(y: length, height: length) { list.content-y = Theme.seen(list.content-y, list.height, y, height); }
     pure function has(entry: Entry) -> bool { found.on ? found.shown[entry.n] : Wish.tab == entry.tab }
@@ -1060,14 +1058,6 @@ export component Settings inherits Rectangle {
                                     wanted: root.wanted == self.entry.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
-                                if root.has(Index.slides): OnOff {
-                                    name: Index.slides.name;
-                                    about: Index.slides.about;
-                                    on <=> Wish.slides;
-                                    changed on => { Wish.chosen(); }
-                                    wanted: root.wanted == Index.slides.n;
-                                    reached => { root.show(self.y, self.height); }
-                                }
                                 if root.has(Index.start): OnOff {
                                     name: Index.start.name;
                                     about: Index.start.about;
@@ -1089,18 +1079,6 @@ export component Settings inherits Rectangle {
                                     wanted: root.wanted == self.entry.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
-                                if root.has(Index.engine): OneOf {
-                                    entry: Index.engine;
-                                    least: 150px;
-                                    all: ["FFmpeg", "GStreamer"];
-                                    chosen: Wish.engine;
-                                    picked(i) => {
-                                        Wish.engine = i;
-                                        Wish.chosen();
-                                    }
-                                    wanted: root.wanted == self.entry.n;
-                                    reached => { root.show(self.y, self.height); }
-                                }
 
                                 if root.found.on && root.found.tabs[1] > 0: Heading { text: Index.tabs[1].name; }
                                 if root.has(Index.manner): Memory {
@@ -1111,7 +1089,7 @@ export component Settings inherits Rectangle {
                                     entry: Index.upload;
                                     more: @tr("This cap is shared by all viewers combined. It is different from the maximum bitrate allowed for each viewer.");
                                     least: 128px;
-                                    all: root.limits;
+                                    all: Wish.limits;
                                     chosen: Wish.upload;
                                     picked(i) => {
                                         Wish.upload = i;
@@ -1155,11 +1133,10 @@ export component Settings inherits Rectangle {
                                     more: @tr("Off removes the soundboard for everyone. \"Only me\" keeps paired friends from playing sounds, unless you allow them during a share.");
                                     least: 160px;
                                     all: [@tr("Off"), @tr("Only me"), @tr("Me and paired friends")];
-                                    chosen: !Wish.board ? 0 : Wish.friends-play ? 2 : 1;
-                                    note: !Wish.board ? @tr("There is no soundboard then.") : Wish.friends-play ? @tr("Friends can play your sounds, and theirs that you allowed. Everyone who watches hears them.") : @tr("Everyone who watches hears them.");
+                                    chosen: Wish.board-access;
+                                    note: Wish.board-access == 0 ? @tr("There is no soundboard then.") : Wish.board-access == 2 ? @tr("Friends can play your sounds, and theirs that you allowed. Everyone who watches hears them.") : @tr("Everyone who watches hears them.");
                                     picked(i) => {
-                                        Wish.board = i > 0;
-                                        Wish.friends-play = i == 2;
+                                        Wish.board-access = i;
                                         Wish.chosen();
                                     }
                                     wanted: root.wanted == self.entry.n;
@@ -1182,14 +1159,6 @@ export component Settings inherits Rectangle {
                                     wanted: root.wanted == Index.gifts.n;
                                     reached => { root.show(self.y, min(self.height, list.height - 16px)); }
                                 }
-                                if root.has(Index.visible): OnOff {
-                                    name: Index.visible.name;
-                                    about: Index.visible.about;
-                                    on <=> Wish.visible;
-                                    changed on => { Wish.chosen(); }
-                                    wanted: root.wanted == Index.visible.n;
-                                    reached => { root.show(self.y, self.height); }
-                                }
                                 if root.has(Index.bar): OnOff {
                                     name: Index.bar.name;
                                     about: Index.bar.about;
@@ -1200,20 +1169,6 @@ export component Settings inherits Rectangle {
                                 }
 
                                 if root.found.on && root.found.tabs[2] > 0: Heading { text: Index.tabs[2].name; }
-                                if root.has(Index.join): OneOf {
-                                    entry: Index.join;
-                                    more: @tr("This controls paired friends only. People joining with a share code follow the approval setting for that share.");
-                                    least: 160px;
-                                    all: [@tr("Always ask me"), @tr("Decide for each friend"), @tr("Never ask me")];
-                                    chosen: Wish.join;
-                                    note: Wish.join == 0 ? @tr("beam asks about every friend, every time.") : Wish.join == 1 ? @tr("The page of each friend decides.") : @tr("All paired friends get in without a question.");
-                                    picked(i) => {
-                                        Wish.join = i;
-                                        Wish.chosen();
-                                    }
-                                    wanted: root.wanted == self.entry.n;
-                                    reached => { root.show(self.y, self.height); }
-                                }
                                 if root.has(Index.alerts): Alerts {
                                     unheard: root.unheard;
                                     wanted: root.wanted == Index.alerts.n;
@@ -1233,12 +1188,28 @@ export component Settings inherits Rectangle {
                                 }
 
                                 if root.found.on && root.found.tabs[3] > 0: Heading { text: Index.tabs[3].name; }
-                                if root.has(Index.keys): Shortcuts {
-                                    wanted: root.wanted == Index.keys.n;
+                                if root.has(Index.join): OneOf {
+                                    entry: Index.join;
+                                    more: @tr("This controls paired friends only. People joining with a share code follow the approval setting for that share.");
+                                    least: 160px;
+                                    all: [@tr("Always ask me"), @tr("Decide for each friend"), @tr("Never ask me")];
+                                    chosen: Wish.join;
+                                    note: Wish.join == 0 ? @tr("beam asks about every friend, every time.") : Wish.join == 1 ? @tr("The page of each friend decides.") : @tr("All paired friends get in without a question.");
+                                    picked(i) => {
+                                        Wish.join = i;
+                                        Wish.chosen();
+                                    }
+                                    wanted: root.wanted == self.entry.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
-
-                                if root.found.on && root.found.tabs[4] > 0: Heading { text: Index.tabs[4].name; }
+                                if root.has(Index.visible): OnOff {
+                                    name: Index.visible.name;
+                                    about: Index.visible.about;
+                                    on <=> Wish.visible;
+                                    changed on => { Wish.chosen(); }
+                                    wanted: root.wanted == Index.visible.n;
+                                    reached => { root.show(self.y, self.height); }
+                                }
                                 if root.has(Index.private): OnOff {
                                     name: Index.private.name;
                                     about: Index.private.about;
@@ -1257,6 +1228,14 @@ export component Settings inherits Rectangle {
                                     wanted: root.wanted == Index.ports.n;
                                     reached => { root.show(self.y, self.height); }
                                 }
+
+                                if root.found.on && root.found.tabs[4] > 0: Heading { text: Index.tabs[4].name; }
+                                if root.has(Index.keys): Shortcuts {
+                                    wanted: root.wanted == Index.keys.n;
+                                    reached => { root.show(self.y, self.height); }
+                                }
+
+                                if root.found.on && root.found.tabs[5] > 0: Heading { text: Index.tabs[5].name; }
                                 if root.has(Index.relay): relay := Card {
                                     property <bool> wanted: root.wanted == Index.relay.n;
                                     changed wanted => { if self.wanted { field.focus(); } }
@@ -1296,8 +1275,41 @@ export component Settings inherits Rectangle {
                                         }
                                     }
                                 }
+                                if root.has(Index.engine): OneOf {
+                                    entry: Index.engine;
+                                    least: 150px;
+                                    all: ["FFmpeg", "GStreamer"];
+                                    chosen: Wish.engine;
+                                    picked(i) => {
+                                        Wish.engine = i;
+                                        Wish.chosen();
+                                    }
+                                    wanted: root.wanted == self.entry.n;
+                                    reached => { root.show(self.y, self.height); }
+                                }
+                                if root.has(Index.reset): reset := Card {
+                                    property <bool> wanted: root.wanted == Index.reset.n;
+                                    changed wanted => { if self.wanted { again.focus(); } }
+                                    HorizontalLayout {
+                                        padding: 20px;
+                                        spacing: 32px;
+                                        Told {
+                                            name: Index.reset.name;
+                                            about: Index.reset.about;
+                                            warning: Wish.was-reset ? @tr("Your settings are back to their defaults.") : Wish.private ? @tr("This also turns off Private network mode.") : "";
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            again := Button {
+                                                text: Wish.was-reset ? @tr("Undo") : @tr("Reset to defaults");
+                                                clicked => { if Wish.was-reset { Wish.undo-reset(); } else { Wish.reset(); } }
+                                                reached => { root.show(reset.y, reset.height); }
+                                            }
+                                        }
+                                    }
+                                }
 
-                                if root.found.on && root.found.tabs[5] > 0: Heading { text: Index.tabs[5].name; }
+                                if root.found.on && root.found.tabs[6] > 0: Heading { text: Index.tabs[6].name; }
                                 if root.has(Index.updates): OnOff {
                                     name: Index.updates.name;
                                     about: Index.updates.about;
