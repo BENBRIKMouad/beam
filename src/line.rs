@@ -255,10 +255,24 @@ impl Line {
     /// How the connection to a friend is right now, if there is one.
     pub fn route(&self, friend: &str) -> Option<Route> {
         let post = self.all.posts.lock().unwrap().iter().find(|p| p.friend.name == friend)?.clone();
-        let links = post.links.lock().unwrap();
-        // The better one, if both have called.
-        links.iter().filter_map(|l| Route::of(&l.connection)).min_by_key(|r| (r.relayed, r.rtt))
+        post.route()
     }
+
+    /// The current connections for all the friend cards in one pass.
+    pub fn routes(&self) -> HashMap<String, Route> {
+        let posts = self.all.posts.lock().unwrap().clone();
+        routes(&posts)
+    }
+}
+
+fn routes(posts: &[Arc<Post>]) -> HashMap<String, Route> {
+    let mut seen = HashSet::with_capacity(posts.len());
+    posts
+        .iter()
+        // Like Line::route, take the first post with this name, even if it is offline.
+        .filter(|p| seen.insert(&p.friend.name))
+        .filter_map(|p| p.route().map(|route| (p.friend.name.clone(), route)))
+        .collect()
 }
 
 impl Drop for Line {
@@ -339,6 +353,12 @@ impl Drop for Turn {
 }
 
 impl Post {
+    fn route(&self) -> Option<Route> {
+        let links = self.links.lock().unwrap();
+        // The better one, if both have called.
+        links.iter().filter_map(|l| Route::of(&l.connection)).min_by_key(|r| (r.relayed, r.rtt))
+    }
+
     fn new(friend: Friend) -> Arc<Self> {
         let said = Mutex::new(Count::new());
         let (links, changed, comes) = Default::default();
@@ -950,6 +970,21 @@ mod tests {
                 ours.close().await
             })
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn cards_use_the_first_post_with_each_name_on_each_refresh() {
+        let ben = friend("ben");
+        let (sam, ben) = (side(&ben, false, MAY_ASK).await, side(&other(&ben), false, 0).await);
+        let _call = ben.calls(&sam).await;
+        sam.until(&[Word::Here(true), Word::Allows(0)]).await;
+        let offline = Post::new(friend("ben"));
+        let other = Post::new(friend("pat"));
+        assert!(routes(&[offline.clone(), sam.post.clone()]).is_empty());
+        let cards = routes(&[other.clone(), sam.post.clone(), offline]);
+        assert_eq!(cards.len(), 1);
+        assert!(!cards["ben"].relayed);
+        assert!(routes(&[other]).is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread")]
