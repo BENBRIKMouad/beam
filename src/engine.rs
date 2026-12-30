@@ -30,7 +30,7 @@ use iroh::{Endpoint, EndpointAddr, PublicKey, SecretKey, TransportAddr};
 use std::collections::HashSet;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed, Ordering::SeqCst};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
 use tokio::sync::{Notify, oneshot};
@@ -161,14 +161,22 @@ struct Stage {
     /// What to share here from the next picture on, and what it is called.
     next: Mutex<Option<(Target, String)>>,
     switching: AtomicBool,
+    ready: Condvar,
     /// Whom to listen to. None while there was nothing yet.
     audience: Mutex<Option<Audience>>,
 }
 
 impl Stage {
+    /// Hold Steering::over while putting something here, unless the threads have yet to start.
     fn put(&self, target: Target, name: String) {
         *self.next.lock().unwrap() = Some((target, name));
         self.switching.store(true, Relaxed);
+        self.ready.notify_one();
+    }
+
+    /// Either place can be empty after a swap. Wait for something to share here or for the end.
+    fn wait(&self, over: MutexGuard<'_, bool>) -> bool {
+        self.ready.wait_while(over, |over| !*over && !self.switching.load(Relaxed)).is_ok_and(|over| !*over)
     }
 
     fn take(&self) -> Option<(Target, String)> {
@@ -182,9 +190,12 @@ impl Steering {
     }
 
     fn end(&self) {
-        let mut over = self.over.lock().unwrap();
+        // Also called while unwinding a crash, possibly with this very lock broken.
+        let mut over = self.over.lock().unwrap_or_else(|e| e.into_inner());
         *over = true;
+        self.over.clear_poison();
         self.room.orders.iter().for_each(|o| o.stopped.store(true, Relaxed));
+        self.stages.iter().for_each(|stage| stage.ready.notify_one());
     }
 
     /// Something stands in this place now.
@@ -250,8 +261,11 @@ impl Control {
     /// Shares something else from now on, without a new code. With two things, it takes the place of the one on show.
     /// Returns that place.
     pub fn switch(&self, target: Target, name: String) -> usize {
+        let over = self.0.over.lock().unwrap();
         let place = self.0.room.shown();
-        self.0.stages[place].put(target, name);
+        if !*over {
+            self.0.stages[place].put(target, name);
+        }
         place
     }
 
@@ -603,10 +617,7 @@ impl Share {
         });
         let ended = std::thread::scope(|scope| {
             let second = scope.spawn(|| control.perform(1, None, fps));
-            let first = {
-                let _ending = Ending(&control);
-                control.perform(0, Some((gpu, source)), fps)
-            };
+            let first = control.perform(0, Some((gpu, source)), fps);
             second.join().unwrap_or_else(|_| Err(anyhow!("the second thing crashed"))).and(first)
         });
         balancing.abort();
@@ -644,6 +655,7 @@ impl Control {
     /// Shares whatever comes to this place, one after the other, until the share is over. If it was the last thing there
     /// is, the share is over with it, and this says why.
     fn perform(&self, place: usize, mut now: Option<(Gpu, Switchable)>, fps: u32) -> Result<()> {
+        let _ending = Ending(self);
         let Steering { room, stages, limits, sound, .. } = &*self.0;
         let (orders, stage) = (&room.orders[place], &stages[place]);
         let mut listening = false;
@@ -652,7 +664,9 @@ impl Control {
                 return Ok(());
             }
             let Some((gpu, mut source)) = now.take() else {
-                std::thread::sleep(Duration::from_millis(30));
+                if !stage.wait(self.0.over.lock().unwrap()) {
+                    return Ok(());
+                }
                 if let Some((target, name)) = stage.take() {
                     let opened = Gpu::new().and_then(|gpu| Ok((Capture::new(&gpu, &target, fps)?, target.size()?, gpu)));
                     match opened {
@@ -1755,7 +1769,7 @@ mod tests {
         size((800, 450));
 
         // What nobody sees can be another thing, or nothing, and what cannot be shared changes nothing.
-        control.second(Some((gone, "Four".into())));
+        control.second(Some((gone.clone(), "Four".into())));
         hear(&events, "a refusal", |e| matches!(e, Event::NotAdded(_)).then_some(()));
         control.second(Some((three.0.clone(), "Three".into())));
         until("another one", || control.things().names == named("Three", "Two"));
@@ -1763,6 +1777,8 @@ mod tests {
         until("only one", || control.things().names == named("", "Two"));
         control.swap();
         assert_eq!(control.things().shown, 1);
+        control.second(Some((gone, "Four".into())));
+        hear(&events, "a refusal in the empty place", |e| matches!(e, Event::NotAdded(_)).then_some(()));
         control.second(Some((three.0.clone(), "Three".into())));
         until("two again", || control.things().names == named("Three", "Two"));
 
@@ -1781,10 +1797,9 @@ mod tests {
         runtime.block_on(staying).unwrap().unwrap();
     }
 
-    /// Something that is captured although nobody shares it, with a pause that does not mind if somebody is here.
-    fn switchable(gpu: &Gpu, target: Target) -> Switchable {
+    fn test_control() -> Control {
         let room = Room::new(format((1280, 720), 60, None), 1, false, Guests::anyone(1));
-        let control = Control(Arc::new(Steering {
+        Control(Arc::new(Steering {
             pause: Pause::new(room.clone(), "", "Ctrl+Alt+Shift+F24".parse().unwrap()),
             limits: Default::default(),
             stages: Default::default(),
@@ -1793,7 +1808,70 @@ mod tests {
             sound: false,
             leave_out: (&[] as App).into(),
             room,
-        }));
+        }))
+    }
+
+    /// The caller cannot change anything until the waiter has released the lock.
+    fn waiting(control: &Control, place: usize) -> Receiver<Option<String>> {
+        let control = control.clone();
+        let (ready, started) = channel();
+        let (send, result) = channel();
+        std::thread::spawn(move || {
+            let stage = &control.0.stages[place];
+            let over = control.0.over.lock().unwrap();
+            ready.send(()).unwrap();
+            send.send(stage.wait(over).then(|| stage.take().unwrap().1)).unwrap();
+        });
+        started.recv().unwrap();
+        result
+    }
+
+    #[test]
+    fn either_place_can_wait_for_something_else_or_the_end() {
+        let _alone = ONE_SHARE.lock().unwrap_or_else(|e| e.into_inner());
+        let control = test_control();
+        let _curtain = Curtain(control.clone());
+        let window = || Target::window(String::new(), 0);
+        let next = |result: Receiver<Option<String>>| result.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        control.second(Some((window(), "Two".into())));
+        assert_eq!(next(waiting(&control, 1)).as_deref(), Some("Two"));
+        // A withdrawn replacement must not be tried.
+        control.second(Some((window(), "Three".into())));
+        control.second(None);
+        let second = waiting(&control, 1);
+        control.second(Some((window(), "Four".into())));
+        assert_eq!(next(second).as_deref(), Some("Four"));
+
+        let first = waiting(&control, 0);
+        control.switch(window(), "One".into());
+        assert_eq!(next(first).as_deref(), Some("One"));
+        let second = waiting(&control, 1);
+        control.switch(window(), "Five".into());
+        control.stop();
+        assert_eq!(next(second), None);
+        assert_eq!(next(waiting(&control, 0)), None);
+    }
+
+    #[test]
+    fn a_crash_in_the_second_thread_releases_the_first_even_with_a_broken_lock() {
+        let _alone = ONE_SHARE.lock().unwrap_or_else(|e| e.into_inner());
+        let control = test_control();
+        let _curtain = Curtain(control.clone());
+        let first = waiting(&control, 0);
+        let other = control.clone();
+        _ = std::thread::spawn(move || {
+            let _over = other.0.over.lock().unwrap();
+            panic!("on purpose");
+        })
+        .join();
+        assert!(std::thread::spawn(move || control.perform(1, None, 60)).join().is_err());
+        assert_eq!(first.recv_timeout(Duration::from_secs(5)).unwrap(), None);
+    }
+
+    /// Something that is captured although nobody shares it, with a pause that does not mind if somebody is here.
+    fn switchable(gpu: &Gpu, target: Target) -> Switchable {
+        let control = test_control();
         let capture = Capture::new(gpu, &target, 60).unwrap();
         Switchable { capture, target, last: None, gone: None, control, place: 0, fps: 60 }
     }
