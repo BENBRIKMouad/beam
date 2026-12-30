@@ -12,6 +12,8 @@ export struct Mark { before: string, hit: string }
 // Every setting there is, tab by tab. What is not in here cannot be found. What one was called before still finds it.
 export global Index {
     pure callback find([Entry], string) -> Hits;
+    out property <Hits> found: find(all, Wish.search);
+    public pure function has(entry: Entry) -> bool { found.on ? found.shown[entry.n] : Wish.tab == entry.tab }
     pure callback marks(string, string) -> [Mark];
     // "Ctrl+Alt+P" as three keys.
     pure callback caps(string) -> [string];

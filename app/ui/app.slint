@@ -47,6 +47,11 @@ export component MainWindow inherits Window {
         root.went(root.page);
     }
     callback went(Page);
+    // A tab or search can change the preview without leaving Settings.
+    out property <bool> shows-gif: !root.minimized && (root.page == Page.settings ? Index.has(Index.rest)
+        : root.page == Page.sharing && Theme.paused);
+    changed shows-gif => { root.preview-changed(); }
+    callback preview-changed;
     // What the graphics card can do, once that is known.
     in property <string> able;
     // They have seen the first page, and want to hear of newer versions or not.

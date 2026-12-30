@@ -491,6 +491,7 @@ impl App {
         }
         on! {
             on_went(page) => |app, page: Page| app.went(page);
+            on_preview_changed() => |app| app.play(false);
             on_code_edited(text) => |app, text: SharedString| app.typed(&text);
             on_code_reached() => |app| app.look_at_clipboard();
             on_use_offer() => |app| {
@@ -1878,9 +1879,13 @@ mod tests {
 
     /// The app without a loop, a network and anything of the user's.
     pub fn app() -> (Rc<App>, Own) {
+        app_with_motion(Motion::Never)
+    }
+
+    pub fn app_with_motion(motion: Motion) -> (Rc<App>, Own) {
         i_slint_backend_testing::init_no_event_loop();
         let own = Own::new();
-        let app = App::open(Settings::default(), Motion::Never, None, false).unwrap();
+        let app = App::open(Settings::default(), motion, None, false).unwrap();
         // A thread puts the first sounds there. Once they are listed, it is done with the folder.
         let (list, begun) = (Settings::place("sounds").unwrap().join("list.txt"), Instant::now());
         while !list.exists() && begun.elapsed() < Duration::from_secs(20) {
