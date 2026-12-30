@@ -501,12 +501,11 @@ export component Picker inherits Rectangle {
                         most: root.stacked ? 260px : 200px;
                         name: @tr("Who can watch");
                         open: Room.panel == Panel.who;
-                        title: Next.whom(root.friends-only, root.friend-count > 0, root.only-them, root.only, root.crew);
-                        line: Next.entry(root.friends-only, root.crew, root.ask);
+                        title: self.name;
+                        line: Next.whom(root.friends-only, root.friend-count > 0, root.only-them, root.only, root.crew);
                         // Without the names of friends, which are cut off.
-                        titles: [Next.whom(true, false, false, "", root.crew), root.crew && Hello.usable ? "" : Next.whom(false, root.friend-count > 0, false, "", root.crew)];
-                        lines: [Next.entry(true, root.crew, root.ask), Next.entry(false, root.crew, root.ask), Next.entry(false, false, true), Next.entry(false, false, false)];
-                        about: self.title + ", " + self.line;
+                        lines: [Next.whom(true, false, false, "", root.crew), root.crew && Hello.usable ? "" : Next.whom(false, root.friend-count > 0, false, "", root.crew)];
+                        about: self.line + ", " + Next.entry(root.friends-only, root.crew, root.ask);
                         accessible-expandable: true;
                         accessible-expanded: self.open;
                         clicked => { Room.open(Panel.who); }
@@ -530,12 +529,11 @@ export component Picker inherits Rectangle {
                         icon: Icons.settings;
                         name: @tr("Stream quality");
                         open: Room.panel == Panel.manner;
-                        title: Next.quality(root.quality, root.tune);
-                        line: @tr("{}, {} fps", Next.side(root.tune-longest), root.tune-fps);
-                        titles: [Next.quality(0, false), Next.quality(1, false), Next.quality(2, false), Next.quality(3, false), Next.quality(0, true)];
-                        // The longest ones. A size without a name of its own is longer than "1440p".
-                        lines: [@tr("{}, {} fps", Next.side(0), 120), @tr("{}, {} fps", Next.side(3440), 120)];
-                        about: self.title + ", " + self.line;
+                        title: self.name;
+                        line: Next.quality(root.quality, root.tune) + ", " + @tr("{} fps", root.tune-fps);
+                        property <string> most-fps: ", " + @tr("{} fps", 120);
+                        lines: [Next.quality(0, false) + self.most-fps, Next.quality(1, false) + self.most-fps, Next.quality(2, false) + self.most-fps, Next.quality(3, false) + self.most-fps, Next.quality(0, true) + self.most-fps];
+                        about: Next.quality(root.quality, root.tune) + ", " + @tr("{}, {} fps", Next.side(root.tune-longest), root.tune-fps);
                         accessible-expandable: true;
                         accessible-expanded: self.open;
                         clicked => { Room.open(Panel.manner); }

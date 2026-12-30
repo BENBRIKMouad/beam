@@ -39,7 +39,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 
 - In the app, both click **Pair a friend**. In the terminal, run `beam --pair` and send your friend the command it shows. Compare the
   number, and give each other a name.
-- The button in the bar at the bottom that says **With a code** at first decides who can watch. Once you have a paired friend, it says **Friends and a code**, and has two choices:
+- **Who can watch**, in the bar at the bottom, says **With a code** at first. Once you have a paired friend, it says **Friends and a code**, and has two choices:
   - **Only my paired friends** need no code, and nobody else can join.
   - **Anyone I let in** is for both, and is chosen at first: your paired friends click your name, and everyone else needs the code. If **Notify friends that I'm sharing** is on, they hear of these shares too.
 - Below them are **Ask me before each viewer joins**, **Maximum people allowed to join** and **Friends can play sounds**, for both choices. With **Only my paired friends**, switching off the first one lets all of them into this share without a question.
