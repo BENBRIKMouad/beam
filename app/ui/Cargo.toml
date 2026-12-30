@@ -10,6 +10,9 @@ description = "The windows of beam-app"
 
 [lib]
 path = "lib.rs"
+# There are none, and looking for them compiles all those lines a second time.
+test = false
+doctest = false
 
 [dependencies]
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2"] }

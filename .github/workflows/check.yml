@@ -60,9 +60,15 @@ jobs:
             ~\.cargo\registry\cache
             ~\.cargo\registry\index
             target
-          key: check-${{ matrix.what }}-${{ env.RUST }}-${{ hashFiles('vendor/**') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
-          # After a new version number or a new library, the last cache still has nearly everything.
-          restore-keys: check-${{ matrix.what }}-${{ env.RUST }}-${{ hashFiles('vendor/**') }}-
+          key: check-${{ matrix.what }}-${{ env.RUST }}-${{ hashFiles('vendor/**') }}-${{ hashFiles('app/ui/**', 'app/lang/**') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          # After a new version number, a new library or a changed window, the last cache still has nearly everything.
+          restore-keys: |
+            check-${{ matrix.what }}-${{ env.RUST }}-${{ hashFiles('vendor/**') }}-${{ hashFiles('app/ui/**', 'app/lang/**') }}-
+            check-${{ matrix.what }}-${{ env.RUST }}-${{ hashFiles('vendor/**') }}-
+      # The windows take the longest of all to build. The same trick as with vendor, but only if the cache was made from
+      # the same windows: with an old time on changed ones, Cargo would test those from before.
+      - if: contains(steps.cache.outputs.cache-matched-key, hashFiles('app/ui/**', 'app/lang/**'))
+        run: Get-ChildItem app\ui, app\lang -Recurse -File | ForEach-Object { $_.LastWriteTimeUtc = '2020-01-01' }
       - if: matrix.what != 'tests'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Build the tests
