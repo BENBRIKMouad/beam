@@ -279,6 +279,7 @@ export component IconButton inherits Press {
     // How far to the right a label may go.
     in property <length> room: 1000px;
     in property <length> size: 32px;
+    in property <length> glyph: 18px;
     width: root.size;
     height: root.size;
     Rectangle {
@@ -287,7 +288,7 @@ export component IconButton inherits Press {
         border-radius: Theme.round;
         background: root.hover || root.on ? root.under : root.under.with-alpha(0);
         animate background { duration: Theme.quick; }
-        Icon { shape: root.icon; ink: root.enabled ? root.ink : root.ink.with-alpha(0.4); size: 18px; }
+        Icon { shape: root.icon; ink: root.enabled ? root.ink : root.ink.with-alpha(0.4); size: root.glyph; }
     }
     if root.tip != Tip.none && (root.hover || root.focused): Rectangle {
         width: said.preferred-width + 20px;
