@@ -55,21 +55,17 @@ pub fn address(text: &str) -> Option<SocketAddr> {
 
 /// What someone needs to join a private share. The app reads it, and it is a whole command for a terminal.
 pub fn with_address(code: &str, address: SocketAddr) -> String {
-    with_way(format!("beam {code}"), Some(address))
+    format!("beam {code} --private={address}")
 }
 
-/// The same for pairing, where the address is only for private mode.
+/// What a friend pastes to pair: only the code, and in private mode the address after it.
 pub fn for_pairing(code: &str, address: Option<SocketAddr>) -> String {
-    with_way(format!("beam --pair {code}"), address)
+    address.map_or_else(|| code.into(), |a| format!("{code} {a}"))
 }
 
-/// Whether this is for pairing, and not for watching.
+/// Whether this is the command for pairing, which a terminal shows and older versions copy.
 pub fn pairs(text: &str) -> bool {
     text.split_whitespace().any(|word| word == "--pair")
-}
-
-fn with_way(command: String, address: Option<SocketAddr>) -> String {
-    command + &address.map_or_else(String::new, |a| format!(" --private={a}"))
 }
 
 /// Broken after a hyphen, so that even the longest words fit at the size in which a code is shown.
@@ -145,14 +141,25 @@ mod tests {
     }
 
     #[test]
-    fn a_code_for_pairing_is_told_from_one_for_watching() {
+    fn only_the_code_is_copied_for_pairing() {
         let place = "100.101.102.103:51234".parse().unwrap();
+        assert_eq!(for_pairing(CODE, None), CODE);
+        assert_eq!(for_pairing(CODE, Some(place)), format!("{CODE} {place}"));
         for address in [None, Some(place)] {
             let text = for_pairing(CODE, address);
-            assert!(pairs(&text) && !pairs(CODE) && !pairs(&with_address(CODE, place)));
             assert_eq!((read(&text), super::address(&text)), (Typed::Whole(CODE.into()), address));
         }
-        assert_eq!(for_pairing(CODE, None), format!("beam --pair {CODE}"));
+    }
+
+    #[test]
+    fn a_command_for_pairing_is_told_from_one_for_watching() {
+        let place = "100.101.102.103:51234".parse().unwrap();
+        for (way, address) in [("", None), (" --private=100.101.102.103:51234", Some(place))] {
+            let text = format!("beam --pair {CODE}{way}");
+            assert!(pairs(&text));
+            assert_eq!((read(&text), super::address(&text)), (Typed::Whole(CODE.into()), address));
+        }
+        assert!(!pairs(CODE) && !pairs(&with_address(CODE, place)));
     }
 
     #[test]

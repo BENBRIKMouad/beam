@@ -527,9 +527,6 @@ msgstr "Nadie está mirando"
 msgid "Show {} instead"
 msgstr "Mostrar {} en su lugar"
 
-msgid "Share or pairing code"
-msgstr "Código de tu amigo"
-
 msgid "Have a code?"
 msgstr "¿Tienes un código?"
 
@@ -668,8 +665,8 @@ msgstr "No se encuentra el otro PC"
 msgid "beam could not complete this action"
 msgstr "beam no ha podido completar esta acción"
 
-msgid "Either they are not sharing any more, or the code belongs to another share. Ask them for the code they see now. If they use Private mode, you need the address as well."
-msgstr "O ya no comparte, o el código es de otra vez. Pídele el código que ve ahora. Si usa el modo privado, también necesitas la dirección."
+msgid "Either they are not sharing any more, or the code belongs to another share. Ask them for the code they see now. If they use Private mode, you need the address as well. A pairing code goes under Pair a friend."
+msgstr "O ya no comparte, o el código es de otra vez. Pídele el código que ve ahora. Si usa el modo privado, también necesitas la dirección. Un código de emparejamiento va en «Emparejar un amigo»."
 
 msgid "Their beam is older than yours, and the two do not understand each other. They find the update under Settings, About beam."
 msgstr "Su beam es más antiguo que el tuyo, y los dos no se entienden. Encontrarán la actualización en Ajustes, Acerca de beam."

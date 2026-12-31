@@ -41,7 +41,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 
 ### Paired friends
 
-- In the app, both click **Pair a friend**. In the terminal, run `beam --pair` and send your friend the command it shows. Compare the
+- In the app, both click **Pair a friend**. One of you clicks **Make a code** and **Copy code**, and the other one pastes it there. In Private mode the address is copied with it. In the terminal, run `beam --pair` and send your friend the command it shows. Compare the
   number, and give each other a name.
 - **Who can watch**, in the bar at the bottom, says **With a code** at first. Once you have a paired friend, it says **Friends and a code**, and has two choices:
   - **Only my paired friends** need no code, and nobody else can join.
@@ -137,7 +137,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 
 ### Pausing, and games in full screen
 
-- <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd> (the left Alt key) pauses, also from inside a game. Viewers hear nothing and see a GIF that says who paused.
+- <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd> (the left Alt key) pauses, also from inside a game. Viewers hear nothing and see a GIF that says who paused. On your own PC, two soft notes go down for a pause and up when it ends.
 - beam pauses by itself while the PC is locked or asleep, or while somebody else uses Windows. Viewers read that you are away for a moment. If you are back within
   an hour, it goes on by itself. After a longer time you click once. A pause you made yourself always stays until you end it.
 - Switch off **Pause sharing when this PC is locked** in the settings under Sharing, under **Change** for one share only, or with `--no-away`. Then viewers keep hearing the PC.

@@ -1,18 +1,19 @@
 //! Pausing a share with a key that works in a game too, or because nobody is at this PC, and a sign on the screen while
 //! it is paused.
+use crate::audio::{RATE, Sample};
+use crate::clip;
 use crate::event::{Back, Event, Rest};
 use crate::share::Room;
 use std::cell::RefCell;
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering::Relaxed, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, AtomicU32, Ordering::Relaxed, Ordering::SeqCst};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::Diagnostics::Debug::Beep;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::*;
 use windows::Win32::System::RemoteDesktop::*;
@@ -273,12 +274,32 @@ pub fn swap_things(room: &Room) {
 
 fn announce(room: &Room, paused: bool) {
     room.tell(Event::Paused(paused));
-    // Down for a pause, up for going on.
-    std::thread::spawn(move || unsafe {
-        for pitch in if paused { [880, 440] } else { [440, 880] } {
-            _ = Beep(pitch, 120);
-        }
+    // A PC without speakers has nothing to play it on.
+    std::thread::spawn(move || {
+        _ = clip::play_on(&chime(paused), &AtomicU32::new(100), &AtomicBool::new(false), &AtomicU32::new(0))
     });
+}
+
+/// Two soft notes: down for a pause, up for going on. Each one swells and fades, so that nothing clicks.
+fn chime(paused: bool) -> Vec<Sample> {
+    /// A small part of what the speakers can do, because it comes on top of a game or a call.
+    const LOUD: f32 = 0.08;
+    const NOTE: f32 = 0.22;
+    /// The second note begins while the first one still fades.
+    const APART: f32 = 0.09;
+    const SWELL: f32 = 0.012;
+    let pitches = if paused { [587.33, 440.0] } else { [440.0, 587.33] };
+    let note = |pitch: f32, time: f32| {
+        if !(0.0..NOTE).contains(&time) {
+            return 0.0;
+        }
+        let swell = (time / SWELL).min(1.0);
+        let fade = (1.0 - time / NOTE).powi(2);
+        (std::f32::consts::TAU * pitch * time).sin() * swell * fade * LOUD
+    };
+    let count = ((NOTE + APART) * RATE as f32) as usize;
+    let at = |n: usize| n as f32 / RATE as f32;
+    (0..count).map(|n| [note(pitches[0], at(n)) + note(pitches[1], at(n) - APART); 2]).collect()
 }
 
 /// What the window of the sign needs to know when Windows tells it something.
@@ -528,6 +549,22 @@ mod tests {
             assert!(text.parse::<Key>().is_err(), "{text}");
         }
     }
+
+    #[test]
+    fn a_pause_sounds_soft_and_without_clicks() {
+        for paused in [true, false] {
+            let sound: Vec<f32> = chime(paused).iter().map(|s| s[0]).collect();
+            let loudest = sound.iter().fold(0.0f32, |most, v| most.max(v.abs()));
+            assert!((0.03..0.15).contains(&loudest), "{loudest}");
+            // A click is a jump from one sample to the next, also at both ends.
+            let jump = sound.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+            assert!(jump < 0.012, "{jump}");
+            assert!(sound[0].abs() < 0.001 && sound.last().unwrap().abs() < 0.001);
+            assert!(sound.len() < RATE as usize / 2);
+        }
+        assert_ne!(chime(true), chime(false));
+    }
+
     fn pausing(minds_away: bool) -> Pausing {
         Pausing { minds_away: minds_away.into(), ..Default::default() }
     }

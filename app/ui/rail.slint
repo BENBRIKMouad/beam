@@ -82,7 +82,7 @@ component Code inherits VerticalLayout {
     }
     field := Field {
         name: @tr("Code from your friend");
-        placeholder: @tr("Share or pairing code");
+        placeholder: @tr("Code from your friend");
         text <=> root.code;
         wrong: root.wrong;
         edited => { root.edited(self.text); }
