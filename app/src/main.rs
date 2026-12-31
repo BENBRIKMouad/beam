@@ -19,6 +19,7 @@ mod state;
 mod tray;
 mod turns;
 mod updates;
+mod web;
 
 use anyhow::Result;
 use beam_ui::*;

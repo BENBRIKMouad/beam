@@ -2,8 +2,10 @@
 
 ## Not released yet
 
-- **A new look for the whole app.** Your friends, the field for a code and the settings are now in one place, at the left side of the home page and while you share. The buttons for the share are in a bar at the
+- **A new look for the whole app.** Your friends and the field for a code are now in one place, at the left side of the home page and while you share. The buttons for the share are in a bar at the
   bottom. The app is grey, and a color always means something: red is live, amber is paused, and green is a friend who shares. While you share, the frame around the picture shows the same.
+- **You have a profile.** Your name and picture are at the top right, and a click changes them. They stay on your PC. The gear beside them opens the settings.
+- **People in your Tailscale have their pictures** in the list of who can watch in Private mode. beam downloads each one once, from where Tailscale says it lies, mostly Google, GitHub or Microsoft.
 - **A small window has all the choices for the resolution.** They go by the largest of your monitors now, and not by how large the window is at that moment.
 - **Pages about something that ended go away by themselves** after 10 seconds, and beam is back on the home page. A click or a key keeps them.
 - **Your paired friends never need a code.** Who can watch has two choices now: **Only my paired friends**, and **Anyone I let in**, where friends click your name and everyone else needs the code. The question before each viewer and the maximum number of people are there for both, and friends count too.

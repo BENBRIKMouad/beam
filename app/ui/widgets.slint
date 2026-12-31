@@ -279,6 +279,7 @@ export component IconButton inherits Press {
     // How far to the right a label may go.
     in property <length> room: 1000px;
     in property <length> size: 32px;
+    in property <length> glyph: 18px;
     width: root.size;
     height: root.size;
     Rectangle {
@@ -287,7 +288,7 @@ export component IconButton inherits Press {
         border-radius: Theme.round;
         background: root.hover || root.on ? root.under : root.under.with-alpha(0);
         animate background { duration: Theme.quick; }
-        Icon { shape: root.icon; ink: root.enabled ? root.ink : root.ink.with-alpha(0.4); size: 18px; }
+        Icon { shape: root.icon; ink: root.enabled ? root.ink : root.ink.with-alpha(0.4); size: root.glyph; }
     }
     if root.tip != Tip.none && (root.hover || root.focused): Rectangle {
         width: said.preferred-width + 20px;
@@ -477,7 +478,7 @@ export component Field inherits Rectangle {
     }
 }
 
-// Somebody, as the first letter of their name.
+// Somebody, as the first letter of their name or as a picture.
 export component Face inherits Rectangle {
     in property <string> letter;
     in property <int> hue;
@@ -485,14 +486,21 @@ export component Face inherits Rectangle {
     in property <bool> grey;
     // Instead of a letter.
     in property <string> icon;
+    in property <image> picture;
     in property <length> size: 32px;
     width: size;
     height: size;
     border-radius: size / 2;
     background: grey ? Theme.high : Theme.faces[hue];
     property <color> ink: grey ? Theme.text : Theme.on-face;
-    if icon == "": Silent { text: root.letter; color: root.ink; font-weight: 600; font-size: root.size > 40px ? Theme.title : root.size < 30px ? Theme.tiny : Theme.body; accessible-role: none; }
-    if icon != "": Icon { shape: root.icon; ink: root.ink; size: root.size > 40px ? 24px : 16px; }
+    // A capital sits a little low in its line.
+    if icon == "" && picture.width == 0: Silent { y: (parent.height - self.height) / 2 - self.font-size * 0.06; text: root.letter; color: root.ink; font-weight: 600; font-size: root.size > 40px ? Theme.title : root.size < 30px ? Theme.tiny : Theme.body; accessible-role: none; }
+    if icon != "" && picture.width == 0: Icon { shape: root.icon; ink: root.ink; size: root.size > 40px ? 24px : 16px; }
+    if picture.width > 0: Rectangle {
+        border-radius: root.border-radius;
+        clip: true;
+        Image { width: 100%; height: 100%; image-fit: cover; source: root.picture; accessible-role: none; }
+    }
 }
 
 // One of several that can all be on. The whole line shows it, and a check mark for whoever does not see that. Those
@@ -503,6 +511,8 @@ export component Row inherits Press {
     in property <bool> below;
     in property <string> letter;
     in property <string> icon;
+    // Shown instead of the letter, if there is one.
+    in property <image> picture;
     in property <int> hue;
     accessible-role: checkbox;
     accessible-checkable: true;
@@ -521,7 +531,7 @@ export component Row inherits Press {
             spacing: 12px;
             VerticalLayout {
                 alignment: center;
-                Face { letter: root.letter; icon: root.icon; hue: root.hue; grey: !root.enabled; }
+                Face { letter: root.letter; icon: root.icon; picture: root.picture; hue: root.hue; grey: !root.enabled; }
             }
             Silent {
                 text: root.name;

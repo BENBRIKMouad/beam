@@ -31,8 +31,8 @@ export component UpdatePage inherits Rectangle {
         if Wish.stage == Stage.going { return @tr("This takes a few seconds."); }
         if Wish.stage == Stage.failed { return why(); }
         if root.shut { return (Wish.age >= 0 ? @tr("You have version {}, which is {} days old.", Wish.here, Wish.age) + " " : "")
-            + (Wish.busy ? @tr("beam asks no public server while you share, watch or pair. Stop that first.")
-                : @tr("beam asks no public server by itself then, so it does not hear of newer versions. You can let it ask GitHub this once.")); }
+            + (Wish.busy ? @tr("beam does not look for newer versions while you share, watch or pair. Stop that first.")
+                : @tr("beam does not look for newer versions by itself then. You can let it ask GitHub this once.")); }
         if Wish.version == Version.asking { return @tr("beam asks GitHub."); }
         if Wish.version == Version.newest { return @tr("You have version {}.", Wish.here); }
         if newer {

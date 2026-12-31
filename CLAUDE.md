@@ -71,9 +71,10 @@ library, or when the user asks for a thorough test.
 | Soundboard | `clip:: jukebox:: share::` | `shelf:: jam:: live::sounds demo::` | Play a sound on both sides, add one, remove one | |
 | Pausing, own GIF | `pause:: gifs:: viewer:: share::` and GPU | `live::rest demo::` | Pause and go on, with the key and with the button | |
 | Testing the connection | `speed:: line::` | `live::testing demo::` | Two apps: run a test, stop one, refuse one | |
-| Private mode, firewall, Tailscale | `private:: firewall:: tailscale:: nudge:: share::` | `live::hello demo::` | A private share between the two PCs | |
+| Private mode, firewall, Tailscale | `private:: firewall:: tailscale:: nudge:: share::` | `live::hello live::faces demo::` | A private share between the two PCs, with the pictures of the people in the list | |
 | Ways to connect, router, relay | `net:: router:: detour:: private::` | `state::` | Join between the two PCs | 3 |
 | Settings and their search | | `settings:: find:: demo::` | Change it, start the app again, look whether it stayed | |
+| Profile and the corner with the settings | | `live::profile settings:: demo::` | Change the name, color and picture, start the app again, look whether they stayed | |
 | Updates | `release::` | `updates:: live:: demo::` | The `update` screens with `--pictures` | |
 | Icon beside the clock, small bar, shortcuts | | `tray:: native:: live::around demo::` | Click it with a real mouse, press the keys, run `app/hidden.ps1` | |
 | Look, animations, texts, languages | | `demo:: light::` | Pictures of the changed screens: dark, light, in all languages | |

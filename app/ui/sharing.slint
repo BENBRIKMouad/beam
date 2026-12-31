@@ -9,6 +9,7 @@ import { Board, View, Strip, People } from "board.slint";
 import { Adder, Maker } from "adder.slint";
 import { Friend } from "home.slint";
 import { Rail, Person } from "rail.slint";
+import { Corner, Profile } from "profile.slint";
 import { Deck } from "parts.slint";
 import { Way, Ways } from "gate.slint";
 import { Room, Panel, Sheet } from "room.slint";
@@ -399,11 +400,12 @@ export component Sharing inherits Rectangle {
     property <length> need: 900px;
     property <bool> stacked: root.width < need;
     property <length> foot: stacked ? 128px : 72px;
-    // The picture gets all the room that is left beside the people, above the bar and what is said below it.
-    property <length> top: root.edge + 8px;
+    // The picture gets all the room that is left beside the people, below the profile, and above the bar and what is said
+    // below it.
+    property <length> top: 60px;
     property <length> below: (Both.there ? 40px : 0px) + (root.crowd ? 0px : how.preferred-height + 24px);
     property <length> wide: root.width - root.side - 2 * root.edge - 12px;
-    property <length> high: max(120px, root.height - root.top - root.foot - root.top - root.below);
+    property <length> high: max(120px, root.height - root.top - root.foot - root.edge - 8px - root.below);
     pure function aspect(picture: image) -> float { picture.height > 0 ? picture.width / picture.height : 16 / 9 }
     property <length> shot: round(min((root.wide - 24px) * (Both.there ? 0.67 : 1) + (Both.there ? 0px : 24px), root.high * root.aspect(root.preview)) / 1px) * 1px;
     property <length> shot-high: round(root.shot / root.aspect(root.preview) / 1px) * 1px;
@@ -467,7 +469,6 @@ export component Sharing inherits Rectangle {
             code-edited(text) => { root.code-edited(text); }
             use-offer => { root.use-offer(); }
             join => { root.join(); }
-            settings => { root.settings(); }
             for viewer[i] in root.crowd ? root.viewers : []: Person {
                 name: viewer.name;
                 letter: viewer.letter;
@@ -511,6 +512,13 @@ export component Sharing inherits Rectangle {
                 }
                 reached => { rail.see(self.absolute-position.y, self.height); }
             }
+        }
+
+        Corner {
+            x: root.width - root.edge - self.width;
+            y: 8px;
+            narrow: root.narrow;
+            settings => { root.settings(); }
         }
 
         main := Shot {
@@ -601,7 +609,7 @@ export component Sharing inherits Rectangle {
         // Something to know, which is not a question.
         if root.asks.length == 0 && (root.returned != Returned.none || Both.note != "" || (root.notice != Notice.none && root.notice != Notice.complete)): Pane {
             x: root.side + (parent.width - root.side - self.width) / 2;
-            y: 12px;
+            y: 60px;
             width: min(560px, parent.width - root.side - 48px, said.preferred-width);
             height: said.min-height;
             said := HorizontalLayout {
@@ -625,7 +633,7 @@ export component Sharing inherits Rectangle {
         }
         if root.asks.length > 0: Asks {
             x: parent.width - self.width - 12px;
-            y: 12px;
+            y: 60px;
             width: 400px;
             height: self.min-height;
             asks: root.asks;
@@ -633,6 +641,7 @@ export component Sharing inherits Rectangle {
             answer(id, yes) => { root.answer(id, yes); }
         }
 
+        if Room.panel == Panel.profile: Profile { }
         if Room.panel == Panel.code: sheet-others := Sheet {
             wide: 340px;
             middle: root.side + 178px;

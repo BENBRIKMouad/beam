@@ -1,0 +1,149 @@
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Silent, Small, Words, Button, Kind, Field, Press, Face, IconButton } from "widgets.slint";
+import { Room, Panel, Sheet } from "room.slint";
+
+// Whoever uses this PC, as this window shows them. No friend gets any of it.
+export global Me {
+    // What is shown, and what that is as long as nothing is typed.
+    in property <string> name;
+    in property <string> usual;
+    in-out property <string> typed;
+    in property <string> letter;
+    // One of `Theme.faces`.
+    in property <int> hue;
+    // Instead of the letter. Without one, it has no width.
+    in property <image> picture;
+    // What was wrong with a file.
+    in property <string> note;
+    callback renamed(string);
+    callback paint(int);
+    callback choose-picture;
+    callback remove-picture;
+}
+
+// The upper right corner of a page: who we are, and the way to the settings.
+export component Corner inherits HorizontalLayout {
+    in property <bool> narrow;
+    callback settings;
+    width: self.preferred-width;
+    height: 36px;
+    spacing: 4px;
+    chip := Press {
+        width: min(called.preferred-width, root.narrow ? 88px : 160px) + 52px;
+        height: 36px;
+        name: Me.name;
+        said: @tr("Your profile: {}", Me.name);
+        more: @tr("Edit profile");
+        accessible-expandable: true;
+        accessible-expanded: Room.panel == Panel.profile;
+        clicked => { Room.open(Panel.profile); }
+        Rectangle {
+            border-radius: Theme.round;
+            background: Room.panel == Panel.profile || chip.hover ? Theme.high : Theme.high.with-alpha(0);
+            animate background { duration: Theme.quick; }
+            Face { x: 8px; letter: Me.letter; hue: Me.hue; picture: Me.picture; size: 28px; }
+            // Small letters fill only the lower part of their line, so it goes up a little to look centered.
+            called := Silent { x: 44px; y: -1px; width: parent.width - 52px; height: 100%; text: Me.name; font-size: Theme.small; font-weight: 600; overflow: elide; accessible-role: none; }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        IconButton { icon: Icons.gear; glyph: 22px; ink: Theme.quiet; name: @tr("Settings"); said: @tr("Open beam settings"); clicked => { root.settings(); } }
+    }
+}
+
+// Tab gets to the one that is chosen, and the arrows to the others.
+component Colours inherits Rectangle {
+    property <[string]> names: [@tr("Blue"), @tr("Teal"), @tr("Brown"), @tr("Purple"), @tr("Red"), @tr("Green")];
+    property <int> to: -1;
+    height: 32px;
+    accessible-role: radio-group;
+    accessible-label: @tr("Avatar color");
+    function go(by: int) {
+        root.to = mod(Me.hue + by, root.names.length);
+        Me.paint(root.to);
+    }
+    FocusScope {
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.RightArrow || event.text == Key.DownArrow { root.go(1); return accept; }
+            if event.text == Key.LeftArrow || event.text == Key.UpArrow { root.go(root.names.length - 1); return accept; }
+            reject
+        }
+        for name[i] in root.names: one := Press {
+            property <bool> on: Me.hue == i;
+            property <bool> called: self.on && root.to == i;
+            changed called => {
+                if self.called {
+                    self.focus();
+                    root.to = -1;
+                }
+            }
+            x: i * (root.width - 32px) / (root.names.length - 1);
+            width: 32px;
+            height: 32px;
+            around: 16px;
+            name: name;
+            said: @tr("Avatar color") + ": " + name;
+            stop: self.on;
+            accessible-role: radio-button;
+            accessible-checkable: true;
+            accessible-checked: self.on;
+            clicked => { Me.paint(i); }
+            Rectangle {
+                width: one.on || one.hover ? 32px : 28px;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: Theme.faces[i];
+                animate width { duration: Theme.quick; easing: ease-out; }
+                if one.on: Icon { shape: Icons.check; ink: Theme.on-face; size: 16px; }
+            }
+        }
+    }
+}
+
+// What can be changed about it. It opens below the corner.
+export component Profile inherits Sheet {
+    property <bool> pictured: Me.picture.width > 0;
+    wide: 300px;
+    middle: root.width;
+    top: 52px;
+    high: all.preferred-height;
+    all := VerticalLayout {
+        width: 300px;
+        padding: 16px;
+        spacing: 16px;
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout { alignment: center; Face { letter: Me.letter; hue: Me.hue; picture: Me.picture; size: 48px; } }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Words { text: @tr("Your profile"); font-weight: 600; }
+                Small { text: @tr("Stays on this PC. Friends see the name they gave you."); wrap: word-wrap; }
+            }
+        }
+        VerticalLayout {
+            spacing: 6px;
+            Silent { text: @tr("Display name"); font-size: Theme.small; font-weight: 600; accessible-role: none; }
+            Field {
+                name: @tr("Display name");
+                placeholder: Me.usual;
+                text <=> Me.typed;
+                edited => { Me.renamed(self.text); }
+                accepted => { Room.close(); }
+            }
+        }
+        if !root.pictured: Colours { }
+        HorizontalLayout {
+            spacing: 8px;
+            Button { text: root.pictured ? @tr("Change picture") : @tr("Choose picture"); clicked => { Me.choose-picture(); } }
+            if root.pictured: Button { text: @tr("Remove picture"); kind: Kind.bare; clicked => { Me.remove-picture(); } }
+            Rectangle { }
+        }
+        if Me.note != "": Small { text: Me.note; color: Theme.text; wrap: word-wrap; accessible-live-region: AccessibleLiveness.polite; }
+    }
+}

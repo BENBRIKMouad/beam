@@ -4,6 +4,7 @@ import { Both, Badge } from "two.slint";
 import { Room, Panel, Sheet } from "room.slint";
 import { Asking, Streaming, Next, Before } from "choices.slint";
 import { Hello } from "hello.slint";
+import { Corner, Profile } from "profile.slint";
 import { Source, Shrunk, Deck, Tabs, Setting } from "parts.slint";
 import { Cover, Words, Silent, Small, Title, Button, IconButton, Kind, Field, Press, Along, Rule } from "widgets.slint";
 
@@ -130,6 +131,7 @@ export component Picker inherits Rectangle {
     // Whether a key makes a letter or a digit.
     pure callback types(string) -> bool;
     callback back;
+    callback settings;
     callback share;
     callback share-near;
     callback go;
@@ -191,8 +193,10 @@ export component Picker inherits Rectangle {
     property <int> across: max(2, floor((root.room + 16px) / 256px));
     property <length> card: (root.room - 16px * (across - 1)) / across;
     property <length> pitch: card * 9 / 16 + 76px;
-    // A line of words is above the first of them.
-    property <length> lead: 52px;
+    // Between the tabs and the list are a line of words and the search.
+    property <length> strip: 48px;
+    // Room for the frame around the first of them.
+    property <length> lead: 8px;
 
     // Which one has the keyboard, and where an arrow led.
     property <int> at: -1;
@@ -307,9 +311,32 @@ export component Picker inherits Rectangle {
             text: Both.adding || (root.instead && Both.more) ? @tr("And what else?") : @tr("Share what instead?");
             overflow: elide;
         }
+        Tabs {
+            x: root.side + root.edge;
+            y: root.tops;
+            all: [{ name: @tr("Applications"), count: root.open-windows }, { name: @tr("Entire screen"), count: root.monitors.length }];
+            on: root.tab;
+            pick(tab) => { root.show(tab); }
+        }
+        if root.begins: Corner {
+            x: root.width - root.edge - self.width;
+            y: 8px;
+            narrow: root.narrow;
+            settings => { root.settings(); }
+        }
+        Rule { x: root.side; y: root.tops + 52px; width: root.width - root.side; }
+
+        if root.here.length > 0: Small {
+            x: root.side + root.edge;
+            y: find.y;
+            width: root.room - (find.visible ? find.width + 16px : 0px);
+            height: 32px;
+            text: root.tab == 0 ? @tr("Minimized windows cannot be shared.") : @tr("This also shows notifications and other pop-ups.");
+            overflow: elide;
+        }
         find := Field {
             x: root.width - root.edge - self.width;
-            y: root.tops + 10px;
+            y: root.tops + 61px;
             width: root.narrow ? 176px : 220px;
             visible: root.tab == 0;
             icon: Icons.search;
@@ -322,32 +349,15 @@ export component Picker inherits Rectangle {
             accepted => { if root.here.length > 0 { root.to = root.stop; } }
         }
 
-        Tabs {
-            x: root.side + root.edge;
-            y: root.tops;
-            all: [{ name: @tr("Applications"), count: root.open-windows }, { name: @tr("Entire screen"), count: root.monitors.length }];
-            on: root.tab;
-            pick(tab) => { root.show(tab); }
-        }
-        Rule { x: root.side; y: root.tops + 52px; width: root.width - root.side; }
-
         list := Flickable {
             x: root.side;
-            y: root.tops + 53px;
+            y: root.tops + 53px + root.strip;
             width: root.width - root.side;
             height: root.height - self.y - root.foot;
             content-width: self.width;
             content-height: max(self.height, root.lead + ceil(root.here.length / root.across) * root.pitch);
             interactive: self.content-height > self.height;
             init => { self.content-y = 0px; }
-            if root.here.length > 0: Small {
-                x: root.edge;
-                y: 8px;
-                width: root.room;
-                height: 32px;
-                text: root.tab == 0 ? @tr("Minimized windows cannot be shared.") : @tr("This also shows notifications and other pop-ups.");
-                overflow: elide;
-            }
             FocusScope {
                 focus-on-tab-navigation: false;
                 focus-on-click: false;
@@ -587,6 +597,7 @@ export component Picker inherits Rectangle {
             }
         }
 
+        if Room.panel == Panel.profile && root.begins: Profile { z: 2; }
         if Room.panel == Panel.who && root.begins: Asking {
             z: 2;
             width: 100%;

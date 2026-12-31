@@ -11,8 +11,12 @@ description = "beam, with a window"
 anyhow = "1"
 beam = { path = ".." }
 beam-ui = { path = "ui" }
+# For the pictures of people. Slint brings it along anyway.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 clap = { version = "4", features = ["derive"] }
 png = "0.18"
+# In the engine anyway. Names the copies of pictures.
+sha2 = "0.11.3"
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "accessibility", "unstable-winit-030"] }
 # The inside of Slint, in it anyway. Only its core can be told to move when Windows is set not to.
 i-slint-core = { version = "=1.19.1", default-features = false }

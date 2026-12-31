@@ -163,7 +163,7 @@ mod tests {
     }
 
     fn person(id: &str, last: u8, on: bool) -> Person {
-        Person { id: id.into(), name: id.into(), mine: false, pcs: vec![(Ipv4Addr::new(127, 0, 0, last), on)] }
+        Person { id: id.into(), name: id.into(), mine: false, pcs: vec![(Ipv4Addr::new(127, 0, 0, last), on)], picture: None }
     }
 
     #[tokio::test]
