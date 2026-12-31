@@ -18,6 +18,7 @@ pub struct Crew<'a> {
     pub people: &'a [Person],
     pub whom: &'a Whom,
     pub search: &'a str,
+    pub faces: &'a Faces,
 }
 
 fn is_on(person: &Person) -> bool {
@@ -67,7 +68,7 @@ fn lines(crew: &Crew, own: &str) -> Vec<Someone> {
     let search = crew.search.trim().to_lowercase();
     let mut lines: Vec<_> = ordered(crew.people)
         .into_iter()
-        .map(|p| someone(p, own, is_on(p) && crew.whom.is_for(p)))
+        .map(|p| Someone { picture: faces::face(p, crew.faces), ..someone(p, own, is_on(p) && crew.whom.is_for(p)) })
         .filter(|s| s.name.to_lowercase().contains(&search))
         .collect();
     for i in 1..lines.len() {
@@ -111,7 +112,8 @@ pub fn show_people(window: &MainWindow, crew: &Crew) {
         hello.set_faces(ModelRc::new(VecModel::<Someone>::default()));
     }
     fill(&hello.get_people(), lines(crew, &own));
-    fill(&hello.get_faces(), people.iter().take(3).map(|p| someone(p, &own, false)).collect());
+    let face = |p: &&Person| Someone { picture: faces::face(p, crew.faces), ..someone(p, &own, false) };
+    fill(&hello.get_faces(), people.iter().take(3).map(face).collect());
     let names = people.iter().take(3).map(|p| match p.mine {
         true => say.invoke_own_pcs_too(),
         false => short(&tidy(&p.name)).into(),
@@ -281,11 +283,12 @@ impl App {
                 });
                 app.people.replace(people.filter(|_| app.is_private()).unwrap_or_default());
                 app.show_people();
+                app.look_for_faces();
             });
         });
     }
 
-    fn show_people(&self) {
+    pub(super) fn show_people(&self) {
         let unknown = || {
             let book = Book::open()?;
             let owners = book.owners()?;
@@ -295,7 +298,9 @@ impl App {
         let hello = self.window.global::<Hello>();
         hello.set_unknown(if people.is_empty() { 0 } else { unknown().unwrap_or(0) as i32 });
         let search = hello.get_search();
-        show_people(&self.window, &Crew { crowd: hello.get_crowd(), people: &people, whom: &whom, search: &search });
+        let faces = self.faces.borrow();
+        let crowd = hello.get_crowd();
+        show_people(&self.window, &Crew { crowd, people: &people, whom: &whom, search: &search, faces: &faces });
         // As many are expected as are chosen or paired, until somebody says otherwise.
         let count = if whom == Whom::Everyone { people.len() } else { hello.get_chosen() as usize };
         if self.is_crew() && count > 0 && self.counted.replace(count) != count {
@@ -394,7 +399,7 @@ mod tests {
     use std::net::Ipv4Addr;
 
     fn person(id: &str, name: &str, on: bool) -> Person {
-        Person { id: id.into(), name: name.into(), mine: id == "0", pcs: vec![(Ipv4Addr::LOCALHOST, on)] }
+        Person { id: id.into(), name: name.into(), mine: id == "0", pcs: vec![(Ipv4Addr::LOCALHOST, on)], picture: None }
     }
 
     fn only(ids: &[&str]) -> Whom {
@@ -429,7 +434,7 @@ mod tests {
             [person("1", "Sam", true), person("2", "Mika", false), person("3", "Samira", true), person("4", "Tom", true)];
         let whom = only(&["1", "2", "3"]);
         let look = |search: &str| {
-            let crew = Crew { crowd: Crowd::Some, people: &people, whom: &whom, search };
+            let crew = Crew { crowd: Crowd::Some, people: &people, whom: &whom, search, faces: &Faces::default() };
             let line = |s: &Someone| {
                 format!(
                     "{}{}{}{}",

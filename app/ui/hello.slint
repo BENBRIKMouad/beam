@@ -8,6 +8,8 @@ export struct Someone {
     id: string,
     name: string,
     letter: string,
+    // From Tailscale. Empty without one, and for the user's own PCs.
+    picture: image,
     // The user's own other PCs.
     mine: bool,
     hue: int,
@@ -82,6 +84,7 @@ component Lines inherits VerticalLayout {
         name: one.name;
         letter: one.letter;
         icon: one.mine ? Icons.monitor : "";
+        picture: one.picture;
         hue: one.hue;
         on: one.on;
         above: one.above;
@@ -130,7 +133,7 @@ component Faces inherits HorizontalLayout {
             height: 64px;
             border-radius: 32px;
             background: Theme.open;
-            Face { size: 56px; letter: one.letter; icon: one.mine ? Icons.monitor : ""; hue: one.hue; grey: root.grey; }
+            Face { size: 56px; letter: one.letter; icon: one.mine ? Icons.monitor : ""; picture: one.picture; hue: one.hue; grey: root.grey; }
         }
         if Hello.count > 3: Rectangle {
             x: 3 * 44px - 4px;

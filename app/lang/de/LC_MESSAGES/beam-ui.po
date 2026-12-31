@@ -1055,8 +1055,8 @@ msgstr "Deine Freunde und Einstellungen sind wie vorher. Freunde brauchen diesel
 msgid "beam asks GitHub."
 msgstr "beam fragt bei GitHub nach."
 
-msgid "beam asks no public server by itself then, so it does not hear of newer versions. You can let it ask GitHub this once."
-msgstr "beam fragt dann von sich aus keinen öffentlichen Server, also erfährt es nichts von neueren Versionen. Du kannst es dieses eine Mal GitHub fragen lassen."
+msgid "beam does not look for newer versions by itself then. You can let it ask GitHub this once."
+msgstr "beam sucht dann nicht von sich aus nach neueren Versionen. Du kannst es dieses eine Mal GitHub fragen lassen."
 
 msgid "beam cannot write into its own folder. Move the folder to a place of yours, such as your documents, then try again. Nothing was changed."
 msgstr "beam kann nicht in seinen eigenen Ordner schreiben. Verschiebe ihn an einen Ort, der dir gehört, etwa zu deinen Dokumenten, und versuche es noch einmal. Es wurde nichts geändert."
@@ -1199,8 +1199,8 @@ msgstr "Niemand kann es merken, aber deine Firewall hält deinen Freund vielleic
 msgid "You have version {}, which is {} days old."
 msgstr "Du hast Version {}, die {} Tage alt ist."
 
-msgid "beam asks no public server while you share, watch or pair. Stop that first."
-msgstr "beam fragt keinen öffentlichen Server, während du teilst, zusiehst oder koppelst. Beende das zuerst."
+msgid "beam does not look for newer versions while you share, watch or pair. Stop that first."
+msgstr "beam sucht nicht nach neueren Versionen, während du teilst, zusiehst oder koppelst. Beende das zuerst."
 
 msgid "Ask GitHub this once"
 msgstr "Dieses eine Mal GitHub fragen"
@@ -2899,3 +2899,57 @@ msgstr "Die maximale Bitrate zurück auf automatisch setzen"
 
 msgid "Your total upload limit is lower: {} Mbps"
 msgstr "Deine Upload-Grenze ist niedriger: {} Mbit/s"
+
+msgid "Your profile: {}"
+msgstr "Dein Profil: {}"
+
+msgid "Your profile"
+msgstr "Dein Profil"
+
+msgid "Edit profile"
+msgstr "Profil bearbeiten"
+
+msgid "Stays on this PC. Friends see the name they gave you."
+msgstr "Bleibt auf diesem PC. Freunde sehen den Namen, den sie dir gegeben haben."
+
+msgid "Display name"
+msgstr "Anzeigename"
+
+msgid "Avatar color"
+msgstr "Avatarfarbe"
+
+msgid "Blue"
+msgstr "Blau"
+
+msgid "Teal"
+msgstr "Petrol"
+
+msgid "Brown"
+msgstr "Braun"
+
+msgid "Purple"
+msgstr "Lila"
+
+msgid "Red"
+msgstr "Rot"
+
+msgid "Green"
+msgstr "Grün"
+
+msgid "Choose picture"
+msgstr "Bild wählen"
+
+msgid "Change picture"
+msgstr "Bild ändern"
+
+msgid "Remove picture"
+msgstr "Bild entfernen"
+
+msgid "beam cannot use this file. It has to be a PNG or JPEG, up to 20 MB and 8000 pixels wide or high."
+msgstr "beam kann diese Datei nicht verwenden. Es muss ein PNG oder JPEG sein, mit höchstens 20 MB und 8000 Pixeln Breite oder Höhe."
+
+msgid "Pictures"
+msgstr "Bilder"
+
+msgid "Me"
+msgstr "Ich"

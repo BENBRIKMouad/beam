@@ -44,20 +44,24 @@ use std::time::{Duration, Instant};
 
 mod around;
 mod asking;
+mod faces;
 mod friends;
 mod gate;
 mod hello;
 mod memory;
+mod profile;
 mod rest;
 mod sounds;
 mod testing;
 mod two;
 mod updating;
 pub use around::speak;
+pub use faces::Faces;
 pub use friends::{card, show_friends};
 pub use hello::{Crew, show_people};
 pub use memory::show_known;
 use memory::show_manner;
+pub use profile::show_profile;
 pub use testing::{show_outcome, show_test};
 // Tests have no loop, and say themselves when there is time.
 #[cfg(test)]
@@ -132,6 +136,7 @@ pub fn show_settings(window: &MainWindow, settings: &Settings) {
     wish.set_relay_used(settings.advanced.relay_url.as_str().into());
     wish.set_updates(settings.general.check_for_updates == Some(true));
     wish.set_silent(!native::notifies());
+    show_profile(window, &settings.profile);
     wish.set_here(updates::HERE.into());
 }
 
@@ -214,6 +219,7 @@ struct App {
     doors: RefCell<HashMap<IpAddr, Door>>,
     /// Everybody in our Tailscale, in private mode.
     people: RefCell<Vec<Person>>,
+    faces: RefCell<Faces>,
     /// Looks again while it is chosen who can join, and whether it is at it.
     eyes: Timer,
     looks: Cell<bool>,
@@ -440,6 +446,7 @@ impl App {
             pairing: Default::default(),
             doors: Default::default(),
             people: Default::default(),
+            faces: Default::default(),
             eyes: Default::default(),
             looks: Default::default(),
             counted: Default::default(),
@@ -581,6 +588,7 @@ impl App {
         self.connect_sounds();
         self.connect_people();
         self.load_gif();
+        self.connect_profile();
         self.typed("");
     }
 
@@ -1660,6 +1668,9 @@ impl App {
         }
         if now.sharing.use_own_pause_gif != before.sharing.use_own_pause_gif {
             self.other_gif();
+        }
+        if now.profile.own_picture != before.profile.own_picture {
+            self.load_picture();
         }
         self.hang_line();
         self.allow();

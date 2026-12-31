@@ -1,7 +1,6 @@
 import { Theme } from "theme.slint";
-import { Icon, Icons } from "icons.slint";
 import { Room } from "room.slint";
-import { Silent, Small, Words, Button, Kind, Field, Press, Face, Nav, Along, Rule } from "widgets.slint";
+import { Silent, Small, Words, Button, Kind, Field, Press, Face, Along, Rule } from "widgets.slint";
 
 // Somebody at the side of the window: a friend, or a viewer.
 export component Person inherits Press {
@@ -99,7 +98,7 @@ component Code inherits VerticalLayout {
     }
 }
 
-// The side of a page: people, and below them the field for a code and the way to the settings.
+// The side of a page: people, and below them the field for a code.
 export component Rail inherits Rectangle {
     in property <string> title;
     in-out property <string> code;
@@ -112,7 +111,6 @@ export component Rail inherits Rectangle {
     callback code-edited(string);
     callback use-offer;
     callback join;
-    callback settings;
     // Something to do about this version of beam.
     in property <string> version;
     callback get-newer;
@@ -145,27 +143,21 @@ export component Rail inherits Rectangle {
         y: parent.height - self.height;
         height: self.preferred-height;
         width: parent.width - 1px;
-        padding: 10px;
+        padding: 20px;
         padding-top: 14px;
-        spacing: 12px;
-        VerticalLayout {
-            padding-left: 10px;
-            padding-right: 10px;
-            spacing: 16px;
-            if root.version != "": Button { text: root.version; clicked => { root.get-newer(); } }
-            Code {
-                code <=> root.code;
-                note: root.code-note;
-                wrong: root.code-wrong;
-                ready: root.code-ready;
-                offer: root.offer;
-                pairs: root.pairs;
-                reached => { root.code-reached(); }
-                edited(text) => { root.code-edited(text); }
-                use-offer => { root.use-offer(); }
-                join => { root.join(); }
-            }
+        spacing: 16px;
+        if root.version != "": Button { text: root.version; clicked => { root.get-newer(); } }
+        Code {
+            code <=> root.code;
+            note: root.code-note;
+            wrong: root.code-wrong;
+            ready: root.code-ready;
+            offer: root.offer;
+            pairs: root.pairs;
+            reached => { root.code-reached(); }
+            edited(text) => { root.code-edited(text); }
+            use-offer => { root.use-offer(); }
+            join => { root.join(); }
         }
-        Nav { icon: Icons.settings; name: @tr("Settings"); said: @tr("Open beam settings"); clicked => { root.settings(); } }
     }
 }

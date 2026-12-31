@@ -1,9 +1,12 @@
 //! Every screen in every state, with made-up people, programs and pictures.
 use crate::code;
-use crate::live::{Crew, card, explain, show_friends, show_known, show_outcome, show_people, show_settings, show_test, shrink};
+use crate::live::{
+    Crew, Faces, card, explain, show_friends, show_known, show_outcome, show_people, show_profile, show_settings, show_test,
+    shrink,
+};
 use crate::manner::{Manner, Thing, Tune};
 use crate::motion::{self, Motion};
-use crate::settings::Settings;
+use crate::settings::{Profile, Settings};
 use crate::*;
 use anyhow::{Context, bail};
 use beam::gifs::{self, Gif};
@@ -16,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-pub const SCREENS: [&str; 201] = [
+pub const SCREENS: [&str; 205] = [
     "home",
     "home-empty",
     "home-asks",
@@ -32,6 +35,10 @@ pub const SCREENS: [&str; 201] = [
     "home-sharing",
     "home-newer",
     "home-old",
+    // Whoever uses this PC.
+    "home-profile",
+    "home-profile-picture",
+    "home-profile-narrow",
     "welcome",
     "welcome-looking",
     "update",
@@ -60,6 +67,7 @@ pub const SCREENS: [&str; 201] = [
     "sharing",
     "sharing-invite",
     "sharing-change",
+    "sharing-profile",
     "sharing-viewer",
     "sharing-watch",
     "sharing-asked",
@@ -652,6 +660,7 @@ fn crew(window: &MainWindow, screen: &str) {
         name: name.to_string(),
         mine: *name == "Me",
         pcs: vec![([100, 64, 0, n as u8].into(), *name != "Mika" && screen != "crew-away")],
+        picture: Some(name.to_string()),
     };
     let names: &[&str] = match screen {
         "crew-many" | "crew-found" | "crew-none-found" | "crew-small" | "crew-shut-choose" => &[
@@ -704,8 +713,10 @@ fn crew(window: &MainWindow, screen: &str) {
     };
     let hello = window.global::<Hello>();
     hello.set_search(search.into());
+    // The others have none, or it did not come.
+    let faces = Faces::from_iter([("Sam".to_string(), Some(art::game(128, 128)))]);
     let show = move |window: &MainWindow, whom: &Whom, search: &str| {
-        show_people(window, &Crew { crowd, people: &people, whom, search });
+        show_people(window, &Crew { crowd, people: &people, whom, search, faces: &faces });
     };
     show(window, &whom, search);
     hello.set_unknown((screen == "crew-friends") as i32);
@@ -778,7 +789,9 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
     let window = MainWindow::new()?;
     let (windows, monitors, game) = sources();
     let sharing = if matches!(screen, "home-sharing" | "sharing") { "Mika" } else { "" };
-    show_settings(&window, &Settings::default());
+    // Never the name of whoever takes the pictures.
+    let profile = Profile { name: "Robin".into(), ..Default::default() };
+    show_settings(&window, &Settings { profile, ..Default::default() });
     find::connect(&window);
     shrink(&window);
     window.set_windows(windows);
@@ -814,6 +827,16 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
             show_friends(&window, askable(&window));
             beside(0);
             open(Panel::Friend);
+        }
+        "home-profile" | "sharing-profile" => open(Panel::Profile),
+        "home-profile-picture" => {
+            window.global::<Me>().set_picture(crate::art::game(96, 96));
+            open(Panel::Profile);
+        }
+        "home-profile-narrow" => {
+            let name = "Oliver-Alexander from the climbing club".to_string();
+            show_profile(&window, &Profile { name, colour: 3, own_picture: false });
+            window.window().set_size(slint::LogicalSize::new(760.0, 560.0));
         }
         "home-middle" => window.set_chosen(2),
         "home-narrow" => window.window().set_size(slint::LogicalSize::new(760.0, 560.0)),
@@ -1961,7 +1984,7 @@ pub mod tests {
     }
 
     fn settings_work(enter: Does, space: Does) {
-        has(&enter("now-home", 8), &["page Settings"]);
+        has(&enter("now-home", 12), &["page Settings"]);
         // Of several that belong together, Tab only gets to one, see below.
         has(&space("now-settings", 9), &["page Home", "start"]);
         has(&space("now-settings-pause", 10), &["goes on when away", "listen Pause"]);
@@ -2270,6 +2293,54 @@ pub mod tests {
         let wish = main_window("now-settings", Motion::Never).unwrap();
         let wish = wish.global::<Wish>();
         assert!(wish.get_uploads().iter().eq(crate::settings::UPLOADS.map(|u| u as i32)));
+    }
+
+    #[test]
+    fn the_corner_covers_nothing_and_nothing_covers_it() {
+        init_no_event_loop();
+        for (_, language) in crate::settings::LANGUAGES {
+            for screen in ["home", "picker-monitors", "sharing", "now-instead", "home-asked", "sharing-asked"] {
+                for wide in [760.0, 859.0, 999.0, 1040.0, 1500.0] {
+                    let window = main_window(screen, Motion::Never).unwrap();
+                    slint::select_bundled_translation(language).unwrap();
+                    show_profile(&window, &Profile { name: "W".repeat(40), ..Default::default() });
+                    started(window.window(), wide, 560.0);
+                    (0..3).for_each(|_| a_moment(&window));
+                    use AccessibleRole::*;
+                    let all = window.root_element().query_descendants().find_all().into_iter();
+                    let all: Vec<_> = all
+                        .filter(|e| matches!(e.accessible_role(), Some(Button | Tab | TextInput)))
+                        .map(|e| (e.accessible_label().unwrap_or_default(), e.absolute_position(), e.size()))
+                        .filter(|(_, at, _)| at.y < 110.0)
+                        .collect();
+                    let place = format!("{screen} {language} at {wide}");
+                    let corner = |name: &str| all.iter().position(|(label, ..)| label.contains(name));
+                    let gear = window.root_element().query_descendants().find_all().into_iter().filter(|e| {
+                        e.accessible_role() == Some(Button)
+                            && e.absolute_position().y < 52.0
+                            && e.absolute_position().x > wide - 60.0
+                    });
+                    assert_eq!(
+                        (corner("WWWW").is_some(), gear.count()),
+                        (screen != "now-instead", (screen != "now-instead") as usize),
+                        "{place}"
+                    );
+                    for (i, (name, at, size)) in all.iter().enumerate() {
+                        assert!(at.x + size.width <= wide, "{name} on {place}");
+                        for (other, there, its) in &all[..i] {
+                            let apart = at.x >= there.x + its.width
+                                || there.x >= at.x + size.width
+                                || at.y >= there.y + its.height
+                                || there.y >= at.y + size.height;
+                            // A question lies over the search, and only over that.
+                            let asked = screen.ends_with("asked") && at.y.min(there.y) >= 52.0;
+                            assert!(apart || asked, "{name} and {other} on {place}");
+                        }
+                    }
+                }
+            }
+        }
+        slint::select_bundled_translation("").unwrap();
     }
 
     #[test]

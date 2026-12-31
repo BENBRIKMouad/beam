@@ -20,7 +20,7 @@ export component Mark inherits Image {
     accessible-role: none;
 }
 
-// What friends ask, and what beam asks about that. It lies over the upper edge.
+// What friends ask, and what beam asks about that. It lies over the page, below the row with the tabs and the profile.
 export component Calls inherits Rectangle {
     in property <[Ask]> asks;
     in property <bool> offers;
@@ -28,7 +28,7 @@ export component Calls inherits Rectangle {
     callback offered(bool);
     if root.asks.length > 0: Asks {
         x: (parent.width - self.width) / 2;
-        y: 12px;
+        y: 60px;
         width: 400px;
         height: self.min-height;
         asks: root.asks;
@@ -37,7 +37,7 @@ export component Calls inherits Rectangle {
     }
     if root.asks.length == 0 && root.offers: Pane {
         x: (parent.width - self.width) / 2;
-        y: 12px;
+        y: 60px;
         width: 400px;
         height: said.min-height;
         said := VerticalLayout {
@@ -95,7 +95,7 @@ export component Visits inherits Rectangle {
     }
 }
 
-// The side of the first page: the friends, the field for a code, and the way to the settings.
+// The side of the first page: the friends and the field for a code.
 export component Front inherits Rectangle {
     in property <[Friend]> friends;
     in-out property <string> code;
@@ -113,7 +113,6 @@ export component Front inherits Rectangle {
     callback watch(string);
     callback change(string);
     callback pair;
-    callback settings;
     callback get-newer;
     // Whoever cannot see the green ring hears of it.
     Words { width: 0px; height: 0px; opacity: 0; text: Room.caller != "" ? @tr("{} is sharing", Room.caller) : ""; accessible-live-region: AccessibleLiveness.polite; }
@@ -131,7 +130,6 @@ export component Front inherits Rectangle {
         code-edited(text) => { root.code-edited(text); }
         use-offer => { root.use-offer(); }
         join => { root.join(); }
-        settings => { root.settings(); }
         version: root.newer != "" ? @tr("Update to {}", root.newer) : root.old > 0 ? @tr("This beam is {} days old", root.old) : "";
         get-newer => { root.get-newer(); }
         if Pals.unreadable != "": VerticalLayout {

@@ -20,8 +20,9 @@ import { PairPage, FriendPage, Pals, Step } from "friends.slint";
 import { TestPage, Trial, Testing, Tip, Fit } from "check.slint";
 import { Hello, Someone, Crowd } from "hello.slint";
 import { Arrive, Hint, Hints } from "widgets.slint";
+import { Me } from "profile.slint";
 
-export { Theme, Room, Panel, Both, Part, Board, View, Sound, Listener, Played, Maker, Making, Before, Remembered, Index, Say, Notice, Returned, Wants, Ask, Askable, Trouble, Help, Way, Doorway, Asked, Gate, Wish, Keys, Site, Version, Stage, Broke, Pals, Step, Hello, Someone, Crowd, Is, Trial, Testing, Tip, Fit, Shrunk }
+export { Theme, Room, Panel, Both, Part, Board, View, Sound, Listener, Played, Maker, Making, Before, Remembered, Index, Say, Notice, Returned, Wants, Ask, Askable, Trouble, Help, Way, Doorway, Asked, Gate, Wish, Keys, Site, Version, Stage, Broke, Pals, Step, Hello, Someone, Crowd, Is, Trial, Testing, Tip, Fit, Shrunk, Me }
 
 export enum Page { home, picker, sharing, waiting, trouble, settings, pair, friend, welcome, update, test, sound }
 
@@ -270,6 +271,7 @@ export component MainWindow inherits Window {
                 Room.close();
                 root.page = root.instead ? Page.sharing : Page.home;
             }
+            settings => { root.page = Page.settings; }
             share => { root.share(); }
             share-near => { root.share-near(); }
             go => { if root.instead { root.go(); } else { root.begin(); } }
@@ -293,7 +295,6 @@ export component MainWindow inherits Window {
                     root.page = Page.friend;
                 }
                 pair => { root.page = Page.pair; }
-                settings => { root.page = Page.settings; }
                 newer: Wish.version == Version.newer ? Wish.newer : "";
                 old: Wish.private && Wish.age >= 60 ? Wish.age : 0;
                 get-newer => { root.page = Page.update; }

@@ -8,6 +8,7 @@ mod store;
 pub use store::Store;
 
 use crate::manner::{Kept, Manner, Thing};
+use crate::state;
 use anyhow::Result;
 use beam::codec::Engine;
 use beam::engine::{App, DISCORD};
@@ -43,6 +44,16 @@ const ANSWERS: [Key; 2] = [
     Key { ctrl: true, alt: true, shift: false, code: b'Y' as u16 },
     Key { ctrl: true, alt: true, shift: false, code: b'N' as u16 },
 ];
+
+/// What stands behind the first letter of a name, in the order of `Theme.faces`.
+const COLOURS: [&str; 6] = ["blue", "teal", "brown", "purple", "red", "green"];
+/// The longest name for a profile, in letters.
+const LONGEST_NAME: usize = 40;
+
+/// A name as it can be shown and written down. It may be empty.
+pub fn name_that_fits(text: &str) -> String {
+    state::plain(text).chars().take(LONGEST_NAME).collect::<String>().trim_end().into()
+}
 
 /// Whether this can be the address of a relay.
 pub fn is_relay(text: &str) -> bool {
@@ -109,6 +120,7 @@ impl Popups {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
     pub general: General,
+    pub profile: Profile,
     pub sharing: Sharing,
     pub soundboard: Soundboard,
     pub friends: Friends,
@@ -143,6 +155,17 @@ impl Default for General {
             check_for_updates: None,
         }
     }
+}
+
+/// Whoever uses this PC, as our own window shows them. No friend gets any of it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Profile {
+    /// Empty for the name of the user in Windows.
+    pub name: String,
+    /// One of `COLOURS`.
+    pub colour: usize,
+    /// A picture instead of the first letter, see live/profile.rs.
+    pub own_picture: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -299,6 +322,10 @@ const VOICE: Form<usize> = Form(|n| Some(VOICES[*n].0.into()), |text| VOICES.ite
 const ENGINE: Form<Engine> = Form(|engine| Some(engine.name().into()), Engine::named);
 const RELAY: Form<String> = Form(|url| Some(url.clone()).filter(|u| !u.is_empty()), |text| is_relay(text).then(|| text.into()));
 
+const NAME: Form<String> =
+    Form(|name| Some(name.clone()).filter(|n| !n.is_empty()), |text| Some(name_that_fits(text)).filter(|n| !n.is_empty()));
+const COLOUR: Form<usize> = Form(|n| Some(COLOURS[*n].into()), |text| COLOURS.iter().position(|c| *c == text));
+
 const QUALITIES: [&str; 3] = ["automatic", "bestMotion", "sharpestText"];
 /// "Save upload" is gone. Its limits have no place here, so it became the first one.
 const QUALITY: Form<usize> = Form(
@@ -390,6 +417,9 @@ settings! {
     "general.startWithWindows" => general.start_with_windows as SWITCH;
     "general.keepRunningOnClose" => general.keep_running_on_close as SWITCH;
     "general.checkForUpdates" => general.check_for_updates as ANSWER;
+    "profile.name" => profile.name as NAME;
+    "profile.color" => profile.colour as COLOUR;
+    "profile.useOwnPicture" => profile.own_picture as SWITCH;
     "sharing.defaultAudio" => sharing.default_audio as SWITCH;
     "sharing.defaultQuality" => sharing.default_quality as QUALITY;
     "sharing.rememberPerProgram" => sharing.remember_per_program as SWITCH;
@@ -673,12 +703,15 @@ pub mod tests {
     }
 
     /// A value for each setting that it does not have at first.
-    const OTHERS: [(&str, &str); 36] = [
+    const OTHERS: [(&str, &str); 39] = [
         ("general.theme", "dark"),
         ("general.language", "en"),
         ("general.startWithWindows", "true"),
         ("general.keepRunningOnClose", "false"),
         ("general.checkForUpdates", "false"),
+        ("profile.name", "Anna of the lake"),
+        ("profile.color", "green"),
+        ("profile.useOwnPicture", "true"),
         ("sharing.defaultAudio", "false"),
         ("sharing.defaultQuality", "bestMotion"),
         ("sharing.rememberPerProgram", "false"),
@@ -713,6 +746,15 @@ pub mod tests {
     ];
 
     #[test]
+    fn a_name_fits_on_its_line() {
+        assert_eq!(name_that_fits(" Anna\nprivacy.privateNetwork  true "), "Anna privacy.privateNetwork true");
+        assert_eq!(name_that_fits(&"ä ".repeat(40)).chars().count(), 39, "no space at the end");
+        let profile = Profile { name: "é".repeat(LONGEST_NAME), colour: 3, own_picture: true };
+        let settings = Settings { profile, ..Default::default() };
+        assert_eq!(read(&settings.write()), settings);
+    }
+
+    #[test]
     fn settings_are_kept_and_nonsense_is_not() {
         let usual = Settings::default();
         assert_eq!(read(&usual.write()), usual);
@@ -725,9 +767,9 @@ pub mod tests {
             assert!(settings.write().lines().any(|l| l == line), "{line}");
             assert_eq!(read(&settings.write()), settings, "{line}");
             all += &format!("{line}\n");
-            // What is damaged leaves everything as at first. Only this one becomes stricter.
+            // What is damaged leaves everything as at first. Only one becomes stricter, and a name can be any word.
             let nonsense = read(&format!("{name} maybe"));
-            assert!(nonsense == usual || name == "soundboard.access", "{name}");
+            assert!(nonsense == usual || ["soundboard.access", "profile.name"].contains(&name), "{name}");
         }
         assert_eq!(read("soundboard.access maybe").soundboard.access, Access::Me);
         all += "remembered.program off 3 program Mail\nremembered.friendVolume 0123456789abcdef 70\n\
@@ -736,6 +778,8 @@ pub mod tests {
         for text in [
             "",
             "sharing.uploadLimitMbps 7",
+            "profile.name \u{202e} ",
+            "profile.color 3",
             "sharing.uploadLimitMbps -3",
             "shortcuts.pause P",
             "shortcuts.pause Ctrl+Alt+Y",

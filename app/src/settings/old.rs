@@ -122,6 +122,7 @@ mod tests {
                 keep_running_on_close: false,
                 check_for_updates: Some(true),
             },
+            profile: Profile::default(),
             sharing: Sharing {
                 default_audio: false,
                 default_quality: 2,

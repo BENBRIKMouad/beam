@@ -51,6 +51,8 @@ pub struct Person {
     pub mine: bool,
     /// Their PCs, and whether each is on.
     pub pcs: Vec<(Ipv4Addr, bool)>,
+    /// Where their picture lies, always with https. Nobody here goes there.
+    pub picture: Option<String>,
 }
 
 /// Everybody who could have beam. Without servers, which have tags instead of an owner, and without phones.
@@ -96,8 +98,9 @@ fn read(status: &str) -> windows::core::Result<Vec<Person>> {
         let login = of("LoginName");
         let name = Some(of("DisplayName")).filter(|n| !n.trim().is_empty());
         let name = name.unwrap_or_else(|| login.split('@').next().unwrap_or_default().into());
+        let picture = Some(of("ProfilePicURL").trim().to_string()).filter(|url| url.starts_with("https://"));
         logins.push(login);
-        found.push(Person { id, name, mine: Some(user) == own, pcs: vec![(ip, on)] });
+        found.push(Person { id, name, mine: Some(user) == own, pcs: vec![(ip, on)], picture });
     }
     // Two of the same name have to be told apart.
     let names: Vec<_> = found.iter().map(|p| p.name.to_lowercase()).collect();
@@ -135,6 +138,7 @@ mod tests {
             name: name.into(),
             mine,
             pcs: pcs.iter().map(|(n, on)| (ip(*n), *on)).collect(),
+            picture: None,
         };
         let mut found = read(status).unwrap();
         let anna = person("4132091516275892", "anna", false, &[(3, true)]);
@@ -146,5 +150,24 @@ mod tests {
             assert!(read(none).unwrap().is_empty());
         }
         assert!(read("Tailscale is stopped.").is_err());
+    }
+
+    #[test]
+    fn a_picture_counts_only_with_https() {
+        let picture = |field: &str| {
+            let status = format!(
+                r#"{{ "User": {{ "2": {{ "DisplayName": "Ben" {field} }} }},
+                  "Peer": {{ "a": {{ "UserID": 2, "OS": "windows", "TailscaleIPs": ["100.64.0.2"] }} }} }}"#
+            );
+            read(&status).unwrap().remove(0).picture
+        };
+        let there = Some("https://example.com/ben.webp?s=96".to_string());
+        assert_eq!(picture(r#", "ProfilePicURL": "https://example.com/ben.webp?s=96""#), there);
+        assert_eq!(picture(r#", "ProfilePicURL": " https://example.com/ben.webp?s=96 ""#), there);
+        assert_eq!(picture(""), None);
+        for none in ["", "  ", "http://example.com/ben.png", "file:///C:/ben.png", "javascript:alert(1)", "ben.png"] {
+            assert_eq!(picture(&format!(r#", "ProfilePicURL": "{none}""#)), None, "{none:?}");
+        }
+        assert_eq!(picture(r#", "ProfilePicURL": null"#), None);
     }
 }

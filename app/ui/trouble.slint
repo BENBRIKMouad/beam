@@ -193,6 +193,11 @@ export global Say {
     pure public function gif-too-heavy() -> string { @tr("This GIF is larger than 8 MB, and everyone who watches would have to load it.") }
     pure public function gif-too-wide() -> string { @tr("This GIF is more than 2000 pixels wide or high.") }
     pure public function gifs() -> string { @tr("GIFs") }
+    // The same for the picture of a profile.
+    pure public function not-a-picture() -> string { @tr("beam cannot use this file. It has to be a PNG or JPEG, up to 20 MB and 8000 pixels wide or high.") }
+    pure public function pictures() -> string { @tr("Pictures") }
+    // Who uses this PC, if not even Windows says.
+    pure public function me() -> string { @tr("Me") }
     pure public function lost() -> string { @tr("Connection lost, reconnecting") }
     pure public function slower() -> string { @tr("beam has reduced the picture size temporarily, usually because the connection is slow.") }
     pure public function doubt() -> string { @tr("If your friend has not approved you yet, this may not be their PC. Close the video and contact them.") }

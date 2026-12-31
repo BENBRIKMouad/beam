@@ -8,9 +8,12 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 
 ### Codes, and letting people in
 
-- The home page shows everything that you can share. The side on the left has your friends and **Pair a friend** (the **+**), and below them the field **Have a code?** and **Settings**. If there is a newer version, **Update to** is there, too.
+- The home page shows everything that you can share. The side on the left has your friends and **Pair a friend** (the **+**), and below them the field **Have a code?**. If there is a newer version, **Update to** is there, too.
+- At the top right, on the home page and while you share, are your picture and name, and beside them the gear, which opens the settings.
+- Click your name to change your profile: a **Display name** of up to 40 letters, and a color or a picture of your own. The name is that of your Windows user at first, and an empty field brings it back. **Choose picture** takes a PNG or JPEG of up to 20 MB and 8000 pixels wide or high, and
+  **Remove picture** brings back the first letter of your name. All of this stays on this PC. Your friends see the name that they gave you.
 - Beside that are two lists: **Applications** are the open windows, and **Entire screen** are whole monitors, with their size and refresh rate. The number beside each says how many there are. Minimized windows
-  are not among them. One click selects, and two clicks share it at once. Typing searches the windows by their title and their program.
+  are not among them. One click selects, and two clicks share it at once. Typing searches the windows by their title and their program, and the search field is above them on the right.
 - The bar at the bottom shows what is selected, who can watch, the sound and the stream quality, and has a **+** for a second thing and **Start sharing**. In a narrow window it takes two lines.
 - With the keyboard, the arrow keys go from one to the next. <kbd>Enter</kbd> selects, and <kbd>Enter</kbd> on the selected one shares it. <kbd>Esc</kbd> first closes what is open, then clears the search.
 - To watch with a code, type or paste it into the field below **Have a code?**, on the left, and click **Watch**. <kbd>Ctrl</kbd>+<kbd>V</kbd> puts it there from anywhere on the page. The same field is there while you share.
@@ -170,6 +173,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 ### Private mode
 
 - With **Private network mode**, in the settings under Privacy & security, beam uses only Tailscale and the local network you are on. It asks no lookup or relay server, does not ask your router to open a port, and never falls back to the internet.
+  Only the pictures of the people in your Tailscale come from the internet, see [What is stored, and who is contacted](#what-is-stored-and-who-is-contacted).
 - Your friend needs the whole command that you see, such as `beam copper-otter-lantern-walnut-quill --private=100.101.102.103:51234`.
 - Local means any network you are on, also in a café. People there could try to connect, but still need the code and your yes.
 - You do not need it for Tailscale. Without Private mode, beam takes the fastest way it finds, through Tailscale or not.
@@ -178,7 +182,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
   here, and nothing else. Phones and servers get none. It stops while as many are watching as may join. Your friend needs version 0.3 or newer.
 - In the app, the button that says who can watch, in the bar at the bottom, decides it: all friends in your Tailscale, or only those you choose. Nobody else gets that packet, and nobody else from your
   Tailscale gets in, not even with an invite that was passed on. Friends whose PC is off cannot be chosen. With **All friends**, they can come once it is on.
-  The names there come from Tailscale, and **Your other PCs** are those of your own account.
+  The names and pictures there come from Tailscale, and **Your other PCs** are those of your own account. Whoever has no picture, or one that does not load, has a letter in a circle.
   Phones, servers and PCs that beam does not know do not get in either. The page of the share then shows by name who is watching, who wants to, and who is not here yet.
 - Right after you start, beam first has to hear from Tailscale who your friends are. Whoever is quicker waits a few seconds longer.
 - Everyone needs the invite and your yes, except paired friends you let in without a question. The app names the others by the PC they come from, as Tailscale
@@ -273,7 +277,7 @@ For this, beam gives the decoder the right to read `beam.exe` and the FFmpeg and
 
 - beam keeps a few small files in `%LOCALAPPDATA%\beam`. Your settings are in `settings.txt`. Versions up to 0.4.1 had them in `app.txt`. beam takes them over once, and deletes that file as soon as the
   new version has started. An older version that you start after that begins with its defaults. Among the files are also the names of programs with a sound or quality of their own, unless you choose **Use my usual**,
-  and a copy of your GIF. In `sounds` are your sounds, and those from friends that wait or that you allowed. If the list of them is damaged, beam deletes no sound and keeps the old list
+  and copies of your GIF and of the picture in your profile, which is kept small. The name in your profile is in `settings.txt`. In `sounds` are your sounds, and those from friends that wait or that you allowed. If the list of them is damaged, beam deletes no sound and keeps the old list
   as `list.old`. `picture.log` says which size, fps, bitrate and coding the last share had, and when that changed. It holds no names, and starts anew with each share.
 - **Sounds from friends** arrive as plain sound, never as the file they came from. The locked-down decoder opens them, and beam then makes them anew before anyone else gets them.
 - **Pairing** gives the two PCs a secret that is never sent. The keys made from it change every day, so the public servers do not recognise you by them.
@@ -283,6 +287,9 @@ For this, beam gives the decoder the right to read `beam.exe` and the FFmpeg and
 - **Paired-friend sharing alerts**, in the settings under Friends, are off until you tick them: **Notify friends that I'm sharing**, **Notify me when a friend shares**, or both. Only paired friends can reach you for it. The public servers see the address of that PC,
   but not whose it is.
 - **Your router** is asked for its public address and to open ports, except in private mode or if you switched that off. Its list of open ports shows them as "beam" or "iroh-portmap".
+- **Pictures of the people in your Tailscale** are for the list of who can watch in Private mode. Tailscale says where each one lies, mostly at Google, GitHub or Microsoft, and the app downloads it from there.
+  That server sees your IP address, but not that of your friends. beam takes only PNG, JPEG and WebP up to 2 MB, keeps a small copy in the folder `faces`, and does not ask for it again while its address stays the same.
+  If one does not load, beam tries again after its next start. Without Private mode, and on the command line, beam downloads none.
 - **Looking for new versions** happens only if you agree. The app then asks GitHub when it starts and once a day, and GitHub sees your IP address. Nothing is
   downloaded before you click. In Private mode it never asks by itself, but says how old this version is, and asks once if you click for it.
 - **Updates** are accepted only if they are newer and signed with one of the maker's two keys, which are not kept on GitHub. The first zip, which you download by hand, is not checked like that: you

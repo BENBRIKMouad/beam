@@ -6,22 +6,20 @@
 //! and puts everything back if that does not come up. A file is never missing, so a power cut in between leaves
 //! something that starts, and offers the update again.
 use crate::Broke;
+use crate::web::fetch;
 use beam::release::{self, Release, Sum};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, process::CommandExt};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::ptr::{null, null_mut};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL, ERROR_SHARING_VIOLATION};
-use windows_sys::Win32::Networking::WinHttp::*;
 use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW};
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
-use windows_sys::core::w;
 
 pub const HERE: &str = env!("CARGO_PKG_VERSION");
 
@@ -40,6 +38,8 @@ const APP: &str = "beam-app.exe";
 const COMMAND: &str = "beam.exe";
 /// How long a program may take for its first start before the update goes on without that. It is about 3 seconds.
 const FIRST_START: Duration = Duration::from_secs(15);
+/// How long to wait for GitHub, in milliseconds. See web.rs.
+const PATIENCE: [i32; 2] = [10_000, 20_000];
 /// A folder is used by one of these at a time.
 static TURN: Mutex<()> = Mutex::new(());
 
@@ -55,7 +55,7 @@ fn broken(error: io::Error) -> Broke {
 /// does not exist, or an old one with a hole in it.
 pub fn look() -> Result<Option<Release>, Broke> {
     let mut text = Vec::new();
-    fetch(&format!("{RELEASES}/latest/download/beam-update.txt"), 4 << 10, &AtomicBool::new(false), &mut |piece| {
+    fetch(&format!("{RELEASES}/latest/download/beam-update.txt"), 4 << 10, PATIENCE, &AtomicBool::new(false), &mut |piece| {
         text.extend(piece);
         Ok(())
     })?;
@@ -127,7 +127,7 @@ fn get_into(folder: &Path, release: &Release, from: &str, stop: &AtomicBool, tel
 fn download(work: &Path, release: &Release, from: &str, stop: &AtomicBool, mut tell: impl FnMut(u32)) -> Result<(), Broke> {
     let mut file = File::create(work.join("new.zip")).map_err(broken)?;
     let (mut sum, mut before) = (Sum::default(), 0);
-    fetch(from, release.size, stop, &mut |piece| {
+    fetch(from, release.size, PATIENCE, stop, &mut |piece| {
         file.write_all(piece).map_err(broken)?;
         sum.add(piece);
         let now = (sum.size * 100 / release.size.max(1)) as u32;
@@ -362,57 +362,6 @@ fn back(work: &Path, folder: &Path, patience: Duration) {
             _ = fs::remove_file(folder.join(name));
         } else if copy(&from, &on_its_way).is_ok() {
             _ = replace(&on_its_way, &folder.join(name), patience);
-        }
-    }
-}
-
-/// Downloads something with what Windows has for that, which follows its settings for proxies and certificates. It goes
-/// where GitHub sends it, but never from https to http.
-fn fetch(from: &str, most: u64, stop: &AtomicBool, take: &mut dyn FnMut(&[u8]) -> Result<(), Broke>) -> Result<(), Broke> {
-    struct Handle(*mut core::ffi::c_void);
-    impl Drop for Handle {
-        fn drop(&mut self) {
-            unsafe { WinHttpCloseHandle(self.0) };
-        }
-    }
-    let there = |handle: *mut core::ffi::c_void| (!handle.is_null()).then_some(Handle(handle)).ok_or(Broke::Offline);
-    let fine = |answer: i32| (answer != 0).then_some(()).ok_or(Broke::Offline);
-    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (secure, rest) = from.strip_prefix("https://").map_or((false, from.trim_start_matches("http://")), |rest| (true, rest));
-    let (host, path) = rest.split_once('/').ok_or(Broke::Other)?;
-    let (host, port) = host.split_once(':').map_or((host, if secure { 443 } else { 80 }), |(h, p)| (h, p.parse().unwrap_or(0)));
-    let mut total = 0;
-    unsafe {
-        // The name says nothing about who asks, or from which version.
-        let session = there(WinHttpOpen(w!("beam"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0))?;
-        WinHttpSetTimeouts(session.0, 10_000, 10_000, 20_000, 20_000);
-        let server = there(WinHttpConnect(session.0, wide(host).as_ptr(), port, 0))?;
-        let flags = if secure { WINHTTP_FLAG_SECURE } else { 0 };
-        let path = wide(&format!("/{path}"));
-        let request = there(WinHttpOpenRequest(server.0, w!("GET"), path.as_ptr(), null(), null(), null(), flags))?;
-        fine(WinHttpSendRequest(request.0, null(), 0, null(), 0, 0, 0))?;
-        fine(WinHttpReceiveResponse(request.0, null_mut()))?;
-        let (mut status, mut size) = (0u32, 4);
-        let what = WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER;
-        fine(WinHttpQueryHeaders(request.0, what, null(), (&raw mut status).cast(), &mut size, null_mut()))?;
-        if status != 200 {
-            return Err(Broke::Offline);
-        }
-        let mut piece = vec![0u8; 1 << 16];
-        loop {
-            let mut length = 0;
-            fine(WinHttpReadData(request.0, piece.as_mut_ptr().cast(), piece.len() as u32, &mut length))?;
-            if stop.load(Relaxed) {
-                return Err(Broke::Stopped);
-            }
-            if length == 0 {
-                return Ok(());
-            }
-            total += length as u64;
-            if total > most {
-                return Err(Broke::Wrong);
-            }
-            take(&piece[..length as usize])?;
         }
     }
 }
