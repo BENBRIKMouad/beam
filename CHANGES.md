@@ -1,6 +1,6 @@
 # What is new
 
-## Not released yet
+## 0.4.2
 
 - **A new look for the whole app.** Your friends and the field for a code are now in one place, at the left side of the home page and while you share. The buttons for the share are in a bar at the
   bottom. The app is grey, and a color always means something: red is live, amber is paused, and green is a friend who shares. While you share, the frame around the picture shows the same.
