@@ -6,6 +6,7 @@ pub(super) fn show_manner(window: &MainWindow, manner: &Manner) {
     window.set_sound(manner.sound);
     window.set_quality(manner.quality as i32);
     window.set_tune(manner.tune.is_some());
+    window.set_tune_mbps(manner.tune.and_then(|t| t.mbps).unwrap_or(0) as i32);
 }
 
 fn called(window: &MainWindow, thing: &Thing) -> SharedString {

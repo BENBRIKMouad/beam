@@ -81,10 +81,13 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 ### Sound and quality that come back
 
 - beam keeps the sound and quality you last shared each program with, by the name of the program. It never keeps what a window was called, or who may join.
-- The qualities are **Automatic**, **Save upload**, **Best motion**, **Sharpest text** and **Custom**. **Custom** is for a **Target resolution**, a **Target frame rate** and a **Maximum bitrate per viewer** of your own. It starts with the numbers of the quality before it, and beam chooses it by itself as soon as you change one of them.
+- The qualities are **Automatic**, **Best motion**, **Sharpest text** and **Custom**. **Custom** is for a **Target resolution**, a **Target frame rate** and a **Maximum bitrate per viewer** of your own. It starts with the numbers of the quality before it, and beam chooses it by itself as soon as you change one of them.
 - **Target resolution** has **Source**, **1440p**, **1080p** and **720p**, which are 2560, 1920 and 1280 pixels on the longest side. **Target frame rate** has 30, 60, 90 and 120 fps. Only
-  sizes that are smaller than your picture are there. For a window, the largest of your monitors counts, because you can make the window larger during the share. Below that it says how large your picture is now, and what friends get at most. beam never enlarges the picture. With **Custom**, beam still adapts to a slow connection like the quality that you had before.
-- **Automatic** puts a clear picture first, and fps after it. **Best motion** and **Save upload** put motion first, for games.
+  sizes that are smaller than your picture are there. For a window, the largest of your monitors counts, because you can make the window larger during the share. Below that it says how large your picture is now, and what friends get at most. beam never enlarges the picture.
+- With **Custom**, **On slow connections** says what gives way: **Balanced** does it like **Automatic**, **Lowest delay** like **Best motion**, and **Sharpest text** like the quality of that name. Your own numbers stay when you change it.
+- **Maximum bitrate per viewer** is automatic at first and goes along with the resolution and the frame rate. As soon as you change it, it says **Set by you** and stays, and the button **Stream quality** shows it too. **Reset to automatic** gives back only the bitrate. If your **Total upload limit** is lower, it says so below. With two things, the numbers are about the one that friends see first.
+- **Automatic** puts a clear picture first, and fps after it. It sends the full size with up to 120 fps. **Best motion** puts motion first, for games, with up to 2560 pixels on the longest side and 120 fps.
+- **Save upload** from older versions is gone. Programs that you shared with it now have **Custom** with **Lowest delay**, 1080p, 60 fps and 4 Mbps. If it was your default, that is **Automatic** now.
 - **Sharpest text** puts sharp letters above everything else. A picture goes out only once the one before it is nearly through, so there are up to 60 fps while you type, and often only about 10 while a whole page
   or a video moves. It can be up to about a second behind. Small coloured letters keep their exact colours if everyone who watches has this version, on pictures up to 2160 pixels high.
 - **Default audio and stream quality**, in the settings under Sharing, holds your usual ones, for everything else. Only you change them.
@@ -150,7 +153,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
   The picture comes back when they open the window again. Both of you need this version, or the pictures keep coming.
 - On a slow connection, **Automatic** keeps the full size and sends fewer pictures: 60, 30, 20, 15 and at last 10 fps. Only if the picture is still too coarse at 10 fps for three seconds does it get smaller. What your
   friend sees can then be about half a second behind. Once the connection recovers, the full size comes back first, and the fps last.
-- **Best motion** and **Save upload** go down to 30 fps at most, and then make the picture smaller. **Sharpest text** goes down to about 5 fps, and makes the picture smaller only as the very last way out.
+- **Best motion** goes down to 30 fps at most, and then makes the picture smaller. **Sharpest text** goes down to about 5 fps, and makes the picture smaller only as the very last way out.
 - A lone viewer still gets a picture and sound at 1 Mbps, with few fps or a small size. With several, one who cannot keep up with a twelfth of the full rate is asked to leave.
 - beam says whether a connection is direct. Finding a direct way can take about three seconds, and some offices and mobile carriers do not allow one. Then a public relay
   is used. It cannot read anything, but it is slow: about 10 fps with a small picture.

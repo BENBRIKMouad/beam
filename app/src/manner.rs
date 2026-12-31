@@ -10,9 +10,9 @@ const MOST: usize = 100;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Manner {
     pub sound: bool,
-    /// Automatic, save upload, best motion, sharpest text.
+    /// Automatic, best motion, sharpest text. With numbers of one's own, it still says what gives way on a slow connection.
     pub quality: usize,
-    /// Numbers of one's own, in place of the quality.
+    /// Numbers of one's own, in place of those of the quality.
     pub tune: Option<Tune>,
 }
 
@@ -20,12 +20,17 @@ pub struct Manner {
 pub struct Tune {
     pub fps: u32,
     pub longest: Option<u32>,
+    /// None goes along with the size and the pictures per second.
     pub mbps: Option<u32>,
 }
 
 const RATES: [u32; 4] = [30, 60, 90, 120];
 const SIDES: [u32; 5] = [1280, 1920, 2560, 3440, 3840];
 const MBPS: [u32; 12] = [4, 8, 12, 16, 24, 35, 50, 70, 100, 140, 200, 300];
+
+/// How each quality is written down. 1 was "Save upload" in older versions, so it stays free, and no old choice turns into another.
+const WRITTEN: [u32; 3] = [0, 2, 3];
+const SAVE_UPLOAD: u32 = 1;
 
 impl Default for Manner {
     fn default() -> Self {
@@ -38,24 +43,18 @@ impl Manner {
     pub fn plan(&self, size: (u32, u32)) -> (Limits, Format) {
         // Numbers of one's own do not change what counts.
         let care = match self.quality {
-            0 => Care::Quality,
-            3 => Care::Sharp,
-            _ => Care::Motion,
+            1 => Care::Motion,
+            2 => Care::Sharp,
+            _ => Care::Quality,
         };
-        let plain = |longest, fps| (Limits { longest, aim: care.into(), ..Default::default() }, fps);
-        let (mut limits, fps) = match (&self.tune, self.quality) {
-            (Some(tune), _) => plain(tune.longest, tune.fps),
-            (None, 1) => plain(Some(1920), 60),
-            (None, 2) => plain(Some(2560), 120),
-            (None, 3) => plain(None, 60),
-            _ => plain(None, 120),
+        let (longest, fps, mbps) = match (&self.tune, self.quality) {
+            (Some(tune), _) => (tune.longest, tune.fps, tune.mbps),
+            (None, 1) => (Some(2560), 120, None),
+            (None, 2) => (None, 60, None),
+            _ => (None, 120, None),
         };
-        let format = limits.suit(size, fps);
-        limits.bitrate = match (&self.tune, self.quality) {
-            (Some(tune), _) => tune.mbps.map(|m| m as u64 * 1_000_000),
-            (None, 1) => Some(format.bitrate / 2),
-            _ => None,
-        };
+        let bitrate = mbps.map(|m| m as u64 * 1_000_000);
+        let limits = Limits { longest, bitrate, aim: care.into(), ..Default::default() };
         (limits, limits.suit(size, fps))
     }
 
@@ -63,8 +62,7 @@ impl Manner {
     pub fn fine_tune(&mut self, on: bool, size: (u32, u32)) {
         if on != self.tune.is_some() {
             let (limits, format) = self.plan(size);
-            let mbps = limits.bitrate.map(|b| (b / 1_000_000) as u32);
-            self.tune = on.then_some(Tune { fps: format.fps, longest: limits.longest, mbps });
+            self.tune = on.then_some(Tune { fps: format.fps, longest: limits.longest, mbps: None });
         }
     }
 
@@ -86,6 +84,13 @@ impl Manner {
         }
     }
 
+    /// The rate goes along with the size and the pictures per second again. These stay.
+    pub fn auto_rate(&mut self) {
+        if let Some(tune) = &mut self.tune {
+            tune.mbps = None;
+        }
+    }
+
     /// Whether it makes no difference which of the two it is.
     pub fn same(&self, other: &Self) -> bool {
         self == other
@@ -93,16 +98,20 @@ impl Manner {
 
     pub fn write(&self) -> String {
         let sound = if self.sound { "on" } else { "off" };
-        let Some(Tune { fps, longest, mbps }) = self.tune else { return format!("{sound} {}", self.quality) };
-        format!("{sound} {}:{fps}:{}:{}", self.quality, longest.unwrap_or(0), mbps.unwrap_or(0))
+        let quality = WRITTEN[self.quality];
+        let Some(Tune { fps, longest, mbps }) = self.tune else { return format!("{sound} {quality}") };
+        format!("{sound} {quality}:{fps}:{}:{}", longest.unwrap_or(0), mbps.unwrap_or(0))
     }
 
     /// Reads it from its first two words. None if they make no sense.
     pub fn read(sound: &str, how: &str) -> Option<Self> {
         let sound = [("on", true), ("off", false)].into_iter().find(|(word, _)| *word == sound)?.1;
         let numbers: Vec<u32> = how.split(':').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-        let quality = numbers.first().filter(|q| **q < 4).map(|q| *q as usize)?;
+        let written = *numbers.first()?;
+        // That one put motion first, too.
+        let quality = if written == SAVE_UPLOAD { 1 } else { WRITTEN.iter().position(|w| *w == written)? };
         let tune = match numbers[1..] {
+            [] if written == SAVE_UPLOAD => Some(Tune { fps: 60, longest: Some(1920), mbps: Some(4) }),
             [] => None,
             [fps, longest, mbps] if RATES.contains(&fps) => Some(Tune {
                 fps,
@@ -245,10 +254,9 @@ mod tests {
             (f.width, f.height, f.fps, f.bitrate / 1_000_000)
         };
         assert_eq!(plan(0, WIDE), (3440, 1440, 120, 53));
-        assert_eq!(plan(1, WIDE), (1920, 804, 60, 4));
-        assert_eq!(plan(2, WIDE), (2560, 1072, 120, 19));
-        assert_eq!(plan(3, WIDE), (3440, 1440, 60, 71));
-        assert_eq!(plan(1, (1280, 720)), (1280, 720, 60, 4), "nothing is made larger");
+        assert_eq!(plan(1, WIDE), (2560, 1072, 120, 19));
+        assert_eq!(plan(2, WIDE), (3440, 1440, 60, 71));
+        assert_eq!(plan(1, (1280, 720)).0, 1280, "nothing is made larger");
     }
 
     #[test]
@@ -256,13 +264,12 @@ mod tests {
         let mut manner = Manner { quality: 1, ..Default::default() };
         let before = manner.plan(WIDE).1;
         manner.fine_tune(true, WIDE);
-        assert_eq!(manner.plan(WIDE).1.width, before.width);
-        assert_eq!(manner.plan(WIDE).1.fps, 60);
+        assert_eq!(manner.plan(WIDE).1, before);
         // All the way up and down, and never out of it.
         for (up, most) in [(true, 300_000_000), (false, 4_000_000)] {
             (0..20).for_each(|_| manner.step(up, WIDE));
             let now = manner.plan(WIDE).1;
-            assert_eq!((now.width, now.fps, now.bitrate), (before.width, 60, most));
+            assert_eq!((now.width, now.fps, now.bitrate), (before.width, 120, most));
         }
         manner.fine_tune(false, WIDE);
         assert_eq!(manner.plan(WIDE).1.width, before.width);
@@ -272,7 +279,6 @@ mod tests {
     fn a_target_takes_the_place_of_the_quality() {
         let mut manner = Manner { quality: 1, ..Default::default() };
         manner.aim(120, 0);
-        // The half rate of that quality was for its small picture.
         let (limits, format) = manner.plan(WIDE);
         assert_eq!((limits.longest, limits.bitrate, format.fps, format.width), (None, None, 120, 3440));
         manner.aim(60, 1920);
@@ -296,21 +302,72 @@ mod tests {
     fn a_step_of_the_rate_starts_where_the_quality_was() {
         let mut manner = Manner { quality: 1, ..Default::default() };
         manner.step(true, WIDE);
-        assert_eq!(manner.tune, Some(Tune { fps: 60, longest: Some(1920), mbps: Some(8) }));
+        assert_eq!(manner.tune, Some(Tune { fps: 120, longest: Some(2560), mbps: Some(24) }));
         let mut manner = Manner::default();
         manner.step(false, WIDE);
         assert_eq!(manner.tune, Some(Tune { fps: 120, longest: None, mbps: Some(50) }));
     }
 
     #[test]
-    fn only_games_and_slow_uploads_put_motion_first() {
+    fn a_rate_of_ones_own_can_be_given_back() {
+        let mut manner = Manner::default();
+        manner.auto_rate();
+        assert_eq!(manner, Manner::default(), "there is nothing to give back");
+        manner.aim(60, 1920);
+        let automatic = manner;
+        manner.step(false, WIDE);
+        assert_ne!(manner, automatic);
+        manner.auto_rate();
+        assert_eq!(manner, automatic, "size and pictures per second stay");
+        // From here on it goes along with them again.
+        let before = manner.plan(WIDE).1.bitrate;
+        manner.aim(120, 0);
+        assert!(manner.plan(WIDE).1.bitrate > before);
+    }
+
+    #[test]
+    fn what_gives_way_can_change_without_the_numbers() {
+        let tune = Some(Tune { fps: 90, longest: Some(1920), mbps: Some(12) });
+        for (quality, care) in [Care::Quality, Care::Motion, Care::Sharp].into_iter().enumerate() {
+            let mut manner = Manner { quality, tune, ..Default::default() };
+            // The page says that these numbers stay.
+            manner.fine_tune(true, WIDE);
+            assert_eq!(manner.tune, tune);
+            let (limits, format) = manner.plan(WIDE);
+            assert_eq!((limits.aim.care, limits.longest, format.fps, format.bitrate), (care, Some(1920), 90, 12_000_000));
+            let text = manner.write();
+            let (sound, how) = text.split_once(' ').unwrap();
+            assert_eq!(Manner::read(sound, how), Some(manner), "{text}");
+        }
+    }
+
+    #[test]
+    fn what_was_written_with_save_upload_keeps_its_limits() {
+        let read = |how: &str| Manner::read("on", how).unwrap();
+        let saved = Tune { fps: 60, longest: Some(1920), mbps: Some(4) };
+        assert_eq!(read("1"), Manner { sound: true, quality: 1, tune: Some(saved) });
+        let (limits, format) = read("1").plan(WIDE);
+        assert_eq!((limits.aim.care, format.width, format.fps, format.bitrate), (Care::Motion, 1920, 60, 4_000_000));
+        // Numbers of one's own were there already.
+        assert_eq!(read("1:30:1280:8").tune, Some(Tune { fps: 30, longest: Some(1280), mbps: Some(8) }));
+        // The others mean the same as before, however often they are written.
+        for (how, care) in [("0", Care::Quality), ("1", Care::Motion), ("2", Care::Motion), ("3", Care::Sharp)] {
+            let again = read(how).write();
+            assert_eq!(read(again.strip_prefix("on ").unwrap()), read(how), "{how}");
+            assert_eq!(read(how).plan(WIDE).0.aim.care, care, "{how}");
+        }
+        assert_eq!((read("2").tune, read("3").tune), (None, None));
+    }
+
+    #[test]
+    fn only_best_motion_puts_motion_first() {
         let care = |quality, tuned| {
             let mut manner = Manner { quality, ..Default::default() };
             manner.fine_tune(tuned, WIDE);
             manner.plan(WIDE).0.aim.care
         };
         for tuned in [false, true] {
-            assert_eq!([0, 1, 2, 3].map(|q| care(q, tuned)), [Care::Quality, Care::Motion, Care::Motion, Care::Sharp]);
+            assert_eq!([0, 1, 2].map(|q| care(q, tuned)), [Care::Quality, Care::Motion, Care::Sharp]);
         }
     }
 
@@ -320,10 +377,10 @@ mod tests {
 
     #[test]
     fn a_manner_can_be_written_down() {
-        let mut tuned = manner(false, 3);
+        let mut tuned = manner(false, 2);
         tuned.fine_tune(true, WIDE);
         tuned.aim(60, 2560);
-        for one in [manner(true, 0), manner(false, 2), tuned] {
+        for one in [manner(true, 0), manner(false, 1), tuned] {
             let text = one.write();
             let (sound, how) = text.split_once(' ').unwrap();
             assert_eq!(Manner::read(sound, how), Some(one), "{text}");
@@ -340,13 +397,13 @@ mod tests {
         let (editor, browser) = (Thing::program("Editor"), Thing::program(" Browser\n"));
         kept.note(&editor, usual, &usual);
         assert!(kept.all().is_empty());
-        kept.note(&editor, manner(false, 3), &usual);
-        kept.note(&browser, manner(true, 2), &usual);
+        kept.note(&editor, manner(false, 2), &usual);
+        kept.note(&browser, manner(true, 1), &usual);
         kept.note(&Thing::Monitor(2), manner(false, 0), &usual);
         kept.note(&Thing::program("\u{202e} "), manner(false, 0), &usual);
         assert_eq!(kept.all().len(), 3, "what has no name is not remembered");
         assert_eq!(kept.all()[0].0, Thing::Monitor(2), "the newest comes first");
-        assert_eq!(kept.of(&Thing::program("Browser")), Some(manner(true, 2)));
+        assert_eq!(kept.of(&Thing::program("Browser")), Some(manner(true, 1)));
         let mut again = Kept::default();
         kept.lines().for_each(|line| again.read(&line));
         assert_eq!(again, kept);
@@ -366,7 +423,7 @@ mod tests {
 
     #[test]
     fn it_says_how_a_choice_stands_to_the_past() {
-        let (usual, other, third) = (manner(true, 0), manner(false, 3), manner(false, 1));
+        let (usual, other, third) = (manner(true, 0), manner(false, 2), manner(false, 1));
         assert_eq!(past(&usual, None, &usual), Past::Plain);
         assert_eq!(past(&other, None, &usual), Past::New);
         assert_eq!(past(&other, Some(&other), &usual), Past::Last);

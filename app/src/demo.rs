@@ -586,8 +586,8 @@ fn viewers(count: usize) -> ModelRc<Viewer> {
 fn known(one_gone: bool) -> Vec<(Thing, Manner, bool)> {
     let tune = Tune { fps: 60, longest: Some(2560), mbps: Some(16) };
     vec![
-        (Thing::program("Glider"), Manner { quality: 2, ..Default::default() }, false),
-        (Thing::program("Browser"), Manner { sound: false, quality: 3, tune: None }, one_gone),
+        (Thing::program("Glider"), Manner { quality: 1, ..Default::default() }, false),
+        (Thing::program("Browser"), Manner { sound: false, quality: 2, tune: None }, one_gone),
         (Thing::Monitor(1), Manner { tune: Some(tune), ..Default::default() }, false),
     ]
 }
@@ -764,11 +764,14 @@ fn crew(window: &MainWindow, screen: &str) {
 /// What the quality comes to, for something that is as large as the first monitor.
 fn measure(window: &MainWindow) {
     let longest = Some(window.get_tune_longest() as u32).filter(|longest| *longest > 0);
-    let tune = window.get_tune().then(|| Tune { fps: window.get_tune_fps() as u32, longest, mbps: None });
+    let mbps = Some(window.get_tune_mbps() as u32).filter(|mbps| *mbps > 0);
+    let tune = window.get_tune().then(|| Tune { fps: window.get_tune_fps() as u32, longest, mbps });
     let (limits, format) = Manner { sound: true, quality: window.get_quality() as usize, tune }.plan((3440, 1440));
     window.set_tune_size(format!("{} x {}", format.width, format.height).into());
     window.set_tune_fps(format.fps as i32);
     window.set_tune_longest(limits.longest.unwrap_or(0) as i32);
+    window.set_tune_mbps(tune.and_then(|t| t.mbps).unwrap_or(0) as i32);
+    window.set_rate((format.bitrate as f64 / 1e6).round() as i32);
 }
 
 fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
@@ -835,6 +838,9 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
                 "picker-limits" => {
                     window.set_tune(true);
                     window.set_tune_longest(1920);
+                    window.set_tune_mbps(24);
+                    window.global::<Wish>().set_upload(4);
+                    measure(&window);
                     open(Panel::Manner);
                 }
                 "picker-who" => {
@@ -928,7 +934,7 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
             open(Panel::Manner);
             window.set_chosen(1);
             window.set_sound(screen == "now-usual");
-            window.set_quality(if screen == "now-usual" { 0 } else { 3 });
+            window.set_quality(if screen == "now-usual" { 0 } else { 2 });
             window.set_past(match screen {
                 "now-last" => Before::Last,
                 "now-new" => Before::New,
@@ -2023,7 +2029,7 @@ pub mod tests {
                     "upload 6",
                     "voice 8",
                     "bar",
-                    "usual 3",
+                    "usual 2",
                     "usually silent",
                     "forgets everything new",
                     "friends choose",
@@ -2647,34 +2653,75 @@ pub mod tests {
         click_on(&window, "Target resolution: 1080p");
         click_on(&window, "Target frame rate: 60 fps");
         assert_eq!(said.take(), ["aim 120 1920", "aim 60 0"]);
-        click_on(&window, "Save upload");
+        click_on(&window, "Best motion");
         assert_eq!((window.get_quality(), window.get_tune()), (1, false));
         // Numbers of one's own are one of the choices, and leave open what the picture adapts by.
         let on = |window: &MainWindow| {
             let all = window.root_element().query_descendants().find_all().into_iter();
             let all =
                 all.filter(|e| e.accessible_role() == Some(AccessibleRole::RadioButton) && e.accessible_checked() == Some(true));
-            let presets = ["Automatic", "Save upload", "Best motion", "Sharpest text", "Custom"];
+            let presets = ["Automatic", "Best motion", "Sharpest text", "Custom"];
             let names = all.filter_map(|e| e.accessible_label()).map(|name| name.to_string());
             names.filter(|name| presets.contains(&&name[..])).collect::<Vec<_>>()
         };
-        assert_eq!(on(&window), ["Save upload"]);
+        assert_eq!(on(&window), ["Best motion"]);
+        let slow = |window: &MainWindow| targets(window).iter().any(|(name, _)| name.starts_with("On slow connections"));
+        assert!(!slow(&window), "a preset has its own way");
+        let place = middle(&window, "Target resolution: Source");
         click_on(&window, "Custom");
         assert_eq!((window.get_quality(), window.get_tune(), on(&window)), (1, true, vec!["Custom".to_string()]));
-        click_on(&window, "Save upload");
+        assert_eq!(middle(&window, "Target resolution: Source"), place, "nothing moves away under the mouse");
+        // What gives way on a slow connection is a choice of its own there.
+        for (name, quality) in [("Sharpest text", 2), ("Balanced", 0), ("Lowest delay", 1)] {
+            click_on(&window, &format!("On slow connections: {name}"));
+            assert_eq!((window.get_quality(), window.get_tune()), (quality, true), "{name}");
+        }
+        click_on(&window, "Best motion");
+        assert!(!slow(&window));
         // The bitrate can be changed without limits of one's own before.
         let steps = said.clone();
         window.on_step_tune(move |by| steps.borrow_mut().push(format!("step {by}")));
         click_on(&window, "Maximum bitrate per viewer: less");
         assert_eq!(said.take(), ["step -1"]);
+        // Only a bitrate that was set by hand can be given back.
+        let (reset, given) = ("Reset the maximum bitrate to automatic", said.clone());
+        assert!(!targets(&window).iter().any(|(name, _)| name == reset));
+        window.on_auto_rate(move || given.borrow_mut().push("automatic".to_string()));
+        window.set_tune_mbps(24);
+        a_moment(&window);
+        click_on(&window, reset);
+        assert_eq!(said.take(), ["automatic"]);
         // From the source, the arrow goes to the next smaller one.
         let (window, said) = picker("picker-quality");
         window.set_own(1920);
-        for _ in 0..6 {
+        for _ in 0..5 {
             press(window.window(), Key::Tab);
         }
         press(window.window(), Key::RightArrow);
         assert_eq!(said.take(), ["aim 120 1280"]);
+    }
+
+    #[test]
+    fn no_quality_moves_what_is_below_it() {
+        init_no_event_loop();
+        for (_, language) in crate::settings::LANGUAGES {
+            let (window, _) = picker("picker-quality");
+            slint::select_bundled_translation(language).unwrap();
+            // Its numbers have the same names in every language.
+            let place = || {
+                a_moment(&window);
+                targets(&window).into_iter().find(|(name, _)| name.ends_with(": 1080p")).unwrap().1
+            };
+            let before = place();
+            for (quality, tune) in [(1, false), (2, false), (2, true), (0, true)] {
+                window.set_quality(quality);
+                window.set_tune(tune);
+                assert_eq!(place(), before, "{quality} {tune} {language}");
+            }
+            window.set_tune_mbps(300);
+            assert_eq!(place(), before, "a bitrate, {language}");
+        }
+        slint::select_bundled_translation("").unwrap();
     }
 
     /// Where each button of the bar at the bottom begins, and how wide it is.
@@ -2718,13 +2765,15 @@ pub mod tests {
                 window.set_only("Somebody with a very long name indeed".into());
                 window.set_only_them(true);
                 same("one friend");
-                for quality in 0..4 {
+                for quality in 0..3 {
                     window.set_quality(quality);
                     same("another quality");
                 }
                 window.set_tune(true);
                 window.set_tune_longest(3440);
                 same("limits");
+                window.set_tune_mbps(300);
+                same("a bitrate");
             }
             for wide in [760.0, 1040.0, 1500.0] {
                 let window = main_window("sharing", Motion::Never).unwrap();

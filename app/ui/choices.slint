@@ -13,17 +13,18 @@ export enum Before { plain, last, new, usual }
 // What can be said about the next share in a few words, on the buttons beside Share.
 export global Next {
     pure public function quality(n: int, tune: bool) -> string {
-        tune ? @tr("Custom") : n == 0 ? @tr("Automatic") : n == 1 ? @tr("Save upload") : n == 2 ? @tr("Best motion") : @tr("Sharpest text")
+        tune ? @tr("Custom") : n == 0 ? @tr("Automatic") : n == 1 ? @tr("Best motion") : @tr("Sharpest text")
     }
     pure public function about(n: int) -> string {
-        n == 0 ? @tr("Source size, up to 120 fps. On slow connections, frame rate drops before picture size.") : n == 1 ? @tr("Up to 1920 px on the longest side and 60 fps. Uses about half the usual bitrate.") : n == 2 ? @tr("Up to 2560 px on the longest side and 120 fps, for games.") : @tr("Source size, up to 60 fps. Can use the most upload of the four presets.")
+        n == 0 ? @tr("For everyday sharing. Source size, up to 120 fps. On slow connections, frame rate drops before picture size.")
+            : n == 1 ? @tr("For games and fast motion. Up to 2560 px and 120 fps, with the lowest delay. On slow connections, detail and picture size drop to hold 30 fps.")
+            : @tr("For code and documents. Source size, up to 60 fps. On slow connections, frame rate drops and delay can reach about 1 second.")
     }
     // What it does when there is no room for everything.
     pure public function more(n: int) -> string {
-        n == 0 ? @tr("Starts at source size and up to 120 fps, using up to 1.5 times the usual bitrate for that size. On a slow connection, frame rate can fall as low as 10 fps before beam reduces picture size.")
-            : n == 1 ? @tr("Uses about half the usual bitrate and limits the longest side to 1920 px. On a slow connection, it aims to keep at least 30 fps by reducing detail and picture size.")
-            : n == 2 ? @tr("Up to 120 fps and 2560 px on the longest side, tuned for the lowest delay of the four presets. On a slow connection, it reduces detail and picture size to keep at least 30 fps.")
-            : @tr("Can use up to twice the usual bitrate for 120 fps. On a slow connection, frame rate falls before picture size, and the delay can grow to about 1 second. Full colour (4:4:4) is used only when every viewer supports it and the graphics card can process the larger picture; otherwise, standard colour is used.")
+        n == 0 ? @tr("Best for everyday sharing. Source size and up to 120 fps, using up to 1.5 times the usual bitrate for that size. On a slow connection, frame rate can fall as low as 10 fps before beam reduces picture size.")
+            : n == 1 ? @tr("Best for games and fast motion. Up to 2560 px on the longest side and 120 fps, using the usual bitrate for that size, with the lowest delay. On a slow connection, beam reduces detail and picture size to hold 30 fps.")
+            : @tr("Best for code and documents. Source size and up to 60 fps, using up to twice the usual bitrate for 120 fps. On a slow connection, frame rate falls before picture size, and the delay can grow to about 1 second. Full colour (4:4:4) is used only when every viewer supports it and the graphics card can process the larger picture; otherwise, standard colour is used.")
     }
     pure public function sound(on: bool) -> string { on ? @tr("Sound on") : @tr("Sound off") }
     pure public function heard(on: bool, two: bool, monitor: bool) -> string {
@@ -105,10 +106,15 @@ export component Streaming inherits VerticalLayout {
     in property <string> tune-size;
     in property <int> tune-fps;
     in property <int> rate;
+    // The bitrate that was set by hand, or 0 if it is automatic.
+    in property <int> mbps;
+    // What all viewers together may take, or 0 for no limit.
+    property <int> upload: Wish.uploads[Wish.upload];
     // How this stands to the last time.
     in property <bool> remembers;
     in property <Before> past;
     callback step(int);
+    callback auto-rate;
     callback as-usual;
     callback aim(int, int);
     callback reached(length, length);
@@ -139,33 +145,38 @@ export component Streaming inherits VerticalLayout {
         for column in 2: Preset {
             property <int> which: row * 2 + column;
             width: (root.width - 40px) / 2;
-            name: Next.quality(self.which, false);
-            more: Next.more(self.which);
-            on: !root.tune && root.quality == self.which;
+            // On as soon as one of the numbers below is changed. Until then it starts with those of the preset.
+            property <bool> custom: self.which == 3;
+            name: Next.quality(self.which, self.custom);
+            more: self.custom ? "" : Next.more(self.which);
+            on: self.custom ? root.tune : !root.tune && root.quality == self.which;
             clicked => {
-                root.tune = false;
-                root.quality = self.which;
+                root.tune = self.custom;
+                if !self.custom { root.quality = self.which; }
             }
             reached => { root.reached(self.absolute-position.y, self.height); }
         }
     }
-    // On as soon as one of the numbers below is changed. Until then it starts with those of the preset.
-    HorizontalLayout {
-        padding-bottom: 8px;
-        Preset {
-            name: Next.quality(0, true);
-            on: root.tune;
-            clicked => { root.tune = true; }
-            reached => { root.reached(self.absolute-position.y, self.height); }
-        }
-    }
-    // Always as high as three lines, so that nothing below moves away under the mouse.
-    Small {
-        min-height: 58px;
+    // Both are equally high, so that nothing below moves away under the mouse.
+    if !root.tune: Small {
+        min-height: 76px;
         font-size: Theme.small;
-        text: root.tune ? @tr("Your own limits. On a slow connection, beam still adapts as with “{}”.", Next.quality(root.quality, false)) : Next.about(root.quality);
+        text: Next.about(root.quality);
         wrap: word-wrap;
         vertical-alignment: top;
+    }
+    // What gives way. It leaves the numbers below alone.
+    if root.tune: VerticalLayout {
+        height: 76px;
+        alignment: start;
+        Words { height: 28px; text: @tr("On slow connections"); font-size: Theme.small; font-weight: 600; vertical-alignment: top; }
+        Segments {
+            title: @tr("On slow connections");
+            all: [@tr("Balanced"), @tr("Lowest delay"), @tr("Sharpest text")];
+            on: root.quality;
+            pick(i) => { root.quality = i; }
+            reached(y, height) => { root.reached(y, height); }
+        }
     }
     Words { height: 28px; text: @tr("Target resolution"); font-size: Theme.small; font-weight: 600; vertical-alignment: top; }
     Segments {
@@ -187,6 +198,25 @@ export component Streaming inherits VerticalLayout {
     VerticalLayout {
         padding-top: 6px;
         Stepper { name: @tr("Maximum bitrate per viewer"); more: @tr("Sets the bitrate ceiling for one viewer. The total upload limit still applies across all viewers."); value: @tr("{} Mbps", root.rate); reached => { root.reached(self.absolute-position.y, self.height); } step(by) => { root.step(by); } }
+        // As high with the button as without it, for the same reason.
+        HorizontalLayout {
+            height: 32px;
+            spacing: 8px;
+            Small { text: root.mbps > 0 ? @tr("Set by you") : @tr("Automatic for this size and frame rate"); overflow: elide; horizontal-stretch: 1; }
+            if root.mbps > 0: Button {
+                text: @tr("Reset to automatic");
+                said: @tr("Reset the maximum bitrate to automatic");
+                kind: Kind.bare;
+                clicked => { root.auto-rate(); }
+                reached => { root.reached(self.absolute-position.y, self.height); }
+            }
+        }
+        if root.upload > 0: Small {
+            min-height: 20px;
+            text: root.upload < root.rate ? @tr("Your total upload limit is lower: {} Mbps", root.upload) : "";
+            color: Theme.text;
+            wrap: word-wrap;
+        }
     }
     if root.own > 0: VerticalLayout {
         padding-top: 14px;

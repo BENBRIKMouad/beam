@@ -524,6 +524,7 @@ impl App {
             on_weigh() => |app| app.weigh();
             on_as_usual() => |app| app.as_usual();
             on_step_tune(by) => |app, by: i32| app.step(by);
+            on_auto_rate() => |app| app.auto_rate();
             on_aim(fps, longest) => |app, fps: i32, longest: i32| app.aim(fps, longest);
             on_go() => |app| app.go();
             on_copy() => |app| app.copy();
@@ -778,18 +779,18 @@ impl App {
         if self.looker.borrow().is_none() {
             return;
         }
-        let (size, room, thing, second) = {
+        let (size, room, thing) = {
             let mut picks = self.picks.borrow_mut();
             // What is on the page belongs to what was chosen until now.
             if let Some(draft) = self.drafts.borrow_mut().now() {
                 draft.sound = w.get_sound();
-                draft.quality = w.get_quality().clamp(0, 3) as usize;
+                draft.quality = w.get_quality().clamp(0, 2) as usize;
                 draft.fine_tune(w.get_tune(), picks.chosen().map_or(SIZE, |f| f.size));
             }
             if let Ok(place) = usize::try_from(w.get_chosen()) {
                 picks.choose(place);
             }
-            (picks.chosen().map_or(SIZE, |f| f.size), picks.most().unwrap_or(SIZE), picks.thing(), picks.second().map(|f| f.size))
+            (picks.chosen().map_or(SIZE, |f| f.size), picks.most().unwrap_or(SIZE), picks.thing())
         };
         let settings = self.settings.borrow();
         let last = settings.last(&thing);
@@ -813,9 +814,9 @@ impl App {
         w.set_tune_longest(limits.longest.filter(|longest| *longest < own).unwrap_or(0) as i32);
         w.set_tune_size(format!("{} x {}", most_size.width, most_size.height).into());
         w.set_tune_fps(format.fps as i32);
-        // Of two things, only one goes to each viewer.
-        let most = second.map_or(0, |size| manner.plan(size).1.bitrate).max(format.bitrate);
-        w.set_rate((most as f64 / 1e6).round() as i32);
+        // Of two things, this is about the one that comes first, like the sizes beside it.
+        w.set_rate((format.bitrate as f64 / 1e6).round() as i32);
+        w.set_tune_mbps(manner.tune.and_then(|t| t.mbps).unwrap_or(0) as i32);
         w.set_remembers(settings.sharing.remember_per_program);
         w.set_past(match past(&manner, last.as_ref(), &settings.usual()) {
             Past::New if thing == Thing::Nameless => Before::Plain,
@@ -851,6 +852,15 @@ impl App {
         if let Some(draft) = self.drafts.borrow_mut().now() {
             draft.step(by > 0, size);
             show_manner(&self.window, draft);
+        }
+        self.weigh();
+    }
+
+    /// The rate goes along with the size and the pictures per second again.
+    fn auto_rate(&self) {
+        self.weigh();
+        if let Some(draft) = self.drafts.borrow_mut().now() {
+            draft.auto_rate();
         }
         self.weigh();
     }
@@ -1532,7 +1542,7 @@ impl App {
         now.general.keep_running_on_close = wish.get_tray();
         now.general.check_for_updates = Some(wish.get_updates());
         now.sharing.default_audio = wish.get_usual_sound();
-        now.sharing.default_quality = one_of(wish.get_usual_quality(), 4);
+        now.sharing.default_quality = one_of(wish.get_usual_quality(), 3);
         now.sharing.remember_per_program = wish.get_remember();
         now.sharing.upload_limit_mbps = UPLOADS.get(wish.get_upload() as usize).copied().unwrap_or(0);
         now.sharing.excluded_voice_app = one_of(wish.get_voice(), VOICES.len());
@@ -2136,7 +2146,7 @@ mod tests {
         app.settings.change(|s| {
             s.general.check_for_updates = Some(false);
             s.sharing.upload_limit_mbps = 20;
-            s.sharing.default_quality = 2;
+            s.sharing.default_quality = 1;
             s.soundboard.own_volume = 80;
             s.soundboard.friends_volume = 10;
             s.shortcuts.pause = "Ctrl+Shift+F9".parse().unwrap();
@@ -2174,12 +2184,51 @@ mod tests {
     }
 
     #[test]
+    fn numbers_of_ones_own_stay_until_they_are_given_back() {
+        let (app, _own) = app();
+        let w = &app.window;
+        app.went(Page::Home);
+        let window = |id, size| {
+            let target = beam::capture::Target::window(format!("Window {id}"), id);
+            Found { target, size, program: Default::default() }
+        };
+        app.picks.borrow_mut().update(vec![window(1, (1280, 720)), window(2, (3840, 2160))]);
+        app.show_picks();
+        let draft = || *app.drafts.borrow_mut().now().unwrap();
+        let (alone, size) = (w.get_rate(), w.get_tune_size());
+        // The numbers are those of the first one, also if the second one would need more.
+        app.picks.borrow_mut().add(true);
+        app.picks.borrow_mut().choose_second(1);
+        app.show_picks();
+        assert_eq!((w.get_rate(), w.get_tune_size()), (alone, size));
+        app.aim(60, 0);
+        assert_eq!((w.get_tune(), w.get_tune_mbps()), (true, 0));
+        let automatic = w.get_rate();
+        app.step(-1);
+        let (tune, pinned) = (draft().tune, w.get_tune_mbps());
+        assert!(pinned > 0 && pinned == w.get_rate() && pinned < automatic);
+        // Another way to handle a slow connection.
+        for quality in [1, 2, 0] {
+            w.set_quality(quality);
+            app.weigh();
+            assert_eq!((draft().quality, draft().tune), (quality as usize, tune));
+        }
+        app.auto_rate();
+        assert_eq!((w.get_tune(), w.get_tune_mbps(), w.get_rate(), w.get_tune_fps()), (true, 0, automatic, 60));
+        // A preset has no numbers of one's own.
+        app.step(-1);
+        w.set_tune(false);
+        app.weigh();
+        assert_eq!((draft().tune, w.get_tune_mbps()), (None, 0));
+    }
+
+    #[test]
     fn what_is_remembered_speaks_the_new_language_too() {
         let (app, _own) = app();
         let wish = app.window.global::<Wish>();
         wish.set_language(1);
         app.settle();
-        app.settings.change(|s| s.note(&Thing::Monitor(1), Manner { quality: 3, ..Default::default() }));
+        app.settings.change(|s| s.note(&Thing::Monitor(1), Manner { quality: 2, ..Default::default() }));
         app.open_memory();
         let line = || wish.get_known().row_data(0).unwrap();
         let before = line();
