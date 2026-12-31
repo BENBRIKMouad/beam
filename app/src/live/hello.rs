@@ -124,10 +124,10 @@ fn all(people: &[Person]) -> Vec<String> {
     people.iter().filter(|p| is_on(p)).map(|p| p.id.clone()).collect()
 }
 
-/// What a click on somebody makes of the choice. If it was for everyone, it is for all the others then.
-fn turned(whom: &Whom, id: &str, people: &[Person]) -> Whom {
+/// What a click on somebody makes of the choice.
+fn turned(whom: &Whom, id: &str) -> Whom {
     let mut ids = match whom {
-        Whom::Everyone => all(people),
+        Whom::Everyone => Vec::new(),
         Whom::Only(ids) => ids.clone(),
     };
     if ids.iter().any(|i| i == id) {
@@ -155,17 +155,12 @@ impl super::Row for Someone {
 impl App {
     pub(super) fn connect_people(&self) {
         let hello = self.window.global::<Hello>();
-        hello.on_turn(|id| {
-            later(move |app| {
-                let whom = turned(&app.whom(), &id, &app.people.borrow());
-                app.say_hello_to(whom);
-            })
-        });
+        hello.on_turn(|id| later(move |app| app.say_hello_to(turned(&app.whom(), &id))));
         hello.on_choose(|some| {
             later(move |app| {
                 let hello = app.window.global::<Hello>();
                 let whom = match app.whom() {
-                    // Whoever was chosen a moment ago still is. Otherwise a short list stays as it looks.
+                    // Whoever was chosen a moment ago still is. Otherwise a short list starts with everyone.
                     Whom::Everyone if some => Whom::Only(match app.dropped.take() {
                         ids if ids.is_empty() && !hello.get_is_long() => all(&app.people.borrow()),
                         ids => ids,
@@ -408,12 +403,16 @@ mod tests {
 
     #[test]
     fn a_click_changes_only_that_one() {
-        let people = [person("1", "Sam", true), person("2", "Tom", true), person("3", "Mika", false), person("4", "Lena", true)];
-        assert_eq!(turned(&only(&["2"]), "1", &people), only(&["2", "1"]));
-        assert_eq!(turned(&only(&["2", "1"]), "2", &people), only(&["1"]));
-        assert_eq!(turned(&only(&["2"]), "2", &people), only(&[]));
-        // Everyone was ticked, except Mika, whose PC is off.
-        assert_eq!(turned(&Whom::Everyone, "2", &people), only(&["1", "4"]));
+        assert_eq!(turned(&only(&["2"]), "1"), only(&["2", "1"]));
+        assert_eq!(turned(&only(&["2", "1"]), "2"), only(&["1"]));
+        assert_eq!(turned(&only(&["2"]), "2"), only(&[]));
+        assert_eq!(turned(&Whom::Everyone, "2"), only(&["2"]));
+    }
+
+    #[test]
+    fn a_short_list_starts_with_everyone_who_is_on() {
+        let people = [person("1", "Sam", true), person("2", "Tom", true), person("3", "Mika", false)];
+        assert_eq!(all(&people), ["1", "2"]);
     }
 
     #[test]

@@ -1905,7 +1905,7 @@ pub mod tests {
         has(&enter("sharing-two", 26), &["swap", "pause", "stop"]);
         has(&enter("sharing-two-change", 6), &["take away", "page Picker"]);
         assert!(space("sharing-two-change", 6).iter().any(|s| s.starts_with("choose ")));
-        has(&enter("crew", 12), &["all friends", "friends only true"]);
+        has(&enter("crew", 6), &["all friends", "friends only true"]);
     }
 
     fn sounds_work(enter: Does, space: Does) {
@@ -1931,8 +1931,8 @@ pub mod tests {
 
     fn crew_and_sharing(enter: Does, space: Does) {
         has(&space("crew-choose", 8), &["turn 0", "turn 1", "turn 2", "turn 4"]);
-        // They are there for all friends, too.
-        has(&space("crew", 8), &["turn 0", "turn 4"]);
+        // For all friends there are only their faces.
+        assert!(!space("crew", 12).iter().any(|s| s.starts_with("turn")));
         // Mika's PC is off.
         assert!(!space("crew-choose", 20).contains(&"turn 3".into()));
         has(&space("crew-many", 6), &["turn 0"]);
@@ -1942,7 +1942,7 @@ pub mod tests {
         has(&enter("crew-shut", 6), &["open door"]);
         // Nobody is chosen there.
         assert!(!enter("crew-shut-choose", 40).contains(&"go".into()));
-        has(&space("crew-unasked", 14), &["asks true"]);
+        has(&space("crew-unasked", 9), &["asks true"]);
         has(&enter("crew-watched", 20), &["copy way 0", "copy way 1"]);
         has(&space("pair-hello", 20), &["invite"]);
         has(&space("pair-hello-some", 20), &["turn 0", "turn 4"]);

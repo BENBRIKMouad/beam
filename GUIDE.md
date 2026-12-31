@@ -175,7 +175,6 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
   here, and nothing else. Phones and servers get none. It stops while as many are watching as may join. Your friend needs version 0.3 or newer.
 - In the app, the button that says who can watch, in the bar at the bottom, decides it: all friends in your Tailscale, or only those you choose. Nobody else gets that packet, and nobody else from your
   Tailscale gets in, not even with an invite that was passed on. Friends whose PC is off cannot be chosen. With **All friends**, they can come once it is on.
-  Untick somebody there, and the choice is for the others.
   The names there come from Tailscale, and **Your other PCs** are those of your own account.
   Phones, servers and PCs that beam does not know do not get in either. The page of the share then shows by name who is watching, who wants to, and who is not here yet.
 - Right after you start, beam first has to hear from Tailscale who your friends are. Whoever is quicker waits a few seconds longer.

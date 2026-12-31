@@ -1340,6 +1340,9 @@ msgstr "Sieht zu, {}"
 msgid "Who can join?"
 msgstr "Wer kann dabei sein?"
 
+msgid "Whoever has the invite gets in, without a question."
+msgstr "Wer die Einladung hat, kommt ohne Frage herein."
+
 msgid "Anyone with this invite can watch immediately, without your approval."
 msgstr "Jeder mit dieser Einladung kann sofort zusehen, ohne deine Zustimmung."
 
@@ -1348,6 +1351,9 @@ msgstr "Windows hält deine Freunde vielleicht ab"
 
 msgid "Without Private mode, only for this share. Public servers help your friends to find this PC, and learn its address."
 msgstr "Ohne privaten Modus, nur dieses eine Mal. Öffentliche Server helfen deinen Freunden, diesen PC zu finden, und erfahren seine Adresse."
+
+msgid "You still say yes to each of them."
+msgstr "Du sagst trotzdem zu jedem Ja."
 
 msgid "automatic quality"
 msgstr "Qualität automatisch"
