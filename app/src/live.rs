@@ -936,7 +936,7 @@ impl App {
                 people: Some(people),
                 who,
                 asks: if unasked { Asks::Nobody } else { settings.privacy.join_approval },
-                without_key: "Go on in the beam window",
+                without_key: "Resume in the beam window",
                 pause_key: settings.shortcuts.pause,
                 when_away: settings.sharing.pause_when_locked,
                 gif: self.gif.borrow().clone(),

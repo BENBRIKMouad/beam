@@ -21,7 +21,7 @@ export component UpdatePage inherits Rectangle {
         if Wish.version == Version.asking { return @tr("Looking for a newer version"); }
         if Wish.version == Version.newest { return @tr("This is the newest version"); }
         if newer { return @tr("Version {} is out", Wish.newer); }
-        return @tr("beam could not find out");
+        return @tr("Couldn't check for updates");
     }
 
     pure function about() -> string {
@@ -42,8 +42,8 @@ export component UpdatePage inherits Rectangle {
     }
 
     pure function why() -> string {
-        if Wish.broke == Broke.offline { return @tr("The download broke off. Nothing was changed."); }
-        if Wish.broke == Broke.wrong { return @tr("What came is not what the maker of beam has signed, so it was thrown away. Nothing was changed. If this happens again, do not get beam from anywhere until you know why."); }
+        if Wish.broke == Broke.offline { return @tr("Download interrupted. Nothing was changed."); }
+        if Wish.broke == Broke.wrong { return @tr("beam couldn't verify the update and discarded it. Nothing was changed. If this happens again, don't install the update until you know why."); }
         if Wish.broke == Broke.folder { return @tr("beam cannot write into its own folder. Move the folder to a place of yours, such as your documents, then try again. Nothing was changed."); }
         if Wish.broke == Broke.full { return @tr("There is not enough room on the disk. Nothing was changed."); }
         if Wish.broke == Broke.in-use { return @tr("beam.exe runs in a terminal. Close it, then try again. Nothing was changed."); }

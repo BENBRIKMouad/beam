@@ -571,7 +571,7 @@ fn viewers(count: usize) -> ModelRc<Viewer> {
     let all = [
         ("Anna", "Direct", "14 ms", 3),
         ("Viewer 2", "Direct", "31 ms", 3),
-        ("Viewer 3", "Detour", "96 ms", 1),
+        ("Viewer 3", "Relay", "96 ms", 1),
         ("Ben", "Direct", "22 ms", 3),
         ("Oliver-Alexander from the climbing club", "Direct", "48 ms", 2),
         ("Mika", "Direct", "18 ms", 3),
@@ -2474,14 +2474,14 @@ pub mod tests {
                 click(window.window(), place);
                 let said = said.borrow();
                 match name.split(" (").next().unwrap() {
-                    "Mute" | "Sound on" => assert_eq!(state(), (!muted, figures, on_top)),
+                    "Mute" | "Unmute" => assert_eq!(state(), (!muted, figures, on_top)),
                     "Volume" => assert!((window.get_volume() - 0.5).abs() < 0.05, "volume {}", window.get_volume()),
                     "Figures" => assert_eq!(state(), (muted, !figures, on_top)),
                     "Always on top" => assert_eq!(state(), (muted, figures, !on_top)),
                     "Mini player" | "Normal window" => assert!(said.contains(&"mini")),
                     "Full screen" => assert!(said.contains(&"full")),
                     "Stop watching" => assert!(said.contains(&"left")),
-                    "Sam's pick" => assert!(said.contains(&"follow")),
+                    "Follow Sam" => assert!(said.contains(&"follow")),
                     "Glider" => assert!(said.contains(&"one")),
                     "Browser" => assert!(said.contains(&"two")),
                     "See Browser" => assert!(said.contains(&"other")),
@@ -2924,7 +2924,7 @@ pub mod tests {
         // While one plays, that one can be ended, and the others wait.
         let click_all = |window: &Window, all: Vec<(String, LogicalPosition)>| {
             let mine = all.into_iter().filter(|(name, _)| {
-                ["Play", "End", "Mute soundboard", "Bring", "2 new"].iter().any(|start| name.starts_with(start))
+                ["Play", "End", "Mute soundboard", "Send", "2 new"].iter().any(|start| name.starts_with(start))
             });
             mine.for_each(|(_, place)| click(window, place));
         };

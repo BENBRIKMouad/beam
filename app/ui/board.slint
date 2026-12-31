@@ -80,22 +80,22 @@ export global Board {
     pure public function stop-them(who: string) -> string { @tr("Stop {}", who) }
     pure public function stopped(who: string) -> string { @tr("{} plays nothing now", who) }
     pure public function again-in(seconds: int) -> string { @tr("Ready again in {} s", seconds) }
-    pure public function wait-for-you() -> string { @tr("Sounds wait until you go on") }
-    pure public function keys-work() -> string { @tr("Your keys work in a game, too") }
-    pure public function no-keys-yet() -> string { @tr("Set keys") }
+    pure public function wait-for-you() -> string { @tr("Sounds are unavailable while paused") }
+    pure public function keys-work() -> string { @tr("Your shortcuts work in games, too") }
+    pure public function no-keys-yet() -> string { @tr("Set shortcut") }
     pure public function undo-it() -> string { @tr("Undo") }
     pure public function fresh-from(count: int, name: string, who: string) -> string { count == 1 ? @tr("{}, new from {}", name, who) : @tr("{} new from friends", count) }
     pure public function ago(minutes: int) -> string { minutes < 1 ? @tr("now") : @tr("{} min", minutes) }
     pure public function can-play-it(who: string, name: string) -> string { @tr("{} can play {} now", who, name) }
     pure public function is-gone(name: string) -> string { @tr("{} is gone", name) }
-    pure public function keys-of(name: string) -> string { @tr("{} has these keys.", name) }
+    pure public function keys-of(name: string) -> string { @tr("{} already has this shortcut.", name) }
     // For whoever watches.
     pure public function without-you(who: string) -> string { who == "" ? @tr("Your friend plays them without you right now") : @tr("{} plays them without you right now", who) }
     pure public function can-play() -> string { @tr("You can play sounds now") }
     pure public function switched-off(who: string) -> string { who == "" ? @tr("Your friend switched sounds off for you") : @tr("{} switched sounds off for you", who) }
     pure public function allowed-it(who: string, name: string) -> string { @tr("{} allowed {}", who, name) }
     pure public function refused-it(who: string, name: string) -> string { @tr("{} said no to {}", who, name) }
-    pure public function waits-for(who: string, name: string) -> string { @tr("{} waits for {}", name, who) }
+    pure public function waits-for(who: string, name: string) -> string { @tr("{} is awaiting approval from {}", name, who) }
 }
 
 // A button with a sound. The colours are given where it lies on a video, which is always dark.
@@ -242,8 +242,8 @@ export component Strip inherits VerticalLayout {
             }
             if Board.fresh > 0: Rectangle { width: 4px; }
             IconButton { icon: Icons.plus; name: @tr("Add a sound"); tip: Tip.above; on: Board.view == View.add; clicked => { Board.add(); } }
-            IconButton { icon: Board.deaf ? Icons.muted : Icons.speaker; name: Board.deaf ? @tr("Turn soundboard sounds back on") : @tr("Mute soundboard sounds for me"); tip: Tip.above; clicked => { Board.turn-deaf(); } }
-            IconButton { icon: Icons.settings; name: @tr("Friends and volume"); tip: Tip.above; room: self.width; on: Board.view == View.people; clicked => { Board.view = Board.view == View.people ? View.play : View.people; } }
+            IconButton { icon: Board.deaf ? Icons.muted : Icons.speaker; name: Board.deaf ? @tr("Unmute soundboard") : @tr("Mute soundboard for me"); tip: Tip.above; clicked => { Board.turn-deaf(); } }
+            IconButton { icon: Icons.settings; name: @tr("Soundboard controls"); tip: Tip.above; room: self.width; on: Board.view == View.people; clicked => { Board.view = Board.view == View.people ? View.play : View.people; } }
         }
     }
     if Board.all.length > 0: Tiles { seen: root.tall ? 152px : 72px; }
@@ -258,7 +258,7 @@ export component Strip inherits VerticalLayout {
             spacing: 8px;
             Small { text: @tr("No sounds here"); horizontal-stretch: 1; overflow: elide; }
             VerticalLayout { alignment: center; Button { text: @tr("Add your own"); clicked => { Board.add(); } } }
-            VerticalLayout { alignment: center; Button { text: @tr("Bring back the four"); clicked => { Board.bring-back(); } } }
+            VerticalLayout { alignment: center; Button { text: @tr("Restore default sounds"); clicked => { Board.bring-back(); } } }
         }
     }
 }
@@ -332,7 +332,7 @@ export component People inherits VerticalLayout {
         height: 32px;
         spacing: 8px;
         IconButton { icon: Icons.back; name: @tr("Go back"); init => { self.focus(); } clicked => { Board.view = View.play; } reached => { root.reached(self.absolute-position.y, self.height); } }
-        Title { text: @tr("Friends and volume"); horizontal-stretch: 1; overflow: elide; }
+        Title { text: @tr("Soundboard controls"); horizontal-stretch: 1; overflow: elide; }
     }
     if Board.gifts.length > 0: VerticalLayout {
         padding-top: 12px;
@@ -356,7 +356,7 @@ export component People inherits VerticalLayout {
             HorizontalLayout {
                 alignment: start;
                 volume := Slider {
-                    name: @tr("Volume of the sounds, only for you");
+                    name: @tr("Soundboard volume, only for you");
                     width: 150px;
                     value <=> Board.volume;
                     ink: Board.deaf ? Theme.quiet : Theme.text;
@@ -415,7 +415,7 @@ export component BarTray inherits Rectangle {
             spacing: 12px;
             Words { text: @tr("Soundboard"); font-weight: 600; }
             Status { }
-            VerticalLayout { alignment: center; IconButton { icon: Board.deaf ? Icons.muted : Icons.speaker; name: Board.deaf ? @tr("Turn soundboard sounds back on") : @tr("Mute soundboard sounds for me"); clicked => { Board.turn-deaf(); } } }
+            VerticalLayout { alignment: center; IconButton { icon: Board.deaf ? Icons.muted : Icons.speaker; name: Board.deaf ? @tr("Unmute soundboard") : @tr("Mute soundboard for me"); clicked => { Board.turn-deaf(); } } }
         }
         if Board.all.length > 0: Tiles { flat: true; most: 2; seen: root.seen; ground: Theme.raised; }
         if Board.all.length == 0: Small { height: root.seen; text: @tr("No sounds here"); }
@@ -442,10 +442,10 @@ export component Drawer inherits Rectangle {
         HorizontalLayout {
             height: 40px;
             spacing: 4px;
-            VerticalLayout { alignment: center; IconButton { icon: Board.deaf ? Icons.muted : Icons.speaker; ink: root.ink; under: root.under; name: Board.deaf ? @tr("Turn soundboard sounds back on") : @tr("Mute soundboard sounds"); clicked => { Board.turn-deaf(); } } }
+            VerticalLayout { alignment: center; IconButton { icon: Board.deaf ? Icons.muted : Icons.speaker; ink: root.ink; under: root.under; name: Board.deaf ? @tr("Unmute soundboard") : @tr("Mute soundboard"); clicked => { Board.turn-deaf(); } } }
             Words { text: @tr("Soundboard"); color: root.ink; font-size: Theme.small; horizontal-stretch: 1; }
-            VerticalLayout { alignment: center; Slider { name: @tr("Volume of the sounds"); ink: Board.deaf ? Theme.on-veil-quiet : root.ink; under: root.under; value <=> Board.volume; changed value => { Board.turned(self.value); } } }
-            if Board.brings && Board.plays: VerticalLayout { alignment: center; IconButton { icon: Icons.plus; ink: root.ink; under: root.under; name: @tr("Bring a sound"); tip: Tip.above; room: self.width; clicked => { root.bring(); } } }
+            VerticalLayout { alignment: center; Slider { name: @tr("Soundboard volume"); ink: Board.deaf ? Theme.on-veil-quiet : root.ink; under: root.under; value <=> Board.volume; changed value => { Board.turned(self.value); } } }
+            if Board.brings && Board.plays: VerticalLayout { alignment: center; IconButton { icon: Icons.plus; ink: root.ink; under: root.under; name: @tr("Send a sound"); tip: Tip.above; room: self.width; clicked => { root.bring(); } } }
         }
         if Board.plays && Board.all.length > 0: Tiles { flat: true; most: 2; seen: root.seen; ink: root.ink; faint: root.faint; under: Theme.night-high; over: root.under; ground: Theme.night; }
         if !Board.plays || Board.all.length == 0: Small { height: root.seen; color: root.faint; wrap: word-wrap; text: Board.host == "" ? @tr("You cannot play sounds in this share") : @tr("You cannot play sounds in {}'s share", Board.host); }

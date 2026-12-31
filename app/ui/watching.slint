@@ -29,7 +29,7 @@ export component Controls inherits Rectangle {
         padding-left: 10px;
         padding-right: 10px;
         spacing: 4px;
-        VerticalLayout { alignment: center; IconButton { size: 36px; tip: Tip.above; icon: root.muted ? Icons.muted : Icons.speaker; ink: root.ink; under: root.under; name: root.muted ? @tr("Sound on (M)") : @tr("Mute (M)"); clicked => { root.muted = !root.muted; } } }
+        VerticalLayout { alignment: center; IconButton { size: 36px; tip: Tip.above; icon: root.muted ? Icons.muted : Icons.speaker; ink: root.ink; under: root.under; name: root.muted ? @tr("Unmute (M)") : @tr("Mute (M)"); clicked => { root.muted = !root.muted; } } }
         if !root.small: VerticalLayout { alignment: center; Slider { name: @tr("Volume"); ink: root.muted ? Theme.on-veil-quiet : root.ink; under: root.under; value <=> root.volume; } }
         if !root.small && Board.on: VerticalLayout { alignment: center; IconButton { size: 36px; tip: Tip.above; icon: Icons.note; on: root.tray; ink: root.ink; under: root.under; name: @tr("Open the soundboard"); clicked => { root.tray = !root.tray; } } }
         Rectangle { width: root.small ? 4px : 12px; }

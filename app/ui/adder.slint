@@ -49,9 +49,9 @@ export global Maker {
     pure public function full-more() -> string { @tr("Delete one of your sounds in the settings first.") }
     pure public function not-kept() -> string { @tr("That could not be saved") }
     pure public function is-there(name: string) -> string { @tr("{} is on your soundboard", name) }
-    pure public function can-set-keys() -> string { @tr("You can set keys for it in the settings.") }
+    pure public function can-set-keys() -> string { @tr("You can set a shortcut for it in the settings.") }
     pure public function plays-it(keys: string) -> string { @tr("{} plays it.", keys) }
-    pure public function it-waits(name: string, who: string) -> string { @tr("{} waits for {}", name, who) }
+    pure public function it-waits(name: string, who: string) -> string { @tr("{} is awaiting approval from {}", name, who) }
     pure public function it-waits-more(who: string) -> string { @tr("You can play it as soon as {} allows it.", who) }
     pure public function too-late() -> string { @tr("That share is over, or it takes no more sounds right now.") }
 }
@@ -103,7 +103,7 @@ component Wave inherits Rectangle {
     border-radius: Theme.round;
     background: Theme.raised;
     accessible-role: groupbox;
-    accessible-label: @tr("Which part of it counts");
+    accessible-label: @tr("Trim sound");
     Rectangle {
         x: root.x-of(Maker.from);
         width: root.x-of(Maker.to) - self.x;
@@ -121,8 +121,8 @@ component Wave inherits Rectangle {
         background: middle >= root.x-of(Maker.from) && middle <= root.x-of(Maker.to) ? Theme.text : Theme.over;
     }
     if Maker.at >= 0: Rectangle { x: root.x-of(Maker.at) - 1px; width: 2px; height: parent.height - 12px; background: Theme.text; }
-    End { x: root.x-of(Maker.from) - 12px; first: true; name: @tr("Where it begins"); value: Maker.from; across: root.across; }
-    End { x: root.x-of(Maker.to) - 12px; name: @tr("Where it ends"); value: Maker.to; across: root.across; }
+    End { x: root.x-of(Maker.from) - 12px; first: true; name: @tr("Start time"); value: Maker.from; across: root.across; }
+    End { x: root.x-of(Maker.to) - 12px; name: @tr("End time"); value: Maker.to; across: root.across; }
 }
 
 component Sign inherits Press {
@@ -147,7 +147,7 @@ export component Adder inherits VerticalLayout {
         height: 32px;
         spacing: 8px;
         IconButton { icon: Icons.back; name: @tr("Go back"); init => { self.focus(); } clicked => { Maker.back(); } reached => { root.reached(self.absolute-position.y, self.height); } }
-        Title { text: Maker.friend == "" ? @tr("Add a sound") : @tr("Bring a sound"); horizontal-stretch: 1; overflow: elide; }
+        Title { text: Maker.friend == "" ? @tr("Add a sound") : @tr("Send a sound"); horizontal-stretch: 1; overflow: elide; }
     }
     if Maker.friend != "" && Maker.step != Making.done: Small {
         text: @tr("{} listens to it first. Once {} allows it, you can play it in every share of theirs.", Maker.friend, Maker.friend);
@@ -164,7 +164,7 @@ export component Adder inherits VerticalLayout {
             padding: 20px;
             spacing: 10px;
             Words {
-                text: Maker.over ? @tr("Let go") : Maker.step == Making.reading ? @tr("One moment") : Maker.wrong != "" ? Maker.wrong : @tr("Drag a sound in here");
+                text: Maker.over ? @tr("Drop to add") : Maker.step == Making.reading ? @tr("One moment") : Maker.wrong != "" ? Maker.wrong : @tr("Drag a sound in here");
                 font-weight: 600;
                 horizontal-alignment: center;
                 accessible-live-region: AccessibleLiveness.polite;
@@ -187,7 +187,7 @@ export component Adder inherits VerticalLayout {
             height: 32px;
             spacing: 12px;
             Words { text: Maker.file; font-size: Theme.small; horizontal-stretch: 1; overflow: elide; }
-            Button { text: @tr("Other file"); kind: Kind.bare; clicked => { Maker.choose(); } reached => { root.reached(self.absolute-position.y, self.height); } }
+            Button { text: @tr("Change file"); kind: Kind.bare; clicked => { Maker.choose(); } reached => { root.reached(self.absolute-position.y, self.height); } }
         }
         Wave { }
         HorizontalLayout {
@@ -195,7 +195,7 @@ export component Adder inherits VerticalLayout {
             Button { text: Maker.at >= 0 ? @tr("Stop") : @tr("Listen"); icon: Maker.at >= 0 ? Icons.stop : Icons.play; clicked => { Maker.listen(); } reached => { root.reached(self.absolute-position.y, self.height); } }
             Small {
                 property <float> length: round((Maker.to - Maker.from) * 10) / 10;
-                text: self.length >= 10 ? @tr("10 s is the most") : @tr("{} s of at most 10", self.length);
+                text: self.length >= 10 ? @tr("10 s maximum") : @tr("{} s of 10 s", self.length);
                 horizontal-stretch: 1;
                 overflow: elide;
             }
@@ -231,9 +231,9 @@ export component Adder inherits VerticalLayout {
             HorizontalLayout {
                 height: 32px;
                 spacing: 8px;
-                Small { text: @tr("Keys"); }
+                Small { text: @tr("Shortcut"); }
                 Words { text: Maker.keys == "" ? @tr("None") : Maker.keys; font-size: Theme.small; font-weight: 600; horizontal-stretch: 1; overflow: elide; }
-                Button { text: root.listens ? @tr("Cancel") : Maker.keys == "" ? @tr("Set keys") : @tr("Change"); said: root.listens || Maker.keys == "" ? "" : @tr("Change: {}", @tr("Keys")); kind: Kind.bare; clicked => { Maker.set-keys(); } reached => { root.reached(self.absolute-position.y, self.height); } }
+                Button { text: root.listens ? @tr("Cancel") : Maker.keys == "" ? @tr("Set shortcut") : @tr("Change"); said: root.listens || Maker.keys == "" ? "" : @tr("Change: {}", @tr("Shortcut")); kind: Kind.bare; clicked => { Maker.set-keys(); } reached => { root.reached(self.absolute-position.y, self.height); } }
             }
             if root.listens || (Wish.keys-noted == Keys.sound && Wish.listening-to < 0 && Wish.keys-note != ""): Small {
                 text: Wish.keys-note != "" ? Wish.keys-note : @tr("Press the new keys now: two of Ctrl, Alt and Shift with a letter, a digit or an F key.");

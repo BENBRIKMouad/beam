@@ -35,7 +35,7 @@ export global Next {
     // Who can watch, and how they get in.
     pure public function whom(friends-only: bool, friends-too: bool, only-them: bool, only: string, crew: bool) -> string {
         friends-only ? (only-them ? @tr("Only {}", only) : @tr("Only paired friends"))
-            : !crew ? (friends-too ? @tr("Friends and a code") : @tr("With a code"))
+            : !crew ? (friends-too ? @tr("Friends or a code") : @tr("With a code"))
             : !Hello.usable ? @tr("Who can join?")
             : Hello.everyone ? @tr("All friends")
             : !Hello.ready ? @tr("Choose a friend")
@@ -132,8 +132,8 @@ export component Streaming inherits VerticalLayout {
         spacing: 8px;
         Words { text: @tr("Stream quality"); font-weight: 600; horizontal-stretch: 1; }
         if root.remembers && root.past != Before.plain: Button {
-            text: root.past == Before.usual ? @tr("As last time") : @tr("My usual");
-            said: root.past == Before.usual ? @tr("Sound and quality as last time") : @tr("Sound and quality as usual");
+            text: root.past == Before.usual ? @tr("Use last settings") : @tr("Use defaults");
+            said: root.past == Before.usual ? @tr("Use last audio and quality settings") : @tr("Use default audio and quality settings");
             kind: Kind.bare;
             clicked => { root.as-usual(); }
             reached => { root.reached(self.absolute-position.y, self.height); }
@@ -303,12 +303,12 @@ export component Whom inherits VerticalLayout {
         }
         HorizontalLayout {
             spacing: 4px;
-            VerticalLayout { alignment: center; Words { text: @tr("Maximum people allowed to join"); font-size: Theme.small; wrap: word-wrap; } }
+            VerticalLayout { alignment: center; Words { text: @tr("Total viewer limit"); font-size: Theme.small; wrap: word-wrap; } }
             VerticalLayout {
                 alignment: center;
                 Info {
-                    title: @tr("Maximum people allowed to join");
-                    more: @tr("This limit counts everyone admitted to the share, paired friends too, even if they later leave. A viewer who switches PCs can count again. Once the limit is reached, nobody new can join.");
+                    title: @tr("Total viewer limit");
+                    more: @tr("Each viewer counts toward the limit even after leaving. Joining from another PC can count again.");
                     reached => { root.reached(self.absolute-position.y, self.height); }
                 }
             }
