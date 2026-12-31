@@ -1306,7 +1306,8 @@ fn watch_window(screen: &str) -> Result<WatchWindow> {
     let (w, h) = if cfg!(test) { (86, 36) } else { (1720, 720) };
     window.set_picture(art::game(w, h));
     window.set_who("Anna".into());
-    window.set_figures("120 fps, 3440x1440, 31.2 Mbps\ndirect, 14 ms, 29 ms buffer".into());
+    let say = window.global::<Say>();
+    window.set_figures(say.invoke_stats(false, 36, "3440 x 1440".into(), "".into(), 120, "31.2".into()));
     match screen {
         "watching-plain" => window.set_controls(false),
         "watching-trouble" => {
@@ -2431,6 +2432,23 @@ pub mod tests {
     }
 
     #[test]
+    fn the_stats_say_how_long_the_delay_is() {
+        init_no_event_loop();
+        let window = watch_window("watching").unwrap();
+        let stats = |relayed, delay, before: &str| {
+            window.global::<Say>().invoke_stats(relayed, delay, "1280 x 720".into(), before.into(), 60, "8.4".into())
+        };
+        for (delay, word) in [(100, "Low"), (101, "Medium"), (250, "Medium"), (251, "High")] {
+            assert!(stats(false, delay, "").contains(&format!("Delay\t{word}, about {delay} ms\n")));
+        }
+        assert_eq!(
+            stats(true, 36, "1920 x 1080"),
+            "Connection\tThrough a relay\nDelay\tLow, about 36 ms\nResolution\t1280 x 720 (was 1920 x 1080)\n\
+             Frame rate\t60 fps\nData rate\t8.4 Mbps"
+        );
+    }
+
+    #[test]
     fn letters_work_while_watching() {
         init_no_event_loop();
         let window = watch_window("watching").unwrap();
@@ -2476,7 +2494,7 @@ pub mod tests {
                 match name.split(" (").next().unwrap() {
                     "Mute" | "Sound on" => assert_eq!(state(), (!muted, figures, on_top)),
                     "Volume" => assert!((window.get_volume() - 0.5).abs() < 0.05, "volume {}", window.get_volume()),
-                    "Figures" => assert_eq!(state(), (muted, !figures, on_top)),
+                    "Stats" => assert_eq!(state(), (muted, !figures, on_top)),
                     "Always on top" => assert_eq!(state(), (muted, figures, !on_top)),
                     "Mini player" | "Normal window" => assert!(said.contains(&"mini")),
                     "Full screen" => assert!(said.contains(&"full")),

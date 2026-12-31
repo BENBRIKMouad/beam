@@ -1812,10 +1812,12 @@ impl Watched {
             Line::Slower => say.invoke_slower(),
             Line::Echo => say.invoke_echo(),
         });
-        let figures = self.remote.figures().filter(|_| self.figures).map(|(f, fps)| {
-            let (relayed, delay) = f.route.as_ref().map_or((false, 0), |r| (r.relayed, r.rtt.as_millis() as i32));
-            let size = format!("{} x {}", f.size.0, f.size.1);
-            say.invoke_figures(fps as i32, size.into(), format!("{:.1}", f.mbps).into(), relayed, delay, f.buffer as i32)
+        let figures = self.remote.figures().filter(|_| self.figures).and_then(|(f, fps)| {
+            let route = f.route.as_ref()?;
+            let size = |(w, h): (u32, u32)| slint::format!("{w} x {h}");
+            let before = self.state.larger_before().map(size).unwrap_or_default();
+            let (delay, rate) = (state::delay(route, f.buffer), slint::format!("{:.1}", f.mbps));
+            Some(say.invoke_stats(route.relayed, delay, size(f.size), before, fps as i32, rate))
         });
         self.remote.write(line.into_iter().chain(self.sound_lines(window)).chain(figures).collect::<Vec<_>>().join("\n"));
     }

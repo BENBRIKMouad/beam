@@ -806,14 +806,32 @@ msgstr "Hört dein Freund sich selbst, drück M für stumm"
 msgid "Your friend's screen"
 msgstr "Der Bildschirm deines Freundes"
 
-msgid "{} fps · {} · {} Mbps"
-msgstr "{} fps · {} · {} Mbit/s"
+msgid "Through a relay"
+msgstr "Über ein Relay"
 
-msgid "Relay connection · {} ms delay · {} ms buffer"
-msgstr "Relay-Verbindung · {} ms Verzögerung · {} ms Puffer"
+msgid "Delay"
+msgstr "Verzögerung"
 
-msgid "Direct connection · {} ms delay · {} ms buffer"
-msgstr "Direkte Verbindung · {} ms Verzögerung · {} ms Puffer"
+msgid "Low, about {} ms"
+msgstr "Gering, etwa {} ms"
+
+msgid "Medium, about {} ms"
+msgstr "Mittel, etwa {} ms"
+
+msgid "High, about {} ms"
+msgstr "Hoch, etwa {} ms"
+
+msgid "Resolution"
+msgstr "Auflösung"
+
+msgid "{} (was {})"
+msgstr "{} (vorher {})"
+
+msgid "Frame rate"
+msgstr "Bildrate"
+
+msgid "Data rate"
+msgstr "Datenrate"
 
 msgid "Viewer {}"
 msgstr "Zuschauer {}"
@@ -950,8 +968,8 @@ msgstr "Lautstärke"
 msgid "Press Esc again to stop watching"
 msgstr "Noch einmal Esc beendet das Zusehen"
 
-msgid "Figures (S)"
-msgstr "Zahlen (S)"
+msgid "Stats (S)"
+msgstr "Statistik (S)"
 
 msgid "Always on top"
 msgstr "Immer im Vordergrund"

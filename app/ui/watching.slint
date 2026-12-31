@@ -35,7 +35,7 @@ export component Controls inherits Rectangle {
         Rectangle { width: root.small ? 4px : 12px; }
         Words { accessible-live-region: AccessibleLiveness.polite; text: root.leaving ? @tr("Press Esc again to stop watching") : root.who; color: root.ink; font-weight: 600; horizontal-stretch: 1; overflow: elide; }
         if !root.small && Both.offered.length > 0: Offers { ink: root.ink; under: root.under; narrow: root.width < 900px; }
-        if !root.small: VerticalLayout { alignment: center; IconButton { size: 36px; tip: Tip.above; icon: Icons.figures; on: root.show-figures; ink: root.ink; under: root.under; name: @tr("Figures (S)"); clicked => { root.show-figures = !root.show-figures; } } }
+        if !root.small: VerticalLayout { alignment: center; IconButton { size: 36px; tip: Tip.above; icon: Icons.figures; on: root.show-figures; ink: root.ink; under: root.under; name: @tr("Stats (S)"); clicked => { root.show-figures = !root.show-figures; } } }
         if !root.small: VerticalLayout { alignment: center; IconButton { size: 36px; tip: Tip.above; icon: Icons.pin; on: root.on-top; ink: root.ink; under: root.under; name: @tr("Always on top"); clicked => { root.on-top = !root.on-top; } } }
         VerticalLayout { alignment: center; IconButton { size: 36px; tip: Tip.above; room: 122px; icon: root.small ? Icons.expand : Icons.mini; ink: root.ink; under: root.under; name: root.small ? @tr("Normal window (P)") : @tr("Mini player (P)"); clicked => { root.mini(); } } }
         VerticalLayout { alignment: center; IconButton { size: 36px; tip: Tip.above; room: 82px; icon: Icons.full; ink: root.ink; under: root.under; name: @tr("Full screen (F11)"); clicked => { root.fullscreen(); } } }

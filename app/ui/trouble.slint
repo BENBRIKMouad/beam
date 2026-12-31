@@ -205,9 +205,13 @@ export global Say {
     pure public function echo() -> string { @tr("If your friend hears themselves, press M to mute") }
     pure public function screen() -> string { @tr("Your friend's screen") }
     pure public function screen-of(name: string) -> string { @tr("{}'s screen", name) }
-    pure public function figures(fps: int, size: string, rate: string, relayed: bool, delay: int, buffer: int) -> string {
-        @tr("{} fps · {} · {} Mbps", fps, size, rate) + "\n"
-            + (relayed ? @tr("Relay connection · {} ms delay · {} ms buffer", delay, buffer) : @tr("Direct connection · {} ms delay · {} ms buffer", delay, buffer))
+    // A tab stands between each name and its value.
+    pure public function stats(relayed: bool, delay: int, size: string, before: string, fps: int, rate: string) -> string {
+        @tr("Connection") + "\u{9}" + (relayed ? @tr("Through a relay") : @tr("Direct"))
+            + "\n" + @tr("Delay") + "\u{9}" + (delay <= 100 ? @tr("Low, about {} ms", delay) : delay <= 250 ? @tr("Medium, about {} ms", delay) : @tr("High, about {} ms", delay))
+            + "\n" + @tr("Resolution") + "\u{9}" + (before == "" ? size : @tr("{} (was {})", size, before))
+            + "\n" + @tr("Frame rate") + "\u{9}" + @tr("{} fps", fps)
+            + "\n" + @tr("Data rate") + "\u{9}" + @tr("{} Mbps", rate)
     }
 
     // About someone who watches.

@@ -806,14 +806,32 @@ msgstr "Si ton ami s'entend lui-même, appuie sur M pour couper le son"
 msgid "Your friend's screen"
 msgstr "L'écran de ton ami"
 
-msgid "{} fps · {} · {} Mbps"
-msgstr "{} fps · {} · {} Mbit/s"
+msgid "Through a relay"
+msgstr "Par un relais"
 
-msgid "Relay connection · {} ms delay · {} ms buffer"
-msgstr "Connexion relais · délai {} ms · tampon {} ms"
+msgid "Delay"
+msgstr "Délai"
 
-msgid "Direct connection · {} ms delay · {} ms buffer"
-msgstr "Connexion directe · délai {} ms · tampon {} ms"
+msgid "Low, about {} ms"
+msgstr "Faible, environ {} ms"
+
+msgid "Medium, about {} ms"
+msgstr "Moyen, environ {} ms"
+
+msgid "High, about {} ms"
+msgstr "Élevé, environ {} ms"
+
+msgid "Resolution"
+msgstr "Résolution"
+
+msgid "{} (was {})"
+msgstr "{} (avant {})"
+
+msgid "Frame rate"
+msgstr "Images/s"
+
+msgid "Data rate"
+msgstr "Débit"
 
 msgid "Viewer {}"
 msgstr "Spectateur {}"
@@ -822,7 +840,7 @@ msgid "Detour"
 msgstr "Détour"
 
 msgid "Direct"
-msgstr "Direct"
+msgstr "Directe"
 
 msgid "Main monitor"
 msgstr "Écran principal"
@@ -950,8 +968,8 @@ msgstr "Volume"
 msgid "Press Esc again to stop watching"
 msgstr "Appuie encore sur Échap pour arrêter de regarder"
 
-msgid "Figures (S)"
-msgstr "Chiffres (S)"
+msgid "Stats (S)"
+msgstr "Statistiques (S)"
 
 msgid "Always on top"
 msgstr "Toujours au premier plan"

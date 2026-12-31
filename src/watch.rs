@@ -233,7 +233,8 @@ impl Door {
             match receive(&mut session, &frames, shared).await {
                 End::Told(bye) => return Some(bye.into()),
                 End::Closed => return None,
-                End::Lost => {}
+                // They would look as if all was well, even for the hour in which a PC sleeps.
+                End::Lost => *shared.board.figures.lock().unwrap() = None,
             }
             // A PC that nobody is at may sleep. That is no news, and it may take a while.
             if shared.board.rest() == Rest::Away {
@@ -531,7 +532,10 @@ pub async fn receive(session: &mut Session, frames: &Sender<Packet>, shared: &Sh
                 }
                 let buffer = (playout.delay() + playout.hold) / 1000;
                 drop(playout);
-                *shared.board.figures.lock().unwrap() = Some(Figures { size, mbps, route, buffer });
+                // There is nothing to say before the first picture.
+                if size != (0, 0) {
+                    *shared.board.figures.lock().unwrap() = Some(Figures { size, mbps, route, buffer });
+                }
             }
         }
     }
@@ -793,6 +797,37 @@ mod tests {
             let Some(Failure::OtherVersion { older: found }) = failed.downcast_ref() else { panic!("{failed:#}") };
             assert_eq!(*found, older, "they have {theirs}");
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn there_are_no_stats_without_a_picture_or_a_connection() {
+        let net = Net::Loopback((std::net::Ipv4Addr::LOCALHOST, 0).into());
+        let secrets = Secrets::derive("abacus-abdomen-zoom-yam-zen");
+        let host = net::endpoint(&net, secrets.host.clone()).await.unwrap();
+        let config = host.create_server_config_builder(vec![net::ALPN.to_vec()]);
+        let config = Arc::new(config.set_transport_config(net::transport(crate::pace::Flow::new(1_000_000), true)).build());
+        let address = EndpointAddr::new(host.id()).with_ip_addr(host.bound_sockets()[0]);
+        let door = Door::new(net, address.clone(), secrets, true, SecretKey::generate()).await.unwrap();
+        let answering = async { host.accept().await.unwrap().accept_with(config).unwrap().await.unwrap() };
+        let calling = async { door.endpoint.connect(address, net::ALPN).await.unwrap() };
+        let (_theirs, connection) = tokio::join!(answering, calling);
+        let shared = Shared::new(false, Arc::new(|_| ()));
+        let (frames, _packets) = std::sync::mpsc::channel();
+        let welcome = Welcome { width: 640, height: 360, fps: 60 };
+
+        // A host who has not sent anything yet, for longer than the numbers take.
+        let talk = Some(connection.open_bi().await.unwrap());
+        let mut session = Session { connection, welcome, talk };
+        assert!(timeout(Duration::from_millis(1500), receive(&mut session, &frames, &shared)).await.is_err());
+        assert!(shared.board.figures.lock().unwrap().is_none());
+
+        // The connection breaks while nobody is at their PC, which is not said.
+        let figures = Figures { size: (640, 360), mbps: 15.0, route: None, buffer: 29 };
+        *shared.board.figures.lock().unwrap() = Some(figures);
+        shared.board.set_rest(Rest::Away);
+        // Without `talk`, `receive` takes it for lost at once.
+        assert!(timeout(Duration::from_millis(500), door.stay(session, frames, &shared)).await.is_err());
+        assert!(shared.board.figures.lock().unwrap().is_none());
     }
 
     #[test]

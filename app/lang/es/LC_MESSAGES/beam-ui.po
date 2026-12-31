@@ -806,14 +806,32 @@ msgstr "Si tu amigo se oye a sí mismo, pulsa M para silenciar"
 msgid "Your friend's screen"
 msgstr "La pantalla de tu amigo"
 
-msgid "{} fps · {} · {} Mbps"
-msgstr "{} fps · {} · {} Mbps"
+msgid "Through a relay"
+msgstr "Por relé"
 
-msgid "Relay connection · {} ms delay · {} ms buffer"
-msgstr "Conexión por relé · {} ms de retraso · {} ms de búfer"
+msgid "Delay"
+msgstr "Retraso"
 
-msgid "Direct connection · {} ms delay · {} ms buffer"
-msgstr "Conexión directa · {} ms de retraso · {} ms de búfer"
+msgid "Low, about {} ms"
+msgstr "Bajo, unos {} ms"
+
+msgid "Medium, about {} ms"
+msgstr "Medio, unos {} ms"
+
+msgid "High, about {} ms"
+msgstr "Alto, unos {} ms"
+
+msgid "Resolution"
+msgstr "Resolución"
+
+msgid "{} (was {})"
+msgstr "{} (antes {})"
+
+msgid "Frame rate"
+msgstr "Fotogramas/s"
+
+msgid "Data rate"
+msgstr "Tasa de bits"
 
 msgid "Viewer {}"
 msgstr "Espectador {}"
@@ -822,7 +840,7 @@ msgid "Detour"
 msgstr "Rodeo"
 
 msgid "Direct"
-msgstr "Directo"
+msgstr "Directa"
 
 msgid "Main monitor"
 msgstr "Monitor principal"
@@ -950,8 +968,8 @@ msgstr "Volumen"
 msgid "Press Esc again to stop watching"
 msgstr "Pulsa Esc otra vez para dejar de ver"
 
-msgid "Figures (S)"
-msgstr "Cifras (S)"
+msgid "Stats (S)"
+msgstr "Estadísticas (S)"
 
 msgid "Always on top"
 msgstr "Siempre visible"

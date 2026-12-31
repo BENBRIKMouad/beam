@@ -19,6 +19,8 @@ pub struct Text {
 
 struct Overlay {
     words: String,
+    /// How wide the lines may be.
+    room: f32,
     layout: IDWriteTextLayout,
     size: DWRITE_TEXT_METRICS,
 }
@@ -38,6 +40,8 @@ impl Text {
                 15.0,
                 w!("en-us"),
             )?;
+            // The stats have a tab between a name and its value. All values begin here, behind the longest name.
+            format.SetIncrementalTabStop(110.0)?;
             let brush = |r, a| context.CreateSolidColorBrush(&D2D1_COLOR_F { r, g: r, b: r, a }, None);
             Ok(Self { white: brush(1.0, 1.0)?, shade: brush(0.0, 0.65)?, context, fonts, format, overlay: None })
         }
@@ -119,15 +123,16 @@ impl Text {
             return Ok(());
         }
         unsafe {
-            // The layout has fixed bounds in DIPs, independent of the window size and DPI.
+            // A line that is too long for the window goes on below.
+            let room = (self.context.GetSize().width - 32.0).clamp(80.0, 1200.0);
             let Overlay { layout, size, .. } = match &self.overlay {
-                Some(overlay) if overlay.words == words => overlay,
+                Some(overlay) if overlay.words == words && overlay.room == room => overlay,
                 _ => {
                     let wide: Vec<u16> = words.encode_utf16().collect();
-                    let layout = self.fonts.CreateTextLayout(&wide, &self.format, 1200.0, 400.0)?;
+                    let layout = self.fonts.CreateTextLayout(&wide, &self.format, room, 400.0)?;
                     let mut size = DWRITE_TEXT_METRICS::default();
                     layout.GetMetrics(&mut size)?;
-                    self.overlay.insert(Overlay { words: words.into(), layout, size })
+                    self.overlay.insert(Overlay { words: words.into(), room, layout, size })
                 }
             };
             let (x, y) = (16.0, 12.0);
@@ -158,6 +163,31 @@ fn cover((w, h): (f32, f32), (width, height): (f32, f32)) -> [f32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_values_of_the_stats_stand_below_each_other() {
+        let text = Text::new(&Gpu::new().unwrap()).unwrap();
+        // The longest names in all languages, and a short one.
+        for name in [
+            "Verzögerung",
+            "Connection",
+            "Resolution",
+            "Frame rate",
+            "Fotogramas/s",
+            "Tasa de bits",
+            "Resolución",
+            "Résolution",
+            "Delay",
+        ] {
+            let words: Vec<u16> = format!("{name}\t1").encode_utf16().collect();
+            let (mut x, mut y, mut hit) = Default::default();
+            unsafe {
+                let layout = text.fonts.CreateTextLayout(&words, &text.format, 1200.0, 400.0).unwrap();
+                layout.HitTestTextPosition(words.len() as u32 - 1, false, &mut x, &mut y, &mut hit).unwrap();
+            }
+            assert_eq!(x, 110.0, "{name}");
+        }
+    }
 
     #[test]
     fn a_gif_covers_the_window_unless_much_would_be_lost() {

@@ -2,7 +2,7 @@
 //! that all of it can be tested.
 use crate::{Notice, Returned, Trouble};
 use beam::event::{Back, Event, Failure, Figures, Invitation, Offer, Place, Question, Unasked, Unpaired, Watcher};
-use beam::net::Bye;
+use beam::net::{Bye, Route};
 use beam::tailscale;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
@@ -209,6 +209,11 @@ pub fn mark(watcher: &Watcher, most: u64) -> i32 {
     if route.relayed || route.rtt > Duration::from_millis(150) { mark.min(2) } else { mark }
 }
 
+/// About how many milliseconds we are behind: one way through the network, which is half of the round trip, and the buffer.
+pub fn delay(route: &Route, buffer: i64) -> i32 {
+    (route.rtt.as_secs_f64() * 500.0 + buffer as f64).round() as i32
+}
+
 /// Watching someone else.
 #[derive(Default)]
 pub struct Watching {
@@ -289,6 +294,11 @@ impl Watching {
         }
         let less = (now.0 as f64 * now.1 as f64) < 0.9 * self.largest.0 as f64 * self.largest.1 as f64;
         self.smaller = less.then(|| self.smaller.unwrap_or_else(Instant::now));
+    }
+
+    /// The largest picture so far, if it is smaller now.
+    pub fn larger_before(&self) -> Option<(u32, u32)> {
+        self.smaller.map(|_| self.largest)
     }
 
     pub fn line(&self) -> Option<Line> {
@@ -620,6 +630,23 @@ mod tests {
         assert_eq!(mark(&Watcher { route: None, ..watcher(false, 1, None) }, 100), 1);
         // A calm picture, which needs no more.
         assert_eq!(mark(&Watcher { held_back: false, ..watcher(false, 20, Some(10)) }, 100), 3);
+    }
+
+    #[test]
+    fn the_delay_is_one_way_and_the_buffer() {
+        let route = Route { id: "0".into(), relayed: false, rtt: Duration::from_millis(14), sent: 0, lost: 0 };
+        assert_eq!((delay(&route, 0), delay(&route, 29)), (7, 36));
+    }
+
+    #[test]
+    fn stats_say_how_large_the_picture_was() {
+        let mut watching = Watching::default();
+        watching.note(&figures(1920, 1080));
+        assert_eq!(watching.larger_before(), None);
+        watching.note(&figures(960, 540));
+        assert_eq!(watching.larger_before(), Some((1920, 1080)));
+        watching.note(&figures(1920, 1080));
+        assert_eq!(watching.larger_before(), None);
     }
 
     #[test]
