@@ -493,7 +493,8 @@ export component Face inherits Rectangle {
     border-radius: size / 2;
     background: grey ? Theme.high : Theme.faces[hue];
     property <color> ink: grey ? Theme.text : Theme.on-face;
-    if icon == "" && picture.width == 0: Silent { text: root.letter; color: root.ink; font-weight: 600; font-size: root.size > 40px ? Theme.title : root.size < 30px ? Theme.tiny : Theme.body; accessible-role: none; }
+    // A capital sits a little low in its line.
+    if icon == "" && picture.width == 0: Silent { y: (parent.height - self.height) / 2 - self.font-size * 0.06; text: root.letter; color: root.ink; font-weight: 600; font-size: root.size > 40px ? Theme.title : root.size < 30px ? Theme.tiny : Theme.body; accessible-role: none; }
     if icon != "" && picture.width == 0: Icon { shape: root.icon; ink: root.ink; size: root.size > 40px ? 24px : 16px; }
     if picture.width > 0: Rectangle {
         border-radius: root.border-radius;

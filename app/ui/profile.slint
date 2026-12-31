@@ -30,7 +30,7 @@ export component Corner inherits HorizontalLayout {
     height: 36px;
     spacing: 4px;
     chip := Press {
-        width: min(called.preferred-width, root.narrow ? 88px : 160px) + 48px;
+        width: min(called.preferred-width, root.narrow ? 88px : 160px) + 52px;
         height: 36px;
         name: Me.name;
         said: @tr("Your profile: {}", Me.name);
@@ -42,8 +42,9 @@ export component Corner inherits HorizontalLayout {
             border-radius: Theme.round;
             background: Room.panel == Panel.profile || chip.hover ? Theme.high : Theme.high.with-alpha(0);
             animate background { duration: Theme.quick; }
-            Face { x: 4px; letter: Me.letter; hue: Me.hue; picture: Me.picture; size: 28px; }
-            called := Silent { x: 40px; width: parent.width - 48px; height: 100%; text: Me.name; font-size: Theme.small; font-weight: 600; overflow: elide; accessible-role: none; }
+            Face { x: 8px; letter: Me.letter; hue: Me.hue; picture: Me.picture; size: 28px; }
+            // Small letters fill only the lower part of their line, so it goes up a little to look centered.
+            called := Silent { x: 44px; y: -1px; width: parent.width - 52px; height: 100%; text: Me.name; font-size: Theme.small; font-weight: 600; overflow: elide; accessible-role: none; }
         }
     }
     VerticalLayout {
