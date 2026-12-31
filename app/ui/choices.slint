@@ -219,6 +219,7 @@ export component Whom inherits VerticalLayout {
     spacing: 14px;
     if root.crew: Crew {
         paired: root.friends-only;
+        ask: root.ask;
         reached(y, height) => { root.reached(y, height); }
         apart => { root.go-apart(); }
         clicked => { root.clicked(); }

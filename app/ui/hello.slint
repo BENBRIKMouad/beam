@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { Wish } from "wish.slint";
 import { Icon, Icons } from "icons.slint";
 import { Doorway, Asked, Gate } from "gate.slint";
 import { Words, Small, Button, Kind, Field, Row, Either, Face, Info } from "widgets.slint";
@@ -169,6 +170,7 @@ component Blocked inherits Rectangle {
 export component Crew inherits VerticalLayout {
     // Only for those who are paired. The others count only for those who are not known yet.
     in property <bool> paired;
+    in property <bool> ask;
     callback reached(length, length);
     callback apart;
     callback near;
@@ -197,20 +199,20 @@ export component Crew inherits VerticalLayout {
         clicked => { root.clicked(); }
     }
     if root.choice && (Hello.door == Doorway.shut || Hello.door == Doorway.public): Blocked { }
-    // Whom that is. How they get in stands below. A short list is the same for both, so that nothing moves in between.
-    if root.choice && Hello.everyone && Hello.is-long: Middle {
-        padding-bottom: 6px;
-        title: Hello.together();
+    if root.choice && Hello.everyone && Hello.count > 0: Middle {
+        title: Hello.crowd == Crowd.all-away ? @tr("Nobody is on right now") : Hello.together();
+        // Who gets in without a question stands below, beside the switch.
+        about: Hello.crowd == Crowd.all-away ? @tr("Start anyway. Your friends can join once their PC is on.") : root.paired || (root.ask && Wish.free) ? ""
+            : root.ask ? @tr("You still say yes to each of them.") : @tr("Whoever has the invite gets in, without a question.");
         Faces { grey: Hello.crowd == Crowd.all-away; }
     }
-    if root.choice && (!Hello.everyone || !Hello.is-long): VerticalLayout {
+    if root.choice && (!Hello.everyone || Hello.count == 0): VerticalLayout {
         if Hello.is-long: Find { }
         // All of them, because the sheet around it scrolls already.
         if Hello.count > 0: Lines { reached(y, height) => { root.reached(y, height); } }
         // Until they are found, there is room for two.
         if Hello.count == 0: Rectangle { height: 88px; }
     }
-    if root.choice && Hello.everyone && Hello.crowd == Crowd.all-away: Small { text: @tr("Start anyway. Your friends can join once their PC is on."); wrap: word-wrap; }
     if !Hello.usable: Middle {
         vertical-stretch: 1;
         title: Hello.crowd == Crowd.nobody ? @tr("No friends here yet") : Hello.crowd == Crowd.off ? @tr("Tailscale is not connected") : @tr("Tailscale is not installed on this PC");
