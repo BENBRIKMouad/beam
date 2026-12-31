@@ -23,6 +23,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 - If you close the window during a share, the share goes on, and beam stays beside the clock. With **Floating live bar**, in the settings under Sharing, a small bar stays on top of your other windows whenever you close or minimize
   the window. It shows that you are live, how many people watch, and buttons to pause, stop and open beam. There is also a button **Minimize to bar** for it. The switch is off at first. Viewers never see the bar.
 - Everyone who watches is on the left, and below them your friends who share right now. **Watch a friend too** lists all paired friends, so that you can watch one of them while you share. It has a green dot while one of them shares.
+- A page that only tells you how something ended, such as **The window was closed**, goes back to the home page after 10 seconds. A thin line at the bottom shows how much time is left. Click anywhere in beam or press a key, and the page stays. While beam is minimized or closed to the clock, the time does not run.
 - A button that shows only an icon says its name when the mouse is on it. What you choose under **Change** counts for this share only, and your settings stay as they are.
 - Beside everyone who watches it says **Good connection**, **Limited connection** or **Slow connection**. That is about their connection only.
 - Click somebody who watches to see their connection, or to **Remove viewer**. They leave at once, and their PC cannot come back into this share. A paired friend stays your friend. From then on beam asks you about everyone new,
@@ -39,7 +40,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 
 - In the app, both click **Pair a friend**. In the terminal, run `beam --pair` and send your friend the command it shows. Compare the
   number, and give each other a name.
-- The button in the bar at the bottom that says **With a code** at first decides who can watch. Once you have a paired friend, it says **Friends and a code**, and has two choices:
+- **Who can watch**, in the bar at the bottom, says **With a code** at first. Once you have a paired friend, it says **Friends and a code**, and has two choices:
   - **Only my paired friends** need no code, and nobody else can join.
   - **Anyone I let in** is for both, and is chosen at first: your paired friends click your name, and everyone else needs the code. If **Notify friends that I'm sharing** is on, they hear of these shares too.
 - Below them are **Ask me before each viewer joins**, **Maximum people allowed to join** and **Friends can play sounds**, for both choices. With **Only my paired friends**, switching off the first one lets all of them into this share without a question.
@@ -82,7 +83,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 - beam keeps the sound and quality you last shared each program with, by the name of the program. It never keeps what a window was called, or who may join.
 - The qualities are **Automatic**, **Save upload**, **Best motion**, **Sharpest text** and **Custom**. **Custom** is for a **Target resolution**, a **Target frame rate** and a **Maximum bitrate per viewer** of your own. It starts with the numbers of the quality before it, and beam chooses it by itself as soon as you change one of them.
 - **Target resolution** has **Source**, **1440p**, **1080p** and **720p**, which are 2560, 1920 and 1280 pixels on the longest side. **Target frame rate** has 30, 60, 90 and 120 fps. Only
-  sizes that are smaller than your picture are there. Below that it says how large your picture is, and what friends get at most. With **Custom**, beam still adapts to a slow connection like the quality that you had before.
+  sizes that are smaller than your picture are there. For a window, the largest of your monitors counts, because you can make the window larger during the share. Below that it says how large your picture is now, and what friends get at most. beam never enlarges the picture. With **Custom**, beam still adapts to a slow connection like the quality that you had before.
 - **Automatic** puts a clear picture first, and fps after it. **Best motion** and **Save upload** put motion first, for games.
 - **Sharpest text** puts sharp letters above everything else. A picture goes out only once the one before it is nearly through, so there are up to 60 fps while you type, and often only about 10 while a whole page
   or a video moves. It can be up to about a second behind. Small coloured letters keep their exact colours if everyone who watches has this version, on pictures up to 2160 pixels high.

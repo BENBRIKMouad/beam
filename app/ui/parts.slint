@@ -159,7 +159,7 @@ export component Setting inherits Press {
     height: 48px;
     property <length> title-room: root.titles.length > 0 ? all-titles.preferred-width : first.preferred-width;
     property <length> line-room: root.lines.length > 0 ? all-lines.preferred-width : second.preferred-width;
-    width: min(root.most, max(root.title-room, root.line-room) + 48px) + (root.turns ? 48px : 0px);
+    width: min(root.most, max(root.title-room, root.line-room) + 48px) + (root.turns ? 48px : 24px);
     // Never seen. It only measures the texts, each list in its own font.
     Rectangle {
         x: 0;
@@ -187,6 +187,8 @@ export component Setting inherits Press {
                 second := Silent { text: root.line; font-size: Theme.tiny; color: Theme.quiet; overflow: elide; accessible-role: none; }
             }
             if root.turns: VerticalLayout { alignment: center; Track { on: root.on; hover: root.hover; } }
+            // It opens a choice above it.
+            if !root.turns: VerticalLayout { alignment: center; Icon { shape: Icons.up; ink: root.open || root.hover ? Theme.text : Theme.quiet; size: 14px; } }
         }
     }
 }

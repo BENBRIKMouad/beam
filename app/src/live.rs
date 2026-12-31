@@ -30,6 +30,7 @@ use beam::release::Release;
 use beam::tailscale::Person;
 #[cfg(not(test))]
 use slint::invoke_from_event_loop;
+use slint::winit_030::winit::event::WindowEvent;
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -370,7 +371,7 @@ pub fn run(motion: Motion, light: Option<bool>, aside: bool, updated: Option<boo
         app.welcome();
     }
     app.begin_around();
-    motion.allow_and(&app.window, &app.light, |w| w.get_live(), sounds::takes);
+    motion.allow_and(&app.window, &app.light, |w| w.get_live(), happened);
     let window = app.window.as_weak();
     let light = app.light.clone();
     slint::spawn_local(async move {
@@ -397,6 +398,19 @@ pub fn run(motion: Motion, light: Option<bool>, aside: bool, updated: Option<boo
         std::thread::sleep(Duration::from_millis(20));
     }
     Ok(())
+}
+
+/// Something happened to the window. A page that would go away by itself stays once somebody clicks or types.
+fn happened(event: &WindowEvent) {
+    sounds::takes(event);
+    let pressed = match event {
+        WindowEvent::MouseInput { state, .. } => state.is_pressed(),
+        WindowEvent::KeyboardInput { event, .. } => event.state.is_pressed(),
+        _ => false,
+    };
+    if pressed && let Some(app) = APP.with_borrow(Weak::upgrade) {
+        app.window.invoke_stay();
+    }
 }
 
 /// Brings the window to the front, because somebody started the app again.
@@ -557,6 +571,7 @@ impl App {
         w.set_windows(ModelRc::new(VecModel::<Source>::default()));
         w.set_monitors(ModelRc::new(VecModel::<Source>::default()));
         w.set_viewers(ModelRc::new(VecModel::<Viewer>::default()));
+        w.on_in_sight(|| APP.with_borrow(Weak::upgrade).is_some_and(|a| !a.away.get() && !a.window.window().is_minimized()));
         self.connect_asking();
         self.connect_testing();
         self.connect_friends();
@@ -763,7 +778,7 @@ impl App {
         if self.looker.borrow().is_none() {
             return;
         }
-        let (size, thing, second) = {
+        let (size, room, thing, second) = {
             let mut picks = self.picks.borrow_mut();
             // What is on the page belongs to what was chosen until now.
             if let Some(draft) = self.drafts.borrow_mut().now() {
@@ -774,7 +789,7 @@ impl App {
             if let Ok(place) = usize::try_from(w.get_chosen()) {
                 picks.choose(place);
             }
-            (picks.chosen().map_or(SIZE, |f| f.size), picks.thing(), picks.second().map(|f| f.size))
+            (picks.chosen().map_or(SIZE, |f| f.size), picks.most().unwrap_or(SIZE), picks.thing(), picks.second().map(|f| f.size))
         };
         let settings = self.settings.borrow();
         let last = settings.last(&thing);
@@ -791,11 +806,12 @@ impl App {
             }
         };
         let (limits, format) = manner.plan(size);
-        let own = size.0.max(size.1);
+        // What friends get at most, and which limits there are to choose from.
+        let (most_size, own) = (limits.suit(room, format.fps), room.0.max(room.1));
         w.set_own(own as i32);
         w.set_own_size(format!("{} x {}", size.0, size.1).into());
         w.set_tune_longest(limits.longest.filter(|longest| *longest < own).unwrap_or(0) as i32);
-        w.set_tune_size(format!("{} x {}", format.width, format.height).into());
+        w.set_tune_size(format!("{} x {}", most_size.width, most_size.height).into());
         w.set_tune_fps(format.fps as i32);
         // Of two things, only one goes to each viewer.
         let most = second.map_or(0, |size| manner.plan(size).1.bitrate).max(format.bitrate);
@@ -2013,6 +2029,38 @@ mod tests {
         assert!(!app.glances.running());
         app.tick();
         assert!(!app.clock.running());
+    }
+
+    #[test]
+    fn a_page_about_the_end_goes_away_unless_somebody_wants_to_read_it() {
+        let (app, _own) = app();
+        let pass = |tenths: u32| (0..tenths).for_each(|_| i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(100)));
+        let ends = || {
+            let id = share(&app, true);
+            app.share_ended(id, Err(anyhow::anyhow!("odd")));
+            pass(1);
+        };
+        ends();
+        pass(90);
+        assert_eq!(app.window.get_page(), Page::Trouble);
+        pass(15);
+        assert_eq!(app.window.get_page(), Page::Home);
+        // The next one has all its time again, and a click keeps it.
+        ends();
+        pass(90);
+        app.window.invoke_stay();
+        pass(200);
+        assert_eq!(app.window.get_page(), Page::Trouble);
+        app.help(Help::Home);
+        pass(1);
+        // Nobody can see it, so it waits until they can.
+        ends();
+        app.away.set(true);
+        pass(200);
+        assert_eq!(app.window.get_page(), Page::Trouble);
+        app.away.set(false);
+        pass(105);
+        assert_eq!(app.window.get_page(), Page::Home);
     }
 
     #[test]

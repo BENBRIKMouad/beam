@@ -4,6 +4,8 @@
 
 - **A new look for the whole app.** Your friends, the field for a code and the settings are now in one place, at the left side of the home page and while you share. The buttons for the share are in a bar at the
   bottom. The app is grey, and a color always means something: red is live, amber is paused, and green is a friend who shares. While you share, the frame around the picture shows the same.
+- **A small window has all the choices for the resolution.** They go by the largest of your monitors now, and not by how large the window is at that moment.
+- **Pages about something that ended go away by themselves** after 10 seconds, and beam is back on the home page. A click or a key keeps them.
 - **Your paired friends never need a code.** Who can watch has two choices now: **Only my paired friends**, and **Anyone I let in**, where friends click your name and everyone else needs the code. The question before each viewer and the maximum number of people are there for both, and friends count too.
 - **Custom is a stream quality of its own.** beam chooses it as soon as you change the resolution, the frame rate or the bitrate.
 - **The settings are lists instead of cards.** The names are as before.
