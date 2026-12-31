@@ -296,9 +296,6 @@ msgstr "{} Mbps"
 msgid "Automatic"
 msgstr "Automática"
 
-msgid "Save upload"
-msgstr "Ahorrar subida"
-
 msgid "Best motion"
 msgstr "Mejor movimiento"
 
@@ -728,8 +725,8 @@ msgstr "Los dos PC no pudieron conectarse directamente y la conexión por relé 
 msgid "You joined this share a second time, so the first one ended."
 msgstr "Has entrado por segunda vez, así que la primera terminó."
 
-msgid "This PC cannot decode or display the video fast enough. Close other apps, or ask the person sharing to choose Save upload."
-msgstr "Este PC no puede descodificar o mostrar el vídeo lo bastante rápido. Cierra otras aplicaciones o pide a quien comparte que elija Ahorrar subida."
+msgid "This PC cannot decode or display the video fast enough. Close other apps, or ask the person sharing to lower \"Target resolution\", \"Target frame rate\" or \"Maximum bitrate per viewer\" under \"Stream quality\"."
+msgstr "Este PC no puede descodificar o mostrar el vídeo lo bastante rápido. Cierra otras aplicaciones o pide a quien comparte que baje «Resolución objetivo», «Fotogramas/s objetivo» o «Tasa máxima por espectador» en «Calidad de la transmisión»."
 
 msgid "The graphics card ({}) cannot decode this video format. Updating its driver may help."
 msgstr "La tarjeta gráfica ({}) no puede descodificar este formato de vídeo. Actualizar su controlador puede ayudar."
@@ -1360,9 +1357,6 @@ msgstr "calidad automática"
 
 msgid "best motion"
 msgstr "mejor movimiento"
-
-msgid "saves upload"
-msgstr "ahorra subida"
 
 msgid "sharpest text"
 msgstr "texto más nítido"
@@ -2513,17 +2507,14 @@ msgstr "{} va a menos fps porque este PC no puede codificar las dos fuentes a to
 msgid "Stop showing {}"
 msgstr "Dejar de mostrar {}"
 
-msgid "Source size, up to 120 fps. On slow connections, frame rate drops before picture size."
-msgstr "Tamaño original, hasta 120 fps. Con conexión lenta, bajan los fps antes que el tamaño de imagen."
+msgid "For everyday sharing. Source size, up to 120 fps. On slow connections, frame rate drops before picture size."
+msgstr "Para el día a día. Tamaño original, hasta 120 fps. Con conexión lenta, bajan los fps antes que el tamaño de imagen."
 
-msgid "Up to 1920 px on the longest side and 60 fps. Uses about half the usual bitrate."
-msgstr "Hasta 1920 px en el lado más largo y 60 fps. Usa más o menos la mitad de la tasa de bits habitual."
+msgid "For games and fast motion. Up to 2560 px and 120 fps, with the lowest delay. On slow connections, detail and picture size drop to hold 30 fps."
+msgstr "Para juegos y movimiento rápido. Hasta 2560 px y 120 fps, con el menor retraso. Con conexión lenta, bajan el detalle y el tamaño de imagen para mantener 30 fps."
 
-msgid "Up to 2560 px on the longest side and 120 fps, for games."
-msgstr "Hasta 2560 px en el lado más largo y 120 fps, para juegos."
-
-msgid "Source size, up to 60 fps. Can use the most upload of the four presets."
-msgstr "Tamaño original, hasta 60 fps. Es el ajuste predefinido de los cuatro que más subida puede usar."
+msgid "For code and documents. Source size, up to 60 fps. On slow connections, frame rate drops and delay can reach about 1 second."
+msgstr "Para código y documentos. Tamaño original, hasta 60 fps. Con conexión lenta, bajan los fps y el retraso puede llegar a 1 segundo aproximadamente."
 
 msgid "When sharing a window, beam captures audio only from that app."
 msgstr "Al compartir una ventana, beam captura solo el audio de esa aplicación."
@@ -2591,17 +2582,14 @@ msgstr "Elegir qué mostrar"
 msgid "Then no codes"
 msgstr "Luego sin código"
 
-msgid "Starts at source size and up to 120 fps, using up to 1.5 times the usual bitrate for that size. On a slow connection, frame rate can fall as low as 10 fps before beam reduces picture size."
-msgstr "Empieza con el tamaño original y hasta 120 fps, y usa hasta 1,5 veces la tasa de bits habitual para ese tamaño. Con conexión lenta, los fps pueden bajar hasta 10 antes de que beam reduzca el tamaño de imagen."
+msgid "Best for everyday sharing. Source size and up to 120 fps, using up to 1.5 times the usual bitrate for that size. On a slow connection, frame rate can fall as low as 10 fps before beam reduces picture size."
+msgstr "Lo mejor para el día a día. Tamaño original y hasta 120 fps, con hasta 1,5 veces la tasa de bits habitual para ese tamaño. Con conexión lenta, los fps pueden bajar hasta 10 antes de que beam reduzca el tamaño de imagen."
 
-msgid "Uses about half the usual bitrate and limits the longest side to 1920 px. On a slow connection, it aims to keep at least 30 fps by reducing detail and picture size."
-msgstr "Usa más o menos la mitad de la tasa de bits habitual y limita el lado más largo a 1920 px. Con conexión lenta, intenta mantener al menos 30 fps reduciendo el detalle y el tamaño de imagen."
+msgid "Best for games and fast motion. Up to 2560 px on the longest side and 120 fps, using the usual bitrate for that size, with the lowest delay. On a slow connection, beam reduces detail and picture size to hold 30 fps."
+msgstr "Lo mejor para juegos y movimiento rápido. Hasta 2560 px en el lado más largo y 120 fps, con la tasa de bits habitual para ese tamaño y el menor retraso. Con conexión lenta, beam reduce el detalle y el tamaño de imagen para mantener 30 fps."
 
-msgid "Up to 120 fps and 2560 px on the longest side, tuned for the lowest delay of the four presets. On a slow connection, it reduces detail and picture size to keep at least 30 fps."
-msgstr "Hasta 120 fps y 2560 px en el lado más largo, pensado para tener el menor retraso de los cuatro ajustes predefinidos. Con conexión lenta, reduce el detalle y el tamaño de imagen para mantener al menos 30 fps."
-
-msgid "Can use up to twice the usual bitrate for 120 fps. On a slow connection, frame rate falls before picture size, and the delay can grow to about 1 second. Full colour (4:4:4) is used only when every viewer supports it and the graphics card can process the larger picture; otherwise, standard colour is used."
-msgstr "Puede usar hasta el doble de la tasa de bits habitual para 120 fps. Con conexión lenta, bajan los fps antes que el tamaño de imagen, y el retraso puede llegar a 1 segundo aproximadamente. El color completo (4:4:4) solo se usa si todos los espectadores lo admiten y la tarjeta gráfica puede con la imagen más grande; si no, se usa color estándar."
+msgid "Best for code and documents. Source size and up to 60 fps, using up to twice the usual bitrate for 120 fps. On a slow connection, frame rate falls before picture size, and the delay can grow to about 1 second. Full colour (4:4:4) is used only when every viewer supports it and the graphics card can process the larger picture; otherwise, standard colour is used."
+msgstr "Lo mejor para código y documentos. Tamaño original y hasta 60 fps, con hasta el doble de la tasa de bits habitual para 120 fps. Con conexión lenta, bajan los fps antes que el tamaño de imagen, y el retraso puede llegar a 1 segundo aproximadamente. El color completo (4:4:4) solo se usa si todos los espectadores lo admiten y la tarjeta gráfica puede con la imagen más grande; si no, se usa color estándar."
 
 msgid "Decrease {} by one step"
 msgstr "Bajar {} un paso"
@@ -2816,9 +2804,6 @@ msgstr "El original tiene {}."
 msgid "Friends get up to {}, {} fps."
 msgstr "Tus amigos reciben hasta {}, {} fps."
 
-msgid "Your own limits. On a slow connection, beam still adapts as with “{}”."
-msgstr "Tus propios límites. Con una conexión lenta, beam se sigue adaptando como con «{}»."
-
 msgid "Floating live bar"
 msgstr "Barra flotante en directo"
 
@@ -2890,3 +2875,27 @@ msgstr "beam aún no sabe cuáles de estas personas de tu Tailscale son tus amig
 
 msgid "beam found these people and PCs in your Tailscale. It sends them a small network message, so that your firewall lets them in. Nobody else from your Tailscale can join with the code."
 msgstr "beam encontró a estas personas y PC en tu Tailscale. Les envía un pequeño mensaje de red para que tu cortafuegos los deje entrar. Nadie más de tu Tailscale puede entrar con el código."
+
+msgid "On slow connections"
+msgstr "Con conexión lenta"
+
+msgid "Balanced"
+msgstr "Equilibrado"
+
+msgid "Lowest delay"
+msgstr "Menor retraso"
+
+msgid "Set by you"
+msgstr "Fijada por ti"
+
+msgid "Automatic for this size and frame rate"
+msgstr "Automática según tamaño y fps"
+
+msgid "Reset to automatic"
+msgstr "Volver a automática"
+
+msgid "Reset the maximum bitrate to automatic"
+msgstr "Volver a poner la tasa máxima en automática"
+
+msgid "Your total upload limit is lower: {} Mbps"
+msgstr "Tu límite total de subida es menor: {} Mbps"

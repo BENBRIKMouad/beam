@@ -153,10 +153,12 @@ export component Picker inherits Rectangle {
     in property <int> tune-fps;
     in property <int> tune-longest;
     in property <int> rate;
+    in property <int> tune-mbps;
     in property <bool> remembers;
     in property <Before> past;
     callback as-usual;
     callback step-tune(int);
+    callback auto-rate;
     in property <int> own;
     in property <string> own-size;
     callback aim(int, int);
@@ -527,13 +529,15 @@ export component Picker inherits Rectangle {
                     }
                     manner := Setting {
                         icon: Icons.settings;
+                        most: 240px;
                         name: @tr("Stream quality");
                         open: Room.panel == Panel.manner;
                         title: self.name;
-                        line: Next.quality(root.quality, root.tune) + ", " + @tr("{} fps", root.tune-fps);
+                        property <string> cap: root.tune-mbps > 0 ? ", " + @tr("{} Mbps", root.tune-mbps) : "";
+                        line: Next.quality(root.quality, root.tune) + ", " + @tr("{} fps", root.tune-fps) + self.cap;
                         property <string> most-fps: ", " + @tr("{} fps", 120);
-                        lines: [Next.quality(0, false) + self.most-fps, Next.quality(1, false) + self.most-fps, Next.quality(2, false) + self.most-fps, Next.quality(3, false) + self.most-fps, Next.quality(0, true) + self.most-fps];
-                        about: Next.quality(root.quality, root.tune) + ", " + @tr("{}, {} fps", Next.side(root.tune-longest), root.tune-fps);
+                        lines: [Next.quality(0, false) + self.most-fps, Next.quality(1, false) + self.most-fps, Next.quality(2, false) + self.most-fps, Next.quality(0, true) + self.most-fps + ", " + @tr("{} Mbps", 300)];
+                        about: Next.quality(root.quality, root.tune) + ", " + @tr("{}, {} fps", Next.side(root.tune-longest), root.tune-fps) + self.cap;
                         accessible-expandable: true;
                         accessible-expanded: self.open;
                         clicked => { Room.open(Panel.manner); }
@@ -620,9 +624,11 @@ export component Picker inherits Rectangle {
                 tune-size: root.tune-size;
                 tune-fps: root.tune-fps;
                 rate: root.rate;
+                mbps: root.tune-mbps;
                 remembers: root.remembers;
                 past: root.past;
                 step(by) => { root.step-tune(by); }
+                auto-rate => { root.auto-rate(); }
                 as-usual => { root.as-usual(); }
                 aim(fps, longest) => { root.aim(fps, longest); }
                 reached(y, height) => { sheet.show(y, height); }

@@ -85,6 +85,7 @@ fn one(name: &str, value: &str) -> Option<String> {
         "usual" => {
             let (sound, quality) = value.split_once(' ')?;
             let quality = ["automatic", "saveUpload", "bestMotion", "sharpestText"].get(quality.parse::<usize>().ok()?)?;
+            // What has gone since is translated where the names are read.
             return Some(format!("sharing.defaultAudio {}\nsharing.defaultQuality {quality}", sound != "off"));
         }
         _ => return None,
@@ -112,7 +113,7 @@ mod tests {
 
     fn full() -> Settings {
         let tuned = Manner { sound: false, quality: 1, tune: Some(Tune { fps: 60, longest: Some(1920), mbps: Some(8) }) };
-        let moving = Manner { sound: true, quality: 2, tune: None };
+        let moving = Manner { sound: true, quality: 1, tune: None };
         Settings {
             general: General {
                 theme: Theme::Light,
@@ -123,7 +124,7 @@ mod tests {
             },
             sharing: Sharing {
                 default_audio: false,
-                default_quality: 3,
+                default_quality: 2,
                 remember_per_program: false,
                 upload_limit_mbps: 20,
                 excluded_voice_app: 4,
@@ -195,6 +196,9 @@ mod tests {
         }
         for (text, whom) in [("ask true", Asks::Everyone), ("ask false", Asks::Each), ("ask maybe", Asks::Everyone)] {
             assert_eq!(read(text).privacy.join_approval, whom, "{text}");
+        }
+        for (text, quality) in [("usual on 0", 0), ("usual on 1", 0), ("usual on 2", 1), ("usual on 3", 2)] {
+            assert_eq!(read(text).sharing.default_quality, quality, "{text}");
         }
         for nonsense in
             ["upload 7", "voice nothing", "theme pink", "language Klingon", "usual", "usual on 7", "open M", "private"]

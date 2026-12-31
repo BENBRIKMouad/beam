@@ -724,7 +724,7 @@ component Memory inherits Item {
                 Choices {
                     name: @tr("Stream quality");
                     least: 128px;
-                    all: [@tr("Automatic"), @tr("Save upload"), @tr("Best motion"), @tr("Sharpest text")];
+                    all: [@tr("Automatic"), @tr("Best motion"), @tr("Sharpest text")];
                     chosen: Wish.usual-quality;
                     picked(i) => {
                         Wish.usual-quality = i;

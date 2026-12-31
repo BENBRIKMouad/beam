@@ -299,8 +299,12 @@ const VOICE: Form<usize> = Form(|n| Some(VOICES[*n].0.into()), |text| VOICES.ite
 const ENGINE: Form<Engine> = Form(|engine| Some(engine.name().into()), Engine::named);
 const RELAY: Form<String> = Form(|url| Some(url.clone()).filter(|u| !u.is_empty()), |text| is_relay(text).then(|| text.into()));
 
-const QUALITIES: [&str; 4] = ["automatic", "saveUpload", "bestMotion", "sharpestText"];
-const QUALITY: Form<usize> = Form(|n| Some(QUALITIES[*n].into()), |text| QUALITIES.iter().position(|q| *q == text));
+const QUALITIES: [&str; 3] = ["automatic", "bestMotion", "sharpestText"];
+/// "Save upload" is gone. Its limits have no place here, so it became the first one.
+const QUALITY: Form<usize> = Form(
+    |n| Some(QUALITIES[*n].into()),
+    |text| if text == "saveUpload" { Some(0) } else { QUALITIES.iter().position(|q| *q == text) },
+);
 
 const THEMES: [&str; 3] = ["windows", "dark", "light"];
 const THEME: Form<Theme> =
@@ -755,6 +759,20 @@ pub mod tests {
         ] {
             assert_eq!(read(text), usual, "{text}");
         }
+    }
+
+    #[test]
+    fn a_quality_from_before_stays_what_it_was() {
+        for (name, quality) in [("automatic", 0), ("saveUpload", 0), ("bestMotion", 1), ("sharpestText", 2)] {
+            // Whatever was read before it does not count.
+            let settings = read(&format!("sharing.defaultQuality sharpestText\nsharing.defaultQuality {name}"));
+            assert_eq!(settings.usual(), Manner { quality, ..Default::default() }, "{name}");
+            assert_eq!(read(&settings.write()), settings, "{name}");
+        }
+        let settings = read("remembered.program off 1 program Mail\nremembered.program on 2 program Glider");
+        assert!(settings.write().contains("remembered.program off 2:60:1920:4 program Mail\n"));
+        assert!(settings.write().contains("remembered.program on 2 program Glider\n"));
+        assert_eq!(read(&settings.write()), settings);
     }
 
     #[test]

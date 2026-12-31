@@ -110,7 +110,10 @@ export component MainWindow inherits Window {
     in property <string> tune-size: "3440 x 1440";
     in property <int> tune-fps: 120;
     in property <int> rate: 35;
+    // The bitrate that somebody set by hand, or 0 if it is automatic.
+    in property <int> tune-mbps;
     callback step-tune(int);
+    callback auto-rate;
     // The longest side that is sent, or 0 for that of the source, and how large the source is.
     in property <int> tune-longest;
     in property <int> own: 3440;
@@ -254,10 +257,12 @@ export component MainWindow inherits Window {
             tune-fps: root.tune-fps;
             tune-longest: root.tune-longest;
             rate: root.rate;
+            tune-mbps: root.tune-mbps;
             remembers: root.remembers;
             past: root.past;
             as-usual => { root.as-usual(); }
             step-tune(by) => { root.step-tune(by); }
+            auto-rate => { root.auto-rate(); }
             own: root.own;
             own-size: root.own-size;
             aim(fps, longest) => { root.aim(fps, longest); }

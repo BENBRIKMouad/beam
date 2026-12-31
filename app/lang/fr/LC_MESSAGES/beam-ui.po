@@ -296,9 +296,6 @@ msgstr "{} Mbit/s"
 msgid "Automatic"
 msgstr "Automatique"
 
-msgid "Save upload"
-msgstr "Économiser l'envoi"
-
 msgid "Best motion"
 msgstr "Mouvement fluide"
 
@@ -728,8 +725,8 @@ msgstr "Les deux PC n'ont pas pu se connecter directement, et la connexion relai
 msgid "You joined this share a second time, so the first one ended."
 msgstr "Tu as rejoint ce partage une seconde fois, donc la première a pris fin."
 
-msgid "This PC cannot decode or display the video fast enough. Close other apps, or ask the person sharing to choose Save upload."
-msgstr "Ce PC ne peut pas décoder ou afficher la vidéo assez vite. Ferme d'autres applis, ou demande à la personne qui partage de choisir « Économiser l'envoi »."
+msgid "This PC cannot decode or display the video fast enough. Close other apps, or ask the person sharing to lower \"Target resolution\", \"Target frame rate\" or \"Maximum bitrate per viewer\" under \"Stream quality\"."
+msgstr "Ce PC ne peut pas décoder ou afficher la vidéo assez vite. Ferme d'autres applis, ou demande à la personne qui partage de baisser « Résolution cible », « Fréquence d'images cible » ou « Débit maximal par spectateur » sous « Qualité du flux »."
 
 msgid "The graphics card ({}) cannot decode this video format. Updating its driver may help."
 msgstr "La carte graphique ({}) ne peut pas décoder ce format vidéo. Mettre à jour son pilote peut aider."
@@ -1360,9 +1357,6 @@ msgstr "qualité automatique"
 
 msgid "best motion"
 msgstr "meilleur mouvement"
-
-msgid "saves upload"
-msgstr "économise l'envoi"
 
 msgid "sharpest text"
 msgstr "texte le plus net"
@@ -2513,17 +2507,14 @@ msgstr "{} tourne à moins de fps parce que ce PC ne peut pas encoder les deux s
 msgid "Stop showing {}"
 msgstr "Ne plus montrer {}"
 
-msgid "Source size, up to 120 fps. On slow connections, frame rate drops before picture size."
-msgstr "Taille de la source, jusqu'à 120 fps. Si la connexion est lente, les fps baissent avant la taille d'image."
+msgid "For everyday sharing. Source size, up to 120 fps. On slow connections, frame rate drops before picture size."
+msgstr "Pour tous les jours. Taille de la source, jusqu'à 120 fps. Si la connexion est lente, les fps baissent avant la taille d'image."
 
-msgid "Up to 1920 px on the longest side and 60 fps. Uses about half the usual bitrate."
-msgstr "Jusqu'à 1920 px sur le plus grand côté et 60 fps. Utilise environ la moitié du débit habituel."
+msgid "For games and fast motion. Up to 2560 px and 120 fps, with the lowest delay. On slow connections, detail and picture size drop to hold 30 fps."
+msgstr "Pour les jeux et les mouvements rapides. Jusqu'à 2560 px et 120 fps, avec le plus faible délai. Si la connexion est lente, détails et taille d'image baissent pour garder 30 fps."
 
-msgid "Up to 2560 px on the longest side and 120 fps, for games."
-msgstr "Jusqu'à 2560 px sur le plus grand côté et 120 fps, pour les jeux."
-
-msgid "Source size, up to 60 fps. Can use the most upload of the four presets."
-msgstr "Taille de la source, jusqu'à 60 fps. Des quatre préréglages, c'est celui qui peut utiliser le plus d'envoi."
+msgid "For code and documents. Source size, up to 60 fps. On slow connections, frame rate drops and delay can reach about 1 second."
+msgstr "Pour le code et les documents. Taille de la source, jusqu'à 60 fps. Si la connexion est lente, les fps baissent et le délai peut atteindre environ 1 seconde."
 
 msgid "When sharing a window, beam captures audio only from that app."
 msgstr "Quand tu partages une fenêtre, beam capte seulement l'audio de cette application."
@@ -2591,17 +2582,14 @@ msgstr "Choisir quoi montrer"
 msgid "Then no codes"
 msgstr "Puis sans code"
 
-msgid "Starts at source size and up to 120 fps, using up to 1.5 times the usual bitrate for that size. On a slow connection, frame rate can fall as low as 10 fps before beam reduces picture size."
-msgstr "Démarre à la taille de la source et jusqu'à 120 fps, avec jusqu'à 1,5 fois le débit habituel pour cette taille. Si la connexion est lente, les fps peuvent descendre jusqu'à 10 avant que beam réduise la taille d'image."
+msgid "Best for everyday sharing. Source size and up to 120 fps, using up to 1.5 times the usual bitrate for that size. On a slow connection, frame rate can fall as low as 10 fps before beam reduces picture size."
+msgstr "Idéal pour tous les jours. Taille de la source et jusqu'à 120 fps, avec jusqu'à 1,5 fois le débit habituel pour cette taille. Si la connexion est lente, les fps peuvent descendre jusqu'à 10 avant que beam réduise la taille d'image."
 
-msgid "Uses about half the usual bitrate and limits the longest side to 1920 px. On a slow connection, it aims to keep at least 30 fps by reducing detail and picture size."
-msgstr "Utilise environ la moitié du débit habituel et limite le plus grand côté à 1920 px. Si la connexion est lente, il vise au moins 30 fps en réduisant les détails et la taille d'image."
+msgid "Best for games and fast motion. Up to 2560 px on the longest side and 120 fps, using the usual bitrate for that size, with the lowest delay. On a slow connection, beam reduces detail and picture size to hold 30 fps."
+msgstr "Idéal pour les jeux et les mouvements rapides. Jusqu'à 2560 px sur le plus grand côté et 120 fps, avec le débit habituel pour cette taille et le plus faible délai. Si la connexion est lente, beam réduit les détails et la taille d'image pour garder 30 fps."
 
-msgid "Up to 120 fps and 2560 px on the longest side, tuned for the lowest delay of the four presets. On a slow connection, it reduces detail and picture size to keep at least 30 fps."
-msgstr "Jusqu'à 120 fps et 2560 px sur le plus grand côté, réglé pour le plus faible délai des quatre préréglages. Si la connexion est lente, il réduit les détails et la taille d'image pour garder au moins 30 fps."
-
-msgid "Can use up to twice the usual bitrate for 120 fps. On a slow connection, frame rate falls before picture size, and the delay can grow to about 1 second. Full colour (4:4:4) is used only when every viewer supports it and the graphics card can process the larger picture; otherwise, standard colour is used."
-msgstr "Peut utiliser jusqu'à deux fois le débit habituel pour 120 fps. Si la connexion est lente, les fps baissent avant la taille d'image, et le délai peut atteindre environ 1 seconde. La couleur complète (4:4:4) n'est utilisée que si chaque spectateur la prend en charge et si la carte graphique peut traiter l'image plus lourde ; sinon, la couleur standard est utilisée."
+msgid "Best for code and documents. Source size and up to 60 fps, using up to twice the usual bitrate for 120 fps. On a slow connection, frame rate falls before picture size, and the delay can grow to about 1 second. Full colour (4:4:4) is used only when every viewer supports it and the graphics card can process the larger picture; otherwise, standard colour is used."
+msgstr "Idéal pour le code et les documents. Taille de la source et jusqu'à 60 fps, avec jusqu'à deux fois le débit habituel pour 120 fps. Si la connexion est lente, les fps baissent avant la taille d'image, et le délai peut atteindre environ 1 seconde. La couleur complète (4:4:4) n'est utilisée que si chaque spectateur la prend en charge et si la carte graphique peut traiter l'image plus lourde ; sinon, la couleur standard est utilisée."
 
 msgid "Decrease {} by one step"
 msgstr "Diminuer d'un cran : {}"
@@ -2816,9 +2804,6 @@ msgstr "La source fait {}."
 msgid "Friends get up to {}, {} fps."
 msgstr "Tes amis reçoivent jusqu'à {}, {} fps."
 
-msgid "Your own limits. On a slow connection, beam still adapts as with “{}”."
-msgstr "Tes propres limites. Si la connexion est lente, beam s'adapte toujours comme avec « {} »."
-
 msgid "Floating live bar"
 msgstr "Barre flottante en direct"
 
@@ -2890,3 +2875,27 @@ msgstr "beam ne sait pas encore lesquelles de ces personnes de ton Tailscale son
 
 msgid "beam found these people and PCs in your Tailscale. It sends them a small network message, so that your firewall lets them in. Nobody else from your Tailscale can join with the code."
 msgstr "beam a trouvé ces personnes et ces PC dans ton Tailscale. Il leur envoie un petit message réseau pour que ton pare-feu les laisse entrer. Personne d'autre de ton Tailscale ne peut entrer avec le code."
+
+msgid "On slow connections"
+msgstr "Si la connexion est lente"
+
+msgid "Balanced"
+msgstr "Équilibré"
+
+msgid "Lowest delay"
+msgstr "Délai minimal"
+
+msgid "Set by you"
+msgstr "Défini par toi"
+
+msgid "Automatic for this size and frame rate"
+msgstr "Automatique selon taille et fps"
+
+msgid "Reset to automatic"
+msgstr "Revenir en automatique"
+
+msgid "Reset the maximum bitrate to automatic"
+msgstr "Remettre le débit maximal en automatique"
+
+msgid "Your total upload limit is lower: {} Mbps"
+msgstr "Ta limite d'envoi totale est plus basse : {} Mbit/s"
