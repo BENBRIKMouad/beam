@@ -19,6 +19,8 @@ number goes up to 26 at most: after 0.4.26 comes 0.5.0.
   as the stripes test or an exact timing, runs alone. If the PC goes down under such load again, as it did twice on 26
   December 2026, go back to one heavy job at a time, counting all threads and agents, and tell the user.
 - Start a command that takes more than about a minute in the background, and go on with something that is not heavy.
+- Never wait for it with `sleep`. You are told when it ends, also when it fails after seconds. If you can do nothing else until
+  then, wait with the tool for that, or with a loop that stops at the end of the command and at an error.
 - To try a change in the real app, build with `cargo quick -p beam-app`. From the second build on it takes about 6 seconds
   after an edit in the app or the engine, and 20 after one in a window. `cargo build --release` takes 11, 25 and 70.
 - Never measure, compare or release with a quick build, because it can be slower. It lies in the same place as a normal one,
