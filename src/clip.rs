@@ -193,7 +193,8 @@ pub fn play(samples: Vec<Sample>, volume: Arc<AtomicU32>) -> Playing {
     Playing { stop, at }
 }
 
-fn play_on(samples: &[Sample], volume: &AtomicU32, stop: &AtomicBool, at: &AtomicU32) -> Result<()> {
+/// Plays them to the end, or until `stop`.
+pub(crate) fn play_on(samples: &[Sample], volume: &AtomicU32, stop: &AtomicBool, at: &AtomicU32) -> Result<()> {
     let mut speaker = Speaker::open()?;
     // Some more, so that the end gets out of the speakers.
     let (mut now, end) = (0, samples.len() + RATE as usize / 20);
