@@ -84,6 +84,7 @@ library, or when the user asks for a thorough test.
 | Encoding, decoding, colours | `gpu:: cage::` and GPU | | Watch a share, on the laptop too | 1, 2 |
 | Speed and size of the stream | `pace:: ladder:: share::` | | Watch a share between the two PCs | 1, 3 |
 | Order and timing at the viewer | `watch:: viewer:: sound::` | | Watch a share, and listen whether sound and picture fit | 1, 3 |
+| Stats while watching | `draw::` | `state:: demo::` | Watch a share and press S, also in the mini player | |
 | The locked-down decoder | `cage::` | | Watch the share of somebody who is not paired | 1 |
 | How a share starts: first pictures | `engine:: share:: watch::` | | Join and look at the first second | 1, 3 with the repeated starts |
 | The command line | `code::`, and `cargo test -p beam --bins` | | The changed command | |

@@ -7,7 +7,7 @@ import { Room, Panel } from "room.slint";
 import { Way, Doorway, Asked, Gate } from "gate.slint";
 import { Sharing, SmallBar, Viewer, Is } from "sharing.slint";
 import { Question, Waiting, Ask } from "question.slint";
-import { Watching, Controls } from "watching.slint";
+import { Watching, Controls, VideoStats } from "watching.slint";
 import { Say, Notice, Returned, Wants, Trouble, Help, TroublePage } from "trouble.slint";
 import { Settings, Wish, Remembered, Keys, Site, Version, Stage, Broke } from "settings.slint";
 import { Both, Part } from "two.slint";
@@ -22,7 +22,7 @@ import { Hello, Someone, Crowd } from "hello.slint";
 import { Arrive, Hint, Hints } from "widgets.slint";
 import { Me } from "profile.slint";
 
-export { Theme, Room, Panel, Both, Part, Board, View, Sound, Listener, Played, Maker, Making, Before, Remembered, Index, Say, Notice, Returned, Wants, Ask, Askable, Trouble, Help, Way, Doorway, Asked, Gate, Wish, Keys, Site, Version, Stage, Broke, Pals, Step, Hello, Someone, Crowd, Is, Trial, Testing, Tip, Fit, Shrunk, Me }
+export { VideoStats, Theme, Room, Panel, Both, Part, Board, View, Sound, Listener, Played, Maker, Making, Before, Remembered, Index, Say, Notice, Returned, Wants, Ask, Askable, Trouble, Help, Way, Doorway, Asked, Gate, Wish, Keys, Site, Version, Stage, Broke, Pals, Step, Hello, Someone, Crowd, Is, Trial, Testing, Tip, Fit, Shrunk, Me }
 
 export enum Page { home, picker, sharing, waiting, trouble, settings, pair, friend, welcome, update, test, sound }
 
@@ -528,7 +528,7 @@ export component WatchWindow inherits Window {
     in property <image> picture <=> watching.picture;
     in property <string> who <=> watching.who;
     in property <string> trouble <=> watching.trouble;
-    in property <string> figures <=> watching.figures;
+    in property <VideoStats> figures <=> watching.figures;
     in property <bool> paused <=> watching.paused;
     in-out property <bool> controls <=> watching.controls;
     in property <bool> hides <=> watching.hides;

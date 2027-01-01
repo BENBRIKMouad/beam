@@ -151,6 +151,26 @@ impl Drop for Mailbox {
 /// Whoever has the code could pass for the host, and show a number that the real host is asked about at that moment.
 const DOUBT: &str = "Has your friend not let you in yet? Then this is not their screen, so close it.";
 
+/// Localized readings for the stats panel. An empty `before` hides the second line.
+#[derive(PartialEq)]
+pub struct Stats {
+    pub size: String,
+    pub fps: String,
+    pub before: String,
+    pub relayed: Option<bool>,
+    pub route: String,
+    pub delay: String,
+    /// Estimated delay in milliseconds while the route is known, for color coding.
+    pub delay_ms: Option<i32>,
+    pub rate: String,
+}
+
+#[derive(Clone, Default, PartialEq)]
+pub struct Words {
+    pub text: String,
+    pub stats: Option<Arc<Stats>>,
+}
+
 /// Words shown over the picture.
 #[derive(Default)]
 pub struct Board {
@@ -161,7 +181,7 @@ pub struct Board {
     /// Pictures shown in the last second.
     pub fps: AtomicU32,
     /// Shown instead of all that, in a window that is `Led`.
-    pub written: Mutex<String>,
+    pub written: Mutex<Words>,
     /// Until when to warn of somebody who only claims to be the host. Not in a window that is `Led`.
     pub doubt: Mutex<Option<Instant>>,
     /// What there is to see, and until when to say so. The latter not in a window that is `Led`.
@@ -281,14 +301,14 @@ struct Interlude {
     /// What the host has sent, if that is it.
     theirs: Option<Arc<[u8]>>,
     signs: (String, String),
-    words: String,
+    words: Words,
     /// Not everything that is new has been drawn.
     new: bool,
 }
 
 impl Interlude {
     /// Looks whether it is time for something else, or whether the host has sent something else.
-    fn go_on(&mut self, board: &Board, words: &str) {
+    fn go_on(&mut self, board: &Board, words: &Words) {
         let theirs = board.gif.lock().unwrap().clone();
         let same = match (&theirs, &self.theirs) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -302,8 +322,8 @@ impl Interlude {
         }
         self.new |= self.gif.as_mut().is_some_and(|g| g.step(Instant::now()));
         let signs = board.sign();
-        if signs != self.signs || words != self.words {
-            (self.signs, self.words, self.new) = (signs, words.into(), true);
+        if signs != self.signs || *words != self.words {
+            (self.signs, self.words, self.new) = (signs, words.clone(), true);
         }
     }
 
@@ -315,7 +335,7 @@ impl Interlude {
 }
 
 /// Whether Windows may move things.
-fn moves() -> bool {
+pub(crate) fn moves() -> bool {
     let mut on = BOOL(1);
     unsafe { _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut on).cast()), Default::default()) };
     on.as_bool()
@@ -379,7 +399,7 @@ pub fn run(gpu: &Gpu, feed: Feed, size: (u32, u32), telemetry: Option<Arc<Teleme
         }
     });
 
-    let mut words = String::new();
+    let mut words = Words::default();
     let mut minimised = None::<Instant>;
     let mut interlude = None::<Interlude>;
     let (mut shown, mut since, mut fps) = (0, Instant::now(), 0.0);
@@ -417,9 +437,7 @@ pub fn run(gpu: &Gpu, feed: Feed, size: (u32, u32), telemetry: Option<Arc<Teleme
         if board.doubt.lock().unwrap().is_some_and(|until| Instant::now() < until) {
             wanted = format!("{DOUBT}\n{wanted}").trim().into();
         }
-        if led {
-            wanted = board.written.lock().unwrap().clone();
-        }
+        let wanted = if led { board.written.lock().unwrap().clone() } else { Words { text: wanted, stats: None } };
         // A closed mailbox still holds the last picture, so read the flag first.
         let closed = mailbox.closed.load(SeqCst);
         if board.rest() != Rest::None && !closed {
@@ -674,7 +692,7 @@ impl Window {
         unsafe { WaitForSingleObject(self.ready, 50) == WAIT_OBJECT_0 }
     }
 
-    fn show(&mut self, gpu: &Gpu, frame: Picture, words: &str, telemetry: Option<&Telemetry>) -> Result<()> {
+    fn show(&mut self, gpu: &Gpu, frame: Picture, words: &Words, telemetry: Option<&Telemetry>) -> Result<()> {
         if let Some(t) = telemetry {
             self.note_shown(t);
         }
@@ -711,7 +729,7 @@ impl Window {
     }
 
     /// Redraws the current picture.
-    fn again(&mut self, gpu: &Gpu, words: &str) -> Result<()> {
+    fn again(&mut self, gpu: &Gpu, words: &Words) -> Result<()> {
         if let Some(frame) = self.showing.take() {
             self.draw(gpu, &*frame, words)?;
             self.showing = Some(frame);
@@ -719,7 +737,7 @@ impl Window {
         Ok(())
     }
 
-    fn draw(&mut self, gpu: &Gpu, frame: &dyn Decoded, words: &str) -> Result<()> {
+    fn draw(&mut self, gpu: &Gpu, frame: &dyn Decoded, words: &Words) -> Result<()> {
         if RESIZED.take() {
             self.resize(gpu)?;
         }
