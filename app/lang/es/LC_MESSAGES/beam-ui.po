@@ -812,32 +812,8 @@ msgstr "Si tu amigo se oye a sí mismo, pulsa M para silenciar"
 msgid "Your friend's screen"
 msgstr "La pantalla de tu amigo"
 
-msgid "Through a relay"
-msgstr "Por relé"
-
-msgid "Delay"
-msgstr "Retraso"
-
-msgid "Low, about {} ms"
-msgstr "Bajo, unos {} ms"
-
-msgid "Medium, about {} ms"
-msgstr "Medio, unos {} ms"
-
-msgid "High, about {} ms"
-msgstr "Alto, unos {} ms"
-
-msgid "Resolution"
-msgstr "Resolución"
-
-msgid "{} (was {})"
-msgstr "{} (antes {})"
-
-msgid "Frame rate"
-msgstr "Fotogramas/s"
-
-msgid "Data rate"
-msgstr "Tasa de bits"
+msgid "Down from {}"
+msgstr "Antes {}"
 
 msgid "Viewer {}"
 msgstr "Espectador {}"

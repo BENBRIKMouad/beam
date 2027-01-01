@@ -23,7 +23,7 @@ use crate::share::{self, Entry, Room};
 use crate::sound::{self, Audience};
 use crate::tailscale;
 use crate::viewer::{self, Feed};
-pub use crate::viewer::{Led, Signs, TOGGLE_MINI};
+pub use crate::viewer::{Led, Signs, Stats, TOGGLE_MINI};
 use crate::watch::{Door, Session, Shared};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use iroh::{Endpoint, EndpointAddr, PublicKey, SecretKey, TransportAddr};
@@ -986,7 +986,14 @@ impl Remote {
 
     /// Puts these words over the picture, if the window is `Led`.
     pub fn write(&self, words: String) {
-        self.0.begun.get().inspect(|shared| *shared.board.written.lock().unwrap() = words);
+        self.write_with_stats(words, None);
+    }
+
+    /// Updates notices and the optional stats panel together.
+    pub fn write_with_stats(&self, text: String, stats: Option<Stats>) {
+        if let Some(shared) = self.0.begun.get() {
+            *shared.board.written.lock().unwrap() = viewer::Words { text, stats: stats.map(Arc::new) };
+        }
     }
 
     /// What to say to the GIF during a pause, if the window is `Led`.

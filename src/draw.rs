@@ -1,12 +1,15 @@
 //! Words over the picture, drawn with Direct2D.
 use crate::gpu::Gpu;
+use crate::viewer::{Stats, Words};
 use anyhow::Result;
+use std::sync::Arc;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
 use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGISurface, IDXGISwapChain3};
 use windows::core::{Interface, w};
+use windows_numerics::{Matrix3x2, Vector2};
 
 pub struct Text {
     context: ID2D1DeviceContext,
@@ -15,7 +18,24 @@ pub struct Text {
     white: ID2D1SolidColorBrush,
     shade: ID2D1SolidColorBrush,
     overlay: Option<Overlay>,
+    tint: ID2D1SolidColorBrush,
+    panel: Option<Panel>,
 }
+
+struct Panel {
+    stats: Arc<Stats>,
+    width: f32,
+    divider: f32,
+    labels: Vec<(IDWriteTextLayout, Vector2, D2D1_COLOR_F)>,
+}
+
+const fn color(r: u8, g: u8, b: u8, a: u8) -> D2D1_COLOR_F {
+    D2D1_COLOR_F { r: r as f32 / 255., g: g as f32 / 255., b: b as f32 / 255., a: a as f32 / 255. }
+}
+
+const WHITE: D2D1_COLOR_F = color(255, 255, 255, 255);
+const MUTED: D2D1_COLOR_F = color(193, 201, 214, 255);
+const AMBER: D2D1_COLOR_F = color(255, 210, 152, 255);
 
 struct Overlay {
     words: String,
@@ -40,10 +60,17 @@ impl Text {
                 15.0,
                 w!("en-us"),
             )?;
-            // The stats have a tab between a name and its value. All values begin here, behind the longest name.
-            format.SetIncrementalTabStop(110.0)?;
             let brush = |r, a| context.CreateSolidColorBrush(&D2D1_COLOR_F { r, g: r, b: r, a }, None);
-            Ok(Self { white: brush(1.0, 1.0)?, shade: brush(0.0, 0.65)?, context, fonts, format, overlay: None })
+            Ok(Self {
+                white: brush(1.0, 1.0)?,
+                shade: brush(0.0, 0.65)?,
+                tint: brush(1.0, 1.0)?,
+                context,
+                fonts,
+                format,
+                overlay: None,
+                panel: None,
+            })
         }
     }
 
@@ -118,10 +145,87 @@ impl Text {
         Ok(())
     }
 
-    pub fn draw(&mut self, words: &str) -> Result<()> {
-        if words.is_empty() {
-            return Ok(());
+    fn panel(&self, stats: &Arc<Stats>) -> Result<Panel> {
+        let label = |value: &str, size: f32| -> Result<_> {
+            let wide: Vec<_> = value.encode_utf16().collect();
+            unsafe {
+                let layout = self.fonts.CreateTextLayout(&wide, &self.format, 1200.0, 100.0)?;
+                layout.SetFontSize(size, DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 })?;
+                let mut metrics = DWRITE_TEXT_METRICS::default();
+                layout.GetMetrics(&mut metrics)?;
+                Ok((layout, metrics.width.ceil()))
+            }
+        };
+        let (size, w) = label(&stats.size, 17.)?;
+        let (fps, f) = label(&stats.fps, 17.)?;
+        let (route, r) = label(&stats.route, 14.)?;
+        let (delay, d) = label(&stats.delay, 12.)?;
+        let (rate, b) = label(&stats.rate, 12.)?;
+        let mut width = 214_f32.max(w + f + 40.).max(r + d + b + 62.);
+        let mut labels = Vec::with_capacity(6);
+        let mut divider = 38.;
+        if !stats.before.is_empty() {
+            let (before, old) = label(&stats.before, 13.)?;
+            width = width.max(old + 24.);
+            labels.push((before, Vector2 { x: 12., y: 32. }, AMBER));
+            divider += 20.;
         }
+        let y = divider + 7.;
+        labels.extend([
+            (size, Vector2 { x: 12., y: 8. }, WHITE),
+            (fps, Vector2 { x: width - 12. - f, y: 8. }, WHITE),
+            (route, Vector2 { x: 26., y }, WHITE),
+            (delay, Vector2 { x: (width + 14. + r - b - d) / 2., y: y + 2. }, MUTED),
+            (rate, Vector2 { x: width - 12. - b, y: y + 2. }, MUTED),
+        ]);
+        Ok(Panel { stats: stats.clone(), width, divider, labels })
+    }
+
+    pub fn draw(&mut self, words: &Words) -> Result<()> {
+        let mut top = 12.;
+        if !words.text.is_empty() {
+            top += self.notice(&words.text)? + 14.;
+        }
+        let Some(stats) = &words.stats else { return Ok(()) };
+        if self.panel.as_ref().is_none_or(|p| p.stats != *stats) {
+            self.panel = Some(self.panel(stats)?);
+        }
+        let panel = self.panel.as_ref().unwrap();
+        let (width, height) = (panel.width, panel.divider + 34.);
+        let ctx = &self.context;
+        unsafe {
+            let room = ctx.GetSize();
+            let scale = ((room.width - 24.) / width).min((room.height - top - 8.) / height).min(1.);
+            if scale <= 0. {
+                return Ok(());
+            }
+            ctx.BeginDraw();
+            ctx.SetTransform(&(Matrix3x2::scale(scale, scale) * Matrix3x2::translation(12., top)));
+            let rect = D2D_RECT_F { left: 0., top: 0., right: width, bottom: height };
+            self.tint.SetColor(&color(12, 15, 21, 224));
+            ctx.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect, radiusX: 8., radiusY: 8. }, &self.tint);
+            let y = panel.divider;
+            self.tint.SetColor(&color(255, 255, 255, 48));
+            ctx.FillRectangle(&D2D_RECT_F { left: 12., right: width - 12., top: y, bottom: y + 1. }, &self.tint);
+            let dot = match stats.relayed {
+                Some(false) => color(115, 228, 189, 255),
+                Some(true) => AMBER,
+                None => MUTED,
+            };
+            self.tint.SetColor(&dot);
+            let point = Vector2 { x: 15.5, y: y + 17. };
+            ctx.FillEllipse(&D2D1_ELLIPSE { point, radiusX: 3.5, radiusY: 3.5 }, &self.tint);
+            for (layout, at, ink) in &panel.labels {
+                self.tint.SetColor(ink);
+                ctx.DrawTextLayout(*at, layout, &self.tint, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            }
+            ctx.SetTransform(&Matrix3x2::identity());
+            ctx.EndDraw(None, None)?;
+        }
+        Ok(())
+    }
+
+    fn notice(&mut self, words: &str) -> Result<f32> {
         unsafe {
             // A line that is too long for the window goes on below.
             let room = (self.context.GetSize().width - 32.0).clamp(80.0, 1200.0);
@@ -146,8 +250,8 @@ impl Text {
                 D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
             );
             self.context.EndDraw(None, None)?;
+            Ok(size.height)
         }
-        Ok(())
     }
 }
 
@@ -165,27 +269,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_values_of_the_stats_stand_below_each_other() {
-        let text = Text::new(&Gpu::new().unwrap()).unwrap();
-        // The longest names in all languages, and a short one.
-        for name in [
-            "Verzögerung",
-            "Connection",
-            "Resolution",
-            "Frame rate",
-            "Fotogramas/s",
-            "Tasa de bits",
-            "Resolución",
-            "Résolution",
-            "Delay",
-        ] {
-            let words: Vec<u16> = format!("{name}\t1").encode_utf16().collect();
-            let (mut x, mut y, mut hit) = Default::default();
-            unsafe {
-                let layout = text.fonts.CreateTextLayout(&words, &text.format, 1200.0, 400.0).unwrap();
-                layout.HitTestTextPosition(words.len() as u32 - 1, false, &mut x, &mut y, &mut hit).unwrap();
+    fn stats_rows_fit_the_panel_with_and_without_a_previous_size() {
+        let mut text = Text::new(&Gpu::new().unwrap()).unwrap();
+        for before in ["", "Down from 5120 × 2160"] {
+            let stats = Arc::new(Stats {
+                size: "3440 × 1440".into(),
+                fps: "120 fps".into(),
+                before: before.into(),
+                relayed: Some(true),
+                route: "Relais".into(),
+                delay: "≈ 1234 ms".into(),
+                rate: "123.4 Mbit/s".into(),
+            });
+            let words = Words { text: String::new(), stats: Some(stats) };
+            for (width, height) in [(480, 135), (200, 84)] {
+                let props = D2D1_BITMAP_PROPERTIES1 {
+                    pixelFormat: D2D1_PIXEL_FORMAT {
+                        format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                    },
+                    bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
+                    ..Default::default()
+                };
+                unsafe {
+                    let bitmap = text.context.CreateBitmap(D2D_SIZE_U { width, height }, None, 0, &props).unwrap();
+                    text.context.SetTarget(&bitmap);
+                }
+                text.draw(&words).unwrap();
             }
-            assert_eq!(x, 110.0, "{name}");
+            let panel = text.panel.take().unwrap();
+            assert_eq!(panel.labels.len(), if before.is_empty() { 5 } else { 6 });
+            let mut last = (0., 0.);
+            for (layout, at, _) in panel.labels {
+                let mut size = DWRITE_TEXT_METRICS::default();
+                unsafe { layout.GetMetrics(&mut size).unwrap() };
+                assert_eq!(size.lineCount, 1);
+                assert!(at.x + size.width <= panel.width - 12.);
+                if (at.y - last.0).abs() < 4. {
+                    assert!(at.x >= last.1 + 8.);
+                }
+                last = (at.y, at.x + size.width);
+            }
         }
     }
 

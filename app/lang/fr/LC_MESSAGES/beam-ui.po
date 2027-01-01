@@ -812,32 +812,8 @@ msgstr "Si ton ami s'entend lui-même, appuie sur M pour couper le son"
 msgid "Your friend's screen"
 msgstr "L'écran de ton ami"
 
-msgid "Through a relay"
-msgstr "Par un relais"
-
-msgid "Delay"
-msgstr "Délai"
-
-msgid "Low, about {} ms"
-msgstr "Faible, environ {} ms"
-
-msgid "Medium, about {} ms"
-msgstr "Moyen, environ {} ms"
-
-msgid "High, about {} ms"
-msgstr "Élevé, environ {} ms"
-
-msgid "Resolution"
-msgstr "Résolution"
-
-msgid "{} (was {})"
-msgstr "{} (avant {})"
-
-msgid "Frame rate"
-msgstr "Images/s"
-
-msgid "Data rate"
-msgstr "Débit"
+msgid "Down from {}"
+msgstr "Avant {}"
 
 msgid "Viewer {}"
 msgstr "Spectateur {}"

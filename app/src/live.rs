@@ -1812,20 +1812,24 @@ impl Watched {
             Line::Slower => say.invoke_slower(),
             Line::Echo => say.invoke_echo(),
         });
-        let figures =
+        let stats =
             self.remote.figures().filter(|_| self.figures).map(|(f, fps)| stats(&say, &f, fps, self.state.larger_before()));
-        self.remote.write(line.into_iter().chain(self.sound_lines(window)).chain(figures).collect::<Vec<_>>().join("\n"));
+        let notices = line.into_iter().chain(self.sound_lines(window)).collect::<Vec<_>>().join("\n");
+        self.remote.write_with_stats(notices, stats);
     }
 }
 
-pub fn stats(say: &Say, f: &Figures, fps: u32, before: Option<(u32, u32)>) -> SharedString {
-    let (connection, delay) = match &f.route {
-        Some(route) => (say.invoke_connection(route.relayed), say.invoke_delay(state::delay(route, f.buffer))),
+pub fn stats(say: &Say, f: &Figures, fps: u32, before: Option<(u32, u32)>) -> engine::Stats {
+    let relayed = f.route.as_ref().map(|r| r.relayed);
+    let (route, delay) = match &f.route {
+        Some(r) => (say.invoke_route(r.relayed).to_string(), format!("≈ {} ms", state::delay(r, f.buffer))),
         None => ("—".into(), "—".into()),
     };
-    let size = |(w, h): (u32, u32)| slint::format!("{w} x {h}");
-    let before = before.map(size).unwrap_or_default();
-    say.invoke_stats(connection, delay, size(f.size), before, fps as i32, slint::format!("{:.1}", f.mbps))
+    let size = |(w, h): (u32, u32)| slint::format!("{w} × {h}");
+    let before = before.map(|s| say.invoke_down_from(size(s)).to_string()).unwrap_or_default();
+    let fps = say.invoke_frame_rate(fps as i32).to_string();
+    let rate = say.invoke_data_rate(slint::format!("{:.1}", f.mbps)).to_string();
+    engine::Stats { size: size(f.size).to_string(), fps, before, relayed, route, delay, rate }
 }
 
 fn source(found: &Found) -> Source {

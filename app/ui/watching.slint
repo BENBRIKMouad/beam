@@ -45,12 +45,16 @@ export component Controls inherits Rectangle {
     }
 }
 
+export struct VideoStats {
+    size: string, fps: string, before: string, route: string, delay: string, rate: string, relayed: bool,
+}
+
 // Always dark, in both themes, because it lies on a picture.
 export component Watching inherits Rectangle {
     in property <image> picture;
     in property <string> who;
     in property <string> trouble;
-    in property <string> figures;
+    in property <VideoStats> figures;
     in property <bool> paused;
     in-out property <bool> controls: true;
     in-out property <bool> muted;
@@ -118,13 +122,35 @@ export component Watching inherits Rectangle {
         }
     }
     if root.show-figures: Rectangle {
-        x: 16px;
-        y: 16px;
-        width: numbers.preferred-width + 24px;
-        height: numbers.preferred-height + 16px;
-        border-radius: Theme.round;
-        background: root.plate;
-        numbers := Text { text: root.figures; font-family: Theme.mono; font-size: Theme.small; color: root.ink; }
+        x: 12px;
+        y: 12px;
+        width: max(214px, numbers.preferred-width);
+        height: numbers.preferred-height;
+        border-radius: 8px;
+        background: #0c0f15e0;
+        numbers := VerticalLayout {
+            padding: 12px;
+            padding-top: 9px;
+            padding-bottom: 9px;
+            spacing: 5px;
+            HorizontalLayout {
+                spacing: 16px;
+                Text { text: root.figures.size; font-size: 17px; font-weight: 600; color: white; }
+                Text { text: root.figures.fps; font-size: 17px; font-weight: 600; color: white; horizontal-alignment: right; }
+            }
+            if root.figures.before != "": Text { text: root.figures.before; font-size: 13px; color: #ffd298; }
+            Rectangle { height: 1px; background: #ffffff30; }
+            HorizontalLayout {
+                spacing: 7px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle { width: 7px; height: 7px; border-radius: 4px; background: root.figures.relayed ? #ffd298 : #73e4bd; }
+                }
+                Text { text: root.figures.route; font-size: 14px; font-weight: 600; color: white; }
+                Text { text: root.figures.delay; font-size: 12px; color: #c1c9d6; horizontal-alignment: center; }
+                Text { text: root.figures.rate; font-size: 12px; color: #c1c9d6; horizontal-alignment: right; }
+            }
+        }
     }
 
     if !root.quiet: Controls {

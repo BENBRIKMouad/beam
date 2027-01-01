@@ -154,13 +154,10 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 - Every viewer gets their own copy, so three viewers at 35 Mbps need 105 Mbps of upload. A 3440x1440 picture takes up to 53 Mbps with **Automatic**, 35 with **Best motion** and 71 with **Sharpest text**, and far less while little moves. Everyone gets what the slowest link can take.
 - Somebody whose video window is minimized for more than two seconds gets only the sound, and a slow connection of theirs does not hold the others back meanwhile. If nobody else watches, your PC encodes nothing either.
   The picture comes back when they open the window again. Both of you need this version, or the pictures keep coming.
-- **Stats**, in the controls over the video or with <kbd>S</kbd>, shows your connection and the video, updated every second:
-  - **Connection** is direct or through a relay.
-  - While the connection changes, **Connection** and **Delay** may briefly show a dash. The video stats still update.
-  - **Delay** is low up to 100 ms, medium up to 250, and high above that. It is an estimate of the time in the network and in the buffer, which keeps motion even and sound in step. The time that both PCs need for the picture itself comes on top.
-  - **Resolution** also says how large the picture was before, if it is clearly smaller now. Either a connection is slow, yours or that of somebody else who watches, or your friend made the window smaller.
-  - **Frame rate** is how many pictures you saw in the last second. Few are normal while little moves on your friend's screen.
-  - **Data rate** is how much video arrives. It goes up when much moves.
+- Turn **Stats** on or off in the video controls or with <kbd>S</kbd>. The panel updates every second.
+  - The top row shows the picture width × height and how many frames you saw in the last second (fps). If the picture gets noticeably smaller, **Down from** shows the largest earlier size.
+  - The bottom row shows whether the connection is **Direct** (green) or through a **Relay** (amber), the estimated delay in milliseconds and the incoming video data rate (Mbps). Dashes mean the route is temporarily unknown.
+  - Delay includes network travel and buffering. Processing on both PCs adds more time. Both frame rate and data rate can fall when little moves.
 - On a slow connection, **Automatic** keeps the full size and sends fewer pictures: 60, 30, 20, 15 and at last 10 fps. Only if the picture is still too coarse at 10 fps for three seconds does it get smaller. What your
   friend sees can then be about half a second behind. Once the connection recovers, the full size comes back first, and the fps last.
 - **Best motion** goes down to 30 fps at most, and then makes the picture smaller. **Sharpest text** goes down to about 5 fps, and makes the picture smaller only as the very last way out.

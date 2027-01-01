@@ -1312,7 +1312,16 @@ fn watch_window(screen: &str) -> Result<WatchWindow> {
     window.set_picture(art::game(w, h));
     window.set_who("Anna".into());
     let figures = beam::event::Figures { size: (3440, 1440), mbps: 31.2, route: Some(route(false)), buffer: 29 };
-    window.set_figures(crate::live::stats(&window.global::<Say>(), &figures, 120, None));
+    let stats = crate::live::stats(&window.global::<Say>(), &figures, 120, None);
+    window.set_figures(VideoStats {
+        size: stats.size.into(),
+        fps: stats.fps.into(),
+        before: stats.before.into(),
+        route: stats.route.into(),
+        delay: stats.delay.into(),
+        rate: stats.rate.into(),
+        relayed: stats.relayed == Some(true),
+    });
     match screen {
         "watching-plain" => window.set_controls(false),
         "watching-trouble" => {
@@ -2438,33 +2447,19 @@ pub mod tests {
     }
 
     #[test]
-    fn the_stats_say_how_long_the_delay_is() {
-        init_no_event_loop();
-        let window = watch_window("watching").unwrap();
-        let say = window.global::<Say>();
-        for (delay, word) in [(100, "Low"), (101, "Medium"), (250, "Medium"), (251, "High")] {
-            assert_eq!(say.invoke_delay(delay), format!("{word}, about {delay} ms"));
-        }
-    }
-
-    #[test]
     fn video_stats_stay_visible_while_the_route_changes() {
         init_no_event_loop();
         let window = watch_window("watching").unwrap();
-        assert!(window.get_figures().starts_with("Connection\tDirect\n"));
-        let stats = |route| {
-            let f = beam::event::Figures { size: (1280, 720), mbps: 8.4, route, buffer: 29 };
-            crate::live::stats(&window.global::<Say>(), &f, 60, Some((1920, 1080)))
-        };
-        assert_eq!(
-            stats(None),
-            "Connection\t—\nDelay\t—\nResolution\t1280 x 720 (was 1920 x 1080)\nFrame rate\t60 fps\nData rate\t8.4 Mbps"
-        );
-        assert_eq!(
-            stats(Some(route(true))),
-            "Connection\tThrough a relay\nDelay\tLow, about 36 ms\nResolution\t1280 x 720 (was 1920 x 1080)\n\
-             Frame rate\t60 fps\nData rate\t8.4 Mbps"
-        );
+        let direct = window.get_figures();
+        assert_eq!(direct.route, "Direct");
+        assert_eq!(direct.delay, "≈ 36 ms");
+        assert!(direct.before.is_empty());
+        for (path, name, delay) in [(None, "—", "—"), (Some(route(true)), "Relay", "≈ 36 ms")] {
+            let f = beam::event::Figures { size: (1280, 720), mbps: 8.4, route: path, buffer: 29 };
+            let s = crate::live::stats(&window.global::<Say>(), &f, 60, Some((1920, 1080)));
+            assert_eq!([s.size, s.fps, s.before], ["1280 × 720", "60 fps", "Down from 1920 × 1080"]);
+            assert_eq!([s.route, s.delay, s.rate], [name, delay, "8.4 Mbps"]);
+        }
     }
 
     #[test]

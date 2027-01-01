@@ -205,18 +205,9 @@ export global Say {
     pure public function echo() -> string { @tr("If your friend hears themselves, press M to mute") }
     pure public function screen() -> string { @tr("Your friend's screen") }
     pure public function screen-of(name: string) -> string { @tr("{}'s screen", name) }
-    pure public function connection(relayed: bool) -> string { relayed ? @tr("Through a relay") : @tr("Direct") }
-    pure public function delay(ms: int) -> string {
-        ms <= 100 ? @tr("Low, about {} ms", ms) : ms <= 250 ? @tr("Medium, about {} ms", ms) : @tr("High, about {} ms", ms)
-    }
-    // A tab stands between each name and its value.
-    pure public function stats(connection: string, delay: string, size: string, before: string, fps: int, rate: string) -> string {
-        @tr("Connection") + "\u{9}" + connection
-            + "\n" + @tr("Delay") + "\u{9}" + delay
-            + "\n" + @tr("Resolution") + "\u{9}" + (before == "" ? size : @tr("{} (was {})", size, before))
-            + "\n" + @tr("Frame rate") + "\u{9}" + @tr("{} fps", fps)
-            + "\n" + @tr("Data rate") + "\u{9}" + @tr("{} Mbps", rate)
-    }
+    pure public function down-from(size: string) -> string { @tr("Down from {}", size) }
+    pure public function frame-rate(fps: int) -> string { @tr("{} fps", fps) }
+    pure public function data-rate(rate: string) -> string { @tr("{} Mbps", rate) }
 
     // About someone who watches.
     pure public function viewer(id: int) -> string { @tr("Viewer {}", id) }
