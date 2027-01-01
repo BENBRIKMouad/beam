@@ -1821,15 +1821,18 @@ impl Watched {
 
 pub fn stats(say: &Say, f: &Figures, fps: u32, before: Option<(u32, u32)>) -> engine::Stats {
     let relayed = f.route.as_ref().map(|r| r.relayed);
-    let (route, delay) = match &f.route {
-        Some(r) => (say.invoke_route(r.relayed).to_string(), format!("≈ {} ms", state::delay(r, f.buffer))),
-        None => ("—".into(), "—".into()),
+    let (route, delay, delay_ms) = match &f.route {
+        Some(r) => {
+            let ms = state::delay(r, f.buffer);
+            (say.invoke_route(r.relayed).to_string(), format!("≈ {ms} ms"), Some(ms))
+        }
+        None => (say.invoke_switching().to_string(), "—".into(), None),
     };
     let size = |(w, h): (u32, u32)| slint::format!("{w} × {h}");
     let before = before.map(|s| say.invoke_down_from(size(s)).to_string()).unwrap_or_default();
     let fps = say.invoke_frame_rate(fps as i32).to_string();
     let rate = say.invoke_data_rate(slint::format!("{:.1}", f.mbps)).to_string();
-    engine::Stats { size: size(f.size).to_string(), fps, before, relayed, route, delay, rate }
+    engine::Stats { size: size(f.size).to_string(), fps, before, relayed, route, delay, delay_ms, rate }
 }
 
 fn source(found: &Found) -> Source {

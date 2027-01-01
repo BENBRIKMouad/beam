@@ -815,6 +815,9 @@ msgstr "La pantalla de tu amigo"
 msgid "Down from {}"
 msgstr "Antes {}"
 
+msgid "Switching…"
+msgstr "Cambiando…"
+
 msgid "Viewer {}"
 msgstr "Espectador {}"
 

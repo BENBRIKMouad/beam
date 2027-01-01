@@ -160,6 +160,8 @@ pub struct Stats {
     pub relayed: Option<bool>,
     pub route: String,
     pub delay: String,
+    /// Estimated delay in milliseconds while the route is known, for color coding.
+    pub delay_ms: Option<i32>,
     pub rate: String,
 }
 
@@ -333,7 +335,7 @@ impl Interlude {
 }
 
 /// Whether Windows may move things.
-fn moves() -> bool {
+pub(crate) fn moves() -> bool {
     let mut on = BOOL(1);
     unsafe { _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut on).cast()), Default::default()) };
     on.as_bool()
