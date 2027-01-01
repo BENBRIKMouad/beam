@@ -3030,6 +3030,8 @@ pub mod tests {
         let (glider_cap_before, _) = rect_of("Glider");
         let (browser_cap_before, _) = rect_of("Browser");
         let (swap_pos_before, swap_size_before) = rect_of("Show Browser instead");
+        let (live_before, _) = rect_of("Live");
+        let sharp_before = window.global::<Room>().get_sharp_wide();
         assert!(glider_cap_before.x < browser_cap_before.x, "slot 1 should be left of slot 2");
         assert!(
             (glider_cap_before.y - browser_cap_before.y).abs() <= 1.0,
@@ -3048,6 +3050,8 @@ pub mod tests {
         let (glider_cap_after, _) = rect_of("Glider");
         let (browser_cap_after, _) = rect_of("Browser");
         let (swap_pos_after, swap_size_after) = rect_of("Show Glider instead");
+        let (live_after, _) = rect_of("Live");
+        let sharp_after = window.global::<Room>().get_sharp_wide();
 
         // Each window stays in its exact place and keeps the same height.
         assert!(
@@ -3059,6 +3063,15 @@ pub mod tests {
                 && (browser_cap_before.y - browser_cap_after.y).abs() <= 1.0,
             "slot 2 moved: {browser_cap_before:?} -> {browser_cap_after:?}"
         );
+        assert!(swap_pos_after.x < swap_pos_before.x, "swap target should move from right slot to left slot");
+        assert!(
+            swap_size_after.width > swap_size_before.width,
+            "16:9 slot 1 ({}) should be wider than 4:3 slot 2 ({}) at equal height",
+            swap_size_after.width,
+            swap_size_before.width
+        );
+        assert!(live_before.x < live_after.x, "Live badge should move from slot 1 to slot 2");
+        assert!(sharp_after < sharp_before, "sharp-wide should track the narrower live slot: {sharp_before} -> {sharp_after}");
         assert!(
             (swap_size_before.height - swap_size_after.height).abs() <= 1.0,
             "both pictures should have equal height: {} vs {}",
@@ -3105,18 +3118,60 @@ pub mod tests {
             assert_eq!(hint.get_text().as_str(), name, "hovering {name:?} should show a window-level Hint");
             assert!(hint.get_y() > 40.0, "hint anchor for {name:?} should have room above it");
         }
+        // Switching views inside the sheet does not leave the previous icon's Hint behind,
+        // and leaving the deeper view clears its Go back Hint.
+        window.global::<Board>().set_view(View::People);
+        i_slint_backend_testing::mock_elapsed_time(Duration::ZERO);
+        assert_ne!(window.global::<Hint>().get_text().as_str(), "Soundboard controls");
+        window.global::<Board>().set_view(View::Play);
+        i_slint_backend_testing::mock_elapsed_time(Duration::ZERO);
+        assert_eq!(window.global::<Hint>().get_text().as_str(), "");
+        // Turning the soundboard off while hovering an icon clears its Hint.
+        let add = middle(&window, "Add a sound");
+        window.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(1.0, 1.0) });
+        window.window().dispatch_event(WindowEvent::PointerMoved { position: add });
+        assert_eq!(window.global::<Hint>().get_text().as_str(), "Add a sound");
+        window.global::<Board>().set_on(false);
+        i_slint_backend_testing::mock_elapsed_time(Duration::ZERO);
+        assert_eq!(window.global::<Hint>().get_text().as_str(), "");
 
-        // In the viewer's soundboard drawer, Send a sound also uses Hint and clears when hidden.
+        // Gift row icons in the People view also route through Hint without clipping.
+        let gifts = main_window("sounds-gifts", Motion::Never).unwrap();
+        started(gifts.window(), 920.0, 660.0);
+        for (label, expected) in [("Listen again to Ribbit", "Listen again"), ("No, thanks: Ribbit", "No, thanks")] {
+            let place = middle(&gifts, label);
+            gifts.window().dispatch_event(WindowEvent::PointerMoved { position: place });
+            let hint = gifts.global::<Hint>();
+            assert_eq!(hint.get_text().as_str(), expected, "hovering {label:?} should show Hint {expected:?}");
+            assert!(hint.get_y() > 40.0, "hint anchor for {label:?} should have room above it");
+        }
+        // Transitioning a hovered gift row to its Undo note state clears Hint.
+        let model = gifts.global::<Board>().get_gifts();
+        let mut ribbit = model.row_data(1).unwrap();
+        ribbit.note = "Allowed".into();
+        model.set_row_data(1, ribbit);
+        i_slint_backend_testing::mock_elapsed_time(Duration::ZERO);
+        assert_eq!(gifts.global::<Hint>().get_text().as_str(), "");
+
+        // In the viewer's soundboard drawer, Send a sound also uses Hint and clears when hidden or revoked.
         let controls = controls_window("controls-sounds").unwrap();
         let high = controls.get_high();
         started(controls.window(), 1000.0, high);
         let send = middle(&controls, "Send a sound");
         controls.window().dispatch_event(WindowEvent::PointerMoved { position: send });
         assert_eq!(controls.global::<Hint>().get_text().as_str(), "Send a sound");
+        assert!(controls.global::<Hint>().get_y() > 40.0, "Send a sound hint should have room above it in ControlsWindow");
         controls.set_shown(false);
         i_slint_backend_testing::mock_elapsed_time(Duration::ZERO);
         assert_eq!(controls.global::<Hint>().get_text().as_str(), "");
         controls.set_shown(true);
+        controls.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(1.0, 1.0) });
+        controls.window().dispatch_event(WindowEvent::PointerMoved { position: send });
+        assert_eq!(controls.global::<Hint>().get_text().as_str(), "Send a sound");
+        controls.global::<Board>().set_plays(false);
+        i_slint_backend_testing::mock_elapsed_time(Duration::ZERO);
+        assert_eq!(controls.global::<Hint>().get_text().as_str(), "");
+        controls.global::<Board>().set_plays(true);
         controls.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(1.0, 1.0) });
         controls.window().dispatch_event(WindowEvent::PointerMoved { position: send });
         assert_eq!(controls.global::<Hint>().get_text().as_str(), "Send a sound");

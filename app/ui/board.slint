@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { Words, Silent, Small, Title, Button, IconButton, Slider, Switch, Press, Face, Kind, Changing, Rule } from "widgets.slint";
+import { Words, Silent, Small, Title, Button, IconButton, Slider, Switch, Press, Face, Kind, Changing, Rule, Hint } from "widgets.slint";
 
 // What the panel with the sounds shows, on the page of a share.
 export enum View { play, people, add }
@@ -267,6 +267,8 @@ export component Strip inherits VerticalLayout {
 component Gift inherits Rectangle {
     in property <Sound> sound;
     callback reached;
+    property <bool> noted: root.sound.note != "";
+    changed noted => { if self.noted { Hint.text = ""; } }
     height: 56px;
     HorizontalLayout {
         spacing: 8px;

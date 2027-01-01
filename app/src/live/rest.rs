@@ -79,8 +79,9 @@ impl App {
         let w = &self.window;
         if self.away.get() || !w.get_shows_gif() {
             if self.playing.take().is_some() && !w.global::<Theme>().get_paused() {
-                // Until there is a picture of the share again.
-                w.set_preview(Image::default());
+                // Restore the cached live picture, or clear the GIF until a picture arrives.
+                let picture = self.share.borrow().as_ref().map(|s| s.pictures[s.state.shown].clone()).unwrap_or_default();
+                w.set_preview(picture);
             }
             return self.player.stop();
         }

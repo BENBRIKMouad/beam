@@ -426,6 +426,8 @@ export component Sharing inherits Rectangle {
     // So many pixels of the screen the picture gets, and is made for.
     property <int> pixels: root.main-wide / 1phx;
     changed pixels => { Room.sharp-wide = root.pixels; }
+    property <bool> sounds-open: Room.panel == Panel.sounds && Board.on;
+    changed sounds-open => { if !self.sounds-open { Hint.text = ""; } }
     // Whoever clicks twice to share must not stop it with the second click.
     property <bool> settled;
     init => {
