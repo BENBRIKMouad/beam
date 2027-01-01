@@ -308,7 +308,7 @@ export component Picker inherits Rectangle {
             y: 8px;
             width: root.width - self.x - root.edge;
             height: 40px;
-            text: Both.adding || (root.instead && Both.more) ? @tr("And what else?") : @tr("Share what instead?");
+            text: Both.adding || (root.instead && Both.more) ? @tr("Choose a second source") : @tr("Choose a new source");
             overflow: elide;
         }
         Tabs {
@@ -528,9 +528,9 @@ export component Picker inherits Rectangle {
                         turns: true;
                         on: root.sound;
                         title: Next.sound(root.sound);
-                        line: !root.sound ? @tr("Not shared") : root.monitor && !root.two ? @tr("Sound of this PC") : @tr("Only this app");
+                        line: !root.sound ? @tr("Not shared") : root.monitor && !root.two ? @tr("System audio") : @tr("Only this app");
                         titles: [Next.sound(true), Next.sound(false)];
-                        lines: [@tr("Not shared"), @tr("Sound of this PC"), @tr("Only this app")];
+                        lines: [@tr("Not shared"), @tr("System audio"), @tr("Only this app")];
                         more: Next.heard(root.sound, root.two, root.monitor);
                         accessible-role: checkbox;
                         accessible-checkable: true;
@@ -583,7 +583,7 @@ export component Picker inherits Rectangle {
                         text: !root.instead ? @tr("Nobody sees it until you swap.")
                             : (!Both.more ? @tr("Those who watch stay, and the code stays the same. They see the new picture at once.")
                             : Both.choose ? @tr("Those who watch stay, and the code stays the same. They keep seeing {}, and can choose the new one.", Both.name)
-                            : @tr("Those who watch stay, and the code stays the same. They keep seeing {}, and do not learn that there is something else until you swap.", Both.name))
+                            : @tr("Those who watch stay, and the code stays the same. They keep seeing {}, and do not learn that there is a second source until you swap.", Both.name))
                             + (!Both.more && Both.there ? " " + @tr("{} stays ready.", Both.other.name) : "");
                         wrap: word-wrap;
                         accessible-live-region: AccessibleLiveness.polite;
@@ -592,7 +592,7 @@ export component Picker inherits Rectangle {
                 VerticalLayout { alignment: center; Button { large: true; kind: Kind.bare; text: @tr("Cancel"); clicked => { root.leave(); } } }
                 if root.instead: VerticalLayout {
                     alignment: center;
-                    Button { large: true; kind: Kind.live; text: Both.more ? @tr("Add this") : @tr("Share this instead"); about: root.it.name; enabled: root.valid; clicked => { root.go(); } }
+                    Button { large: true; kind: Kind.live; text: Both.more ? @tr("Add source") : @tr("Share this instead"); about: root.it.name; enabled: root.valid; clicked => { root.go(); } }
                 }
             }
         }

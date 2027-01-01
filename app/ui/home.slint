@@ -167,7 +167,7 @@ export component Front inherits Rectangle {
         if Pals.unreadable == "": Person {
             icon: Icons.plus;
             name: @tr("Pair a friend");
-            line: root.friends.length == 0 ? @tr("Then no codes") : "";
+            line: root.friends.length == 0 ? @tr("No code needed to watch") : "";
             clicked => { root.pair(); }
             reached => { rail.see(self.absolute-position.y, self.height); }
         }

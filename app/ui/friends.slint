@@ -400,8 +400,8 @@ export component FriendPage inherits Rectangle {
                             Connection { reached(y, height) => { root.show(y, height); } }
                             if !Pals.private: OnOff {
                                 name: @tr("{} can ask to see my screen", Pals.friend);
-                                about: Wish.asks ? @tr("You pick what to show each time, or say not now. When you switch this off, their button for asking goes away at once.")
-                                    : @tr("Nobody can now, as the settings say under Friends. This counts once that is on.");
+                                about: Wish.asks ? @tr("You decide whether and what to share each time.")
+                                    : @tr("Sharing requests are disabled in Settings → Friends.");
                                 on <=> Pals.may-ask;
                                 changed on => { Pals.may-ask-changed(); }
                                 reached => { root.show(self.absolute-position.y, self.height); }
@@ -412,7 +412,7 @@ export component FriendPage inherits Rectangle {
                                     padding-bottom: 20px;
                                     spacing: 32px;
                                     Told {
-                                        name: Pals.forgetting ? @tr("Remove pairing with {}?", Pals.friend) : @tr("Forget");
+                                        name: Pals.forgetting ? @tr("Unpair from {}?", Pals.friend) : @tr("Unpair");
                                         about: @tr("You and this friend will no longer be able to watch each other's shares, including a share that is already running. To restore access, pair again.");
                                     }
                                     VerticalLayout {
@@ -420,8 +420,8 @@ export component FriendPage inherits Rectangle {
                                         HorizontalLayout {
                                             spacing: 8px;
                                             if Pals.forgetting: Button { text: @tr("Keep"); clicked => { Pals.forgetting = false; } reached => { root.show(self.absolute-position.y, self.height); } }
-                                            if Pals.forgetting: Button { text: @tr("Forget"); said: @tr("Really forget {}", Pals.friend); kind: Kind.live; clicked => { Pals.forget(); } reached => { root.show(self.absolute-position.y, self.height); } }
-                                            if !Pals.forgetting: Button { text: @tr("Forget"); said: @tr("Forget {}", Pals.friend); clicked => { Pals.forgetting = true; } reached => { root.show(self.absolute-position.y, self.height); } }
+                                            if Pals.forgetting: Button { text: @tr("Unpair"); said: @tr("Confirm unpairing from {}", Pals.friend); kind: Kind.live; clicked => { Pals.forget(); } reached => { root.show(self.absolute-position.y, self.height); } }
+                                            if !Pals.forgetting: Button { text: @tr("Unpair"); said: @tr("Unpair from {}", Pals.friend); clicked => { Pals.forgetting = true; } reached => { root.show(self.absolute-position.y, self.height); } }
                                         }
                                     }
                                 }

@@ -142,16 +142,16 @@ component Change inherits VerticalLayout {
     alignment: start;
     VerticalLayout {
         spacing: 8px;
-        Button { text: @tr("Share something else"); icon: Icons.window; enabled: root.open; clicked => { root.change(false); } reached => { root.reached(self.absolute-position.y, self.height); } }
+        Button { text: @tr("Change source"); icon: Icons.window; enabled: root.open; clicked => { root.change(false); } reached => { root.reached(self.absolute-position.y, self.height); } }
         if !Both.there: Button { text: @tr("Add a second window or monitor"); icon: Icons.plus; enabled: root.open; clicked => { root.change(true); } reached => { root.reached(self.absolute-position.y, self.height); } }
         if Both.there: Button { text: @tr("Stop showing {}", Both.other.name); icon: Icons.cross; clicked => { Both.take-away(); } reached => { root.reached(self.absolute-position.y, self.height); } }
     }
     if Both.there: VerticalLayout {
         spacing: 8px;
-        Words { text: @tr("When I share two windows or monitors, viewers see"); font-size: Theme.small; font-weight: 600; wrap: word-wrap; }
+        Words { text: @tr("Who chooses the source?"); font-size: Theme.small; font-weight: 600; wrap: word-wrap; }
         Either {
-            left: @tr("What I show");
-            right: @tr("What they pick");
+            left: @tr("I choose");
+            right: @tr("Each viewer chooses");
             second: Both.choose;
             pick(second) => {
                 Both.choose = second;
@@ -166,7 +166,7 @@ component Change inherits VerticalLayout {
         Words { text: @tr("Pause sharing when this PC is locked"); font-size: Theme.small; font-weight: 600; wrap: word-wrap; horizontal-stretch: 1; }
         VerticalLayout {
             alignment: center;
-            Switch { name: @tr("Pause sharing when this PC is locked"); more: @tr("If you return within one hour, sharing resumes automatically. After one hour, select Go on to continue."); on <=> root.minds; changed on => { root.mind(); } reached => { root.reached(self.absolute-position.y, self.height); } }
+            Switch { name: @tr("Pause sharing when this PC is locked"); more: @tr("Sharing resumes automatically if you return within an hour. Otherwise, select Resume."); on <=> root.minds; changed on => { root.mind(); } reached => { root.reached(self.absolute-position.y, self.height); } }
         }
     }
     Small { text: @tr("These choices apply to this share only. Your default settings are unchanged."); wrap: word-wrap; }
@@ -771,9 +771,9 @@ export component Sharing inherits Rectangle {
                 alignment: root.stacked ? space-between : start;
                 spacing: 2px;
                 Act {
-                    name: root.returned == Returned.waits || Theme.paused ? @tr("Go on") : @tr("Pause");
-                    names: [@tr("Pause"), @tr("Go on")];
-                    said: root.returned == Returned.waits ? @tr("Go on sharing") : "";
+                    name: root.returned == Returned.waits || Theme.paused ? @tr("Resume") : @tr("Pause");
+                    names: [@tr("Pause"), @tr("Resume")];
+                    said: root.returned == Returned.waits ? @tr("Resume sharing") : "";
                     icon: Theme.paused ? Icons.play : Icons.pause;
                     amber: Theme.paused;
                     key: root.key;
