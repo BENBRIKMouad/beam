@@ -377,7 +377,7 @@ async fn attend(net: Net, book: Book, all: Arc<All>) {
         shares: watch::Receiver<bool>,
     }
     let mut hung: Vec<Hung> = Vec::new();
-    let mut names = DnsResolver::new();
+    let mut names = net::names();
     let mut tasks = JoinSet::new();
     loop {
         // A list that cannot be read now stays as it was.
@@ -402,7 +402,7 @@ async fn attend(net: Net, book: Book, all: Arc<All>) {
             }
             if hung.is_empty() {
                 // This PC may be in another network by now, and only an endpoint tells the old one.
-                names = DnsResolver::new();
+                names = net::names();
             }
             for friend in friends {
                 if hung.iter().any(|h| h.post.friend.secret == friend.secret) {

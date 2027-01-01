@@ -1,5 +1,10 @@
 # What is new
 
+## Not released yet
+
+- **Faster, steadier connecting behind busy DNS servers.** beam now shares DNS answers across a share's endpoints, friend calls, and join attempts, merges simultaneous lookups for the same name, and briefly remembers empty address answers (such as IPv6 on IPv4-only networks) instead of flooding local resolvers like Tailscale DNS.
+- **No more long wait if a friend's share appears a few seconds late.** When joining a paired friend, beam now keeps trying today's key alongside yesterday's and tomorrow's once those join after 6 seconds, instead of abandoning today's key for 8+ seconds.
+
 ## 0.4.2
 
 - **A new look for the whole app.** Your friends and the field for a code are now in one place, at the left side of the home page and while you share. The buttons for the share are in a bar at the
