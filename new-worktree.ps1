@@ -24,7 +24,7 @@ function Copy-Folder($from, $to, [string[]]$without) {
     robocopy $from $to /E /COPY:DAT /DCOPY:DAT /MT:16 /R:1 /W:1 /NFL /NDL /NJH /NJS /NP /XD @without | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "could not copy $from" }
 }
-Copy-Folder "$main\third_party" "$Folder\third_party" @('ffmpeg.new-*', 'gstreamer.new-*')
+Copy-Folder "$main\third_party" "$Folder\third_party" @('ffmpeg.new-*', 'gstreamer.new-*', 'clang.new-*')
 # Only libraries from crates.io. Our own crates and those in the folder vendor may differ here, and Cargo could take those
 # of another worktree for finished.
 $own = @('beam*') + (Get-ChildItem "$main\vendor", "$Folder\vendor" -Directory -ErrorAction Ignore).Name | Sort-Object -Unique
