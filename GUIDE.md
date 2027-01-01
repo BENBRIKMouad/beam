@@ -156,6 +156,7 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
   The picture comes back when they open the window again. Both of you need this version, or the pictures keep coming.
 - **Stats**, in the controls over the video or with <kbd>S</kbd>, shows your connection and the video, updated every second:
   - **Connection** is direct or through a relay.
+  - While the connection changes, **Connection** and **Delay** may briefly show a dash. The video stats still update.
   - **Delay** is low up to 100 ms, medium up to 250, and high above that. It is an estimate of the time in the network and in the buffer, which keeps motion even and sound in step. The time that both PCs need for the picture itself comes on top.
   - **Resolution** also says how large the picture was before, if it is clearly smaller now. Either a connection is slow, yours or that of somebody else who watches, or your friend made the window smaller.
   - **Frame rate** is how many pictures you saw in the last second. Few are normal while little moves on your friend's screen.

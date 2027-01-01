@@ -1301,13 +1301,17 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
     Ok(window)
 }
 
+fn route(relayed: bool) -> beam::net::Route {
+    beam::net::Route { id: "0".into(), relayed, rtt: Duration::from_millis(14), sent: 0, lost: 0 }
+}
+
 fn watch_window(screen: &str) -> Result<WatchWindow> {
     let window = WatchWindow::new()?;
     let (w, h) = if cfg!(test) { (86, 36) } else { (1720, 720) };
     window.set_picture(art::game(w, h));
     window.set_who("Anna".into());
-    let say = window.global::<Say>();
-    window.set_figures(say.invoke_stats(false, 36, "3440 x 1440".into(), "".into(), 120, "31.2".into()));
+    let figures = beam::event::Figures { size: (3440, 1440), mbps: 31.2, route: Some(route(false)), buffer: 29 };
+    window.set_figures(crate::live::stats(&window.global::<Say>(), &figures, 120, None));
     match screen {
         "watching-plain" => window.set_controls(false),
         "watching-trouble" => {
@@ -2435,14 +2439,27 @@ pub mod tests {
     fn the_stats_say_how_long_the_delay_is() {
         init_no_event_loop();
         let window = watch_window("watching").unwrap();
-        let stats = |relayed, delay, before: &str| {
-            window.global::<Say>().invoke_stats(relayed, delay, "1280 x 720".into(), before.into(), 60, "8.4".into())
-        };
+        let say = window.global::<Say>();
         for (delay, word) in [(100, "Low"), (101, "Medium"), (250, "Medium"), (251, "High")] {
-            assert!(stats(false, delay, "").contains(&format!("Delay\t{word}, about {delay} ms\n")));
+            assert_eq!(say.invoke_delay(delay), format!("{word}, about {delay} ms"));
         }
+    }
+
+    #[test]
+    fn video_stats_stay_visible_while_the_route_changes() {
+        init_no_event_loop();
+        let window = watch_window("watching").unwrap();
+        assert!(window.get_figures().starts_with("Connection\tDirect\n"));
+        let stats = |route| {
+            let f = beam::event::Figures { size: (1280, 720), mbps: 8.4, route, buffer: 29 };
+            crate::live::stats(&window.global::<Say>(), &f, 60, Some((1920, 1080)))
+        };
         assert_eq!(
-            stats(true, 36, "1920 x 1080"),
+            stats(None),
+            "Connection\t—\nDelay\t—\nResolution\t1280 x 720 (was 1920 x 1080)\nFrame rate\t60 fps\nData rate\t8.4 Mbps"
+        );
+        assert_eq!(
+            stats(Some(route(true))),
             "Connection\tThrough a relay\nDelay\tLow, about 36 ms\nResolution\t1280 x 720 (was 1920 x 1080)\n\
              Frame rate\t60 fps\nData rate\t8.4 Mbps"
         );

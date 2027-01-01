@@ -16,7 +16,7 @@ use crate::*;
 use anyhow::Result;
 use beam::codec::Engine;
 use beam::engine::{self, Control, Host, Led, Options, Remote, Share, Signs, Watch, Who};
-use beam::event::{Act, Event, Place, Tell};
+use beam::event::{Act, Event, Figures, Place, Tell};
 use beam::firewall::Door;
 use beam::friends::{Asks, Book, Friend as Known};
 use beam::gifs::Gif;
@@ -1812,15 +1812,20 @@ impl Watched {
             Line::Slower => say.invoke_slower(),
             Line::Echo => say.invoke_echo(),
         });
-        let figures = self.remote.figures().filter(|_| self.figures).and_then(|(f, fps)| {
-            let route = f.route.as_ref()?;
-            let size = |(w, h): (u32, u32)| slint::format!("{w} x {h}");
-            let before = self.state.larger_before().map(size).unwrap_or_default();
-            let (delay, rate) = (state::delay(route, f.buffer), slint::format!("{:.1}", f.mbps));
-            Some(say.invoke_stats(route.relayed, delay, size(f.size), before, fps as i32, rate))
-        });
+        let figures =
+            self.remote.figures().filter(|_| self.figures).map(|(f, fps)| stats(&say, &f, fps, self.state.larger_before()));
         self.remote.write(line.into_iter().chain(self.sound_lines(window)).chain(figures).collect::<Vec<_>>().join("\n"));
     }
+}
+
+pub fn stats(say: &Say, f: &Figures, fps: u32, before: Option<(u32, u32)>) -> SharedString {
+    let (connection, delay) = match &f.route {
+        Some(route) => (say.invoke_connection(route.relayed), say.invoke_delay(state::delay(route, f.buffer))),
+        None => ("—".into(), "—".into()),
+    };
+    let size = |(w, h): (u32, u32)| slint::format!("{w} x {h}");
+    let before = before.map(size).unwrap_or_default();
+    say.invoke_stats(connection, delay, size(f.size), before, fps as i32, slint::format!("{:.1}", f.mbps))
 }
 
 fn source(found: &Found) -> Source {
