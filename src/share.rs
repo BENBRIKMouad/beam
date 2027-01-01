@@ -3183,9 +3183,10 @@ mod tests {
         say.finish().unwrap();
         let replay = rig.stranger().await;
         let (mut say, _hear) = replay.open_bi().await.unwrap();
-        // Right key, but made for another connection.
-        say.write_all(&rig.secrets.proof(&silent).unwrap()).await.unwrap();
-        say.write_all(&[1]).await.unwrap();
+        // Right key, but made for another connection. Sent with the next byte so the host cannot hang up in between.
+        let mut forged = rig.secrets.proof(&silent).unwrap().to_vec();
+        forged.push(1);
+        say.write_all(&forged).await.unwrap();
 
         rig.room.orders[0].watched.store(true, Relaxed);
         rig.room.send(0, &packet(0, true));
