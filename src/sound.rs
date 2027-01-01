@@ -595,6 +595,10 @@ impl Mixer {
         }
         self.delay = delay;
         self.due = self.base + delay + Self::PICTURE + self.extra;
+        if self.pieces.is_empty() && !self.playing && self.volume == 0.0 {
+            out.fill(self.last.map(|v| v * self.volume));
+            return;
+        }
         let mut speed = self.steer(heard as f64);
         for n in 0..out.len() {
             let was_playing = self.playing;
@@ -814,6 +818,46 @@ pub mod tests {
         assert!(got.windows(2).all(|w| (w[1] - w[0] - 10_000).abs() < 100));
         cutter.add(90_000_000, &[[0.0; 2]; 480], |made, _| got.push(made));
         assert_eq!(got.last(), Some(&90_000_000), "after silence, time starts again");
+    }
+
+    #[test]
+    fn an_empty_mixer_finishes_fading_and_keeps_time() {
+        let mut mixer = Mixer::default();
+        mixer.add(0, vec![[1.0, -1.0]; PIECE]);
+        // Run dry with a millisecond left to fill. The fade continues in the next write.
+        let mut out = [[0.0; 2]; PIECE + 48];
+        mixer.fill(&mut out, Mixer::PICTURE, Some(0), 0);
+        assert_eq!(out[PIECE - 1], [1.0, -1.0]);
+        assert!(!mixer.playing && mixer.pieces.is_empty());
+        assert_eq!(mixer.extra, 1_000 + Mixer::RESERVE);
+        mixer.fill(&mut out, 0, None, 0);
+        assert!((out[0][0] - 0.51).abs() < 1e-5 && out[0][1] == -out[0][0]);
+        assert_eq!(mixer.volume, 0.0);
+
+        out.fill([1.0; 2]);
+        mixer.fill(&mut out, 11_000, Some(5_000), 14_000);
+        let silence = [0.0, -0.0].map(f32::to_bits);
+        assert!(out.iter().all(|s| s.map(f32::to_bits) == silence));
+        assert_eq!((mixer.base, mixer.delay, mixer.due), (5_000, 14_000, 11_000));
+        assert_eq!((mixer.extra, mixer.watched, mixer.total), (1_000 + Mixer::RESERVE, 0, 0));
+    }
+
+    #[test]
+    fn a_piece_after_a_gap_can_start_partway_through_a_write() {
+        let mut mixer = Mixer::default();
+        let mut out = [[0.0; 2]; PIECE];
+        mixer.add(0, vec![[1.0; 2]; PIECE]);
+        mixer.fill(&mut out, Mixer::PICTURE, Some(0), 0);
+        mixer.fill(&mut out, Mixer::PICTURE + PIECE_TIME, None, 0);
+        mixer.fill(&mut out, Mixer::PICTURE + 2 * PIECE_TIME, None, 0);
+        mixer.add(35_000, vec![[-1.0, 1.0]; PIECE]);
+        // The piece is due in 5 ms. Playback may start 1 ms early.
+        mixer.fill(&mut out, Mixer::PICTURE + 30_000, None, 0);
+        assert_eq!(out[..192], [[0.0; 2]; 192]);
+        assert_eq!(out[192], [-0.01, 0.01]);
+        assert_eq!(out[PIECE - 1], [-1.0, 1.0]);
+        assert!(mixer.playing);
+        assert_eq!(mixer.at, (PIECE - 192) as f64);
     }
 
     /// Plays ten minutes through clocks that disagree by `drift`, with lost pieces and jitter.
