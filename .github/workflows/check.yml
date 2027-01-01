@@ -74,7 +74,7 @@ jobs:
       # The windows take the longest of all to build. The same trick as with vendor, but only if the cache was made from
       # the same windows: with an old time on changed ones, Cargo would test those from before.
       - if: contains(steps.cache.outputs.cache-matched-key, hashFiles('app/ui/**', 'app/lang/**'))
-        run: Get-ChildItem app\ui, app\lang -Recurse -File | ForEach-Object { $_.LastWriteTimeUtc = '2020-01-01' }
+        run: Get-Item app\ui, app\lang, app\ui\*, app\lang\* | Get-ChildItem -Recurse | ForEach-Object { $_.LastWriteTimeUtc = '2020-01-01' }
       - if: ${{ !matrix.tests }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Build the tests
