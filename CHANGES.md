@@ -1,9 +1,15 @@
 # What is new
 
-## Not released yet
+## 0.4.3
 
 - **Clearer names.** Many buttons, settings and messages say more directly what they do, and one thing has the same name everywhere: **Resume** instead of Go on, **Relay** instead of Detour, **Unpair** instead of
   Forget for a friend, **Shortcut** instead of Keys, and **Use defaults** instead of Use my usual. The search in the settings still finds the old names of the settings.
+- **Readable video stats.** Pressing **S** or clicking **Stats** in the video controls now shows a clear panel with the resolution (and **Down from** when scaled down), frame rate, whether the connection is **Direct**, **Relay** or **Switching…**, the estimated delay, and the incoming bitrate.
+- **Hybrid post-quantum key exchange.** Connections between PCs now require both X25519 and ML-KEM-768 to help protect recorded shares from future quantum computers. Both PCs need this version.
+- **Two shared things stay in place.** While sharing two windows or monitors, both previews stay side by side and scale evenly when you swap them.
+- **A clearer full-screen button.** While watching in full screen, the button in the video controls shows how to leave full screen.
+- **Pairing copies only the code** (with the address in Private mode), and pausing or resuming plays two soft notes.
+- Soundboard tooltips no longer stay behind after the controls hide.
 
 ## 0.4.2
 
