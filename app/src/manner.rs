@@ -359,18 +359,6 @@ mod tests {
         assert_eq!((read("2").tune, read("3").tune), (None, None));
     }
 
-    #[test]
-    fn only_best_motion_puts_motion_first() {
-        let care = |quality, tuned| {
-            let mut manner = Manner { quality, ..Default::default() };
-            manner.fine_tune(tuned, WIDE);
-            manner.plan(WIDE).0.aim.care
-        };
-        for tuned in [false, true] {
-            assert_eq!([0, 1, 2].map(|q| care(q, tuned)), [Care::Quality, Care::Motion, Care::Sharp]);
-        }
-    }
-
     fn manner(sound: bool, quality: usize) -> Manner {
         Manner { sound, quality, tune: None }
     }

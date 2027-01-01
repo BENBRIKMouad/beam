@@ -269,8 +269,12 @@ fn a_viewer_follows(engine: Engine) {
             std::thread::sleep(Duration::from_millis(5));
         }
         telemetry.finish();
-        let mut sizes =
-            vec![((1280, 720), Coding::Hevc), ((1600, 902), Coding::Hevc), ((1600, 902), Coding::Av1), ((1920, 1080), Coding::Av1)];
+        let mut sizes = vec![
+            ((1280, 720), Coding::Hevc),
+            ((1600, 902), Coding::Hevc),
+            ((1600, 902), Coding::Av1),
+            ((1920, 1080), Coding::Av1),
+        ];
         if !codings(engine, suit((1600, 902))).contains(&Coding::Av1) {
             sizes = [(1280, 720), (1600, 902), (1920, 1080)].map(|size| (size, Coding::Hevc)).to_vec();
         }
