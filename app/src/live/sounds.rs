@@ -356,20 +356,18 @@ impl App {
                 (&entry.label.sign[..], line.into(), if entry.by.is_some() { say.invoke_stop_them(who) } else { "".into() })
             }
         };
-        let own = self.sounds(true, false).own;
-        let all: Vec<Sound> = own
-            .into_iter()
-            .map(|own| {
-                let key = shelf.mine.iter().find(|m| m.id == own.id).and_then(|m| m.key);
-                let (id, name, sign) = (own.id as i32, own.label.name.into(), own.label.sign.into());
-                Sound { id, name, sign, keys: keys(key), cap: cap(key), ..Default::default() }
+        let all: Vec<Sound> = shelf
+            .mine
+            .iter()
+            .filter(|m| !m.gone)
+            .map(|m| {
+                let starter = m.starter.map(|n| Label::new(&say.invoke_starter(n as i32), &m.label.sign));
+                let label = starter.as_ref().unwrap_or(&m.label);
+                let (id, name, sign) = (m.id as i32, label.name.as_str().into(), label.sign.as_str().into());
+                Sound { id, name, sign, keys: keys(m.key), cap: cap(m.key), ..Default::default() }
             })
             .collect();
-        let fresh: Vec<_> = shelf.new_ones().filter_map(|t| Some((t, self.friend_of(&t.tag)?))).collect();
-        let fresh_line = match &fresh[..] {
-            [] => "".into(),
-            [(first, friend), ..] => say.invoke_fresh_from(fresh.len() as i32, first.label.name.as_str().into(), friend.into()),
-        };
+        let (fresh, fresh_line) = self.fresh_from(&shelf, &say);
         let show = |board: Board| {
             board.set_on(true);
             even(&board.get_all(), all.clone());
@@ -381,7 +379,7 @@ impl App {
             board.set_line(line.clone());
             board.set_act(act.clone());
             board.set_deaf(share.playful.deaf);
-            board.set_fresh(fresh.len() as i32);
+            board.set_fresh(fresh);
             board.set_fresh_line(fresh_line.clone());
         };
         show(w.global::<Board>());
@@ -389,6 +387,44 @@ impl App {
         if say.get_view() == View::People {
             self.show_people_of(share, &say);
         }
+    }
+
+    fn fresh_from(&self, shelf: &Shelf, board: &Board) -> (i32, SharedString) {
+        let line = |count, gift: &Theirs, friend: String| {
+            (count, board.invoke_fresh_from(count, gift.label.name.as_str().into(), friend.into()))
+        };
+        let mut pending = shelf.new_ones().peekable();
+        let Some(first) = pending.next() else { return (0, "".into()) };
+        let mut from_first = 1;
+        while pending.next_if(|t| t.tag == first.tag).is_some() {
+            from_first += 1;
+        }
+        if pending.peek().is_none() {
+            let Some(friend) = self.friend_of(&first.tag) else { return (0, "".into()) };
+            return line(from_first, first, friend);
+        }
+
+        // Keep the first gift in shelf order, even when the friends are listed in another order.
+        let mut by_tag = HashMap::new();
+        by_tag.insert(&first.tag, (0, first, from_first));
+        for (i, gift) in pending.enumerate() {
+            by_tag.entry(&gift.tag).or_insert((i + 1, gift, 0)).2 += 1;
+        }
+        let friends = self.friends.borrow();
+        let mut earliest = None;
+        let mut count = 0;
+        for (name, tag) in friends.iter() {
+            let Some((i, gift, n)) = by_tag.remove(tag) else { continue };
+            count += n;
+            if earliest.is_none_or(|(place, _, _)| i < place) {
+                earliest = Some((i, gift, name));
+            }
+            if by_tag.is_empty() {
+                break;
+            }
+        }
+        let Some((_, gift, friend)) = earliest else { return (0, "".into()) };
+        line(count, gift, state::plain(friend))
     }
 
     fn show_people_of(&self, share: &Shared, board: &Board) {
@@ -876,9 +912,55 @@ fn tell(board: &Board, news: &News, host: &SharedString) -> SharedString {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{app, catch_up, watch};
+    use super::super::tests::{app, catch_up, share, watch};
     use super::*;
     use crate::demo::tests::{click, started, targets};
+
+    #[test]
+    fn own_board_keeps_labels_and_keys_and_counts_only_gifts_from_paired_friends() {
+        let (app, _own) = app();
+        share(&app, true);
+        let board = app.window.global::<Board>();
+        let mut shelf = Shelf::default();
+        let clip = clip::Starter::Airhorn.clip().unwrap();
+        shelf.add(Label::new("Hidden", SIGNS[0]), clip.clone(), None).unwrap();
+        shelf.throw_away(shelf.mine[0].id);
+        shelf.add(Label::default(), clip.clone(), None).unwrap();
+        shelf.mine[1].starter = Some(0);
+        shelf.add(Label::new("Bell", SIGNS[0]), clip.clone(), Some("Ctrl+Alt+5".parse().unwrap())).unwrap();
+        shelf.take("old", "1", Label::new("Old", SIGNS[0]), clip.clone());
+        shelf.take("paired", "2", Label::new("New", SIGNS[1]), clip.clone());
+        let paired = shelf.theirs[1].id;
+        shelf.take("old", "3", Label::new("Another", SIGNS[2]), clip);
+        app.desk.shelf.replace(shelf);
+        app.friends.replace(vec![("  Anna\nLee ".into(), "paired".into()), ("Duplicate".into(), "paired".into())]);
+        app.show_own_board();
+
+        let rows = board.get_all();
+        let own = app.sounds(true, false).own;
+        assert_eq!(rows.row_count(), 2);
+        for (i, sound) in own.iter().enumerate() {
+            let row = rows.row_data(i).unwrap();
+            assert_eq!(row.id, sound.id as i32);
+            assert_eq!(row.name, sound.label.name);
+            assert_eq!(row.sign, sound.label.sign);
+        }
+        let bell = rows.row_data(1).unwrap();
+        assert_eq!(bell.keys, "Ctrl+Alt+5");
+        assert_eq!(bell.cap, "5");
+        assert_eq!(board.get_fresh(), 1);
+        assert_eq!(board.get_fresh_line(), board.invoke_fresh_from(1, "New".into(), "Anna Lee".into()));
+        app.friends.borrow_mut().push(("Ben".into(), "old".into()));
+        app.show_own_board();
+        assert_eq!(board.get_fresh(), 3);
+        app.desk.shelf.borrow_mut().throw_away(paired);
+        app.show_own_board();
+        assert_eq!(board.get_fresh(), 2);
+        app.friends.borrow_mut().clear();
+        app.show_own_board();
+        assert_eq!(board.get_fresh(), 0);
+        assert!(board.get_fresh_line().is_empty());
+    }
 
     #[test]
     fn the_sounds_of_a_friend_go_off_and_on_with_the_mouse() {
