@@ -573,8 +573,9 @@ impl Share {
             // In private mode there is no way to find anybody.
             if tell_friends && matches!(net, Net::Internet { .. }) {
                 let (called, room) = (known.iter().map(|(f, _)| f.clone()).collect(), room.clone());
+                let names = room.servers.clone();
                 let left = move |f: &Friend| known.iter().any(|(k, id)| k.secret == f.secret && room.is_removed(*id));
-                ringing = Some(Ringing::begin(&runtime, &net, first, called, left));
+                ringing = Some(Ringing::begin(&runtime, &net, first, names, called, left));
             }
         }
         let control = Control(Arc::new(Steering {
@@ -918,10 +919,17 @@ type Keys = Vec<(SecretKey, Secrets)>;
 /// How long to warn of somebody who only claims to be the host, for whoever watches with a code.
 pub const DOUBT: Duration = Duration::from_secs(15);
 
+/// One group of keys to try: after how long to join the race, and for how long to keep trying.
+struct Attempt {
+    keys: Keys,
+    after: Duration,
+    patience: Duration,
+}
+
 /// Whom to watch.
 pub struct Host {
-    /// Keys to try at once, and for how many seconds.
-    tries: Vec<(Keys, u64)>,
+    /// Keys to try, with when each group starts and how long it persists.
+    tries: Vec<Attempt>,
     friend: Option<Friend>,
     /// Whom we are paired with, for a code. The host may be one of them.
     pairs: Option<Arc<[Secrets]>>,
@@ -939,14 +947,19 @@ impl Host {
         let identity = own.filter(|_| alone.is_some()).unwrap_or_else(SecretKey::generate);
         let friends = Book::open().and_then(|b| b.friends()).unwrap_or_default();
         let pairs = Some(friends.iter().map(|f| f.known(false)).collect());
-        Self { tries: vec![(vec![(identity, secrets)], 20)], friend: None, pairs, _alone: alone }
+        let tries = vec![Attempt { keys: vec![(identity, secrets)], after: Duration::ZERO, patience: Duration::from_secs(20) }];
+        Self { tries, friend: None, pairs, _alone: alone }
     }
 
     pub fn friend(friend: &Friend) -> Self {
-        // Clocks differ, and before 0.4.2 a share kept the keys of the day it began on.
+        // Clocks differ, and before 0.4.2 a share kept the keys of the day it began on. Today keeps trying alongside
+        // yesterday and tomorrow once those join, so a share that appears late on today does not wait them out.
         let today = friends::today();
         let keys = |days: &[u64]| days.iter().map(|d| (SecretKey::generate(), friend.secrets(false, *d))).collect();
-        let tries = vec![(keys(&[today]), 6), (keys(&[today - 1, today + 1]), 8), (keys(&[today]), 6)];
+        let tries = vec![
+            Attempt { keys: keys(&[today]), after: Duration::ZERO, patience: Duration::from_secs(20) },
+            Attempt { keys: keys(&[today - 1, today + 1]), after: Duration::from_secs(6), patience: Duration::from_secs(14) },
+        ];
         Self { tries, friend: Some(friend.clone()), pairs: None, _alone: None }
     }
 }
@@ -1052,7 +1065,7 @@ impl Watch {
         tell(Event::Connecting);
         let av1 = can_decode(&gpu, Coding::Av1, (8192, 4320));
         let tries = std::mem::take(&mut host.tries);
-        let doors = Mutex::new(Vec::new());
+        let doors = Arc::new(Mutex::new(Vec::new()));
         let (door, session) = runtime.block_on(async {
             tokio::select! {
                 joined = knock(&net, address, tries, host.pairs.clone(), av1, &tell, &doors) => match joined {
@@ -1116,56 +1129,64 @@ impl Watch {
     }
 }
 
-/// Tries the keys one group after the other. `all` holds every door for as long as it may be open.
+/// Tries the keys, letting delayed backup groups join without stopping earlier ones. `all` holds every door for as long
+/// as it may be open.
 async fn knock(
     net: &Net,
     address: Option<SocketAddr>,
-    tries: Vec<(Keys, u64)>,
+    tries: Vec<Attempt>,
     pairs: Option<Arc<[Secrets]>>,
     av1: bool,
     tell: &Tell,
-    all: &Mutex<Vec<Arc<Door>>>,
+    all: &Arc<Mutex<Vec<Arc<Door>>>>,
 ) -> Result<(Arc<Door>, Session)> {
-    let mut failed = None;
-    for (keys, seconds) in tries {
-        let mut joining = JoinSet::new();
+    let names = net::names();
+    let reached = Arc::new(tokio::sync::watch::channel(0usize).0);
+    let mut joining = JoinSet::new();
+    for Attempt { keys, after, patience } in tries {
         for (identity, secrets) in keys {
-            let mut host = EndpointAddr::new(secrets.host.public());
-            host.addrs.extend(address.map(TransportAddr::Ip));
-            let door = Door::new(net.clone(), host, secrets, av1, identity).await?;
-            let door = Arc::new(door.paired(pairs.clone()).telling(tell.clone()));
-            all.lock().unwrap().push(door.clone());
+            let (net, pairs, tell, all) = (net.clone(), pairs.clone(), tell.clone(), all.clone());
+            let (names, reached) = (names.clone(), reached.clone());
             joining.spawn(async move {
-                let session = door.persist(Duration::from_secs(seconds)).await;
-                (door, session)
+                if !after.is_zero() {
+                    tokio::time::sleep(after).await;
+                    // Another door is already connected and waiting on the host; do not disturb other days meanwhile.
+                    let mut watching = reached.subscribe();
+                    let _ = watching.wait_for(|n| *n == 0).await;
+                }
+                let mut host = EndpointAddr::new(secrets.host.public());
+                host.addrs.extend(address.map(TransportAddr::Ip));
+                let door = Door::new_with(net, host, secrets, av1, identity, Some(names)).await?;
+                let door = Arc::new(door.paired(pairs).telling(tell).reaching(reached));
+                all.lock().unwrap().push(door.clone());
+                let session = door.persist(patience).await;
+                anyhow::Ok((door, session))
             });
         }
-        let mut result = None;
-        while let Some(joined) = joining.join_next().await {
-            match joined? {
-                (door, Ok(session)) => {
-                    result = Some(Ok((door, session)));
-                    break;
-                }
-                (_, Err(e)) if e.is::<net::Bye>() => {
-                    result = Some(Err(e));
-                    break;
-                }
-                (_, Err(e)) => failed = Some(e),
+    }
+    let mut failed = None;
+    let mut result = None;
+    while let Some(joined) = joining.join_next().await {
+        match joined? {
+            Ok((door, Ok(session))) => {
+                result = Some(Ok((door, session)));
+                break;
             }
-        }
-        joining.abort_all();
-        // Those that did not fit should not stay on the network.
-        for door in std::mem::take(&mut *all.lock().unwrap()) {
-            if !matches!(&result, Some(Ok((best, _))) if Arc::ptr_eq(best, &door)) {
-                tokio::spawn(async move { door.close().await });
+            Ok((_, Err(e))) if e.is::<net::Bye>() => {
+                result = Some(Err(e));
+                break;
             }
-        }
-        if let Some(result) = result {
-            return result;
+            Ok((_, Err(e))) | Err(e) => failed = Some(e),
         }
     }
-    Err(failed.expect("there is at least one key"))
+    joining.abort_all();
+    // Those that did not fit should not stay on the network.
+    for door in std::mem::take(&mut *all.lock().unwrap()) {
+        if !matches!(&result, Some(Ok((best, _))) if Arc::ptr_eq(best, &door)) {
+            tokio::spawn(async move { door.close().await });
+        }
+    }
+    result.unwrap_or_else(|| Err(failed.expect("there is at least one key")))
 }
 
 /// Answers for a pairing that runs on another thread, also before it has begun.
@@ -1515,6 +1536,121 @@ mod tests {
         until("both are closed", || first.is_closed() && now.is_closed());
     }
 
+    /// A share on today's key that appears after the first seconds must not have to wait out yesterday and tomorrow.
+    #[test]
+    fn a_late_today_share_does_not_wait_for_other_days() {
+        let (runtime, anna, day) = (Runtime::new().unwrap(), friend("anna"), friends::today());
+        let room = Room::new(format((1280, 720), 60, None), 1, false, Guests::friends());
+        let net = Net::Loopback((Ipv4Addr::LOCALHOST, 0).into());
+        // A quiet port that refuses the wrong identity right away, so failed tries do not hang on QUIC's idle timeout.
+        let decoy = runtime.block_on(net::endpoint(&net, SecretKey::generate())).unwrap();
+        let addr = decoy.bound_sockets()[0];
+        let decoy_net = Net::Loopback(addr);
+
+        let theirs = Friend { first: !anna.first, ..anna.clone() };
+        let key = |d: u64| vec![(SecretKey::generate(), theirs.secrets(false, d))];
+        let other = vec![
+            (SecretKey::generate(), theirs.secrets(false, day - 1)),
+            (SecretKey::generate(), theirs.secrets(false, day + 1)),
+        ];
+        // Mirrors Host::friend (today runs throughout, yesterday/tomorrow join after a short delay).
+        let tries = vec![
+            Attempt { keys: key(day), after: Duration::ZERO, patience: Duration::from_secs(8) },
+            Attempt { keys: other, after: Duration::from_secs(1), patience: Duration::from_secs(7) },
+        ];
+        let doors = Arc::new(Mutex::new(Vec::new()));
+        let opened = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let opened_now = opened.clone();
+        let host_room = room.clone();
+        let host_anna = anna.clone();
+        let refusing = runtime.spawn(net::refuse(decoy.clone()));
+        let opener = runtime.spawn(async move {
+            // After the first today window has passed, close the decoy and open today's real share on the same port.
+            tokio::time::sleep(Duration::from_millis(2200)).await;
+            refusing.abort();
+            decoy.close().await;
+            drop(decoy);
+            let mut way = None;
+            for _ in 0..40 {
+                if let Ok(w) = Way::open(&decoy_net, &host_room, host_anna.clone(), day).await {
+                    way = Some(w);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            let _way = way.expect("rebind loopback port");
+            opened_now.store(true, Relaxed);
+            std::future::pending::<()>().await;
+        });
+
+        let begun = Instant::now();
+        runtime.block_on(async {
+            let (door, _session) = knock(&net, Some(addr), tries, None, false, &silent(), &doors).await.unwrap();
+            door.close().await;
+        });
+        opener.abort();
+        assert!(opened.load(Relaxed));
+        // Before the fix, knock abandoned today for the full 5s yesterday/tomorrow window (~7-8s total).
+        assert!(begun.elapsed() < Duration::from_secs(5), "late today waited {:?}", begun.elapsed());
+    }
+
+    /// Backup days still join when the host is on yesterday's key, and stay closed while today is waiting to be let in.
+    #[test]
+    fn backup_days_join_when_needed_and_stay_quiet_while_today_waits() {
+        let (runtime, anna, day) = (Runtime::new().unwrap(), friend("anna"), friends::today());
+        let net = Net::Loopback((Ipv4Addr::LOCALHOST, 0).into());
+        let theirs = Friend { first: !anna.first, ..anna.clone() };
+        let key = |d: u64| vec![(SecretKey::generate(), theirs.secrets(false, d))];
+        let other = || {
+            vec![(SecretKey::generate(), theirs.secrets(false, day - 1)), (SecretKey::generate(), theirs.secrets(false, day + 1))]
+        };
+
+        // 1. Host runs on yesterday's key: backup day connects once its delay elapses.
+        let room = Room::new(format((1280, 720), 60, None), 1, false, Guests::friends());
+        let way = runtime.block_on(Way::open(&net, &room, anna.clone(), day - 1)).unwrap();
+        let addr = way.newest().bound_sockets()[0];
+        let tries = vec![
+            Attempt { keys: key(day), after: Duration::ZERO, patience: Duration::from_secs(6) },
+            Attempt { keys: other(), after: Duration::from_millis(400), patience: Duration::from_secs(5) },
+        ];
+        let doors = Arc::new(Mutex::new(Vec::new()));
+        let (door, _session) = runtime.block_on(knock(&net, Some(addr), tries, None, false, &silent(), &doors)).unwrap();
+        runtime.block_on(door.close());
+        drop(way);
+
+        // 2. Host runs on today's key and waits 900 ms before letting the friend in (past the 300 ms backup delay).
+        let (tell, events) = heard_by();
+        let room = Room::new(format((1280, 720), 60, None), 1, false, Guests::ask(1).telling(tell));
+        room.ask_about(Asks::Everyone);
+        let way = runtime.block_on(Way::open(&net, &room, anna.clone(), day)).unwrap();
+        let addr = way.newest().bound_sockets()[0];
+        let tries = vec![
+            Attempt { keys: key(day), after: Duration::ZERO, patience: Duration::from_secs(6) },
+            Attempt { keys: other(), after: Duration::from_millis(300), patience: Duration::from_secs(5) },
+        ];
+        let doors = Arc::new(Mutex::new(Vec::new()));
+        let doors_seen = doors.clone();
+        let admit = runtime.spawn(async move {
+            let id = loop {
+                if let Ok(Event::Asked(q)) = events.try_recv() {
+                    break q.id;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            };
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            let opened = doors_seen.lock().unwrap().len();
+            while room.guests.answer(id, true).is_err() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            opened
+        });
+        let (door, _session) = runtime.block_on(knock(&net, Some(addr), tries, None, false, &silent(), &doors)).unwrap();
+        let opened = runtime.block_on(admit).unwrap();
+        runtime.block_on(door.close());
+        assert_eq!(opened, 1, "backup days opened while today was already waiting on the host");
+        drop(way);
+    }
+
     #[test]
     fn an_address_of_an_earlier_day_is_closed_once_nobody_needs_it() {
         let (runtime, room) = (Runtime::new().unwrap(), Room::new(format((1280, 720), 60, None), 1, false, Guests::friends()));
@@ -1608,7 +1744,8 @@ mod tests {
 
     fn stranger() -> Host {
         let keys = vec![(SecretKey::generate(), Secrets::derive(CODE))];
-        Host { tries: vec![(keys, 20)], friend: None, pairs: None, _alone: None }
+        let tries = vec![Attempt { keys, after: Duration::ZERO, patience: Duration::from_secs(20) }];
+        Host { tries, friend: None, pairs: None, _alone: None }
     }
 
     /// Shares only this window, with everybody who has the code.

@@ -6,6 +6,7 @@ use crate::friends::{Friend, today};
 use crate::net::{self, Net};
 use crate::pace::Flow;
 use anyhow::{Result, ensure};
+use iroh::dns::DnsResolver;
 use iroh::endpoint::{Connection, IdleTimeout, VarInt};
 use iroh::{Endpoint, EndpointAddr, SecretKey};
 use std::sync::Arc;
@@ -46,11 +47,13 @@ pub struct Ringing {
 }
 
 impl Ringing {
-    /// They hear of it once `share` can be found. `left` says who is not a friend any more.
+    /// They hear of it once `share` can be found, which knows the servers by the same `names`. `left` says who is not a
+    /// friend any more.
     pub fn begin(
         runtime: &Runtime,
         net: &Net,
         share: Endpoint,
+        names: DnsResolver,
         friends: Vec<Friend>,
         left: impl Fn(&Friend) -> bool + Send + Sync + 'static,
     ) -> Self {
@@ -58,10 +61,11 @@ impl Ringing {
         let left = Arc::new(left);
         let mut calls = JoinSet::new();
         for friend in friends {
-            let (net, share, left, mut stopped) = (net.clone(), share.clone(), left.clone(), stopped.clone());
+            let (net, share, names) = (net.clone(), share.clone(), names.clone());
+            let (left, mut stopped) = (left.clone(), stopped.clone());
             let calling = async move {
                 online(&net, &share).await;
-                call(&net, &friend, &*left).await;
+                call(&net, &names, &friend, &*left).await;
             };
             let gone = async move {
                 tokio::select! {
@@ -83,7 +87,7 @@ impl Ringing {
 }
 
 /// Reaches one friend, stays connected, and comes back when that breaks.
-async fn call(net: &Net, friend: &Friend, left: &(dyn Fn(&Friend) -> bool + Send + Sync)) {
+async fn call(net: &Net, names: &DnsResolver, friend: &Friend, left: &(dyn Fn(&Friend) -> bool + Send + Sync)) {
     // So that the friend hears of the end at once, and does not find out half a minute later.
     struct Goodbye(Connection);
     impl Drop for Goodbye {
@@ -96,7 +100,7 @@ async fn call(net: &Net, friend: &Friend, left: &(dyn Fn(&Friend) -> bool + Send
         // Their clock may be ahead or behind.
         for day in [day, day - 1, day + 1] {
             // As new as the call, so that nobody can tell who calls.
-            let Ok(endpoint) = net::endpoint(net, SecretKey::generate()).await else { break };
+            let Ok(endpoint) = net::endpoint_with(net, SecretKey::generate(), 0, Some(names.clone())).await else { break };
             tokio::spawn(net::refuse(endpoint.clone()));
             if let Ok(Ok(connection)) = timeout(LISTEN, ring(&endpoint, friend, day, None)).await {
                 let connection = Goodbye(connection);
@@ -134,6 +138,24 @@ pub async fn ring(endpoint: &Endpoint, friend: &Friend, day: u64, at: Option<std
 mod tests {
     use super::*;
     use crate::friends::tests::friend;
+
+    /// Otherwise each call asks for the names of all servers once more, while the share does so too.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn calls_ask_for_names_where_the_share_does() {
+        let (names, asked) = crate::net::tests::nobody_knows();
+        let net = Net::Internet { relay: None, ports: false };
+        let anna = friend("anna");
+        let calling = call(&net, &names, &anna, &|_| false);
+        let heard = async {
+            while !asked.lock().unwrap().iter().any(|name| name.starts_with("_iroh.")) {
+                sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::select! {
+            _ = calling => unreachable!(),
+            heard = timeout(Duration::from_secs(5), heard) => heard.expect("it asked somewhere else"),
+        }
+    }
 
     /// The other one of the two PCs.
     fn other(friend: &Friend) -> Friend {

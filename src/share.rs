@@ -20,6 +20,7 @@ use crate::talk::{self, Ear, Mouth, Pieces};
 use crate::telemetry::{micros, now};
 use anyhow::{Context, Result, bail, ensure};
 use bytes::Bytes;
+use iroh::dns::DnsResolver;
 use iroh::endpoint::{ConnectOptions, Connection, RecvStream, SendStream, VarInt};
 use iroh::{Endpoint, PublicKey, TransportAddr};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -147,6 +148,9 @@ pub struct Room {
     callers: Mutex<Vec<Endpoint>>,
     /// The endpoints where people come in.
     entries: Mutex<Vec<Endpoint>>,
+    /// What all of them know about the names of the servers. Each asking by itself is so much at once that some name
+    /// servers, such as that of Tailscale, leave most of it unanswered, and then nobody finds this share.
+    pub servers: DnsResolver,
     /// The ports that the router holds open for those. Each closes with its endpoint.
     ports: Mutex<JoinSet<()>>,
     /// Friends who were removed during this share, and that there is a new one.
@@ -239,6 +243,7 @@ impl Room {
             members: Mutex::new(Vec::new()),
             callers: Mutex::new(Vec::new()),
             entries: Mutex::new(Vec::new()),
+            servers: net::names(),
             ports: Mutex::default(),
             removed: Mutex::new(HashSet::new()),
             removes: Notify::new(),
@@ -993,7 +998,7 @@ impl Room {
         // There is only one way there, and it already works.
         ensure!(!matches!(net, Net::Private(_)), "not in a private share");
         // Its identity is as new as its port, because a relay knows only one place for each identity.
-        let endpoint = net::reachable(&net, &asking).await?;
+        let endpoint = net::reachable(&net, &asking, Some(self.servers.clone())).await?;
         // They say where they are, and it is not to be looked up. See `net::read_address`.
         endpoint.address_lookup()?.clear();
         let own_relay = if let Net::Internet { relay, .. } = &net { relay.as_ref() } else { None };
@@ -1600,7 +1605,7 @@ impl Line {
 /// Opens a share on the network, under the identity that the code gives.
 pub async fn open(net: &net::Net, room: &Arc<Room>, entry: Entry) -> Result<Endpoint> {
     ensure!(room.max_viewers > 0, Failure::NobodyExpected);
-    let endpoint = net::endpoint(net, entry.secrets.host.clone()).await?;
+    let endpoint = net::endpoint_with(net, entry.secrets.host.clone(), 0, Some(room.servers.clone())).await?;
     let mut entries = room.entries.lock().unwrap();
     entries.retain(|e| !e.is_closed());
     entries.push(endpoint.clone());
@@ -2753,6 +2758,23 @@ mod tests {
         // Both places are taken, whoever comes.
         let late = rig.door(CODE, false).await.join().await.err().unwrap();
         assert_eq!(late.downcast_ref(), Some(&Bye::Used));
+    }
+
+    /// With a name server that drops what is too much at once, a share for friends and a code was not found by anybody.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn all_ways_in_ask_for_names_in_one_place() {
+        let (names, asked) = crate::net::tests::nobody_knows();
+        let mut room = Room::new(FORMAT, 2, false, Guests::ask(2));
+        Arc::get_mut(&mut room).unwrap().servers = names;
+        let net = Net::Internet { relay: None, ports: false };
+        let ways = [Entry::friend(&friend("anna"), today()), Entry::code(Secrets::derive(CODE))];
+        for (i, entry) in ways.into_iter().enumerate() {
+            let endpoint = open(&net, &room, entry).await.unwrap();
+            let name = format!("way-{i}.test");
+            _ = endpoint.dns_resolver().unwrap().lookup_ipv4(name.clone(), Duration::from_secs(1)).await;
+            assert!(asked.lock().unwrap().contains(&name), "{name} was asked for somewhere else");
+            endpoint.close().await;
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -6,13 +6,15 @@ use crate::private::Near;
 use crate::telemetry::{micros, now};
 use anyhow::{Context, Result, bail, ensure};
 use bytes::Bytes;
-use iroh::dns::DnsResolver;
+use iroh::dns::{BoxIter, DnsError, DnsResolver, Resolver, TxtRecordData};
 use iroh::endpoint::{BindOpts, Connection, NetReportConfig, PortmapperConfig, QuicTransportConfig, RecvStream, VarInt, presets};
 use iroh::{Endpoint, EndpointAddr, PublicKey, RelayMode, RelayUrl, SecretKey, TransportAddr};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, watch};
 
 /// Goes up when two versions cannot talk to each other any more.
 pub const VERSION: u8 = 3;
@@ -106,6 +108,11 @@ pub fn transport(flow: Arc<Flow>, host: bool) -> QuicTransportConfig {
 /// For the side that comes to a share. In a private one it comes from where the host's firewall expects it, unless
 /// others on this PC do so already.
 pub async fn visitor(net: &Net, identity: SecretKey) -> Result<Endpoint> {
+    visitor_with(net, identity, None).await
+}
+
+/// Like `visitor`, sharing `names` with other endpoints so they do not all ask for the same server names at once.
+pub async fn visitor_with(net: &Net, identity: SecretKey, names: Option<DnsResolver>) -> Result<Endpoint> {
     if matches!(net, Net::Private(_)) {
         for port in nudge::PORTS {
             if let Ok(endpoint) = endpoint_at(net, identity.clone(), port).await {
@@ -113,7 +120,7 @@ pub async fn visitor(net: &Net, identity: SecretKey) -> Result<Endpoint> {
             }
         }
     }
-    endpoint(net, identity).await
+    endpoint_with(net, identity, 0, names).await
 }
 
 pub async fn endpoint(net: &Net, identity: SecretKey) -> Result<Endpoint> {
@@ -123,6 +130,203 @@ pub async fn endpoint(net: &Net, identity: SecretKey) -> Result<Endpoint> {
 /// `port` only counts for private ones. Viewers send next to nothing, so the default speed suits them.
 pub async fn endpoint_at(net: &Net, identity: SecretKey, port: u16) -> Result<Endpoint> {
     endpoint_with(net, identity, port, None).await
+}
+
+/// How long an empty address answer (NODATA, e.g. no IPv6) is remembered so retries do not re-ask it over and over.
+const EMPTY_TTL: Duration = Duration::from_secs(30);
+/// Upper bound for one inner lookup; callers apply their own shorter timeouts on the outer `DnsResolver`.
+const INNER_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_EMPTY: usize = 256;
+
+/// A DNS resolver that merges simultaneous lookups for the same name and briefly remembers empty address answers.
+pub fn names() -> DnsResolver {
+    calm(DnsResolver::new())
+}
+
+/// Wraps `inner` so concurrent lookups for the same `(type, host)` share one wire query and empty A/AAAA answers are cached.
+pub(crate) fn calm(inner: DnsResolver) -> DnsResolver {
+    DnsResolver::custom(Calm::new(inner))
+}
+
+#[derive(Debug)]
+struct Calm {
+    inner: DnsResolver,
+    v4: Arc<Coalesce<Ipv4Addr>>,
+    v6: Arc<Coalesce<Ipv6Addr>>,
+    txt: Arc<Coalesce<TxtRecordData>>,
+}
+
+impl Calm {
+    fn new(inner: DnsResolver) -> Self {
+        Self { inner, v4: Arc::new(Coalesce::new(true)), v6: Arc::new(Coalesce::new(true)), txt: Arc::new(Coalesce::new(false)) }
+    }
+}
+
+#[derive(Debug)]
+struct Coalesce<T> {
+    running: Mutex<HashMap<String, watch::Sender<Option<Vec<T>>>>>,
+    empty: Mutex<HashMap<String, Instant>>,
+    cache_empty: bool,
+}
+
+impl<T: Clone + Send + Sync + 'static> Coalesce<T> {
+    fn new(cache_empty: bool) -> Self {
+        Self { running: Mutex::default(), empty: Mutex::default(), cache_empty }
+    }
+
+    fn key(host: &str) -> String {
+        host.trim_end_matches('.').to_ascii_lowercase()
+    }
+
+    fn is_empty(&self, key: &str) -> bool {
+        if !self.cache_empty {
+            return false;
+        }
+        let mut empty = self.empty.lock().unwrap();
+        match empty.get(key) {
+            Some(at) if at.elapsed() < EMPTY_TTL => true,
+            Some(_) => {
+                empty.remove(key);
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn remember_empty(&self, key: String) {
+        if !self.cache_empty {
+            return;
+        }
+        let mut empty = self.empty.lock().unwrap();
+        let now = Instant::now();
+        empty.retain(|_, at| now.saturating_duration_since(*at) < EMPTY_TTL);
+        if empty.len() >= MAX_EMPTY {
+            empty.clear();
+        }
+        empty.insert(key, now);
+    }
+
+    fn clear(&self) {
+        self.empty.lock().unwrap().clear();
+    }
+
+    async fn resolve<F, Fut>(&self, host: String, ask: F) -> Result<BoxIter<T>, DnsError>
+    where
+        F: Fn(String) -> Fut,
+        Fut: Future<Output = Result<Vec<T>, DnsError>>,
+    {
+        struct Leave<'a, T> {
+            running: &'a Mutex<HashMap<String, watch::Sender<Option<Vec<T>>>>>,
+            key: String,
+            tx: watch::Sender<Option<Vec<T>>>,
+        }
+        impl<T> Drop for Leave<'_, T> {
+            fn drop(&mut self) {
+                let mut map = self.running.lock().unwrap();
+                if map.get(&self.key).is_some_and(|cur| cur.same_channel(&self.tx)) {
+                    map.remove(&self.key);
+                }
+            }
+        }
+
+        let key = Self::key(&host);
+        loop {
+            if self.is_empty(&key) {
+                return Ok(Box::new(std::iter::empty()));
+            }
+            let wait = {
+                let mut running = self.running.lock().unwrap();
+                if let Some(tx) = running.get(&key) {
+                    Ok(tx.subscribe())
+                } else {
+                    let (tx, _) = watch::channel(None);
+                    running.insert(key.clone(), tx.clone());
+                    Err(tx)
+                }
+            };
+            match wait {
+                Ok(mut rx) => {
+                    if let Ok(found) = rx.wait_for(|v| v.is_some()).await {
+                        let items = found.as_ref().expect("is_some").clone();
+                        return Ok(Box::new(items.into_iter()));
+                    }
+                    // The leader failed or was cancelled; loop so one waiter tries next.
+                }
+                Err(tx) => {
+                    let guard = Leave { running: &self.running, key: key.clone(), tx };
+                    let items = ask(host.clone()).await?;
+                    if items.is_empty() {
+                        self.remember_empty(key);
+                    }
+                    let _ = guard.tx.send(Some(items.clone()));
+                    drop(guard);
+                    return Ok(Box::new(items.into_iter()));
+                }
+            }
+        }
+    }
+}
+
+impl Resolver for Calm {
+    fn lookup_ipv4(&self, host: String) -> Pin<Box<dyn Future<Output = Result<BoxIter<Ipv4Addr>, DnsError>> + Send>> {
+        let (inner, v4) = (self.inner.clone(), self.v4.clone());
+        Box::pin(async move {
+            v4.resolve(host, move |host| {
+                let inner = inner.clone();
+                async move {
+                    let addrs = inner.lookup_ipv4(host, INNER_TIMEOUT).await?;
+                    Ok(addrs
+                        .filter_map(|ip| match ip {
+                            IpAddr::V4(v4) => Some(v4),
+                            IpAddr::V6(_) => None,
+                        })
+                        .collect())
+                }
+            })
+            .await
+        })
+    }
+
+    fn lookup_ipv6(&self, host: String) -> Pin<Box<dyn Future<Output = Result<BoxIter<Ipv6Addr>, DnsError>> + Send>> {
+        let (inner, v6) = (self.inner.clone(), self.v6.clone());
+        Box::pin(async move {
+            v6.resolve(host, move |host| {
+                let inner = inner.clone();
+                async move {
+                    let addrs = inner.lookup_ipv6(host, INNER_TIMEOUT).await?;
+                    Ok(addrs
+                        .filter_map(|ip| match ip {
+                            IpAddr::V6(v6) => Some(v6),
+                            IpAddr::V4(_) => None,
+                        })
+                        .collect())
+                }
+            })
+            .await
+        })
+    }
+
+    fn lookup_txt(&self, host: String) -> Pin<Box<dyn Future<Output = Result<BoxIter<TxtRecordData>, DnsError>> + Send>> {
+        let (inner, txt) = (self.inner.clone(), self.txt.clone());
+        Box::pin(async move {
+            txt.resolve(host, move |host| {
+                let inner = inner.clone();
+                async move { Ok(inner.lookup_txt(host, INNER_TIMEOUT).await?.collect()) }
+            })
+            .await
+        })
+    }
+
+    fn clear_cache(&self) {
+        self.v4.clear();
+        self.v6.clear();
+        self.inner.clear_cache();
+    }
+
+    fn reset(&self) -> Box<dyn Resolver> {
+        self.inner.reset();
+        Box::new(Self::new(self.inner.clone()))
+    }
 }
 
 /// With `names`, it looks up names together with others, so that each name is asked for once and not by all of them.
@@ -162,9 +366,10 @@ pub async fn endpoint_with(net: &Net, identity: SecretKey, port: u16, names: Opt
             Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled).clear_ip_transports().bind_addr(*address)?
         }
     };
-    let builder = match names.filter(|_| matches!(net, Net::Internet { .. })) {
-        Some(names) => builder.dns_resolver(names),
-        None => builder,
+    let builder = match net {
+        Net::Internet { .. } => builder.dns_resolver(names.unwrap_or_else(self::names)),
+        Net::Relay => builder.dns_resolver(names.unwrap_or_else(self::names)),
+        Net::Private(_) | Net::Loopback(_) => builder,
     };
     let builder =
         builder.secret_key(identity).alpns(vec![ALPN.to_vec()]).transport_config(transport(Flow::new(1_000_000), false));
@@ -368,9 +573,9 @@ pub async fn refuse(endpoint: Endpoint) {
 }
 
 /// A new endpoint that knows how others can reach it, to connect once more to whom `connection` leads to.
-pub async fn reachable(net: &Net, connection: &Connection) -> Result<Endpoint> {
+pub async fn reachable(net: &Net, connection: &Connection, names: Option<DnsResolver>) -> Result<Endpoint> {
     let open = async |net: Net| {
-        let endpoint = endpoint(&net, SecretKey::generate()).await?;
+        let endpoint = endpoint_with(&net, SecretKey::generate(), 0, names.clone()).await?;
         let known = ready(&net, &endpoint).await;
         anyhow::Ok((endpoint, known))
     };
@@ -474,8 +679,168 @@ impl Route {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    type Asked = Arc<Mutex<Vec<String>>>;
+    type Answer<T> = Pin<Box<dyn Future<Output = Result<BoxIter<T>, DnsError>> + Send>>;
+
+    #[derive(Debug, Clone)]
+    struct Nobody(Asked);
+
+    impl Nobody {
+        fn note<T: 'static>(&self, name: String) -> Answer<T> {
+            self.0.lock().unwrap().push(name);
+            Box::pin(async { Ok(Box::new(std::iter::empty()) as BoxIter<T>) })
+        }
+    }
+
+    impl Resolver for Nobody {
+        fn lookup_ipv4(&self, host: String) -> Answer<Ipv4Addr> {
+            self.note(host)
+        }
+
+        fn lookup_ipv6(&self, host: String) -> Answer<std::net::Ipv6Addr> {
+            self.note(host)
+        }
+
+        fn lookup_txt(&self, host: String) -> Answer<TxtRecordData> {
+            self.note(host)
+        }
+
+        fn clear_cache(&self) {}
+
+        fn reset(&self) -> Box<dyn Resolver> {
+            Box::new(self.clone())
+        }
+    }
+
+    /// Knows no name, so nothing leaves this PC, and notes what it was asked for.
+    pub(crate) fn nobody_knows() -> (DnsResolver, Asked) {
+        let asked = Asked::default();
+        (DnsResolver::custom(Nobody(asked.clone())), asked)
+    }
+
+    #[derive(Debug, Clone)]
+    struct Slow {
+        asked: Asked,
+        delay: Duration,
+        v4: Vec<Ipv4Addr>,
+        v6: Vec<std::net::Ipv6Addr>,
+        txt: Vec<TxtRecordData>,
+    }
+
+    impl Slow {
+        fn reply<T: Clone + Send + 'static>(&self, kind: &str, host: String, items: Vec<T>) -> Answer<T> {
+            self.asked.lock().unwrap().push(format!("{kind} {host}"));
+            let delay = self.delay;
+            Box::pin(async move {
+                tokio::time::sleep(delay).await;
+                Ok(Box::new(items.into_iter()) as BoxIter<T>)
+            })
+        }
+    }
+
+    impl Resolver for Slow {
+        fn lookup_ipv4(&self, host: String) -> Answer<Ipv4Addr> {
+            self.reply("A", host, self.v4.clone())
+        }
+
+        fn lookup_ipv6(&self, host: String) -> Answer<std::net::Ipv6Addr> {
+            self.reply("AAAA", host, self.v6.clone())
+        }
+
+        fn lookup_txt(&self, host: String) -> Answer<TxtRecordData> {
+            self.reply("TXT", host, self.txt.clone())
+        }
+
+        fn clear_cache(&self) {}
+
+        fn reset(&self) -> Box<dyn Resolver> {
+            Box::new(self.clone())
+        }
+    }
+
+    /// Simultaneous lookups for the same name must not multiply queries on the wire, and empty AAAA answers must not be
+    /// re-asked on every retry.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn calm_resolver_merges_concurrent_lookups_and_caches_empty_addresses() {
+        let asked = Asked::default();
+        let fake = Slow {
+            asked: asked.clone(),
+            delay: Duration::from_millis(60),
+            v4: vec![Ipv4Addr::new(192, 0, 2, 1)],
+            v6: Vec::new(),
+            txt: Vec::new(),
+        };
+        let names = calm(DnsResolver::custom(fake));
+
+        // 12 concurrent A lookups for the same host (including mixed case and trailing dot) ask once.
+        let mut set = tokio::task::JoinSet::new();
+        for i in 0..12 {
+            let names = names.clone();
+            let host = if i % 2 == 0 { "use1-1.relay.n0.iroh.link." } else { "USE1-1.relay.n0.iroh.link" };
+            set.spawn(async move { names.lookup_ipv4(host, Duration::from_secs(2)).await.unwrap().collect::<Vec<_>>() });
+        }
+        while let Some(res) = set.join_next().await {
+            assert_eq!(res.unwrap(), vec![IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1))]);
+        }
+        let seen = asked.lock().unwrap().clone();
+        assert_eq!(seen.len(), 1, "concurrent A lookups asked more than once: {seen:?}");
+
+        // Empty AAAA (NODATA) is cached briefly so retries do not re-ask it over and over.
+        asked.lock().unwrap().clear();
+        for _ in 0..4 {
+            let got: Vec<_> = names.lookup_ipv6("use1-1.relay.n0.iroh.link.", Duration::from_secs(2)).await.unwrap().collect();
+            assert!(got.is_empty());
+        }
+        let seen = asked.lock().unwrap().clone();
+        assert_eq!(seen.len(), 1, "empty AAAA was asked again: {seen:?}");
+        names.clear_cache();
+        let _ = names.lookup_ipv6("use1-1.relay.n0.iroh.link.", Duration::from_secs(2)).await.unwrap();
+        assert_eq!(asked.lock().unwrap().len(), 2, "clear_cache must forget empty AAAA");
+
+        // reset() forgets cached empty answers too, so a new network is checked afresh.
+        let _ = names.lookup_ipv6("use1-1.relay.n0.iroh.link.", Duration::from_secs(2)).await.unwrap();
+        names.reset();
+        let _ = names.lookup_ipv6("use1-1.relay.n0.iroh.link.", Duration::from_secs(2)).await.unwrap();
+        assert_eq!(asked.lock().unwrap().len(), 3, "reset must forget empty AAAA");
+
+        // Empty TXT is NOT cached, so a host that starts sharing a moment later is found right away.
+        asked.lock().unwrap().clear();
+        for _ in 0..2 {
+            let got: Vec<_> = names.lookup_txt("_iroh.abc.dns.iroh.link.", Duration::from_secs(2)).await.unwrap().collect();
+            assert!(got.is_empty());
+        }
+        assert_eq!(asked.lock().unwrap().len(), 2, "TXT empty answers must not be cached");
+    }
+
+    /// Dropping the first caller mid-lookup must not strand another caller waiting on the same name.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn calm_resolver_hands_off_when_leader_is_cancelled() {
+        let asked = Asked::default();
+        let fake = Slow {
+            asked: asked.clone(),
+            delay: Duration::from_millis(80),
+            v4: vec![Ipv4Addr::new(198, 51, 100, 7)],
+            v6: Vec::new(),
+            txt: Vec::new(),
+        };
+        let names = calm(DnsResolver::custom(fake));
+
+        let first = tokio::spawn({
+            let names = names.clone();
+            async move { names.lookup_ipv4("relay.example", Duration::from_secs(2)).await }
+        });
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        let second = tokio::spawn({
+            let names = names.clone();
+            async move { names.lookup_ipv4("relay.example", Duration::from_secs(2)).await.unwrap().collect::<Vec<_>>() }
+        });
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        first.abort();
+        assert_eq!(second.await.unwrap(), vec![IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7))]);
+    }
 
     #[test]
     fn welcome_rejects_nonsense() {

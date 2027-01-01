@@ -14,6 +14,7 @@ use crate::telemetry::{micros, now};
 use crate::viewer::{Board, Notice};
 use anyhow::{Context, Result, bail, ensure};
 use bytes::Bytes;
+use iroh::dns::DnsResolver;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr, SecretKey};
 use std::collections::{BTreeMap, VecDeque};
@@ -21,7 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::{Sender, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::{Notify, Semaphore, watch};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
@@ -56,6 +57,8 @@ pub struct Door {
     cheated: Arc<AtomicU32>,
     /// Where the host can call back.
     back: Mutex<Option<Endpoint>>,
+    /// Counts doors that are already connected and waiting on the host, so backup days do not open meanwhile.
+    reached: Option<Arc<watch::Sender<usize>>>,
     /// Who hears what happens.
     pub tell: Tell,
 }
@@ -63,10 +66,22 @@ pub struct Door {
 impl Door {
     /// `identity` is how the host recognises someone who was let in before.
     pub async fn new(net: Net, host: EndpointAddr, secrets: Secrets, av1: bool, identity: SecretKey) -> Result<Self> {
-        let endpoint = net::visitor(&net, identity).await?;
+        Self::new_with(net, host, secrets, av1, identity, None).await
+    }
+
+    /// Like `new`, sharing `names` with other doors opened during the same join.
+    pub async fn new_with(
+        net: Net,
+        host: EndpointAddr,
+        secrets: Secrets,
+        av1: bool,
+        identity: SecretKey,
+        names: Option<DnsResolver>,
+    ) -> Result<Self> {
+        let endpoint = net::visitor_with(&net, identity, names).await?;
         tokio::spawn(net::refuse(endpoint.clone()));
         let (cheated, back) = (Default::default(), Mutex::new(None));
-        Ok(Self { endpoint, host, secrets, av1, net, pairs: None, cheated, back, tell: silent() })
+        Ok(Self { endpoint, host, secrets, av1, net, pairs: None, cheated, back, reached: None, tell: silent() })
     }
 
     pub fn telling(self, tell: Tell) -> Self {
@@ -76,6 +91,11 @@ impl Door {
     /// Lets the host recognise us, if it is one of these.
     pub fn paired(self, pairs: Option<Arc<[Secrets]>>) -> Self {
         Self { pairs, ..self }
+    }
+
+    /// Tells sibling doors while this one is already talking to a host.
+    pub fn reaching(self, reached: Arc<watch::Sender<usize>>) -> Self {
+        Self { reached: Some(reached), ..self }
     }
 
     pub async fn close(&self) {
@@ -96,6 +116,16 @@ impl Door {
             }
             connection => connection?,
         };
+        struct Holding<'a>(&'a watch::Sender<usize>);
+        impl Drop for Holding<'_> {
+            fn drop(&mut self) {
+                self.0.send_modify(|n| *n = n.saturating_sub(1));
+            }
+        }
+        let _holding = self.reached.as_deref().map(|r| {
+            r.send_modify(|n| *n += 1);
+            Holding(r)
+        });
         let result = async {
             let talk = soon(self.knock(&connection)).await?;
             tokio::spawn(private::guard(self.net.clone(), connection.clone()));
@@ -170,7 +200,8 @@ impl Door {
         let (mut say, mut hear) = asking.open_bi().await.ok()?;
         say.write_all(&[net::CALL_BACK]).await.ok()?;
         // The host can only send first if it knows our public address from the start.
-        let back = net::reachable(&self.net, asking).await.ok()?;
+        let names = self.endpoint.dns_resolver().ok().cloned();
+        let back = net::reachable(&self.net, asking, names).await.ok()?;
         let old = self.back.lock().unwrap().replace(back.clone());
         if let Some(old) = old {
             old.close().await;
