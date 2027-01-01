@@ -590,6 +590,7 @@ export component ControlsWindow inherits Window {
     in-out property <bool> on-top <=> controls.on-top;
     in property <bool> leaving <=> controls.leaving;
     in property <bool> small <=> controls.small;
+    in property <bool> full <=> controls.full;
     in property <bool> shown;
     property <float> there: shown ? 1 : 0;
     animate there { duration: Theme.travel; easing: ease-out; }
