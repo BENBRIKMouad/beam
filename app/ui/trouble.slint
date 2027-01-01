@@ -205,10 +205,10 @@ export global Say {
     pure public function echo() -> string { @tr("If your friend hears themselves, press M to mute") }
     pure public function screen() -> string { @tr("Your friend's screen") }
     pure public function screen-of(name: string) -> string { @tr("{}'s screen", name) }
-    pure public function figures(fps: int, size: string, rate: string, relayed: bool, delay: int, buffer: int) -> string {
-        @tr("{} fps · {} · {} Mbps", fps, size, rate) + "\n"
-            + (relayed ? @tr("Relay connection · {} ms delay · {} ms buffer", delay, buffer) : @tr("Direct connection · {} ms delay · {} ms buffer", delay, buffer))
-    }
+    pure public function down-from(size: string) -> string { @tr("Down from {}", size) }
+    pure public function frame-rate(fps: int) -> string { @tr("{} fps", fps) }
+    pure public function data-rate(rate: string) -> string { @tr("{} Mbps", rate) }
+    pure public function switching() -> string { @tr("Switching…") }
 
     // About someone who watches.
     pure public function viewer(id: int) -> string { @tr("Viewer {}", id) }

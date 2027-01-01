@@ -812,14 +812,11 @@ msgstr "Si tu amigo se oye a sí mismo, pulsa M para silenciar"
 msgid "Your friend's screen"
 msgstr "La pantalla de tu amigo"
 
-msgid "{} fps · {} · {} Mbps"
-msgstr "{} fps · {} · {} Mbps"
+msgid "Down from {}"
+msgstr "Antes {}"
 
-msgid "Relay connection · {} ms delay · {} ms buffer"
-msgstr "Conexión por relé · {} ms de retraso · {} ms de búfer"
-
-msgid "Direct connection · {} ms delay · {} ms buffer"
-msgstr "Conexión directa · {} ms de retraso · {} ms de búfer"
+msgid "Switching…"
+msgstr "Cambiando…"
 
 msgid "Viewer {}"
 msgstr "Espectador {}"
@@ -828,7 +825,7 @@ msgid "Relay"
 msgstr "Relé"
 
 msgid "Direct"
-msgstr "Directo"
+msgstr "Directa"
 
 msgid "Main monitor"
 msgstr "Monitor principal"
@@ -956,8 +953,8 @@ msgstr "Volumen"
 msgid "Press Esc again to stop watching"
 msgstr "Pulsa Esc otra vez para dejar de ver"
 
-msgid "Figures (S)"
-msgstr "Cifras (S)"
+msgid "Stats (S)"
+msgstr "Estadísticas (S)"
 
 msgid "Always on top"
 msgstr "Siempre visible"
@@ -967,6 +964,9 @@ msgstr "Ventana normal (P)"
 
 msgid "Mini player (P)"
 msgstr "Minirreproductor (P)"
+
+msgid "Exit full screen (F11)"
+msgstr "Salir de pantalla completa (F11)"
 
 msgid "Full screen (F11)"
 msgstr "Pantalla completa (F11)"

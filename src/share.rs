@@ -2307,8 +2307,7 @@ mod tests {
         rig.settled().await;
         assert!(!rig.room.orders[0].av1.load(Relaxed));
         second.connection.close(VarInt::from_u32(0), b"");
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        assert!(rig.room.orders[0].av1.load(Relaxed));
+        until("AV1 again", || rig.room.orders[0].av1.load(Relaxed)).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -2590,7 +2589,9 @@ mod tests {
         let second = door.called_back(&first, Instant::now()).await.unwrap();
         let talk = door.prove(&second).await.unwrap();
         let (session, _) = tokio::join!(door.come_in(second, talk), rig.answer(true));
-        assert_eq!(session.unwrap().welcome.width, FORMAT.width);
+        // Whoever drops their session leaves.
+        let session = session.unwrap();
+        assert_eq!(session.welcome.width, FORMAT.width);
         assert_eq!(rig.room.members.lock().unwrap().len(), 1);
     }
 
@@ -3182,9 +3183,10 @@ mod tests {
         say.finish().unwrap();
         let replay = rig.stranger().await;
         let (mut say, _hear) = replay.open_bi().await.unwrap();
-        // Right key, but made for another connection.
-        say.write_all(&rig.secrets.proof(&silent).unwrap()).await.unwrap();
-        say.write_all(&[1]).await.unwrap();
+        // Right key, but made for another connection. Sent with the next byte so the host cannot hang up in between.
+        let mut forged = rig.secrets.proof(&silent).unwrap().to_vec();
+        forged.push(1);
+        say.write_all(&forged).await.unwrap();
 
         rig.room.orders[0].watched.store(true, Relaxed);
         rig.room.send(0, &packet(0, true));

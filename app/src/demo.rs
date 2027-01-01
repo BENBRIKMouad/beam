@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-pub const SCREENS: [&str; 205] = [
+pub const SCREENS: [&str; 206] = [
     "home",
     "home-empty",
     "home-asks",
@@ -231,6 +231,7 @@ pub const SCREENS: [&str; 205] = [
     "controls",
     "controls-leaving",
     "controls-small",
+    "controls-full",
     "controls-two",
     "controls-two-chosen",
     "controls-two-narrow",
@@ -1301,12 +1302,59 @@ fn main_window(screen: &str, motion: Motion) -> Result<MainWindow> {
     Ok(window)
 }
 
+fn route(relayed: bool) -> beam::net::Route {
+    beam::net::Route { id: "0".into(), relayed, rtt: Duration::from_millis(14), sent: 0, lost: 0 }
+}
+
+fn split_unit(text: &str) -> (SharedString, SharedString) {
+    match text.rsplit_once(' ') {
+        Some((value, unit)) => (value.into(), unit.into()),
+        None => (text.into(), SharedString::new()),
+    }
+}
+
+fn video_stats(stats: &beam::engine::Stats) -> VideoStats {
+    let (size_w, size_h) = match stats.size.split_once(" × ") {
+        Some((w, h)) => (w.into(), h.into()),
+        None => (stats.size.clone().into(), SharedString::new()),
+    };
+    let (fps_value, fps_unit) = split_unit(&stats.fps);
+    let (delay_value, delay_unit) = split_unit(&stats.delay);
+    let (rate_value, rate_unit) = split_unit(&stats.rate);
+    let route_state = match stats.relayed {
+        None => 0,
+        Some(false) => 1,
+        Some(true) => 2,
+    };
+    let delay_level = match stats.delay_ms {
+        Some(ms) if ms > 250 => 2,
+        Some(ms) if ms > 100 => 1,
+        _ => 0,
+    };
+    VideoStats {
+        size_w,
+        size_h,
+        fps_value,
+        fps_unit,
+        before: stats.before.clone().into(),
+        route_state,
+        route: stats.route.clone().into(),
+        delay_value,
+        delay_unit,
+        delay_level,
+        rate_value,
+        rate_unit,
+    }
+}
+
 fn watch_window(screen: &str) -> Result<WatchWindow> {
     let window = WatchWindow::new()?;
     let (w, h) = if cfg!(test) { (86, 36) } else { (1720, 720) };
     window.set_picture(art::game(w, h));
     window.set_who("Anna".into());
-    window.set_figures("120 fps, 3440x1440, 31.2 Mbps\ndirect, 14 ms, 29 ms buffer".into());
+    let figures = beam::event::Figures { size: (3440, 1440), mbps: 31.2, route: Some(route(false)), buffer: 29 };
+    let stats = crate::live::stats(&window.global::<Say>(), &figures, 120, None);
+    window.set_figures(video_stats(&stats));
     match screen {
         "watching-plain" => window.set_controls(false),
         "watching-trouble" => {
@@ -1364,6 +1412,7 @@ fn controls_window(screen: &str) -> Result<ControlsWindow> {
     window.set_who(window.global::<Say>().invoke_screen());
     window.set_leaving(screen == "controls-leaving");
     window.set_small(screen == "controls-small");
+    window.set_full(screen == "controls-full");
     window.set_shown(true);
     Ok(window)
 }
@@ -2431,6 +2480,35 @@ pub mod tests {
     }
 
     #[test]
+    fn video_stats_stay_visible_while_the_route_changes() {
+        init_no_event_loop();
+        let window = watch_window("watching").unwrap();
+        let direct = window.get_figures();
+        assert_eq!(direct.route, "Direct");
+        assert_eq!(direct.route_state, 1);
+        assert_eq!((direct.delay_value.as_str(), direct.delay_unit.as_str()), ("≈ 36", "ms"));
+        assert_eq!(direct.delay_level, 0);
+        assert!(direct.before.is_empty());
+        for (path, name, delay, delay_ms) in [(None, "Switching…", "—", None), (Some(route(true)), "Relay", "≈ 36 ms", Some(36))]
+        {
+            let f = beam::event::Figures { size: (1280, 720), mbps: 8.4, route: path, buffer: 29 };
+            let s = crate::live::stats(&window.global::<Say>(), &f, 60, Some((1920, 1080)));
+            assert_eq!([s.size.as_str(), s.fps.as_str(), s.before.as_str()], ["1280 × 720", "60 fps", "Down from 1920 × 1080"]);
+            assert_eq!([s.route.as_str(), s.delay.as_str(), s.rate.as_str()], [name, delay, "8.4 Mbps"]);
+            assert_eq!(s.delay_ms, delay_ms);
+        }
+        // Delay thresholds map cleanly to medium (>100 ms) and high (>250 ms).
+        let medium = beam::net::Route { id: "0".into(), relayed: true, rtt: Duration::from_millis(240), sent: 0, lost: 0 };
+        let f_med = beam::event::Figures { size: (1280, 720), mbps: 4.6, route: Some(medium), buffer: 28 };
+        let s_med = crate::live::stats(&window.global::<Say>(), &f_med, 60, Some((1920, 1080)));
+        assert_eq!(video_stats(&s_med).delay_level, 1);
+        let high = beam::net::Route { id: "0".into(), relayed: true, rtt: Duration::from_millis(500), sent: 0, lost: 0 };
+        let f_high = beam::event::Figures { size: (1280, 720), mbps: 4.6, route: Some(high), buffer: 28 };
+        let s_high = crate::live::stats(&window.global::<Say>(), &f_high, 60, None);
+        assert_eq!(video_stats(&s_high).delay_level, 2);
+    }
+
+    #[test]
     fn letters_work_while_watching() {
         init_no_event_loop();
         let window = watch_window("watching").unwrap();
@@ -2450,6 +2528,7 @@ pub mod tests {
         for (screen, width, all) in [
             ("controls", 1360.0, 7),
             ("controls-small", 480.0, 4),
+            ("controls-full", 1360.0, 7),
             ("controls-two", 1360.0, 10),
             ("controls-two-narrow", 720.0, 8),
         ] {
@@ -2476,10 +2555,11 @@ pub mod tests {
                 match name.split(" (").next().unwrap() {
                     "Mute" | "Unmute" => assert_eq!(state(), (!muted, figures, on_top)),
                     "Volume" => assert!((window.get_volume() - 0.5).abs() < 0.05, "volume {}", window.get_volume()),
-                    "Figures" => assert_eq!(state(), (muted, !figures, on_top)),
+                    "Stats" => assert_eq!(state(), (muted, !figures, on_top)),
                     "Always on top" => assert_eq!(state(), (muted, figures, !on_top)),
                     "Mini player" | "Normal window" => assert!(said.contains(&"mini")),
-                    "Full screen" => assert!(said.contains(&"full")),
+                    "Full screen" => assert!(screen != "controls-full" && said.contains(&"full")),
+                    "Exit full screen" => assert!(screen == "controls-full" && said.contains(&"full")),
                     "Stop watching" => assert!(said.contains(&"left")),
                     "Follow Sam" => assert!(said.contains(&"follow")),
                     "Glider" => assert!(said.contains(&"one")),

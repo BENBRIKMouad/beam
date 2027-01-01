@@ -154,6 +154,10 @@ The details behind the [README](README.md). For a first share, [START HERE.txt](
 - Every viewer gets their own copy, so three viewers at 35 Mbps need 105 Mbps of upload. A 3440x1440 picture takes up to 53 Mbps with **Automatic**, 35 with **Best motion** and 71 with **Sharpest text**, and far less while little moves. Everyone gets what the slowest link can take.
 - Somebody whose video window is minimized for more than two seconds gets only the sound, and a slow connection of theirs does not hold the others back meanwhile. If nobody else watches, your PC encodes nothing either.
   The picture comes back when they open the window again. Both of you need this version, or the pictures keep coming.
+- Turn **Stats** on or off in the video controls or with <kbd>S</kbd>. The panel updates every second.
+  - The top row shows the picture width × height and how many frames you saw in the last second (fps). If the picture gets noticeably smaller, **Down from** shows the largest earlier size.
+  - The bottom row shows whether the connection is **Direct** (green), through a **Relay** (amber), or **Switching…** while the route changes (with a dash for delay), alongside the estimated delay in milliseconds (amber above 100 ms, red above 250 ms) and the incoming video data rate (Mbps).
+  - Delay includes network travel and buffering. Processing on both PCs adds more time. Both frame rate and data rate can fall when little moves.
 - On a slow connection, **Automatic** keeps the full size and sends fewer pictures: 60, 30, 20, 15 and at last 10 fps. Only if the picture is still too coarse at 10 fps for three seconds does it get smaller. What your
   friend sees can then be about half a second behind. Once the connection recovers, the full size comes back first, and the fps last.
 - **Best motion** goes down to 30 fps at most, and then makes the picture smaller. **Sharpest text** goes down to about 5 fps, and makes the picture smaller only as the very last way out.

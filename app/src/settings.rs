@@ -797,9 +797,7 @@ pub mod tests {
             "remembered.friendVolume 0123456789abcdef",
             "remembered.shareRequestsBlocked Anna",
             "remembered.program on 0 window Mail",
-            // Names from before do not count here.
-            "private true",
-            "upload 20",
+            "nonsense.setting on",
         ] {
             assert_eq!(read(text), usual, "{text}");
         }

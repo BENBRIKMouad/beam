@@ -16,7 +16,7 @@ use crate::*;
 use anyhow::Result;
 use beam::codec::Engine;
 use beam::engine::{self, Control, Host, Led, Options, Remote, Share, Signs, Watch, Who};
-use beam::event::{Act, Event, Place, Tell};
+use beam::event::{Act, Event, Figures, Place, Tell};
 use beam::firewall::Door;
 use beam::friends::{Asks, Book, Friend as Known};
 use beam::gifs::Gif;
@@ -1820,13 +1820,27 @@ impl Watched {
             Line::Slower => say.invoke_slower(),
             Line::Echo => say.invoke_echo(),
         });
-        let figures = self.remote.figures().filter(|_| self.figures).map(|(f, fps)| {
-            let (relayed, delay) = f.route.as_ref().map_or((false, 0), |r| (r.relayed, r.rtt.as_millis() as i32));
-            let size = format!("{} x {}", f.size.0, f.size.1);
-            say.invoke_figures(fps as i32, size.into(), format!("{:.1}", f.mbps).into(), relayed, delay, f.buffer as i32)
-        });
-        self.remote.write(line.into_iter().chain(self.sound_lines(window)).chain(figures).collect::<Vec<_>>().join("\n"));
+        let stats =
+            self.remote.figures().filter(|_| self.figures).map(|(f, fps)| stats(&say, &f, fps, self.state.larger_before()));
+        let notices = line.into_iter().chain(self.sound_lines(window)).collect::<Vec<_>>().join("\n");
+        self.remote.write_with_stats(notices, stats);
     }
+}
+
+pub fn stats(say: &Say, f: &Figures, fps: u32, before: Option<(u32, u32)>) -> engine::Stats {
+    let relayed = f.route.as_ref().map(|r| r.relayed);
+    let (route, delay, delay_ms) = match &f.route {
+        Some(r) => {
+            let ms = state::delay(r, f.buffer);
+            (say.invoke_route(r.relayed).to_string(), format!("≈ {ms} ms"), Some(ms))
+        }
+        None => (say.invoke_switching().to_string(), "—".into(), None),
+    };
+    let size = |(w, h): (u32, u32)| slint::format!("{w} × {h}");
+    let before = before.map(|s| say.invoke_down_from(size(s)).to_string()).unwrap_or_default();
+    let fps = say.invoke_frame_rate(fps as i32).to_string();
+    let rate = say.invoke_data_rate(slint::format!("{:.1}", f.mbps)).to_string();
+    engine::Stats { size: size(f.size).to_string(), fps, before, relayed, route, delay, delay_ms, rate }
 }
 
 fn source(found: &Found) -> Source {
