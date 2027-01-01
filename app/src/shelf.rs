@@ -3,6 +3,7 @@ use anyhow::Result;
 use beam::clip::{Clip, Label, Starter};
 use beam::jukebox::{Gift, MOST_GIFTS, MOST_WAITING, Own, Sounds};
 use beam::pause::Key;
+use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -267,9 +268,20 @@ impl Shelf {
         true
     }
 
-    /// Whether this friend may play another one that is called the same.
-    pub fn is_other(&self, gift: &Theirs) -> bool {
-        self.theirs.iter().any(|t| t.id != gift.id && t.allowed && t.is_there() && t.is_named_like(gift))
+    /// For each row, whether this friend may play another sound with the same name.
+    pub fn other_allowed(&self) -> impl Fn(&Theirs) -> bool {
+        fn key(t: &Theirs) -> (&str, String) {
+            (&t.tag, t.label.name.to_lowercase())
+        }
+        let mut names = HashMap::new();
+        for t in self.theirs.iter().filter(|t| t.allowed && t.is_there()) {
+            // A damaged list can repeat an id. None means at least two different ids have this name.
+            let only = names.entry(key(t)).or_insert(Some(t.id));
+            if *only != Some(t.id) {
+                *only = None;
+            }
+        }
+        move |t| !names.is_empty() && names.get(&key(t)).is_some_and(|only| *only != Some(t.id))
     }
 
     /// Says yes or no to one. A yes takes the place of one that is called the same.
@@ -507,7 +519,7 @@ mod tests {
         assert!(shelf.take(tom, "one", label("Boing"), clip()), "it was for Anna");
         // Anna changed the file. The old one stays until there is a yes for the new one.
         assert!(shelf.take(anna, "two", label("boing"), clip()));
-        assert!(shelf.is_other(&shelf.theirs[2]) && !shelf.is_other(&shelf.theirs[1]));
+        assert_eq!(shelf.theirs.iter().map(shelf.other_allowed()).collect::<Vec<_>>(), [false, false, true]);
         assert_eq!(shelf.new_ones().map(|t| t.id).collect::<Vec<_>>(), [2, 3]);
         let theirs = |shelf: &Shelf| {
             let gifts = shelf.sounds(|_| String::new()).gifts.into_iter().filter(|g| g.friend == anna);
@@ -528,6 +540,38 @@ mod tests {
         assert!(shelf.take(anna, "one", label("Boing"), clip()));
         shelf.forget(anna);
         assert_eq!(shelf.theirs.iter().map(|t| &t.tag[..]).collect::<Vec<_>>(), [tom]);
+    }
+
+    #[test]
+    fn another_allowed_sound_has_the_same_friend_and_name_but_a_different_id() {
+        let mut shelf = Shelf::default();
+        let sound = clip();
+        for (tag, print, name) in [("a", "1", "ÉLAN"), ("b", "2", "élan"), ("a", "3", "élan"), ("a", "4", "Elan")] {
+            assert!(shelf.take(tag, print, label(name), sound.clone()));
+        }
+        let check = |shelf: &Shelf| {
+            let other = shelf.other_allowed();
+            for gift in &shelf.theirs {
+                let expected = shelf.theirs.iter().any(|t| t.id != gift.id && t.allowed && t.is_there() && t.is_named_like(gift));
+                assert_eq!(other(gift), expected, "gift {}", gift.id);
+            }
+        };
+        check(&shelf);
+        shelf.allow(1, true);
+        check(&shelf);
+        shelf.allow(3, true);
+        check(&shelf);
+        shelf.undo(3);
+        check(&shelf);
+        shelf.throw_away(1);
+        check(&shelf);
+        shelf.undo(1);
+        check(&shelf);
+        // A list on disk can repeat one id or contain two allowed sounds with the same name.
+        shelf.theirs.push(shelf.theirs[0].clone());
+        check(&shelf);
+        shelf.theirs.last_mut().unwrap().id = 5;
+        check(&shelf);
     }
 
     #[test]

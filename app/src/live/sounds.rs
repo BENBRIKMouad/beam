@@ -434,17 +434,40 @@ impl App {
     /// The lists: what is new from friends, one's own sounds, and those that are allowed.
     pub(super) fn show_shelf(&self) {
         let (shelf, board) = (self.desk.shelf.borrow(), self.window.global::<Board>());
+        let lookups = (shelf.theirs.len() > 1).then(|| {
+            // Keep the first paired name for each tag on the shelf, just as friend_of does.
+            let mut friends: HashMap<_, Option<SharedString>> = shelf.theirs.iter().map(|t| (&t.tag, None)).collect();
+            if friends.len() == 1 {
+                // One search by tag is cheaper than hashing every paired friend's tag.
+                let tag = &shelf.theirs[0].tag;
+                friends.insert(tag, self.friend_of(tag).map(SharedString::from));
+            } else {
+                let mut remaining = friends.len();
+                for (name, tag) in self.friends.borrow().iter() {
+                    let Some(by @ None) = friends.get_mut(tag) else { continue };
+                    *by = Some(state::plain(name).into());
+                    remaining -= 1;
+                    if remaining == 0 {
+                        break;
+                    }
+                }
+            }
+            (friends, shelf.other_allowed())
+        });
         let gift = |t: &Theirs| {
-            let by = self.friend_of(&t.tag)?;
+            let (by, other) = match &lookups {
+                Some((friends, other_allowed)) => (friends.get(&t.tag)?.clone()?, other_allowed(t)),
+                None => (self.friend_of(&t.tag)?.into(), false),
+            };
             let name = SharedString::from(&t.label.name);
             let note = match t.fate {
                 Fate::Stays | Fate::Replaced => "".into(),
-                Fate::Allowed => board.invoke_can_play_it(by.as_str().into(), name.clone()),
+                Fate::Allowed => board.invoke_can_play_it(by.clone(), name.clone()),
                 Fate::Gone => board.invoke_is_gone(name.clone()),
             };
-            let (id, sign, other) = (t.id as i32, t.label.sign.as_str().into(), shelf.is_other(t));
+            let (id, sign) = (t.id as i32, t.label.sign.as_str().into());
             let heard = self.desk.known.borrow().contains(&t.id);
-            Some(Sound { id, sign, name, by: by.into(), other, heard, note, ..Default::default() })
+            Some(Sound { id, sign, name, by, other, heard, note, ..Default::default() })
         };
         even(&board.get_gifts(), shelf.theirs.iter().filter(|t| t.is_new()).filter_map(gift).collect());
         // There it says enough that they are listed.
