@@ -2307,12 +2307,7 @@ mod tests {
         rig.settled().await;
         assert!(!rig.room.orders[0].av1.load(Relaxed));
         second.connection.close(VarInt::from_u32(0), b"");
-        let again = async {
-            while !rig.room.orders[0].av1.load(Relaxed) {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        };
-        timeout(Duration::from_secs(5), again).await.expect("AV1 stays off");
+        until("AV1 again", || rig.room.orders[0].av1.load(Relaxed)).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]

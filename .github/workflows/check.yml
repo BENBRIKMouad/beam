@@ -16,8 +16,6 @@ env:
   RUST: "1.100.1"
   LIBCLANG_PATH: C:\Program Files\LLVM\bin
   CARGO_PROFILE_DEV_DEBUG: "0"
-  # Cargo unpacks some 500 libraries before it builds, and drive C of these PCs is slow.
-  CARGO_HOME: D:\.cargo
 
 jobs:
   libraries:
@@ -30,7 +28,7 @@ jobs:
           persist-credentials: false
       - run: .\check-libraries.ps1
 
-  # All at the same time. The tests of the app open thousands of windows, so two PCs share them.
+  # All at the same time, because each builds everything in its own way.
   code:
     strategy:
       fail-fast: false
@@ -42,11 +40,7 @@ jobs:
             crates: --workspace --exclude beam-app --exclude beam-ui
           - what: app tests
             crates: -p beam-app
-            part: 1
-          - what: app tests
-            crates: -p beam-app
-            part: 2
-    name: ${{ matrix.what }}${{ matrix.part && format(' {0}', matrix.part) }}
+    name: ${{ matrix.what }}
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
@@ -55,6 +49,8 @@ jobs:
           persist-credentials: false
       - name: Rust
         run: |
+          # Cargo unpacks some 500 libraries before it builds. That is faster here than in the home folder.
+          "CARGO_HOME=$env:RUNNER_TEMP\cargo" >> $env:GITHUB_ENV
           rustup toolchain install $env:RUST --profile minimal --component rustfmt,clippy
           if (-not $LASTEXITCODE) { rustup default $env:RUST }
           exit $LASTEXITCODE
@@ -65,42 +61,39 @@ jobs:
       # Cargo goes by the time of a file, and a checkout gives every file a new one. The folder vendor seldom changes, and
       # what is in it is part of the name of the cache. So with an old time, Cargo takes it from the cache.
       - run: Get-ChildItem vendor -Recurse -File | ForEach-Object { $_.LastWriteTimeUtc = '2020-01-01' }
+      - id: windows
+        if: matrix.what != 'engine tests'
+        run: |
+          $trees = git rev-parse HEAD:app/ui HEAD:app/lang
+          if ($LASTEXITCODE) { exit 1 }
+          "key=$($trees -join '-')" >> $env:GITHUB_OUTPUT
       - id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: &built |
-            D:\.cargo\registry\cache
-            D:\.cargo\registry\index
+            ${{ runner.temp }}\cargo\registry\cache
+            ${{ runner.temp }}\cargo\registry\index
             target
-          key: check-${{ matrix.what }}-${{ env.RUST }}-${{ hashFiles('vendor/**') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}-${{ hashFiles('app/ui/**', 'app/lang/**') }}
+          key: check-${{ matrix.what }}-${{ env.RUST }}-${{ hashFiles('vendor/**') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}-${{ steps.windows.outputs.key }}
           # After a new version number or a new library, the last cache still has nearly everything.
-          restore-keys: |
-            check-${{ matrix.what }}-${{ env.RUST }}-${{ hashFiles('vendor/**') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}-
-            check-${{ matrix.what }}-${{ env.RUST }}-${{ hashFiles('vendor/**') }}-
-      # The windows take longest to build and seldom change. The cache says which ones are in it, and only those same ones
-      # get an old time, like the folder vendor. All others are newer than the cache, so Cargo builds them.
-      - name: Windows from the cache, if they are the same
-        run: |
-          $now = (git rev-parse HEAD:app/ui HEAD:app/lang) -join ' '
-          if ($LASTEXITCODE) { throw 'git does not know the windows' }
-          if ((Test-Path target\windows.txt) -and (Get-Content target\windows.txt) -eq $now) {
-            'The same as in the cache'
-            Get-Item app\ui, app\lang | ForEach-Object { Get-ChildItem $_ -Recurse; $_ } | ForEach-Object { $_.LastWriteTimeUtc = '2020-01-01' }
-          }
-          New-Item -ItemType Directory -Force target | Out-Null
-          Set-Content target\windows.txt $now
+          restore-keys: check-${{ matrix.what }}-${{ env.RUST }}-${{ hashFiles('vendor/**') }}-
+      # The windows take longest to build. If all of the name fits, the cache has these same ones, so they get an old time too.
+      - if: steps.windows.outputs.key && steps.cache.outputs.cache-hit == 'true'
+        run: Get-Item app\ui, app\lang | ForEach-Object { Get-ChildItem $_ -Recurse; $_ } | ForEach-Object { $_.LastWriteTimeUtc = '2020-01-01' }
       - if: ${{ !matrix.crates }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Build the tests
         if: matrix.crates
         run: cargo test ${{ matrix.crates }} --locked --no-run
-      # Before the tests run, so that a failed test does not cost the next run its cache. Only on main, because a pull request
-      # can read that one, but nobody else can read the cache of a pull request, and there is room for only 10 GB.
-      - if: steps.cache.outputs.cache-hit != 'true' && matrix.part != 2 && github.ref == 'refs/heads/main'
+      # Before the tests run, so that a failed test does not cost the next run its cache. Only on main: pull requests can read
+      # that one, but not each other's, and there is room for only 10 GB.
+      - if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *built
           key: ${{ steps.cache.outputs.cache-primary-key }}
+      - if: matrix.what == 'app tests'
+        run: cargo test ${{ matrix.crates }} --locked --no-fail-fast
       # The PCs of GitHub have no graphics card and no sound. What needs one is left out by name, and said so.
       # publish.ps1 runs these on the maker's PC before every release.
       - name: Tests, without those that need a graphics card or sound
@@ -115,14 +108,4 @@ jobs:
           "### $($left.Count) tests were not run here`n`nThey need a graphics card or sound, and run on the maker's PC before a release:`n" >> $env:GITHUB_STEP_SUMMARY
           $left | ForEach-Object { "- ``$_``" } >> $env:GITHUB_STEP_SUMMARY
           cargo test ${{ matrix.crates }} --locked --no-fail-fast -- --exact @($left | ForEach-Object { '--skip', $_ })
-          exit $LASTEXITCODE
-      # Every second test, so that a new one always gets into one of the two parts.
-      - name: Half of the tests
-        if: matrix.part
-        run: |
-          $all = @(cargo test ${{ matrix.crates }} --locked -- --list | Where-Object { $_ -match ': test$' } | ForEach-Object { $_ -replace ': test$' })
-          if ($LASTEXITCODE -or $all.Count -lt 2) { throw 'could not list the tests' }
-          $mine = @(0..($all.Count - 1) | Where-Object { $_ % 2 -eq ${{ matrix.part }} - 1 } | ForEach-Object { $all[$_] })
-          "$($mine.Count) of $($all.Count) tests"
-          cargo test ${{ matrix.crates }} --locked --no-fail-fast -- --exact @mine
           exit $LASTEXITCODE

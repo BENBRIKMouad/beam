@@ -9,9 +9,6 @@ edition = "2024"
 license = "MIT"
 description = "croc, but for screen sharing"
 
-[lib]
-doctest = false
-
 [dependencies]
 anyhow = "1"
 argon2 = "0.6.0"
