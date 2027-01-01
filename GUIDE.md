@@ -248,7 +248,9 @@ y
 
 ## Security and privacy
 
-- **Encrypted between the PCs.** Relays pass on what they cannot read.
+- **Encrypted between the PCs.** Relays pass on what they cannot read. The two PCs must agree on a key using both X25519 and ML-KEM-768.
+  This helps protect a share recorded in transit today from being decrypted by a future quantum computer. The signatures that identify PCs and
+  verify updates still use Ed25519, which is not quantum-resistant.
 - **You decide who watches.** By default it takes the code and your yes. Comparing the number shows whether somebody sits in between. If your friend already
   sees a picture while you are still asked, refuse: somebody else shows them that picture. With `--no-ask`, or
   **Ask me before each viewer joins** switched off in the app, the code alone is enough until you remove somebody. Then beam asks about everyone new.
