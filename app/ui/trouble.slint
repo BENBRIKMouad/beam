@@ -38,10 +38,10 @@ export global Say {
         if t == Trouble.they-are-newer { return @tr("You have to update beam"); }
         if t == Trouble.other-version { return @tr("You have different versions of beam"); }
         if t == Trouble.wrong-code { return @tr("This share code is not valid"); }
-        if t == Trouble.used { return @tr("This share has reached its admission limit"); }
+        if t == Trouble.used { return @tr("This share has reached its viewer limit"); }
         if t == Trouble.refused { return @tr("You cannot join this share"); }
         if t == Trouble.unanswered { return @tr("Your friend did not answer"); }
-        if t == Trouble.busy { return @tr("Others are waiting already"); }
+        if t == Trouble.busy { return @tr("Too many pending requests"); }
         if t == Trouble.full { return @tr("There is no room left"); }
         if t == Trouble.suspicious { return @tr("The connection stopped three times before you were let in"); }
         if t == Trouble.nothing-there { return @tr("Nobody answers at that address"); }
@@ -62,10 +62,10 @@ export global Say {
         if t == Trouble.monitor-gone { return @tr("The monitor is gone"); }
         if t == Trouble.cannot-share { return @tr("This PC cannot share"); }
         if t == Trouble.already-shared { return @tr("This PC already shares with your friends"); }
-        if t == Trouble.not-sharing { return @tr("Not sharing, as far as beam can tell"); }
+        if t == Trouble.not-sharing { return @tr("Couldn't find an active share"); }
         if t == Trouble.not-paired { return @tr("You are not paired any more"); }
-        if t == Trouble.nobody-came { return @tr("Your friend did not come"); }
-        if t == Trouble.pair-late { return @tr("That took too long"); }
+        if t == Trouble.nobody-came { return @tr("Pairing code expired"); }
+        if t == Trouble.pair-late { return @tr("Pairing timed out"); }
         if t == Trouble.pair-they-stopped { return @tr("Your friend stopped pairing"); }
         if t == Trouble.pair-different { return @tr("You are not paired"); }
         if t == Trouble.no-partner { return @tr("The other PC cannot be found"); }
@@ -73,7 +73,7 @@ export global Say {
     }
 
     pure public function why(t: Trouble, detail: string) -> string {
-        if t == Trouble.unreachable { return @tr("Either they are not sharing any more, or the code belongs to another share. Ask them for the code they see now. If they use Private mode, you need the address as well."); }
+        if t == Trouble.unreachable { return @tr("Either they are not sharing any more, or the code belongs to another share. Ask them for the code they see now. If they use Private mode, you need the address as well. A pairing code goes under Pair a friend."); }
         if t == Trouble.they-are-older { return @tr("Their beam is older than yours, and the two do not understand each other. They find the update under Settings, About beam."); }
         if t == Trouble.they-are-newer { return @tr("Your beam is older than theirs, and the two do not understand each other. The update takes a minute."); }
         if t == Trouble.other-version { return @tr("The two do not understand each other. Both of you should get the newest one."); }
@@ -102,8 +102,8 @@ export global Say {
         if t == Trouble.monitor-gone { return @tr("It was unplugged or switched off, so the share has ended."); }
         if t == Trouble.cannot-share { return @tr("The graphics card ({}) cannot encode video. You can still watch your friends.", detail); }
         if t == Trouble.already-shared { return @tr("Another beam does that, perhaps in a terminal. Stop it first, or share with a code instead."); }
-        if t == Trouble.not-sharing { return @tr("{} cannot be reached. They have to be sharing right now, with their paired friends. If they are: one of you may have Private mode on or a wrong date, or they have another version of beam or have forgotten you.", detail); }
-        if t == Trouble.not-paired { return @tr("The friend was forgotten on this PC. Pair again, and it works as before."); }
+        if t == Trouble.not-sharing { return @tr("{} cannot be reached. They have to be sharing right now, with their paired friends. If they are: one of you may have Private mode on or a wrong date, or they have another version of beam or have unpaired from you.", detail); }
+        if t == Trouble.not-paired { return @tr("The friend was unpaired on this PC. Pair again, and it works as before."); }
         if t == Trouble.nobody-came { return @tr("The code was good for ten minutes. Make a new one when both of you have beam open."); }
         if t == Trouble.pair-late { return @tr("Nobody is paired. Start again with a new code, and compare the number at the same time."); }
         if t == Trouble.pair-they-stopped { return @tr("They said that the numbers differ, or closed beam, or the connection broke. Nobody is paired. Ask them, and start again with a new code."); }
@@ -137,14 +137,14 @@ export global Say {
     }
 
     pure public function notice(n: Notice) -> string {
-        if n == Notice.no-relay { return @tr("Only friends whom this PC can reach directly will get in, because no go-between server answered."); }
+        if n == Notice.no-relay { return @tr("No relay responded. Only viewers with a direct connection can join."); }
         if n == Notice.missed { return @tr("Someone wanted to watch, but you did not answer. They can try again."); }
         if n == Notice.gave-up { return @tr("Someone wanted to watch, but left before you answered."); }
         if n == Notice.shut { return @tr("This code reached its refusal limit. Start a new share to create a new code."); }
-        if n == Notice.complete { return @tr("This share has reached its admission limit. Nobody new can join."); }
+        if n == Notice.complete { return @tr("Viewer limit reached. No new viewers can join."); }
         if n == Notice.no-sound { return @tr("The sound has stopped. beam is trying to get it back."); }
         if n == Notice.not-switched { return @tr("That could not be shared, so viewers still see the same as before."); }
-        if n == Notice.slow-route { return @tr("Someone could only join by a detour, so the picture is small and slow. Tailscale on both PCs fixes that."); }
+        if n == Notice.slow-route { return @tr("A viewer is connected through a relay, which limits video quality. Tailscale on both PCs may help."); }
         return "";
     }
 
@@ -159,10 +159,10 @@ export global Say {
     }
 
     // About two things that are shared at once.
-    pure public function pick-of(name: string) -> string { name == "" ? @tr("Your friend's pick") : @tr("{}'s pick", name) }
+    pure public function pick-of(name: string) -> string { name == "" ? @tr("Follow your friend") : @tr("Follow {}", name) }
     pure public function shows-now(name: string, what: string) -> string { name == "" ? @tr("Your friend shows {} now", what) : @tr("{} shows {} now", name, what) }
     pure public function sees-now(what: string) -> string { @tr("You see {} now", what) }
-    pure public function two-to-see(name: string) -> string { name == "" ? @tr("Your friend shares two things. C shows the other one.") : @tr("{} shares two things. C shows the other one.", name) }
+    pure public function two-to-see(name: string) -> string { name == "" ? @tr("Your friend is sharing two sources. Press C to switch.") : @tr("{} is sharing two sources. Press C to switch.", name) }
     pure public function watch-other(count: int, name: string) -> string { count == 0 ? @tr("Nobody sees this") : count == 1 ? @tr("Only {} watches it", name) : @tr("{} watch it", count) }
     pure public function sees(what: string, delay: string) -> string { delay == "" ? @tr("Sees {}", what) : @tr("Sees {}, {}", what, delay) }
     pure public function friends-see(what: string) -> string { @tr("Friends see {} now", what) }
@@ -220,7 +220,7 @@ export global Say {
 
     // About someone who watches.
     pure public function viewer(id: int) -> string { @tr("Viewer {}", id) }
-    pure public function route(relayed: bool) -> string { relayed ? @tr("Detour") : @tr("Direct") }
+    pure public function route(relayed: bool) -> string { relayed ? @tr("Relay") : @tr("Direct") }
     pure public function monitor(number: int) -> string { number == 1 ? @tr("Main monitor") : @tr("Monitor {}", number) }
 
     // Under the field for the code.
@@ -248,7 +248,7 @@ export global Say {
     pure public function keys-few() -> string { @tr("Hold two of Ctrl, Alt and Shift, and then press a letter, a digit or an F key.") }
     pure public function keys-blocked(keys: string) -> string { @tr("Another program uses {} already, so this does not work right now.", keys) }
     pure public function limit(mbps: int) -> string { mbps == 0 ? @tr("No limit") : @tr("{} Mbps", mbps) }
-    pure public function as-windows() -> string { @tr("As Windows") }
+    pure public function as-windows() -> string { @tr("System default") }
     pure public function keys-own(keys: string) -> string { @tr("beam uses {} for something else already. Try others.", keys) }
     pure public function for-pairing() -> string { @tr("This pairs you, so that you need no codes afterwards.") }
     pure public function name-bad() -> string { @tr("Up to 30 letters, digits, - or _, and no spaces.") }
@@ -262,7 +262,7 @@ export global Say {
             : what == Wants.guest ? @tr("Someone wants to join") : what == Wants.test ? @tr("Test the connection with {}?", name) : @tr("Testing with {}", name)
     }
     pure public function no(what: Wants) -> string { what == Wants.guest ? @tr("Refuse") : what == Wants.runs ? @tr("Stop") : @tr("Not now") }
-    pure public function yes(what: Wants) -> string { what == Wants.show ? @tr("Let me pick") : what == Wants.test ? @tr("Allow") : @tr("Let in") }
+    pure public function yes(what: Wants) -> string { what == Wants.show ? @tr("Choose what to share") : what == Wants.test ? @tr("Allow") : @tr("Let in") }
     pure public function nothing-yet(at: string) -> string { at == "" ? @tr("Nothing is shared yet.") : @tr("Asked at {}. You pick what to show.", at) }
     pure public function paired() -> string { @tr("A paired friend.") }
     pure public function from-owner(name: string) -> string { @tr("From a PC of {}, as Tailscale says.", name) }
@@ -275,7 +275,7 @@ export global Say {
     pure public function test-done-more(name: string, best: string) -> string {
         best == "" ? @tr("When {} shares, you get a small picture.", name) : @tr("When {} shares, you get {}.", name, best)
     }
-    pure public function ping(relayed: bool, ms: int) -> string { relayed ? @tr("Detour, {} ms", ms) : @tr("Direct, {} ms", ms) }
+    pure public function ping(relayed: bool, ms: int) -> string { relayed ? @tr("Relay, {} ms", ms) : @tr("Direct, {} ms", ms) }
     // On the card of a friend whom we asked.
     pure public function asked(count: int, at: string) -> string { count > 1 ? @tr("Asked {} times", count) : @tr("Asked at {}", at) }
     pure public function asked-enough(count: int, from: string) -> string { @tr("Asked {} times. Again from {}", count, from) }
@@ -291,7 +291,7 @@ export global Say {
     pure public function menu-stop() -> string { @tr("Stop sharing") }
     pure public function menu-quit() -> string { @tr("Quit") }
     pure public function still-here() -> string { @tr("beam is still running") }
-    pure public function still-here-more() -> string { @tr("It stays here, beside the clock. Its menu ends it, and the settings can change that.") }
+    pure public function still-here-more() -> string { @tr("Right-click the beam icon in the notification area to quit. You can change this behavior in Settings.") }
     pure public function shares(name: string) -> string { name == "" ? @tr("A friend is sharing") : @tr("{} is sharing", name) }
     pure public function shares-more(name: string) -> string { name == "" ? @tr("Click to open beam.") : @tr("Click to watch.") }
     pure public function able(card: string, shares: bool, watches: bool) -> string {

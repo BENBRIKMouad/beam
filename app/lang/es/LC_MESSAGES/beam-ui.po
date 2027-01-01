@@ -155,8 +155,11 @@ msgstr "Cambiar nombre"
 msgid "Ask me each time"
 msgstr "Preguntarme cada vez"
 
-msgid "Remove pairing with {}?"
-msgstr "¿Quitar el emparejamiento con {}?"
+msgid "Unpair from {}?"
+msgstr "¿Desemparejar de {}?"
+
+msgid "Unpair"
+msgstr "Desemparejar"
 
 msgid "Forget"
 msgstr "Olvidar"
@@ -167,8 +170,11 @@ msgstr "Tú y este amigo ya no podréis ver lo que comparta el otro, ni siquiera
 msgid "Keep"
 msgstr "Conservar"
 
-msgid "Really forget {}"
-msgstr "Olvidar a {} de verdad"
+msgid "Confirm unpairing from {}"
+msgstr "Confirmar el desemparejamiento de {}"
+
+msgid "Unpair from {}"
+msgstr "Desemparejar de {}"
 
 msgid "Forget {}"
 msgstr "Olvidar a {}"
@@ -212,8 +218,8 @@ msgstr "{}: menos, ahora {}"
 msgid "{}: more, now {}"
 msgstr "{}: más, ahora {}"
 
-msgid "Share what instead?"
-msgstr "¿Qué compartir en su lugar?"
+msgid "Choose a new source"
+msgstr "Elige una fuente nueva"
 
 msgid "Search"
 msgstr "Buscar"
@@ -266,8 +272,8 @@ msgstr "Quien yo deje entrar"
 msgid "Anyone who has the code"
 msgstr "Cualquiera con el código"
 
-msgid "Maximum people allowed to join"
-msgstr "Máximo de personas que entran"
+msgid "Total viewer limit"
+msgstr "Límite total de espectadores"
 
 msgid "Fewer people, now {}"
 msgstr "Menos personas, ahora {}"
@@ -344,8 +350,8 @@ msgstr "Pulsa ahora las teclas nuevas: dos de Ctrl, Alt y Mayús con una letra, 
 msgid "Change"
 msgstr "Cambiar"
 
-msgid "Keep it: {}"
-msgstr "Conservar: {}"
+msgid "Cancel shortcut change for {}"
+msgstr "Cancelar el cambio de atajo de {}"
 
 msgid "Change: {}"
 msgstr "Cambiar: {}"
@@ -410,8 +416,8 @@ msgstr "Tema"
 msgid "The beam windows follow this theme. Controls shown over a video always stay dark."
 msgstr "Las ventanas de beam siguen este tema. Los controles que aparecen sobre un vídeo siempre son oscuros."
 
-msgid "As Windows"
-msgstr "Como Windows"
+msgid "System default"
+msgstr "Predeterminado del sistema"
 
 msgid "Dark"
 msgstr "Oscuro"
@@ -431,8 +437,8 @@ msgstr "Relé propio"
 msgid "A relay carries encrypted connection traffic when two PCs cannot connect directly. It can see both PCs' network addresses, but it cannot read the shared picture. Enter your self-hosted iroh relay's HTTPS URL on both PCs. Leave this field empty to use the public relays."
 msgstr "Un relé transporta el tráfico cifrado cuando dos PC no pueden conectarse directamente. Puede ver las direcciones de red de ambos, pero no puede leer la imagen compartida. Escribe en los dos PC la URL HTTPS de tu relé iroh autoalojado. Deja este campo vacío para usar los relés públicos."
 
-msgid "That is not an address of a relay. It begins with https:// and nothing was changed."
-msgstr "Eso no es la dirección de un relé. Empieza por https:// y no se ha cambiado nada."
+msgid "Enter a valid HTTPS relay URL. Your previous setting is unchanged."
+msgstr "Escribe una URL HTTPS válida de un relé. Tu ajuste anterior no ha cambiado."
 
 msgid "Address of the relay"
 msgstr "Dirección del relé"
@@ -452,8 +458,8 @@ msgstr "beam busca la última versión en GitHub al iniciarse y una vez al día.
 msgid "Not while Private mode is on."
 msgstr "No en modo privado."
 
-msgid "Looking"
-msgstr "Buscando"
+msgid "Checking for updates…"
+msgstr "Buscando actualizaciones…"
 
 msgid "This is the newest version."
 msgstr "Esta es la versión más reciente."
@@ -527,9 +533,6 @@ msgstr "Nadie está mirando"
 msgid "Show {} instead"
 msgstr "Mostrar {} en su lugar"
 
-msgid "Share or pairing code"
-msgstr "Código de tu amigo"
-
 msgid "Have a code?"
 msgstr "¿Tienes un código?"
 
@@ -538,6 +541,9 @@ msgstr "Seguir"
 
 msgid "Pause"
 msgstr "Pausar"
+
+msgid "Change source"
+msgstr "Cambiar de fuente"
 
 msgid "Share something else"
 msgstr "Compartir otra cosa"
@@ -578,8 +584,8 @@ msgstr "Tenéis versiones distintas de beam"
 msgid "This share code is not valid"
 msgstr "Este código para compartir no es válido"
 
-msgid "This share has reached its admission limit"
-msgstr "Esta transmisión ya llegó a su límite"
+msgid "This share has reached its viewer limit"
+msgstr "Esta transmisión llegó a su límite de espectadores"
 
 msgid "You cannot join this share"
 msgstr "No puedes entrar en esta sesión"
@@ -587,8 +593,8 @@ msgstr "No puedes entrar en esta sesión"
 msgid "Your friend did not answer"
 msgstr "Tu amigo no ha respondido"
 
-msgid "Others are waiting already"
-msgstr "Ya hay otros esperando"
+msgid "Too many pending requests"
+msgstr "Demasiadas solicitudes pendientes"
 
 msgid "There is no room left"
 msgstr "No queda sitio"
@@ -644,17 +650,17 @@ msgstr "Este PC no puede compartir"
 msgid "This PC already shares with your friends"
 msgstr "Este PC ya comparte con tus amigos"
 
-msgid "Not sharing, as far as beam can tell"
-msgstr "No comparte, que beam sepa"
+msgid "Couldn't find an active share"
+msgstr "No se encontró ninguna transmisión activa"
 
 msgid "You are not paired any more"
 msgstr "Ya no estáis emparejados"
 
-msgid "Your friend did not come"
-msgstr "Tu amigo no ha venido"
+msgid "Pairing code expired"
+msgstr "El código de emparejamiento caducó"
 
-msgid "That took too long"
-msgstr "Ha tardado demasiado"
+msgid "Pairing timed out"
+msgstr "Se agotó el tiempo para emparejar"
 
 msgid "Your friend stopped pairing"
 msgstr "Tu amigo dejó de emparejar"
@@ -668,8 +674,8 @@ msgstr "No se encuentra el otro PC"
 msgid "beam could not complete this action"
 msgstr "beam no ha podido completar esta acción"
 
-msgid "Either they are not sharing any more, or the code belongs to another share. Ask them for the code they see now. If they use Private mode, you need the address as well."
-msgstr "O ya no comparte, o el código es de otra vez. Pídele el código que ve ahora. Si usa el modo privado, también necesitas la dirección."
+msgid "Either they are not sharing any more, or the code belongs to another share. Ask them for the code they see now. If they use Private mode, you need the address as well. A pairing code goes under Pair a friend."
+msgstr "O ya no comparte, o el código es de otra vez. Pídele el código que ve ahora. Si usa el modo privado, también necesitas la dirección. Un código de emparejamiento va en «Emparejar un amigo»."
 
 msgid "Their beam is older than yours, and the two do not understand each other. They find the update under Settings, About beam."
 msgstr "Su beam es más antiguo que el tuyo, y los dos no se entienden. Encontrarán la actualización en Ajustes, Acerca de beam."
@@ -767,8 +773,8 @@ msgstr "Intentar otra vez"
 msgid "Back to the start"
 msgstr "Volver al inicio"
 
-msgid "Only friends whom this PC can reach directly will get in, because no go-between server answered."
-msgstr "Solo entrarán amigos a los que este PC llegue directamente, porque no respondió ningún servidor intermediario."
+msgid "No relay responded. Only viewers with a direct connection can join."
+msgstr "Ningún relé ha respondido. Solo pueden entrar espectadores con conexión directa."
 
 msgid "Someone wanted to watch, but you did not answer. They can try again."
 msgstr "Alguien quería mirar, pero no respondiste. Puede intentarlo otra vez."
@@ -779,8 +785,8 @@ msgstr "Alguien quería mirar, pero se fue antes de que respondieras."
 msgid "This code reached its refusal limit. Start a new share to create a new code."
 msgstr "Este código llegó a su límite de rechazos. Vuelve a compartir para crear un código nuevo."
 
-msgid "This share has reached its admission limit. Nobody new can join."
-msgstr "Se ha llegado al límite de admisiones. No puede entrar nadie nuevo."
+msgid "Viewer limit reached. No new viewers can join."
+msgstr "Límite de espectadores alcanzado. No puede entrar nadie más."
 
 msgid "The sound has stopped. beam is trying to get it back."
 msgstr "El sonido se ha parado. beam intenta recuperarlo."
@@ -788,8 +794,8 @@ msgstr "El sonido se ha parado. beam intenta recuperarlo."
 msgid "That could not be shared, so viewers still see the same as before."
 msgstr "Eso no se pudo compartir, así que siguen viendo lo mismo que antes."
 
-msgid "Someone could only join by a detour, so the picture is small and slow. Tailscale on both PCs fixes that."
-msgstr "Alguien solo pudo entrar dando un rodeo, así que la imagen es pequeña y lenta. Tailscale en los dos PC lo arregla."
+msgid "A viewer is connected through a relay, which limits video quality. Tailscale on both PCs may help."
+msgstr "Un espectador está conectado a través de un relé, lo que limita la calidad del vídeo. Tailscale en los dos PC puede ayudar."
 
 msgid "Paused by your friend"
 msgstr "En pausa por tu amigo"
@@ -836,8 +842,8 @@ msgstr "Tasa de bits"
 msgid "Viewer {}"
 msgstr "Espectador {}"
 
-msgid "Detour"
-msgstr "Rodeo"
+msgid "Relay"
+msgstr "Relé"
 
 msgid "Direct"
 msgstr "Directa"
@@ -923,8 +929,8 @@ msgstr "Salir"
 msgid "beam is still running"
 msgstr "beam sigue en marcha"
 
-msgid "It stays here, beside the clock. Its menu ends it, and the settings can change that."
-msgstr "Se queda aquí, junto al reloj. Su menú lo cierra, y los ajustes pueden cambiarlo."
+msgid "Right-click the beam icon in the notification area to quit. You can change this behavior in Settings."
+msgstr "Para salir, haz clic derecho en el icono de beam del área de notificación. Puedes cambiar esto en los ajustes."
 
 msgid "A friend is sharing"
 msgstr "Un amigo está compartiendo"
@@ -956,7 +962,7 @@ msgstr "beam no pudo probar tu tarjeta gráfica. Te lo dirá otra vez cuando com
 msgid "This is your own code. Send it to a friend."
 msgstr "Este es tu propio código. Envíaselo a un amigo."
 
-msgid "Sound on (M)"
+msgid "Unmute (M)"
 msgstr "Activar sonido (M)"
 
 msgid "Mute (M)"
@@ -1007,9 +1013,6 @@ msgstr "GitHub no ha respondido. Revisa tu conexión y vuelve a intentarlo."
 msgid "It takes a restart of beam. Stop sharing, watching and pairing first."
 msgstr "Hace falta reiniciar beam. Antes deja de compartir, de ver y de emparejar."
 
-msgid "Look for an update"
-msgstr "Buscar actualización"
-
 msgid "Looking for a newer version"
 msgstr "Buscando una versión más nueva"
 
@@ -1022,8 +1025,8 @@ msgstr "Reiniciar ahora"
 msgid "Something went wrong. Nothing was changed."
 msgstr "Algo ha salido mal. No se ha cambiado nada."
 
-msgid "The download broke off. Nothing was changed."
-msgstr "La descarga se ha interrumpido. No se ha cambiado nada."
+msgid "Download interrupted. Nothing was changed."
+msgstr "Descarga interrumpida. No se cambió nada."
 
 msgid "The new version did not start, or something held on to a file. You can try again."
 msgstr "La nueva versión no ha arrancado, o algo tenía ocupado un archivo. Puedes volver a intentarlo."
@@ -1055,8 +1058,8 @@ msgstr "Actualizar a {}"
 msgid "Version {} is ready"
 msgstr "La versión {} está lista"
 
-msgid "What came is not what the maker of beam has signed, so it was thrown away. Nothing was changed. If this happens again, do not get beam from anywhere until you know why."
-msgstr "Lo que ha llegado no es lo que firmó el autor de beam, así que se ha descartado. No se ha cambiado nada. Si vuelve a pasar, no descargues beam de ningún sitio hasta saber por qué."
+msgid "beam couldn't verify the update and discarded it. Nothing was changed. If this happens again, don't install the update until you know why."
+msgstr "beam no pudo verificar la actualización y la descartó. No se cambió nada. Si vuelve a pasar, no instales la actualización hasta saber por qué."
 
 msgid "What is new"
 msgstr "Novedades"
@@ -1079,8 +1082,8 @@ msgstr "beam no busca entonces versiones nuevas por sí mismo. Puedes dejar que 
 msgid "beam cannot write into its own folder. Move the folder to a place of yours, such as your documents, then try again. Nothing was changed."
 msgstr "beam no puede escribir en su propia carpeta. Muévela a un lugar tuyo, como tus documentos, y vuelve a intentarlo. No se ha cambiado nada."
 
-msgid "beam could not find out"
-msgstr "beam no ha podido averiguarlo"
+msgid "Couldn't check for updates"
+msgstr "No se pudo buscar actualizaciones"
 
 msgid "beam is now version {}"
 msgstr "beam es ahora la versión {}"
@@ -1121,8 +1124,8 @@ msgstr "Ningún ajuste se llama «{}». Prueba con otra palabra o mira en las pe
 msgid "Back to the tabs"
 msgstr "Volver a las pestañas"
 
-msgid "Set keys"
-msgstr "Teclas"
+msgid "Set shortcut"
+msgstr "Asignar atajo"
 
 msgid "dark mode light bright night day colour color appearance look design"
 msgstr "apariencia aspecto color colores oscuro claro noche modo oscuro dark"
@@ -1421,20 +1424,14 @@ msgstr "Recordar mis elecciones para cada programa"
 msgid "memory history last time forget"
 msgstr "memoria historial última vez olvidar"
 
-msgid "My usual"
-msgstr "Lo habitual"
+msgid "Use last audio and quality settings"
+msgstr "Usar los últimos ajustes de sonido y calidad"
 
-msgid "As last time"
-msgstr "Como la última vez"
+msgid "Use default audio and quality settings"
+msgstr "Usar el sonido y la calidad predeterminados"
 
-msgid "Sound and quality as last time"
-msgstr "Sonido y calidad como la última vez"
-
-msgid "Sound and quality as usual"
-msgstr "Sonido y calidad habituales"
-
-msgid "Nothing yet. When you share something with other choices than your usual, it is listed here."
-msgstr "Nada todavía. Cuando compartas algo con otras opciones que las habituales, aparecerá aquí."
+msgid "Nothing yet. When you share something with settings other than your defaults, it is listed here."
+msgstr "Nada todavía. Cuando compartas algo con ajustes distintos de los predeterminados, aparecerá aquí."
 
 msgid "Nothing is remembered."
 msgstr "No se recuerda nada."
@@ -1480,9 +1477,6 @@ msgstr "Elegir otro GIF"
 
 msgid "Viewers keep hearing your PC while it is locked, and may still see it."
 msgstr "Quienes miran siguen oyendo tu PC mientras está bloqueado, y puede que aún lo vean."
-
-msgid "Go on sharing"
-msgstr "Seguir compartiendo"
 
 msgid "Your friend did not come back"
 msgstr "Tu amigo no volvió"
@@ -1547,11 +1541,11 @@ msgstr "beam pregunta"
 msgid "{} can ask to see my screen"
 msgstr "{} puede pedir ver mi pantalla"
 
-msgid "You pick what to show each time, or say not now. When you switch this off, their button for asking goes away at once."
-msgstr "Cada vez eliges qué mostrar, o dices que ahora no. Si lo desactivas, su botón para pedirlo desaparece al momento."
+msgid "You decide whether and what to share each time."
+msgstr "Tú decides cada vez si compartes y qué."
 
-msgid "Nobody can now, as the settings say under Friends. This counts once that is on."
-msgstr "Ahora nadie puede, como dicen los ajustes en Amigos. Esto cuenta cuando aquello esté activado."
+msgid "Sharing requests are disabled in Settings → Friends."
+msgstr "Las peticiones para compartir están desactivadas en Ajustes → Amigos."
 
 msgid "Sharing for you"
 msgstr "Comparte para ti"
@@ -1577,8 +1571,8 @@ msgstr "Activar"
 msgid "Friends can ask to see my screen"
 msgstr "Mis amigos pueden pedir ver mi pantalla"
 
-msgid "When enabled on both PCs, paired friends can ask you to share your screen. You choose what to share each time or select Not now. This feature is unavailable in Private mode."
-msgstr "Si está activado en los dos PC, los amigos emparejados pueden pedirte que compartas tu pantalla. Cada vez eliges qué compartir o pulsas «Ahora no». Esta función no está disponible en modo privado."
+msgid "Paired friends can request a share if you both allow requests. You always choose what to share. Unavailable in Private mode."
+msgstr "Los amigos emparejados pueden pedirte que compartas si ambos lo permitís. Siempre eliges tú qué compartir. No disponible en el modo privado."
 
 msgid "question request show watch"
 msgstr "pregunta petición pedir mostrar ver"
@@ -1631,8 +1625,8 @@ msgstr "¿Probar la conexión con {}?"
 msgid "Not now"
 msgstr "Ahora no"
 
-msgid "Let me pick"
-msgstr "Elegir"
+msgid "Choose what to share"
+msgstr "Elegir qué compartir"
 
 msgid "Allow"
 msgstr "Permitir"
@@ -1691,8 +1685,8 @@ msgstr "Probado a las {}: {}"
 msgid "See the result"
 msgstr "Ver el resultado"
 
-msgid "Test the speed"
-msgstr "Probar la velocidad"
+msgid "Test connection"
+msgstr "Probar la conexión"
 
 msgid "Test again"
 msgstr "Probar otra vez"
@@ -1730,11 +1724,11 @@ msgstr "De ti a {}"
 msgid "{} to you"
 msgstr "De {} a ti"
 
-msgid "What fits when you share with {}"
-msgstr "Qué cabe cuando compartes con {}"
+msgid "Recommended quality for {}"
+msgstr "Calidad recomendada para {}"
 
-msgid "What each picture needs, in Mbps"
-msgstr "Lo que necesita cada imagen, en Mbps"
+msgid "Required bitrate (Mbps)"
+msgstr "Tasa de bits necesaria (Mbps)"
 
 msgid "Fits"
 msgstr "Cabe"
@@ -1742,8 +1736,8 @@ msgstr "Cabe"
 msgid "Too much"
 msgstr "Demasiado"
 
-msgid "Speed both ways"
-msgstr "Velocidad en ambos sentidos"
+msgid "Upload and download speeds"
+msgstr "Velocidad de subida y bajada"
 
 msgid "Counts when you share"
 msgstr "Cuenta cuando compartes"
@@ -1757,14 +1751,14 @@ msgstr "Ping: {} ms ida y vuelta"
 msgid "At most {} ms"
 msgstr "Como mucho {} ms"
 
-msgid "The way to {}: {}"
-msgstr "El camino a {}: {}"
+msgid "Connection to {}: {}"
+msgstr "Conexión con {}: {}"
 
 msgid "Your PC is on Wi-Fi, and that often makes the speed drop and the ping jump. A network cable helps most, or a place closer to the router."
 msgstr "Tu PC usa Wi-Fi, y eso a menudo baja la velocidad y hace saltar el ping. Lo que más ayuda es un cable de red, o estar más cerca del router."
 
-msgid "The two PCs cannot reach each other directly, so everything takes a detour. Tailscale on both of them is free and connects them. beam finds it by itself."
-msgstr "Los dos PC no se alcanzan directamente, así que todo da un rodeo. Tailscale en ambos es gratis y los conecta. beam lo encuentra solo."
+msgid "The two PCs cannot reach each other directly, so everything goes through a relay. Tailscale on both of them is free and connects them. beam finds it by itself."
+msgstr "Los dos PC no se alcanzan directamente, así que todo pasa por un relé. Tailscale en ambos es gratis y los conecta. beam lo encuentra solo."
 
 msgid "Straight from PC to PC. That is the best way."
 msgstr "Directo de PC a PC. Es el mejor camino."
@@ -1841,8 +1835,8 @@ msgstr "Cuando {} comparta, recibirás una imagen pequeña."
 msgid "When {} shares, you get {}."
 msgstr "Cuando {} comparta, recibirás {}."
 
-msgid "Detour, {} ms"
-msgstr "Rodeo, {} ms"
+msgid "Relay, {} ms"
+msgstr "Relé, {} ms"
 
 msgid "Direct, {} ms"
 msgstr "Directo, {} ms"
@@ -1862,14 +1856,14 @@ msgstr "segunda cosa ambas cambiar elegir dos"
 msgid "Shared already"
 msgstr "Ya se comparte"
 
-msgid "And what else?"
-msgstr "¿Y qué más?"
+msgid "Choose a second source"
+msgstr "Elige una segunda fuente"
 
 msgid "Those who watch stay, and the code stays the same. They keep seeing {}, and can choose the new one."
 msgstr "Quienes miran se quedan y el código sigue igual. Siguen viendo {} y pueden elegir lo nuevo."
 
-msgid "Those who watch stay, and the code stays the same. They keep seeing {}, and do not learn that there is something else until you swap."
-msgstr "Quienes miran se quedan y el código sigue igual. Siguen viendo {} y no saben que hay otra cosa hasta que cambies."
+msgid "Those who watch stay, and the code stays the same. They keep seeing {}, and do not learn that there is a second source until you swap."
+msgstr "Quienes miran se quedan y el código sigue igual. Siguen viendo {} y no saben que hay una segunda fuente hasta que cambies."
 
 msgid "{} stays ready."
 msgstr "{} sigue lista."
@@ -1877,8 +1871,8 @@ msgstr "{} sigue lista."
 msgid "Only audio from the source currently shown is shared."
 msgstr "Solo se comparte el audio de la fuente que se muestra en ese momento."
 
-msgid "Add this"
-msgstr "Añadir esto"
+msgid "Add source"
+msgstr "Añadir fuente"
 
 msgid "Swap"
 msgstr "Cambiar"
@@ -1895,11 +1889,11 @@ msgstr "{}, 1 mirando"
 msgid "{}, {} watching"
 msgstr "{}, {} mirando"
 
-msgid "Your friend's pick"
-msgstr "Lo que muestra tu amigo"
+msgid "Follow your friend"
+msgstr "Seguir a tu amigo"
 
-msgid "{}'s pick"
-msgstr "Lo que muestra {}"
+msgid "Follow {}"
+msgstr "Seguir a {}"
 
 msgid "Your friend shows {} now"
 msgstr "Tu amigo muestra ahora {}"
@@ -1910,11 +1904,11 @@ msgstr "{} muestra ahora {}"
 msgid "You see {} now"
 msgstr "Ahora ves {}"
 
-msgid "Your friend shares two things. C shows the other one."
-msgstr "Tu amigo comparte dos cosas. C muestra la otra."
+msgid "Your friend is sharing two sources. Press C to switch."
+msgstr "Tu amigo comparte dos fuentes. Pulsa C para cambiar."
 
-msgid "{} shares two things. C shows the other one."
-msgstr "{} comparte dos cosas. C muestra la otra."
+msgid "{} is sharing two sources. Press C to switch."
+msgstr "{} comparte dos fuentes. Pulsa C para cambiar."
 
 msgid "Nobody sees this"
 msgstr "Nadie ve esto"
@@ -1979,14 +1973,14 @@ msgstr "No se pudo guardar"
 msgid "{} is on your soundboard"
 msgstr "{} está en tu panel de sonidos"
 
-msgid "You can set keys for it in the settings."
-msgstr "Puedes asignarle teclas en los ajustes."
+msgid "You can set a shortcut for it in the settings."
+msgstr "Puedes asignarle un atajo en los ajustes."
 
 msgid "{} plays it."
 msgstr "{} lo reproduce."
 
-msgid "{} waits for {}"
-msgstr "{} espera a {}"
+msgid "{} is awaiting approval from {}"
+msgstr "{} espera la aprobación de {}"
 
 msgid "You can play it as soon as {} allows it."
 msgstr "Podrás usarlo en cuanto {} lo permita."
@@ -1994,26 +1988,26 @@ msgstr "Podrás usarlo en cuanto {} lo permita."
 msgid "That share is over, or it takes no more sounds right now."
 msgstr "Ya no se comparte, o ahora no se aceptan más sonidos."
 
-msgid "Which part of it counts"
-msgstr "Qué parte cuenta"
+msgid "Trim sound"
+msgstr "Recortar el sonido"
 
-msgid "Where it begins"
-msgstr "Dónde empieza"
+msgid "Start time"
+msgstr "Inicio"
 
-msgid "Where it ends"
-msgstr "Dónde termina"
+msgid "End time"
+msgstr "Fin"
 
 msgid "Add a sound"
 msgstr "Añadir un sonido"
 
-msgid "Bring a sound"
-msgstr "Traer un sonido"
+msgid "Send a sound"
+msgstr "Enviar un sonido"
 
 msgid "{} listens to it first. Once {} allows it, you can play it in every share of theirs."
 msgstr "{} lo escucha primero. Cuando {} lo permita, podrás usarlo cada vez que comparta."
 
-msgid "Let go"
-msgstr "Suelta"
+msgid "Drop to add"
+msgstr "Suelta para añadir"
 
 msgid "One moment"
 msgstr "Un momento"
@@ -2030,17 +2024,17 @@ msgstr "Elegir otro archivo"
 msgid "Choose a file"
 msgstr "Elegir un archivo"
 
-msgid "Other file"
-msgstr "Otro archivo"
+msgid "Change file"
+msgstr "Cambiar archivo"
 
 msgid "Listen"
 msgstr "Escuchar"
 
-msgid "10 s is the most"
-msgstr "10 s es el máximo"
+msgid "10 s maximum"
+msgstr "10 s como máximo"
 
-msgid "{} s of at most 10"
-msgstr "{} s de 10 como máximo"
+msgid "{} s of 10 s"
+msgstr "{} s de 10 s"
 
 msgid "Emoji"
 msgstr "Emoji"
@@ -2051,8 +2045,8 @@ msgstr "Cambiar el emoji"
 msgid "Name of the sound"
 msgstr "Nombre del sonido"
 
-msgid "Keys"
-msgstr "Teclas"
+msgid "Shortcut"
+msgstr "Atajo"
 
 msgid "None"
 msgstr "Ninguna"
@@ -2108,11 +2102,11 @@ msgstr "{} ya no pone sonidos"
 msgid "Ready again in {} s"
 msgstr "Listo otra vez en {} s"
 
-msgid "Sounds wait until you go on"
-msgstr "Los sonidos esperan a que sigas"
+msgid "Sounds are unavailable while paused"
+msgstr "Los sonidos no están disponibles en pausa"
 
-msgid "Your keys work in a game, too"
-msgstr "Tus teclas también van en un juego"
+msgid "Your shortcuts work in games, too"
+msgstr "Tus atajos también funcionan en los juegos"
 
 msgid "{}, new from {}"
 msgstr "{}, nuevo de {}"
@@ -2129,8 +2123,8 @@ msgstr "{} ya puede usar {}"
 msgid "{} is gone"
 msgstr "{} ya no está"
 
-msgid "{} has these keys."
-msgstr "{} ya tiene estas teclas."
+msgid "{} already has this shortcut."
+msgstr "{} ya tiene este atajo."
 
 msgid "Your friend plays them without you right now"
 msgstr "Tu amigo los usa ahora sin ti"
@@ -2165,14 +2159,14 @@ msgstr "Espera a que {} lo permita"
 msgid "{} new"
 msgstr "{} nuevos"
 
-msgid "Turn soundboard sounds back on"
-msgstr "Volver a oír los sonidos"
+msgid "Unmute soundboard"
+msgstr "Activar el panel de sonidos"
 
-msgid "Mute soundboard sounds for me"
-msgstr "Silenciar los sonidos para mí"
+msgid "Mute soundboard for me"
+msgstr "Silenciar el panel de sonidos para mí"
 
-msgid "Friends and volume"
-msgstr "Amigos y volumen"
+msgid "Soundboard controls"
+msgstr "Controles del panel de sonidos"
 
 msgid "No sounds here"
 msgstr "Aquí no hay sonidos"
@@ -2180,8 +2174,8 @@ msgstr "Aquí no hay sonidos"
 msgid "Add your own"
 msgstr "Añadir uno tuyo"
 
-msgid "Bring back the four"
-msgstr "Recuperar los cuatro"
+msgid "Restore default sounds"
+msgstr "Restaurar"
 
 msgid "Undo: {}"
 msgstr "Deshacer: {}"
@@ -2228,8 +2222,8 @@ msgstr "Pone"
 msgid "You"
 msgstr "Tú"
 
-msgid "Volume of the sounds, only for you"
-msgstr "Volumen de los sonidos, solo para ti"
+msgid "Soundboard volume, only for you"
+msgstr "Volumen del panel de sonidos, solo para ti"
 
 msgid "You hear the sounds"
 msgstr "Tú oyes los sonidos"
@@ -2246,11 +2240,11 @@ msgstr "Recién usados"
 msgid "Nothing yet"
 msgstr "Nada todavía"
 
-msgid "Mute soundboard sounds"
-msgstr "Silenciar los sonidos"
+msgid "Mute soundboard"
+msgstr "Silenciar el panel de sonidos"
 
-msgid "Volume of the sounds"
-msgstr "Volumen de los sonidos"
+msgid "Soundboard volume"
+msgstr "Volumen del panel de sonidos"
 
 msgid "You cannot play sounds in this share"
 msgstr "Aquí no puedes poner sonidos"
@@ -2266,6 +2260,9 @@ msgstr "sonidos efectos bocina aplausos sintonía audio"
 
 msgid "Paired friends can play sounds"
 msgstr "Los amigos emparejados pueden poner sonidos"
+
+msgid "Soundboard audio while watching"
+msgstr "Audio del panel de sonidos al mirar"
 
 msgid "Hear soundboard sounds while watching"
 msgstr "Oír los sonidos del panel al mirar"
@@ -2294,11 +2291,11 @@ msgstr "Los amigos pueden poner sonidos"
 msgid "Only paired friends can use the soundboard in this share."
 msgstr "En esta sesión, solo los amigos emparejados pueden usar el panel de sonidos."
 
-msgid "No keys"
-msgstr "Sin teclas"
+msgid "Remove shortcut"
+msgstr "Quitar atajo"
 
-msgid "No keys: {}"
-msgstr "Sin teclas: {}"
+msgid "Remove shortcut for {}"
+msgstr "Quitar el atajo de {}"
 
 msgid "Remove sound"
 msgstr "Quitar sonido"
@@ -2336,11 +2333,14 @@ msgstr "Fija el audio compartido y la calidad de transmisión predeterminados pa
 msgid "While sharing is paused, viewers see a GIF and hear no audio from the share until you resume."
 msgstr "Mientras está en pausa, los espectadores ven un GIF y no oyen nada de lo compartido hasta que sigas."
 
+msgid "Who chooses the source?"
+msgstr "¿Quién elige la fuente?"
+
 msgid "When I share two windows or monitors, viewers see"
 msgstr "Al compartir dos ventanas o monitores, los espectadores ven"
 
-msgid "If viewers can choose between both sources, beam may encode two video streams at once when they watch different sources. This uses more GPU capacity."
-msgstr "Si los espectadores pueden elegir entre las dos fuentes, beam puede tener que codificar dos vídeos a la vez cuando miren fuentes distintas. Esto usa más capacidad de la GPU."
+msgid "When you share two windows or monitors, viewers can follow you or choose independently. Different choices can increase GPU usage."
+msgstr "Cuando compartes dos ventanas o monitores, los espectadores pueden seguirte o elegir por su cuenta. Si eligen fuentes distintas, puede aumentar el uso de la GPU."
 
 msgid "Who can play sounds when I share"
 msgstr "Quién puede poner sonidos cuando comparto"
@@ -2357,8 +2357,8 @@ msgstr "Este ajuste solo se aplica a amigos emparejados. Quienes entran con un c
 msgid "Sharing alerts"
 msgstr "Avisos al compartir"
 
-msgid "Choose whether to send sharing alerts to paired friends, receive alerts from them, or both. An alert is sent only when the relevant setting is enabled on both PCs."
-msgstr "Elige si envías avisos de que compartes a tus amigos emparejados, recibes los suyos o ambas cosas. Un aviso solo se envía cuando el ajuste correspondiente está activado en los dos PC."
+msgid "Friends are alerted only if you've both turned this on."
+msgstr "Los amigos solo reciben avisos si ambos lo tenéis activado."
 
 msgid "Notify friends that I'm sharing"
 msgstr "Avisar a los amigos de que estoy compartiendo"
@@ -2375,6 +2375,9 @@ msgstr "Controla las ventanas emergentes de beam para solicitudes de entrada, so
 msgid "These shortcuts work across other apps while beam is running."
 msgstr "Estos atajos funcionan en otras aplicaciones mientras beam está en marcha."
 
+msgid "Mute shared audio"
+msgstr "Silenciar el audio compartido"
+
 msgid "Mute what I watch"
 msgstr "Silenciar lo que veo"
 
@@ -2384,13 +2387,13 @@ msgstr "Fotogramas/s objetivo"
 msgid "While you share. Viewers see a GIF and hear nothing until you press it again."
 msgstr "Mientras compartes. Quienes miran ven un GIF y no oyen nada hasta que lo pulses otra vez."
 
-msgid "While you share two things. Friends who picked for themselves stay."
-msgstr "Mientras compartes dos cosas. Los amigos que eligieron por su cuenta se quedan."
+msgid "While you share two sources. Viewers who chose for themselves stay."
+msgstr "Mientras compartes dos fuentes. Los espectadores que eligieron por su cuenta se quedan."
 
 msgid "Brings this window to the front."
 msgstr "Trae esta ventana al frente."
 
-msgid "Press it again to hear them."
+msgid "Press it again to unmute."
 msgstr "Púlsalo otra vez para volver a oír."
 
 msgid "Sharing also pauses when this PC sleeps or another person signs in to Windows. A pause you started manually stays paused."
@@ -2399,11 +2402,11 @@ msgstr "También se pausa cuando este PC se suspende o cuando otra persona inici
 msgid "What viewers see during a pause"
 msgstr "Qué ven los espectadores en una pausa"
 
-msgid "The GIF from beam"
-msgstr "El GIF de beam"
+msgid "Default GIF"
+msgstr "GIF predeterminado"
 
-msgid "My own GIF"
-msgstr "Mi propio GIF"
+msgid "Custom GIF"
+msgstr "GIF personalizado"
 
 msgid "You receive alerts only from paired friends who enabled \"Notify friends that I'm sharing\". While beam is running, your paired friends can reach this PC. The public servers that connect you can see this PC's IP address, but not your name or friend list."
 msgstr "Solo recibes avisos de amigos emparejados que hayan activado «Avisar a los amigos de que estoy compartiendo». Mientras beam está en marcha, tus amigos emparejados pueden llegar a este PC. Los servidores públicos que os conectan ven la dirección IP de este PC, pero no tu nombre ni tu lista de amigos."
@@ -2438,14 +2441,14 @@ msgstr "Borrar {}"
 msgid "Stream quality"
 msgstr "Calidad de la transmisión"
 
-msgid "When I share a program again"
-msgstr "Cuando vuelvo a compartir un programa"
+msgid "When sharing again"
+msgstr "Al volver a compartir"
 
-msgid "Use my last choice"
-msgstr "Usar mi última elección"
+msgid "Use last settings"
+msgstr "Usar los últimos ajustes"
 
-msgid "Use my usual"
-msgstr "Usar lo habitual"
+msgid "Use defaults"
+msgstr "Usar los predeterminados"
 
 msgid "beam keeps only the name of the program, never what its windows are called, and only on this PC. It never remembers who may join."
 msgstr "beam guarda solo el nombre del programa, nunca cómo se llaman sus ventanas, y solo en este PC. Nunca recuerda quién puede unirse."
@@ -2459,11 +2462,11 @@ msgstr "Dejar beam en marcha"
 msgid "Quit beam"
 msgstr "Salir de beam"
 
-msgid "What I show"
-msgstr "Lo que yo muestro"
+msgid "I choose"
+msgstr "Elijo yo"
 
-msgid "What they pick"
-msgstr "Lo que eligen"
+msgid "Each viewer chooses"
+msgstr "Elige cada espectador"
 
 msgid "Off"
 msgstr "Nadie"
@@ -2510,11 +2513,11 @@ msgstr "Quitar espectador"
 msgid "Remove {}"
 msgstr "Quitar a {}"
 
-msgid "{} cannot be reached. They have to be sharing right now, with their paired friends. If they are: one of you may have Private mode on or a wrong date, or they have another version of beam or have forgotten you."
-msgstr "No se puede llegar a {}. Tiene que estar compartiendo ahora mismo, con sus amigos emparejados. Si es así: puede que uno de los dos tenga el modo privado o una fecha equivocada, o que tenga otra versión de beam o te haya olvidado."
+msgid "{} cannot be reached. They have to be sharing right now, with their paired friends. If they are: one of you may have Private mode on or a wrong date, or they have another version of beam or have unpaired from you."
+msgstr "No se puede llegar a {}. Tiene que estar compartiendo ahora mismo, con sus amigos emparejados. Si es así: puede que uno de los dos tenga el modo privado o una fecha equivocada, o que tenga otra versión de beam o se haya desemparejado de ti."
 
-msgid "The friend was forgotten on this PC. Pair again, and it works as before."
-msgstr "Se olvidó a ese amigo en este PC. Emparejaos otra vez y funcionará como antes."
+msgid "The friend was unpaired on this PC. Pair again, and it works as before."
+msgstr "Ese amigo se desemparejó en este PC. Emparejaos otra vez y funcionará como antes."
 
 msgid "{} fps"
 msgstr "{} fps"
@@ -2582,9 +2585,6 @@ msgstr "Se te preguntará, salvo por los amigos emparejados que dejas entrar sin
 msgid "You will be asked before anyone gets in."
 msgstr "Se te preguntará antes de que entre alguien."
 
-msgid "Go on"
-msgstr "Seguir"
-
 msgid "Minimize to bar"
 msgstr "Reducir a barra"
 
@@ -2597,8 +2597,8 @@ msgstr "Elige si los espectadores necesitan tu aprobación para mirar."
 msgid "Choose what to show"
 msgstr "Elegir qué mostrar"
 
-msgid "Then no codes"
-msgstr "Luego sin código"
+msgid "No code needed to watch"
+msgstr "Ver sin código"
 
 msgid "Best for everyday sharing. Source size and up to 120 fps, using up to 1.5 times the usual bitrate for that size. On a slow connection, frame rate can fall as low as 10 fps before beam reduces picture size."
 msgstr "Lo mejor para el día a día. Tamaño original y hasta 120 fps, con hasta 1,5 veces la tasa de bits habitual para ese tamaño. Con conexión lenta, los fps pueden bajar hasta 10 antes de que beam reduzca el tamaño de imagen."
@@ -2621,8 +2621,8 @@ msgstr "Fija el tope de tasa de bits para un espectador. El límite total de sub
 msgid "When off, anyone with the share code can join without approval. The code can be forwarded."
 msgstr "Si está desactivado, cualquiera con el código para compartir puede entrar sin aprobación. El código se puede reenviar."
 
-msgid "This limit counts everyone admitted to the share, paired friends too, even if they later leave. A viewer who switches PCs can count again. Once the limit is reached, nobody new can join."
-msgstr "Este límite cuenta a todos los admitidos, también a los amigos emparejados, aunque luego se vayan. Si alguien cambia de PC, puede contar otra vez. Al llegar al límite, no puede entrar nadie nuevo."
+msgid "Each viewer counts toward the limit even after leaving. Joining from another PC can count again."
+msgstr "Cada espectador cuenta para el límite aunque luego se vaya. Entrar desde otro PC puede contar otra vez."
 
 msgid "Allow one fewer person to join"
 msgstr "Permitir que entre una persona menos"
@@ -2651,6 +2651,9 @@ msgstr "Límite total de subida"
 msgid "Voice app to exclude"
 msgstr "Aplicación de voz excluida"
 
+msgid "Soundboard access"
+msgstr "Acceso al panel de sonidos"
+
 msgid "Who can use the soundboard while I share"
 msgstr "Quién puede usar el panel de sonidos cuando comparto"
 
@@ -2665,6 +2668,9 @@ msgstr "Aprobación de amigos emparejados"
 
 msgid "Paired-friend sharing alerts"
 msgstr "Avisos de amigos emparejados"
+
+msgid "Allow sharing requests"
+msgstr "Permitir que me pidan compartir"
 
 msgid "Let paired friends ask to see my screen"
 msgstr "Dejar que los amigos pidan ver mi pantalla"
@@ -2681,8 +2687,8 @@ msgstr "URL de relé propio"
 msgid "Check for updates"
 msgstr "Buscar actualizaciones"
 
-msgid "If you return within one hour, sharing resumes automatically. After one hour, select Go on to continue."
-msgstr "Si vuelves antes de una hora, se sigue compartiendo automáticamente. Pasada una hora, pulsa Seguir para continuar."
+msgid "Sharing resumes automatically if you return within an hour. Otherwise, select Resume."
+msgstr "Si vuelves antes de una hora, se sigue compartiendo automáticamente. Si no, pulsa Seguir."
 
 msgid "A Windows alert is sent only when the sender enables outgoing alerts and the recipient enables incoming alerts."
 msgstr "Solo aparece un aviso de Windows si quien lo envía tiene activados los avisos salientes y quien lo recibe, los entrantes."
@@ -2804,8 +2810,8 @@ msgstr "Tus amigos ven lo primero"
 msgid "Not shared"
 msgstr "No se comparte"
 
-msgid "Sound of this PC"
-msgstr "Sonido de este PC"
+msgid "System audio"
+msgstr "Audio del sistema"
 
 msgid "Only this app"
 msgstr "Solo esta aplicación"
@@ -2873,8 +2879,8 @@ msgstr "Solo mis amigos emparejados"
 msgid "Only paired friends"
 msgstr "Solo amigos emparejados"
 
-msgid "Friends and a code"
-msgstr "Amigos y un código"
+msgid "Friends or a code"
+msgstr "Amigos o un código"
 
 msgid "When off, your paired friends join this share without approval."
 msgstr "Si está desactivado, tus amigos emparejados entran sin aprobación en esta transmisión."
