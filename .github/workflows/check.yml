@@ -28,12 +28,18 @@ jobs:
           persist-credentials: false
       - run: .\check-libraries.ps1
 
-  # Two at the same time, because each builds everything in its own way.
+  # All at the same time, because each builds everything in its own way.
   code:
     strategy:
       fail-fast: false
       matrix:
-        what: [format and warnings, tests]
+        include:
+          - what: format and warnings
+          # Everything but the app, so that the tests of a new crate are not forgotten.
+          - what: engine tests
+            crates: --workspace --exclude beam-app --exclude beam-ui
+          - what: app tests
+            crates: -p beam-app
     name: ${{ matrix.what }}
     runs-on: windows-2025
     timeout-minutes: 25
@@ -43,49 +49,63 @@ jobs:
           persist-credentials: false
       - name: Rust
         run: |
+          # Cargo unpacks some 500 libraries before it builds. That is faster here than in the home folder.
+          "CARGO_HOME=$env:RUNNER_TEMP\cargo" >> $env:GITHUB_ENV
           rustup toolchain install $env:RUST --profile minimal --component rustfmt,clippy
           if (-not $LASTEXITCODE) { rustup default $env:RUST }
           exit $LASTEXITCODE
-      - if: matrix.what != 'tests'
+      - if: ${{ !matrix.crates }}
         run: cargo fmt --all --check
       - run: .\get-ffmpeg.ps1
       - run: .\get-gstreamer.ps1
       # Cargo goes by the time of a file, and a checkout gives every file a new one. The folder vendor seldom changes, and
       # what is in it is part of the name of the cache. So with an old time, Cargo takes it from the cache.
       - run: Get-ChildItem vendor -Recurse -File | ForEach-Object { $_.LastWriteTimeUtc = '2020-01-01' }
+      - id: windows
+        if: matrix.what != 'engine tests'
+        run: |
+          $trees = git rev-parse HEAD:app/ui HEAD:app/lang
+          if ($LASTEXITCODE) { exit 1 }
+          "key=$($trees -join '-')" >> $env:GITHUB_OUTPUT
       - id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: &built |
-            ~\.cargo\registry\cache
-            ~\.cargo\registry\index
+            ${{ runner.temp }}\cargo\registry\cache
+            ${{ runner.temp }}\cargo\registry\index
             target
-          key: check-${{ matrix.what }}-${{ env.RUST }}-${{ hashFiles('vendor/**') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          key: check-${{ matrix.what }}-${{ env.RUST }}-${{ hashFiles('vendor/**') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}-${{ steps.windows.outputs.key }}
           # After a new version number or a new library, the last cache still has nearly everything.
           restore-keys: check-${{ matrix.what }}-${{ env.RUST }}-${{ hashFiles('vendor/**') }}-
-      - if: matrix.what != 'tests'
+      # The windows take longest to build. If all of the name fits, the cache has these same ones, so they get an old time too.
+      - if: steps.windows.outputs.key && steps.cache.outputs.cache-hit == 'true'
+        run: Get-Item app\ui, app\lang | ForEach-Object { Get-ChildItem $_ -Recurse; $_ } | ForEach-Object { $_.LastWriteTimeUtc = '2020-01-01' }
+      - if: ${{ !matrix.crates }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Build the tests
-        if: matrix.what == 'tests'
-        run: cargo test --workspace --locked --no-run
-      # Before the tests run, so that a failed test does not cost the next run its cache.
-      - if: steps.cache.outputs.cache-hit != 'true'
+        if: matrix.crates
+        run: cargo test ${{ matrix.crates }} --locked --no-run
+      # Before the tests run, so that a failed test does not cost the next run its cache. Only on main: pull requests can read
+      # that one, but not each other's, and there is room for only 10 GB.
+      - if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *built
           key: ${{ steps.cache.outputs.cache-primary-key }}
+      - if: matrix.what == 'app tests'
+        run: cargo test ${{ matrix.crates }} --locked --no-fail-fast
       # The PCs of GitHub have no graphics card and no sound. What needs one is left out by name, and said so.
       # publish.ps1 runs these on the maker's PC before every release.
       - name: Tests, without those that need a graphics card or sound
-        if: matrix.what == 'tests'
+        if: matrix.what == 'engine tests'
         run: |
           $left = Get-Content .github\not-on-github.txt
-          $all = cargo test --workspace --locked -- --list
+          $all = cargo test ${{ matrix.crates }} --locked -- --list
           if ($LASTEXITCODE) { exit 1 }
           $gone = $left | Where-Object { "${_}: test" -notin $all }
           if ($gone) { throw "not a test any more: $gone" }
           "::warning::$($left.Count) tests were NOT run here, because they need a graphics card or sound"
           "### $($left.Count) tests were not run here`n`nThey need a graphics card or sound, and run on the maker's PC before a release:`n" >> $env:GITHUB_STEP_SUMMARY
           $left | ForEach-Object { "- ``$_``" } >> $env:GITHUB_STEP_SUMMARY
-          cargo test --workspace --locked --no-fail-fast -- --exact @($left | ForEach-Object { '--skip', $_ })
+          cargo test ${{ matrix.crates }} --locked --no-fail-fast -- --exact @($left | ForEach-Object { '--skip', $_ })
           exit $LASTEXITCODE

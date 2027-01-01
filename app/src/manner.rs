@@ -329,7 +329,10 @@ mod tests {
     fn what_gives_way_can_change_without_the_numbers() {
         let tune = Some(Tune { fps: 90, longest: Some(1920), mbps: Some(12) });
         for (quality, care) in [Care::Quality, Care::Motion, Care::Sharp].into_iter().enumerate() {
-            let mut manner = Manner { quality, tune, ..Default::default() };
+            let mut manner = Manner { quality, ..Default::default() };
+            manner.fine_tune(true, WIDE);
+            assert_eq!(manner.plan(WIDE).0.aim.care, care);
+            manner.tune = tune;
             // The page says that these numbers stay.
             manner.fine_tune(true, WIDE);
             assert_eq!(manner.tune, tune);
@@ -357,18 +360,6 @@ mod tests {
             assert_eq!(read(how).plan(WIDE).0.aim.care, care, "{how}");
         }
         assert_eq!((read("2").tune, read("3").tune), (None, None));
-    }
-
-    #[test]
-    fn only_best_motion_puts_motion_first() {
-        let care = |quality, tuned| {
-            let mut manner = Manner { quality, ..Default::default() };
-            manner.fine_tune(tuned, WIDE);
-            manner.plan(WIDE).0.aim.care
-        };
-        for tuned in [false, true] {
-            assert_eq!([0, 1, 2].map(|q| care(q, tuned)), [Care::Quality, Care::Motion, Care::Sharp]);
-        }
     }
 
     fn manner(sound: bool, quality: usize) -> Manner {
