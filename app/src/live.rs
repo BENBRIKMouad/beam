@@ -1872,14 +1872,29 @@ impl Row for Viewer {
 /// Changes only what is different, so that the rest stays as it is on the screen.
 fn fill<T: Row>(list: &ModelRc<T>, rows: Vec<T>) {
     let Some(list) = list.as_any().downcast_ref::<VecModel<T>>() else { return };
-    for place in (0..list.row_count()).rev() {
-        if list.row_data(place).is_some_and(|old| !rows.iter().any(|new| new.id() == old.id())) {
+    // Most refreshes change only details. Look for removals from the first different ID onwards.
+    let prefix = list.iter().zip(&rows).take_while(|(old, new)| old.id() == new.id()).count();
+    if prefix < list.row_count() {
+        let mut wanted = HashMap::new();
+        for row in &rows[prefix..] {
+            *wanted.entry(row.id()).or_insert(0usize) += 1;
+        }
+        // Keep the first occurrences of a repeated ID, in the order the pictures belong to them.
+        let mut gone = Vec::new();
+        for place in prefix..list.row_count() {
+            let old = list.row_data(place).unwrap();
+            match wanted.get_mut(old.id()) {
+                Some(n) if *n > 0 => *n -= 1,
+                _ => gone.push(place),
+            }
+        }
+        for place in gone.into_iter().rev() {
             list.remove(place);
         }
     }
     for (place, new) in rows.into_iter().enumerate() {
         match list.row_data(place) {
-            Some(old) if old.id() == new.id() => {
+            Some(old) if place < prefix || old.id() == new.id() => {
                 let new = new.after(&old);
                 if new != old {
                     list.set_row_data(place, new);
@@ -2249,6 +2264,36 @@ mod tests {
     }
 
     #[test]
+    fn refreshing_a_list_in_order_takes_linear_work() {
+        #[derive(Clone, PartialEq)]
+        struct Counted(String, Rc<Cell<usize>>);
+        impl Row for Counted {
+            fn id(&self) -> &str {
+                self.1.set(self.1.get() + 1);
+                &self.0
+            }
+        }
+
+        let reads = Rc::new(Cell::new(0));
+        let rows: Vec<_> = (0..100).map(|i| Counted(i.to_string(), reads.clone())).collect();
+        let list = ModelRc::new(VecModel::from(rows.clone()));
+        fill(&list, rows);
+        assert!(reads.get() <= 2 * list.row_count());
+    }
+
+    #[test]
+    fn repeated_ids_keep_their_pictures_in_order() {
+        let row = |id: &str| Source { id: id.into(), ..Default::default() };
+        let mut first = row("a");
+        first.picture = picture((1, 1), &[1, 2, 3, 4]);
+        let list = ModelRc::new(VecModel::from(vec![row("b"), first, row("a")]));
+        fill(&list, vec![row("a"), row("b")]);
+        assert_eq!(list.row_count(), 2);
+        assert_eq!(list.row_data(0).unwrap().picture.size().width, 1);
+        assert_eq!(list.row_data(1).unwrap().id, "b");
+    }
+
+    #[test]
     fn lists_change_only_where_they_have_to() {
         let row = |id: &str, name: &str| Source { id: id.into(), name: name.into(), ..Default::default() };
         let list = ModelRc::new(VecModel::<Source>::default());
@@ -2258,6 +2303,9 @@ mod tests {
         let mut seen = list.row_data(2).unwrap();
         seen.picture = picture((1, 1), &[1, 2, 3, 4]);
         list.set_row_data(2, seen);
+        fill(&list, vec![row("1", "a"), row("2", "b"), row("3", "new")]);
+        assert_eq!(ids(), "1a 2b 3new");
+        assert_eq!(list.row_data(2).unwrap().picture.size().width, 1);
         fill(&list, vec![row("4", "d"), row("3", "x"), row("1", "a")]);
         assert_eq!(ids(), "4d 3x 1a");
         assert_eq!(list.row_data(1).unwrap().picture.size().width, 1, "the picture went along");
