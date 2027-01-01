@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-pub const SCREENS: [&str; 205] = [
+pub const SCREENS: [&str; 206] = [
     "home",
     "home-empty",
     "home-asks",
@@ -231,6 +231,7 @@ pub const SCREENS: [&str; 205] = [
     "controls",
     "controls-leaving",
     "controls-small",
+    "controls-full",
     "controls-two",
     "controls-two-chosen",
     "controls-two-narrow",
@@ -1364,6 +1365,7 @@ fn controls_window(screen: &str) -> Result<ControlsWindow> {
     window.set_who(window.global::<Say>().invoke_screen());
     window.set_leaving(screen == "controls-leaving");
     window.set_small(screen == "controls-small");
+    window.set_full(screen == "controls-full");
     window.set_shown(true);
     Ok(window)
 }
@@ -2450,6 +2452,7 @@ pub mod tests {
         for (screen, width, all) in [
             ("controls", 1360.0, 7),
             ("controls-small", 480.0, 4),
+            ("controls-full", 1360.0, 7),
             ("controls-two", 1360.0, 10),
             ("controls-two-narrow", 720.0, 8),
         ] {
@@ -2479,7 +2482,8 @@ pub mod tests {
                     "Figures" => assert_eq!(state(), (muted, !figures, on_top)),
                     "Always on top" => assert_eq!(state(), (muted, figures, !on_top)),
                     "Mini player" | "Normal window" => assert!(said.contains(&"mini")),
-                    "Full screen" => assert!(said.contains(&"full")),
+                    "Full screen" => assert!(screen != "controls-full" && said.contains(&"full")),
+                    "Exit full screen" => assert!(screen == "controls-full" && said.contains(&"full")),
                     "Stop watching" => assert!(said.contains(&"left")),
                     "Follow Sam" => assert!(said.contains(&"follow")),
                     "Glider" => assert!(said.contains(&"one")),
