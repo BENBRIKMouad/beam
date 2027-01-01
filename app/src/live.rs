@@ -1192,9 +1192,16 @@ impl App {
 
     fn show_share_here(&self) {
         let w = &self.window;
+        let swapped = self.share.borrow_mut().as_mut().and_then(|share| {
+            let shown = share.state.shown;
+            (!share.state.paused && std::mem::replace(&mut share.large, shown) != shown).then(|| share.pictures[shown].clone())
+        });
         let share = self.share.borrow();
         w.set_live(share.is_some());
         w.global::<Theme>().set_paused(share.as_ref().is_some_and(|s| s.state.paused));
+        if let Some(picture) = swapped {
+            w.set_preview(picture);
+        }
         let Some(share) = share.as_ref() else {
             w.set_code_lines(ModelRc::default());
             w.set_preview(Image::default());
@@ -1772,6 +1779,7 @@ impl App {
     fn glance(&self, small: bool) {
         let w = &self.window;
         let visible = w.get_page() == Page::Sharing && !w.window().is_minimized() && !self.away.get();
+        let paused = w.global::<Theme>().get_paused();
         let front = native::in_front();
         let mut news = None;
         if let Some(share) = self.share.borrow_mut().as_mut()
@@ -1785,14 +1793,14 @@ impl App {
                 _ => None,
             };
             let small = control.peek([room(0), room(1)]).map(|s| s.filter(|_| visible).map(|s| picture(s.size, &s.rgba)));
-            let other = std::mem::replace(&mut share.large, shown) != shown;
+            let other = !share.state.paused && !paused && std::mem::replace(&mut share.large, shown) != shown;
             news = small[shown].clone();
             small.into_iter().enumerate().for_each(|(place, s)| _ = s.map(|s| share.pictures[place] = s));
             if other {
                 news = Some(share.pictures[shown].clone());
             }
         }
-        if let Some(news) = news.filter(|_| !w.global::<Theme>().get_paused()) {
+        if let Some(news) = news.filter(|_| !paused) {
             w.set_preview(news);
         }
     }
@@ -1960,6 +1968,48 @@ mod tests {
             app.show_share_here();
             assert_eq!(shown(), [address]);
         }
+    }
+
+    #[test]
+    fn swapping_updates_preview_immediately_and_survives_unpause() {
+        let (app, _own) = app();
+        let id = share(&app, false);
+        let pic1 = crate::art::game(320, 180);
+        let pic2 = crate::art::game(320, 240);
+        {
+            let mut s = app.share.borrow_mut();
+            let s = s.as_mut().unwrap();
+            s.state.put(1, Part { title: "Browser".into(), name: "Browser".into(), id: 2, monitor: false, most: 1_000_000 });
+            s.pictures = [pic1.clone(), pic2.clone()];
+        }
+        app.window.set_page(Page::Sharing);
+        app.window.set_preview(pic1.clone());
+        app.show_share_here();
+        assert_eq!(app.window.get_preview().size(), pic1.size());
+
+        // Live swap updates preview immediately without waiting for glance().
+        app.share.borrow_mut().as_mut().unwrap().state.shown = 1;
+        app.show_share_here();
+        assert_eq!(app.window.get_preview().size(), pic2.size());
+
+        // Pause, swap back to slot 0 while paused, then unpause through tick().
+        app.share_told(id, Event::Paused(true));
+        catch_up();
+        app.show_share_here();
+        app.play(false);
+        assert!(app.window.global::<Theme>().get_paused());
+        assert!(app.playing.borrow().is_some());
+
+        app.share.borrow_mut().as_mut().unwrap().state.shown = 0;
+        app.show_share_here();
+        assert_eq!(app.share.borrow().as_ref().unwrap().large, 1);
+
+        // Unpause: share.state.paused flips before Theme.paused; tick() restores slot 0's cached picture.
+        app.share.borrow_mut().as_mut().unwrap().state.paused = false;
+        app.tick();
+        assert!(!app.window.global::<Theme>().get_paused());
+        assert_eq!(app.share.borrow().as_ref().unwrap().large, 0);
+        assert_eq!(app.window.get_preview().size(), pic1.size());
     }
 
     /// Does what was put off until later.

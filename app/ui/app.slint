@@ -22,7 +22,7 @@ import { Hello, Someone, Crowd } from "hello.slint";
 import { Arrive, Hint, Hints } from "widgets.slint";
 import { Me } from "profile.slint";
 
-export { VideoStats, Theme, Room, Panel, Both, Part, Board, View, Sound, Listener, Played, Maker, Making, Before, Remembered, Index, Say, Notice, Returned, Wants, Ask, Askable, Trouble, Help, Way, Doorway, Asked, Gate, Wish, Keys, Site, Version, Stage, Broke, Pals, Step, Hello, Someone, Crowd, Is, Trial, Testing, Tip, Fit, Shrunk, Me }
+export { VideoStats, Theme, Room, Panel, Both, Part, Board, View, Sound, Listener, Played, Maker, Making, Before, Remembered, Index, Say, Notice, Returned, Wants, Ask, Askable, Trouble, Help, Way, Doorway, Asked, Gate, Wish, Keys, Site, Version, Stage, Broke, Pals, Step, Hello, Someone, Crowd, Is, Trial, Testing, Tip, Fit, Shrunk, Me, Hint }
 
 export enum Page { home, picker, sharing, waiting, trouble, settings, pair, friend, welcome, update, test, sound }
 
@@ -574,6 +574,9 @@ export component ControlsWindow inherits Window {
     in property <length> room: 1000px;
     in-out property <bool> tray <=> controls.tray;
     property <bool> open: root.tray && Board.on && !root.small;
+    changed open => { Hint.text = ""; }
+    property <bool> can-bring: Board.brings && Board.plays;
+    changed can-bring => { if !self.can-bring { Hint.text = ""; } }
     property <length> drawer: root.open ? 96px + (!Board.plays ? 40px : clamp(ceil(Board.all.length / 2) * 48px - 8px, 40px, max(40px, min(184px, root.room - 200px)))) : 0px;
     // How much of it can be seen, and all of it.
     out property <length> plate: 80px + (root.open ? root.drawer + 8px : 0px);
@@ -592,6 +595,7 @@ export component ControlsWindow inherits Window {
     in property <bool> small <=> controls.small;
     in property <bool> full <=> controls.full;
     in property <bool> shown;
+    changed shown => { if !root.shown { Hint.text = ""; } }
     property <float> there: shown ? 1 : 0;
     animate there { duration: Theme.travel; easing: ease-out; }
     callback leave <=> controls.leave;
@@ -674,6 +678,7 @@ export component ControlsWindow inherits Window {
         Hints {
             width: 100%;
             height: 100%;
+            visible: root.shown;
         }
     }
 }
