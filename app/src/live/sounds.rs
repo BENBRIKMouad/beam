@@ -894,7 +894,7 @@ mod tests {
         window.set_shown(true);
         started(window.window(), 1360.0, 720.0);
         for deaf in [true, false] {
-            let button = targets(&window).into_iter().find(|(name, _)| name == "Mute soundboard sounds").unwrap();
+            let button = targets(&window).into_iter().find(|(name, _)| name == "Mute soundboard").unwrap();
             click(window.window(), button.1);
             catch_up();
             assert_eq!(app.watch.borrow().as_ref().unwrap().deaf, deaf);

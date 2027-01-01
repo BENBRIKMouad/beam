@@ -134,7 +134,7 @@ mod tests {
             ("mbps", "Total upload limit"),
             ("teamspeak", "Voice app to exclude"),
             ("parsec", "Show beam while sharing a monitor"),
-            ("notification", "Paired-friend sharing alerts"),
+            ("notification", "Sharing alerts"),
             ("vpn", "Private network mode"),
             ("permission", "Approval for paired friends"),
             ("espanol", "Language"),
@@ -148,15 +148,22 @@ mod tests {
             ("corner", "In-app pop-ups"),
             ("remember", "Default audio and stream quality"),
             ("picture quality", "Default audio and stream quality"),
-            ("soundboard", "Who can use the soundboard while I share"),
+            ("soundboard", "Soundboard access"),
             ("keep running", "When I close the main window"),
-            ("friends can choose", "When I share two windows or monitors, viewers see"),
-            ("tell my friends", "Paired-friend sharing alerts"),
+            ("friends can choose", "Who chooses the source?"),
+            ("tell my friends", "Sharing alerts"),
+            ("two windows or monitors, viewers see", "Who chooses the source?"),
+            ("use the soundboard while I share", "Soundboard access"),
+            ("hear soundboard sounds", "Soundboard audio while watching"),
+            ("your soundboard sounds", "Your sounds"),
+            ("paired-friend sharing alerts", "Sharing alerts"),
+            ("ask to see my screen", "Allow sharing requests"),
+            ("mute what I watch", "Shortcuts"),
             ("gif", "Pause"),
             // Slips, also in what is not finished yet.
             ("shortcit", "Shortcuts"),
             ("langauge", "Language"),
-            ("notifcation", "Paired-friend sharing alerts"),
+            ("notifcation", "Sharing alerts"),
             ("privte", "Private network mode"),
         ] {
             let names = found(typed, "");
@@ -165,7 +172,7 @@ mod tests {
         }
         assert_eq!(found("theme", ""), ["Theme"]);
         assert_eq!(found("mute shortcut", ""), found("shortcut mute", ""));
-        for nothing in ["", "   ", "xyzzy", "theme xyzzy", "?"] {
+        for nothing in ["", "   ", "xyzzy", "theme xyzzy", "!"] {
             assert!(found(nothing, "").is_empty(), "{nothing}");
         }
     }

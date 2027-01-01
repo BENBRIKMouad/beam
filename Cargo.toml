@@ -22,7 +22,7 @@ gif = { version = "0.14.2", default-features = false, features = ["std"] }
 gstreamer = "0.25"
 hkdf = "0.13.0"
 hmac = "0.13.0"
-iroh = "1.7"
+iroh = { version = "1.7", features = ["tls-ring-ml-kem"] }
 # iroh uses these two as well.
 igd-next = { version = "0.18", default-features = false, features = ["aio_tokio"] }
 netdev = { version = "0.48", default-features = false, features = ["gateway"] }
@@ -88,7 +88,7 @@ features = [
     "Win32_UI_WindowsAndMessaging",
 ]
 
-# iroh with one small opening, see vendor/iroh.md, and femtovg with a softer edge, see vendor/femtovg.md.
+# For the changes to iroh and femtovg, see vendor/iroh.md and vendor/femtovg.md.
 # gio-sys keeps Windows from loading GIO, see vendor/gio-sys.md.
 [patch.crates-io]
 femtovg = { path = "vendor/femtovg" }

@@ -62,21 +62,21 @@ export global Index {
         about: @tr("While sharing is paused, viewers see a GIF and hear no audio from the share until you resume."),
         words: @tr("lock sleep away absent afk break screen saver") + " " + @tr("GIF picture animation image black") + " " + @tr("Pause sharing when this PC is locked") };
     out property <Entry> choose: { n: 8, tab: 1,
-        name: @tr("When I share two windows or monitors, viewers see"),
-        about: @tr("If viewers can choose between both sources, beam may encode two video streams at once when they watch different sources. This uses more GPU capacity."),
-        words: @tr("second thing both swap pick two") + " " + @tr("Friends can choose") };
+        name: @tr("Who chooses the source?"),
+        about: @tr("When you share two windows or monitors, viewers can follow you or choose independently. Different choices can increase GPU usage."),
+        words: @tr("second thing both swap pick two") + " " + @tr("Friends can choose") + " " + @tr("When I share two windows or monitors, viewers see") };
     out property <Entry> plays: { n: 9, tab: 1,
-        name: @tr("Who can use the soundboard while I share"),
+        name: @tr("Soundboard access"),
         about: @tr("Viewers who join with a share code cannot use the soundboard unless you allow them during that share."),
-        words: @tr("sounds effects airhorn applause jingle audio") + " " + @tr("Soundboard") + " " + @tr("Paired friends can play sounds") + " " + @tr("Who can play sounds when I share") };
+        words: @tr("sounds effects airhorn applause jingle audio") + " " + @tr("Soundboard") + " " + @tr("Paired friends can play sounds") + " " + @tr("Who can play sounds when I share") + " " + @tr("Who can use the soundboard while I share") };
     out property <Entry> hear-board: { n: 10, tab: 1,
-        name: @tr("Hear soundboard sounds while watching"),
+        name: @tr("Soundboard audio while watching"),
         about: @tr("Soundboard playback has its own volume control and does not change the shared game's audio volume."),
-        words: @tr("sounds effects airhorn applause jingle audio") + " " + @tr("mute loud quiet volume") };
+        words: @tr("sounds effects airhorn applause jingle audio") + " " + @tr("mute loud quiet volume") + " " + @tr("Hear soundboard sounds while watching") };
     out property <Entry> sounds: { n: 11, tab: 1,
-        name: @tr("Your soundboard sounds"),
+        name: @tr("Your sounds"),
         about: @tr("beam adjusts your soundboard files to roughly the same playback volume. Their assigned shortcuts work in any app while you are sharing."),
-        words: @tr("sounds effects airhorn applause jingle audio") + " " + @tr("shortcut hotkey keybind keyboard") + " " + @tr("Your sounds") };
+        words: @tr("sounds effects airhorn applause jingle audio") + " " + @tr("shortcut hotkey keybind keyboard") + " " + @tr("Your soundboard sounds") };
     out property <Entry> gifts: { n: 12, tab: 1,
         name: @tr("Sounds from friends"),
         about: @tr("New sounds from friends stay pending until you listen to and allow them. If a sound file changes, beam asks you to approve it again."),
@@ -87,13 +87,13 @@ export global Index {
         words: @tr("overlay live on top minimize pause stop hidden") };
 
     out property <Entry> alerts: { n: 14, tab: 2,
-        name: @tr("Paired-friend sharing alerts"),
-        about: @tr("Choose whether to send sharing alerts to paired friends, receive alerts from them, or both. An alert is sent only when the relevant setting is enabled on both PCs."),
-        words: @tr("notification notify announce message") + " " + @tr("Notify friends that I'm sharing") + " " + @tr("Notify me when a friend shares") + " " + @tr("Tell my friends when I share") + " " + @tr("Tell me when a friend shares") + " " + @tr("Sharing alerts") };
+        name: @tr("Sharing alerts"),
+        about: @tr("Friends are alerted only if you've both turned this on."),
+        words: @tr("notification notify announce message") + " " + @tr("Notify friends that I'm sharing") + " " + @tr("Notify me when a friend shares") + " " + @tr("Tell my friends when I share") + " " + @tr("Tell me when a friend shares") + " " + @tr("Paired-friend sharing alerts") };
     out property <Entry> asks: { n: 15, tab: 2,
-        name: @tr("Let paired friends ask to see my screen"),
-        about: @tr("When enabled on both PCs, paired friends can ask you to share your screen. You choose what to share each time or select Not now. This feature is unavailable in Private mode."),
-        words: @tr("question request show watch") + " " + @tr("Friends can ask to see my screen") };
+        name: @tr("Allow sharing requests"),
+        about: @tr("Paired friends can request a share if you both allow requests. You always choose what to share. Unavailable in Private mode."),
+        words: @tr("question request show watch") + " " + @tr("Friends can ask to see my screen") + " " + @tr("Let paired friends ask to see my screen") };
     out property <Entry> notify: { n: 16, tab: 2,
         name: @tr("In-app pop-ups"),
         about: @tr("Controls beam's in-app pop-ups for join requests, screen-sharing requests, and connection tests. This does not control Windows notifications."),
@@ -119,7 +119,7 @@ export global Index {
     out property <Entry> keys: { n: 21, tab: 4,
         name: @tr("Shortcuts"),
         about: @tr("These shortcuts work across other apps while beam is running."),
-        words: @tr("shortcut hotkey keybind keyboard") + " " + @tr("second thing both swap pick two") + " " + @tr("sound audio silent volume") + " " + @tr("Pause") + " " + @tr("Swap") + " " + @tr("Open beam") + " " + @tr("Mute what I watch") };
+        words: @tr("shortcut hotkey keybind keyboard") + " " + @tr("second thing both swap pick two") + " " + @tr("sound audio silent volume") + " " + @tr("Pause") + " " + @tr("Swap") + " " + @tr("Open beam") + " " + @tr("Mute what I watch") + " " + @tr("Mute shared audio") };
 
     out property <Entry> relay: { n: 22, tab: 5,
         name: @tr("Custom relay URL"),

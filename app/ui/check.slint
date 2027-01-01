@@ -49,7 +49,7 @@ export global Trial {
     callback get-tailscale;
 
     pure public function verdict(best: string) -> string { best == "" ? @tr("Sound and a small picture only") : @tr("Good for {}", best) }
-    pure public function way(relayed: bool) -> string { relayed ? @tr("Detour") : @tr("Direct") }
+    pure public function way(relayed: bool) -> string { relayed ? @tr("Relay") : @tr("Direct") }
 }
 
 // On the page of a friend.
@@ -77,7 +77,7 @@ export component Connection inherits Item {
                 alignment: center;
                 spacing: 8px;
                 if Trial.at != "": Button { text: @tr("See the result"); kind: Kind.bare; clicked => { Trial.show(); } reached => { root.reached(self.absolute-position.y, self.height); } }
-                Button { text: Trial.at == "" ? @tr("Test the speed") : @tr("Test again"); enabled: Trial.here && !Trial.busy; clicked => { Trial.test(); } reached => { root.reached(self.absolute-position.y, self.height); } }
+                Button { text: Trial.at == "" ? @tr("Test connection") : @tr("Test again"); enabled: Trial.here && !Trial.busy; clicked => { Trial.test(); } reached => { root.reached(self.absolute-position.y, self.height); } }
             }
         }
     }
@@ -191,8 +191,8 @@ component Results inherits Rectangle {
                         padding: 20px;
                         spacing: 12px;
                         VerticalLayout {
-                            Words { text: @tr("What fits when you share with {}", Trial.friend); font-weight: 600; overflow: elide; }
-                            Small { text: @tr("What each picture needs, in Mbps"); overflow: elide; }
+                            Words { text: @tr("Recommended quality for {}", Trial.friend); font-weight: 600; overflow: elide; }
+                            Small { text: @tr("Required bitrate (Mbps)"); overflow: elide; }
                         }
                         for fit in Trial.fits: HorizontalLayout {
                             spacing: 12px;
@@ -224,7 +224,7 @@ component Results inherits Rectangle {
                         padding: 20px;
                         spacing: 18px;
                         alignment: start;
-                        Words { text: @tr("Speed both ways"); font-weight: 600; }
+                        Words { text: @tr("Upload and download speeds"); font-weight: 600; }
                         Speed { name: @tr("You to {}", Trial.friend); mbps: Trial.there; part: Trial.there-part; note: @tr("Counts when you share"); }
                         Speed { name: @tr("{} to you", Trial.friend); mbps: Trial.back; part: Trial.back-part; note: @tr("Counts when {} shares", Trial.friend); }
                     }
@@ -276,10 +276,10 @@ component Results inherits Rectangle {
                         padding: 20px;
                         spacing: 8px;
                         alignment: start;
-                        Words { text: @tr("The way to {}: {}", Trial.friend, Trial.way(Trial.relayed)); font-weight: 600; overflow: elide; }
+                        Words { text: @tr("Connection to {}: {}", Trial.friend, Trial.way(Trial.relayed)); font-weight: 600; overflow: elide; }
                         Small {
                             text: root.done && Trial.tip == Tip.cable ? @tr("Your PC is on Wi-Fi, and that often makes the speed drop and the ping jump. A network cable helps most, or a place closer to the router.")
-                                : Trial.relayed ? @tr("The two PCs cannot reach each other directly, so everything takes a detour. Tailscale on both of them is free and connects them. beam finds it by itself.")
+                                : Trial.relayed ? @tr("The two PCs cannot reach each other directly, so everything goes through a relay. Tailscale on both of them is free and connects them. beam finds it by itself.")
                                 : @tr("Straight from PC to PC. That is the best way.");
                             wrap: word-wrap;
                         }

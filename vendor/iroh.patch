@@ -9,6 +9,47 @@
          QuicTransportConfig, QuicTransportConfigBuilder, ReadDatagram, ReadError, ReadExactError,
          ReadManyDatagrams, ReadToEndError, RecvStream, ResetError, RttEstimator, SendDatagram,
          SendDatagramError, SendStream, ServerConfig, ServerConfigBuilder, Side, StoppedError,
+@@ -151,4 +151,5 @@ pub struct Builder {
+     net_report_config: NetReportConfig,
+     crypto_provider: Option<Arc<rustls::crypto::CryptoProvider>>,
++    require_hybrid_key_exchange: bool,
+     configured_addrs: BTreeSet<SocketAddr>,
+ }
+@@ -220,4 +221,5 @@ impl Builder {
+             net_report_config: Default::default(),
+             crypto_provider: None,
++            require_hybrid_key_exchange: false,
+             configured_addrs: Default::default(),
+         }
+@@ -242,9 +244,11 @@ impl Builder {
+                 .ok_or_else(|| e!(BindError::InvalidCryptoProvider))?,
+         );
+-        let tls_config = tls::TlsConfig::new(
+-            secret_key.clone(),
+-            self.max_tls_tickets,
+-            crypto_provider.clone(),
+-        );
++        let mut peer_provider = crypto_provider.clone();
++        if self.require_hybrid_key_exchange {
++            Arc::make_mut(&mut peer_provider)
++                .kx_groups
++                .retain(|group| group.name() == rustls::NamedGroup::X25519MLKEM768);
++        }
++        let tls_config = tls::TlsConfig::new(secret_key.clone(), self.max_tls_tickets, peer_provider);
+         let static_config = StaticConfig {
+             server_config: tls_config.make_server_config(self.keylog)?,
+@@ -832,3 +836,11 @@ impl Builder {
+         self.crypto_provider = Some(crypto_provider);
+         self
++    }
++
++    /// Added for beam: require X25519MLKEM768 between endpoints, leaving HTTPS
++    /// to relays and address lookup services alone. Binding fails if the
++    /// configured provider does not support the group.
++    pub fn require_hybrid_key_exchange(mut self) -> Self {
++        self.require_hybrid_key_exchange = true;
++        self
+     }
 --- a/src/endpoint/connection.rs
 +++ b/src/endpoint/connection.rs
 @@ -1063,6 +1063,14 @@

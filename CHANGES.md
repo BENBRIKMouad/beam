@@ -1,5 +1,10 @@
 # What is new
 
+## Not released yet
+
+- **Clearer names.** Many buttons, settings and messages say more directly what they do, and one thing has the same name everywhere: **Resume** instead of Go on, **Relay** instead of Detour, **Unpair** instead of
+  Forget for a friend, **Shortcut** instead of Keys, and **Use defaults** instead of Use my usual. The search in the settings still finds the old names of the settings.
+
 ## 0.4.2
 
 - **A new look for the whole app.** Your friends and the field for a code are now in one place, at the left side of the home page and while you share. The buttons for the share are in a bar at the

@@ -150,6 +150,7 @@ pub struct Builder {
     portmapper_config: PortmapperConfig,
     net_report_config: NetReportConfig,
     crypto_provider: Option<Arc<rustls::crypto::CryptoProvider>>,
+    require_hybrid_key_exchange: bool,
     configured_addrs: BTreeSet<SocketAddr>,
 }
 
@@ -219,6 +220,7 @@ impl Builder {
             portmapper_config: Default::default(),
             net_report_config: Default::default(),
             crypto_provider: None,
+            require_hybrid_key_exchange: false,
             configured_addrs: Default::default(),
         }
     }
@@ -241,11 +243,13 @@ impl Builder {
             RustlsTokenKey::new(&mut rand::rng(), &crypto_provider)
                 .ok_or_else(|| e!(BindError::InvalidCryptoProvider))?,
         );
-        let tls_config = tls::TlsConfig::new(
-            secret_key.clone(),
-            self.max_tls_tickets,
-            crypto_provider.clone(),
-        );
+        let mut peer_provider = crypto_provider.clone();
+        if self.require_hybrid_key_exchange {
+            Arc::make_mut(&mut peer_provider)
+                .kx_groups
+                .retain(|group| group.name() == rustls::NamedGroup::X25519MLKEM768);
+        }
+        let tls_config = tls::TlsConfig::new(secret_key.clone(), self.max_tls_tickets, peer_provider);
         let static_config = StaticConfig {
             server_config: tls_config.make_server_config(self.keylog)?,
             client_config: tls_config.make_client_config(self.keylog)?,
@@ -830,6 +834,14 @@ impl Builder {
     /// that does not support the group fails.
     pub fn crypto_provider(mut self, crypto_provider: Arc<rustls::crypto::CryptoProvider>) -> Self {
         self.crypto_provider = Some(crypto_provider);
+        self
+    }
+
+    /// Added for beam: require X25519MLKEM768 between endpoints, leaving HTTPS
+    /// to relays and address lookup services alone. Binding fails if the
+    /// configured provider does not support the group.
+    pub fn require_hybrid_key_exchange(mut self) -> Self {
+        self.require_hybrid_key_exchange = true;
         self
     }
 

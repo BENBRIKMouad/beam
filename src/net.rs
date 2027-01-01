@@ -168,7 +168,7 @@ pub async fn endpoint_with(net: &Net, identity: SecretKey, port: u16, names: Opt
     };
     let builder =
         builder.secret_key(identity).alpns(vec![ALPN.to_vec()]).transport_config(transport(Flow::new(1_000_000), false));
-    builder.bind().await.context("could not open a network socket")
+    builder.require_hybrid_key_exchange().bind().await.context("could not open a network socket")
 }
 
 /// Whether a connection failed because the other side speaks none of our languages.
@@ -476,6 +476,46 @@ impl Route {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn without_ml_kem_the_endpoint_cannot_start() {
+        let mut provider = iroh::tls::default_provider();
+        Arc::make_mut(&mut provider).kx_groups.retain(|g| !g.name().post_quantum_secure());
+        let result = Endpoint::builder(presets::Minimal).crypto_provider(provider).require_hybrid_key_exchange().bind().await;
+        assert!(matches!(result, Err(iroh::endpoint::BindError::TlsConfigError { .. })));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn peers_must_use_post_quantum_key_exchange_in_both_directions() {
+        let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        let beam = endpoint(&Net::Loopback(here), SecretKey::generate()).await.unwrap();
+        // A relay or address lookup service can still use ordinary HTTPS.
+        assert!(beam.tls_config().crypto_provider().kx_groups.iter().any(|g| !g.name().post_quantum_secure()));
+
+        for hybrid in [true, false] {
+            let mut provider = iroh::tls::default_provider();
+            Arc::make_mut(&mut provider).kx_groups.retain(|g| g.name().post_quantum_secure() == hybrid);
+            let peer = Endpoint::builder(presets::Minimal)
+                .clear_ip_transports()
+                .bind_addr(here)
+                .unwrap()
+                .alpns(vec![ALPN.to_vec()])
+                .crypto_provider(provider)
+                .bind()
+                .await
+                .unwrap();
+            for (client, server) in [(&beam, &peer), (&peer, &beam)] {
+                let address = EndpointAddr::new(server.id()).with_ip_addr(server.bound_sockets()[0]);
+                let (sent, received) = tokio::time::timeout(SILENCE, async {
+                    tokio::join!(client.connect(address, ALPN), async { server.accept().await.unwrap().await })
+                })
+                .await
+                .unwrap();
+                assert_eq!(sent.is_ok(), hybrid, "client: {:?}", sent.err());
+                assert_eq!(received.is_ok(), hybrid, "server: {:?}", received.err());
+            }
+        }
+    }
 
     #[test]
     fn welcome_rejects_nonsense() {
