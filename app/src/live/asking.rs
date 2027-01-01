@@ -369,6 +369,7 @@ impl App {
     pub(super) fn show_cards(&self) {
         let (now, on) = (Instant::now(), self.asks());
         let (pals, say) = (self.pals.borrow(), self.window.global::<Say>());
+        let routes = self.line.borrow().as_ref().map(|(_, line)| line.routes()).unwrap_or_default();
         let nothing = Pal::default();
         let card = |(name, _): &(String, String)| {
             let pal = pals.get(name).unwrap_or(&nothing);
@@ -393,7 +394,7 @@ impl App {
             } else {
                 Askable::Now
             };
-            let ping = || self.route(name).map(|r| say.invoke_ping(r.relayed, r.rtt.as_millis() as i32)).unwrap_or_default();
+            let ping = || routes.get(name).map(|r| say.invoke_ping(r.relayed, r.rtt.as_millis() as i32)).unwrap_or_default();
             Friend {
                 note: if can && !note.is_empty() { note } else { ping() },
                 askable,
