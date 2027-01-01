@@ -119,9 +119,23 @@ fn list(before: &[Found], programs: &mut HashMap<u32, Arc<Program>>) -> Vec<Foun
             process.map(|id| programs.entry(id).or_insert_with(|| Arc::new(native::program(id))).clone()).unwrap_or_default();
         now.push(Found { target, size, program });
     }
-    let place = |f: &Found| before.iter().position(|b| b.target.id() == f.target.id()).unwrap_or(usize::MAX);
-    now.sort_by_key(|f| (!f.target.is_window(), place(f)));
+    // The first list already has windows before monitors.
+    if !before.is_empty() && now.len() > 1 {
+        keep_order(before, &mut now);
+    }
     now
+}
+
+fn keep_order(before: &[Found], now: &mut [Found]) {
+    let key = |f: &Found| (f.target.id(), f.target.is_window());
+    if before.iter().map(key).eq(now.iter().map(key)) {
+        return;
+    }
+    let mut places = HashMap::with_capacity(before.len());
+    for (i, found) in before.iter().enumerate() {
+        places.entry(found.target.id()).or_insert(i);
+    }
+    now.sort_by_cached_key(|f| (!f.target.is_window(), places.get(&f.target.id()).copied().unwrap_or(usize::MAX)));
 }
 
 /// What the picker shows, and what is chosen there.
@@ -318,6 +332,18 @@ mod tests {
         assert!(picks.chosen().is_none() && picks.place().is_none());
     }
 
+    fn window(id: isize, name: &str) -> Found {
+        Found { target: Target::window(name.into(), id), size: WIDE, program: Default::default() }
+    }
+
+    #[test]
+    fn old_windows_keep_their_places_and_new_ones_keep_their_order() {
+        let before = [window(1, "First"), window(2, "Closed"), window(3, "Third"), window(1, "Duplicate")];
+        let mut now = [window(5, "New"), window(3, "Third"), window(4, "Also new"), window(1, "First"), window(1, "Duplicate")];
+        keep_order(&before, &mut now);
+        assert_eq!(now.map(|f| f.target.name), ["First", "Duplicate", "Third", "New", "Also new"]);
+    }
+
     #[test]
     fn a_window_can_get_as_large_as_the_largest_monitor() {
         let window = |size| Found { target: Target::window("Notes".into(), 1), size, program: Default::default() };
@@ -339,7 +365,6 @@ mod tests {
 
     #[test]
     fn two_things_stay_chosen_whatever_is_searched_for() {
-        let window = |id, name: &str| Found { target: Target::window(name.into(), id), size: WIDE, program: Default::default() };
         let some = [window(1, "Glider"), window(2, "Browser"), window(3, "Notes")];
         let mut picks = Picks::default();
         picks.update(some.to_vec());
