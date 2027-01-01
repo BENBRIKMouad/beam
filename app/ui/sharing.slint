@@ -221,7 +221,7 @@ component Shot inherits Rectangle {
         if root.note != "": Rectangle {
             x: 10px;
             y: 10px;
-            width: min(parent.width - 20px, said.preferred-width);
+            width: min(max(0px, parent.width - 20px), said.preferred-width);
             height: 26px;
             border-radius: Theme.round;
             background: root.main && root.live ? Theme.tally : Theme.veil;
@@ -246,7 +246,7 @@ component Caption inherits HorizontalLayout {
     spacing: 8px;
     alignment: start;
     VerticalLayout { alignment: center; Badge { number: root.number; loud: root.loud; } }
-    Words { width: min(self.preferred-width, root.width - 32px); text: root.name; font-size: Theme.small; font-weight: 600; overflow: elide; }
+    Words { width: min(self.preferred-width, max(0px, root.width - 32px)); text: root.name; font-size: Theme.small; font-weight: 600; overflow: elide; }
 }
 
 // Something to do, in the bar at the bottom.
@@ -406,14 +406,25 @@ export component Sharing inherits Rectangle {
     property <length> below: (Both.there ? 40px : 0px) + (root.crowd ? 0px : how.preferred-height + 24px);
     property <length> wide: root.width - root.side - 2 * root.edge - 12px;
     property <length> high: max(120px, root.height - root.top - root.foot - root.edge - 8px - root.below);
-    pure function aspect(picture: image) -> float { picture.height > 0 ? picture.width / picture.height : 16 / 9 }
-    property <length> shot: round(min((root.wide - 24px) * (Both.there ? 0.67 : 1) + (Both.there ? 0px : 24px), root.high * root.aspect(root.preview)) / 1px) * 1px;
-    property <length> shot-high: round(root.shot / root.aspect(root.preview) / 1px) * 1px;
-    property <length> other: Both.there ? round(min((root.wide - 24px) * 0.33, root.shot-high * root.aspect(Both.other.picture)) / 1px) * 1px : 0px;
-    property <length> left: root.side + round((root.width - root.side - root.shot - (Both.there ? root.other + 24px : 0px)) / 2 / 1px) * 1px;
+    pure function aspect(picture: image) -> float { picture.width > 0 && picture.height > 0 ? picture.width / picture.height : 16 / 9 }
+    // With two things, each keeps its place (1 on the left, 2 on the right) and both share one height.
+    property <bool> first-shown: !Both.there || Both.shown == 1;
+    property <float> first-aspect: root.aspect(root.first-shown ? root.preview : Both.other.picture);
+    property <float> second-aspect: root.aspect(root.first-shown ? Both.other.picture : root.preview);
+    property <length> two-high: max(1px, floor(min(root.high, max(1px, root.wide - 24px) / (root.first-aspect + root.second-aspect)) / 1px) * 1px);
+    property <length> first-wide: Both.there
+        ? max(1px, floor(root.two-high * root.first-aspect / 1px) * 1px)
+        : round(min(root.wide, root.high * root.first-aspect) / 1px) * 1px;
+    property <length> second-wide: Both.there ? max(1px, floor(root.two-high * root.second-aspect / 1px) * 1px) : 0px;
+    property <length> shot-high: Both.there ? root.two-high : round(root.first-wide / root.first-aspect / 1px) * 1px;
+    property <length> left: root.side + round((root.width - root.side - root.first-wide - (Both.there ? root.second-wide + 24px : 0px)) / 2 / 1px) * 1px;
     property <length> upper: root.top + round((root.high - root.shot-high) / 2 / 1px) * 1px;
+    property <length> main-x: root.first-shown ? root.left : root.left + root.first-wide + 24px;
+    property <length> main-wide: root.first-shown ? root.first-wide : root.second-wide;
+    property <length> other-x: root.first-shown ? root.left + root.first-wide + 24px : root.left;
+    property <length> other-wide: root.first-shown ? root.second-wide : root.first-wide;
     // So many pixels of the screen the picture gets, and is made for.
-    property <int> pixels: root.shot / 1phx;
+    property <int> pixels: root.main-wide / 1phx;
     changed pixels => { Room.sharp-wide = root.pixels; }
     // Whoever clicks twice to share must not stop it with the second click.
     property <bool> settled;
@@ -522,21 +533,21 @@ export component Sharing inherits Rectangle {
         }
 
         main := Shot {
-            x: root.left;
+            x: root.main-x;
             y: root.upper;
-            width: root.shot;
+            width: root.main-wide;
             height: root.shot-high;
             main: true;
             picture: root.preview;
             live: root.open;
             note: Theme.paused ? @tr("Your friends see this") : root.open ? @tr("Live") : @tr("Getting ready");
         }
-        if Both.there: Caption { x: root.left; y: root.upper + root.shot-high; width: root.shot; name: Both.name; number: Both.shown; loud: true; }
+        if Both.there: Caption { x: root.main-x; y: root.upper + root.shot-high; width: root.main-wide; name: Both.name; number: Both.shown; loud: true; }
         if Both.there: swap := Press {
-            x: root.left + root.shot + 24px;
+            x: root.other-x;
             y: root.upper;
-            width: root.other;
-            height: self.width / root.aspect(Both.other.picture);
+            width: root.other-wide;
+            height: root.shot-high;
             around: Theme.plate;
             enabled: root.open;
             name: @tr("Show {} instead", Both.other.name);
@@ -544,7 +555,7 @@ export component Sharing inherits Rectangle {
             clicked => { Both.swap(); }
             Shot { width: 100%; height: 100%; picture: Both.other.picture; note: Both.who; hover: swap.hover; }
         }
-        if Both.there: Caption { x: root.left + root.shot + 24px; y: root.upper + root.other / root.aspect(Both.other.picture); width: root.other; name: Both.other.name; number: 3 - Both.shown; }
+        if Both.there: Caption { x: root.other-x; y: root.upper + root.shot-high; width: root.other-wide; name: Both.other.name; number: 3 - Both.shown; }
 
         // Nobody is here yet, so this is about how they come.
         how := VerticalLayout {

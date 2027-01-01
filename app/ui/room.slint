@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Along, Pane } from "widgets.slint";
+import { Along, Hint, Pane } from "widgets.slint";
 
 // What is open over the page. Only one of them at a time.
 export enum Panel { none, code, friend, who, manner, change, sounds, invite, profile }
@@ -34,6 +34,7 @@ export component Sheet inherits Rectangle {
     in property <length> top: -1px;
     // Escape goes one step back first, if there is one.
     in property <bool> deeper;
+    changed deeper => { Hint.text = ""; }
     // There is a field in it, which has the keyboard from the start.
     in property <bool> typed;
     callback back;
