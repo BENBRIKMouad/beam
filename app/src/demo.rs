@@ -2130,7 +2130,7 @@ pub mod tests {
     }
 
     /// The middle of the first thing with this name, whatever it is.
-    fn middle(window: &MainWindow, name: &str) -> LogicalPosition {
+    fn middle<T: ComponentHandle>(window: &T, name: &str) -> LogicalPosition {
         let mut all = window.root_element().query_descendants().find_all().into_iter();
         let e = all.find(|e| e.accessible_label().is_some_and(|label| label == name)).unwrap();
         LogicalPosition::new(e.absolute_position().x + e.size().width / 2.0, e.absolute_position().y + e.size().height / 2.0)
@@ -3051,8 +3051,7 @@ pub mod tests {
 
         // Each window stays in its exact place and keeps the same height.
         assert!(
-            (glider_cap_before.x - glider_cap_after.x).abs() <= 1.0
-                && (glider_cap_before.y - glider_cap_after.y).abs() <= 1.0,
+            (glider_cap_before.x - glider_cap_after.x).abs() <= 1.0 && (glider_cap_before.y - glider_cap_after.y).abs() <= 1.0,
             "slot 1 moved: {glider_cap_before:?} -> {glider_cap_after:?}"
         );
         assert!(
@@ -3089,8 +3088,7 @@ pub mod tests {
         i_slint_backend_testing::mock_elapsed_time(Duration::ZERO);
         let (_, left_size) = rect_of("Show Glider instead");
         assert!(
-            (left_size.width - right_size.width).abs() <= 1.0
-                && (left_size.height - right_size.height).abs() <= 1.0,
+            (left_size.width - right_size.width).abs() <= 1.0 && (left_size.height - right_size.height).abs() <= 1.0,
             "same-aspect sources should scale identically: {left_size:?} vs {right_size:?}"
         );
     }
@@ -3107,6 +3105,24 @@ pub mod tests {
             assert_eq!(hint.get_text().as_str(), name, "hovering {name:?} should show a window-level Hint");
             assert!(hint.get_y() > 40.0, "hint anchor for {name:?} should have room above it");
         }
+
+        // In the viewer's soundboard drawer, Send a sound also uses Hint and clears when hidden.
+        let controls = controls_window("controls-sounds").unwrap();
+        let high = controls.get_high();
+        started(controls.window(), 1000.0, high);
+        let send = middle(&controls, "Send a sound");
+        controls.window().dispatch_event(WindowEvent::PointerMoved { position: send });
+        assert_eq!(controls.global::<Hint>().get_text().as_str(), "Send a sound");
+        controls.set_shown(false);
+        i_slint_backend_testing::mock_elapsed_time(Duration::ZERO);
+        assert_eq!(controls.global::<Hint>().get_text().as_str(), "");
+        controls.set_shown(true);
+        controls.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(1.0, 1.0) });
+        controls.window().dispatch_event(WindowEvent::PointerMoved { position: send });
+        assert_eq!(controls.global::<Hint>().get_text().as_str(), "Send a sound");
+        controls.set_tray(false);
+        i_slint_backend_testing::mock_elapsed_time(Duration::ZERO);
+        assert_eq!(controls.global::<Hint>().get_text().as_str(), "");
     }
 
     #[test]

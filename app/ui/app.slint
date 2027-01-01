@@ -574,6 +574,7 @@ export component ControlsWindow inherits Window {
     in property <length> room: 1000px;
     in-out property <bool> tray <=> controls.tray;
     property <bool> open: root.tray && Board.on && !root.small;
+    changed open => { Hint.text = ""; }
     property <length> drawer: root.open ? 96px + (!Board.plays ? 40px : clamp(ceil(Board.all.length / 2) * 48px - 8px, 40px, max(40px, min(184px, root.room - 200px)))) : 0px;
     // How much of it can be seen, and all of it.
     out property <length> plate: 80px + (root.open ? root.drawer + 8px : 0px);
@@ -591,6 +592,7 @@ export component ControlsWindow inherits Window {
     in property <bool> leaving <=> controls.leaving;
     in property <bool> small <=> controls.small;
     in property <bool> shown;
+    changed shown => { if !root.shown { Hint.text = ""; } }
     property <float> there: shown ? 1 : 0;
     animate there { duration: Theme.travel; easing: ease-out; }
     callback leave <=> controls.leave;
