@@ -25,6 +25,8 @@ number goes up to 26 at most: after 0.4.26 comes 0.5.0.
   so run `cargo build --release` first. For everything else, use `cargo check` and debug builds.
 - Do not set `RUSTFLAGS` or a new `CARGO_TARGET_DIR` for a build in between. Cargo then builds all libraries once more and
   keeps both copies.
+- Do not set `LIBCLANG_PATH` either, or look for an LLVM: `.cargo/config.toml` names the one in `third_party/clang`. Each new
+  value builds beam anew. If it is missing, run `get-libclang.ps1`.
 - Do not run `du` or a recursive search over `target`. It holds many small files, and one look can take more than a minute.
   For the free space, use `df -h .` in Git Bash.
 - When a worktree is finished, delete its `target` folder. One takes around 10 GB.

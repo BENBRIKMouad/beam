@@ -1,6 +1,8 @@
 [env]
 FFMPEG_DIR = { value = "third_party/ffmpeg", relative = true }
 GSTREAMER_DIR = { value = "third_party/gstreamer", relative = true }
+# For reading the headers of FFmpeg. A LIBCLANG_PATH that is set already wins. Each new value builds beam anew, so set none.
+LIBCLANG_PATH = { value = "third_party/clang/clang/native", relative = true }
 # Where the Rust packages for GStreamer find it, so that nobody needs pkg-config or a GStreamer of their own.
 SYSTEM_DEPS_GLIB_2_0_NO_PKG_CONFIG = "1"
 SYSTEM_DEPS_GLIB_2_0_LIB = "glib-2.0"

@@ -297,11 +297,12 @@ For this, beam gives the decoder the right to read `beam.exe` and the FFmpeg and
 
 ## Building
 
-You need [Rust](https://rustup.rs) with the Visual Studio C++ build tools, LLVM (`scoop install llvm`), Git and PowerShell 7.
+You need [Rust](https://rustup.rs) with the Visual Studio C++ build tools, Git and PowerShell 7.
 
 ```powershell
 .\get-ffmpeg.ps1                      # downloads FFmpeg to third_party/ffmpeg and checks it
 .\get-gstreamer.ps1                   # downloads GStreamer to third_party/gstreamer and checks it
+.\get-libclang.ps1                    # downloads libclang, which reads FFmpeg's headers, to third_party/clang and checks it
 cargo run --release -p beam-app       # the app
 cargo run --release -- bench          # the command, here measuring this PC
 cargo test --workspace                # some tests need a graphics card and sound

@@ -19,7 +19,7 @@ if (Test-Path "$out\beam.exe") { return "$out\beam.exe" }
 # One at a time, because they share the source and the libraries. A second one waits.
 $turn = [Threading.Mutex]::new($false, 'beam-old-version')
 try { [void]$turn.WaitOne() } catch [Threading.AbandonedMutexException] { }
-$names = 'CARGO_TARGET_DIR', 'FFMPEG_DIR', 'GSTREAMER_DIR', 'SYSTEM_DEPS_GLIB_2_0_SEARCH_NATIVE'
+$names = 'CARGO_TARGET_DIR', 'FFMPEG_DIR', 'GSTREAMER_DIR', 'LIBCLANG_PATH', 'SYSTEM_DEPS_GLIB_2_0_SEARCH_NATIVE'
 $before = @($names | ForEach-Object { [Environment]::GetEnvironmentVariable($_) })
 try {
     if (Test-Path "$out\beam.exe") { return "$out\beam.exe" }
@@ -35,6 +35,7 @@ try {
     $env:FFMPEG_DIR = "$main\third_party\ffmpeg"
     $env:GSTREAMER_DIR = "$main\third_party\gstreamer"
     $env:SYSTEM_DEPS_GLIB_2_0_SEARCH_NATIVE = "$main\third_party\gstreamer\lib"
+    if (-not $env:LIBCLANG_PATH) { $env:LIBCLANG_PATH = "$main\third_party\clang\clang\native" }
     $env:CARGO_TARGET_DIR = "$place\build"
     # From in there, because Cargo takes its settings from the folder it runs in.
     Push-Location $source
