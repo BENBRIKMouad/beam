@@ -986,6 +986,9 @@ msgstr "Normales Fenster (P)"
 msgid "Mini player (P)"
 msgstr "Mini-Player (P)"
 
+msgid "Exit full screen (F11)"
+msgstr "Vollbild beenden (F11)"
+
 msgid "Full screen (F11)"
 msgstr "Vollbild (F11)"
 

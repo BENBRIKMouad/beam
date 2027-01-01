@@ -986,6 +986,9 @@ msgstr "Ventana normal (P)"
 msgid "Mini player (P)"
 msgstr "Minirreproductor (P)"
 
+msgid "Exit full screen (F11)"
+msgstr "Salir de pantalla completa (F11)"
+
 msgid "Full screen (F11)"
 msgstr "Pantalla completa (F11)"
 

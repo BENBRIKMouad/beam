@@ -71,6 +71,7 @@ impl Overlay {
             return;
         }
         self.window.set_small(native::is_mini(self.video));
+        self.window.set_full(native::is_full_screen(self.video));
         self.lie_down(handle);
         native::set_visible(handle, true);
         self.window.set_shown(true);
@@ -123,6 +124,7 @@ impl Overlay {
     pub fn follow(&self) {
         if let (Some(handle), Some(_)) = (self.handle.get(), self.until.get()) {
             self.window.set_small(native::is_mini(self.video));
+            self.window.set_full(native::is_full_screen(self.video));
             self.lie_down(handle);
         }
     }

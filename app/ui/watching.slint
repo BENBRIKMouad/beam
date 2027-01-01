@@ -15,6 +15,8 @@ export component Controls inherits Rectangle {
     in property <bool> leaving;
     // The video is in its small window. That is on top anyway, and has no room for everything.
     in property <bool> small;
+    // The video fills the screen.
+    in property <bool> full;
     // The sounds are above it.
     in-out property <bool> tray;
     callback leave;
@@ -38,7 +40,7 @@ export component Controls inherits Rectangle {
         if !root.small: VerticalLayout { alignment: center; IconButton { size: 36px; tip: Tip.above; icon: Icons.figures; on: root.show-figures; ink: root.ink; under: root.under; name: @tr("Stats (S)"); clicked => { root.show-figures = !root.show-figures; } } }
         if !root.small: VerticalLayout { alignment: center; IconButton { size: 36px; tip: Tip.above; icon: Icons.pin; on: root.on-top; ink: root.ink; under: root.under; name: @tr("Always on top"); clicked => { root.on-top = !root.on-top; } } }
         VerticalLayout { alignment: center; IconButton { size: 36px; tip: Tip.above; room: 122px; icon: root.small ? Icons.expand : Icons.mini; ink: root.ink; under: root.under; name: root.small ? @tr("Normal window (P)") : @tr("Mini player (P)"); clicked => { root.mini(); } } }
-        VerticalLayout { alignment: center; IconButton { size: 36px; tip: Tip.above; room: 82px; icon: Icons.full; ink: root.ink; under: root.under; name: @tr("Full screen (F11)"); clicked => { root.fullscreen(); } } }
+        VerticalLayout { alignment: center; IconButton { size: 36px; tip: Tip.above; room: 82px; icon: root.full ? Icons.unfull : Icons.full; ink: root.ink; under: root.under; name: root.full ? @tr("Exit full screen (F11)") : @tr("Full screen (F11)"); clicked => { root.fullscreen(); } } }
         VerticalLayout { alignment: center; IconButton { size: 36px; tip: Tip.above; room: 42px; icon: Icons.leave; ink: root.ink; under: root.under; name: @tr("Stop watching"); clicked => { root.leave(); } } }
     }
 }
